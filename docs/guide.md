@@ -28,13 +28,13 @@ On a Mac, press Command where this guide says Ctrl.
 6. The shape now vanishes between kicks, because its size follows the kick all the way down to 0. Click the Shape, and in the box under **Size** type `200 + x * 150`. Now it is always 200 large, and jumps on every kick.
 7. **Make it pretty:** add **Trails** and **Glow** from the Effects in the list. Cable the Shape into Trails, Trails into Glow, and Glow into the Output.
 
-![A shape that jumps on the kick, through trails and glow to the output](guide/first-show.png)
+![A shape that jumps on the kick, through trails and glow to the output](images/guide/first-show.png)
 
 That is all there is to it: something that draws, effects behind each other, and music on the knobs you like.
 
 ## The window
 
-![The Livebeat window, with numbers on its parts](guide/window.png)
+![The Livebeat window, with numbers on its parts](images/guide/window.png)
 
 1. **Sound and output.** What Livebeat listens to, and how large and smooth the picture is. Below are your MIDI devices and the OSC port.
 2. **The node list.** Click one to add it. **Yours** are nodes written in code, and **Reusable** are groups you saved.
@@ -71,7 +71,7 @@ Drawings go in on the left of a node and come out on the right. One output can f
 
 Click a node to see its knobs. Each has a slider and a box:
 
-![The Size knob of a shape, with the kick on its cable](guide/knob.png)
+![The Size knob of a shape, with the kick on its cable](images/guide/knob.png)
 
 - **Drag the slider** for a fixed value.
 - **Type a formula** into the box, and the knob moves by itself.
@@ -106,7 +106,7 @@ A scene is one look, with its own nodes. Make one for every song, or for the qui
 
 With nothing selected, the tabs on the right set how scenes change:
 
-![The panels for transitions, automatic scenes and shared values](guide/panels.png)
+![The panels for transitions, automatic scenes and shared values](images/guide/panels.png)
 
 - **Transition:** how one scene turns into the next, and how long that takes.
 - **Auto:** changes scenes by itself. Start from **Every 32 beats**, **On a drop** or **In a breakdown**, choose which scene comes, and switch it on.
@@ -116,13 +116,13 @@ With nothing selected, the tabs on the right set how scenes change:
 
 Turn on **Cue** next to the scenes. Now a scene you click opens only for you. The audience keeps seeing the one with the green frame, which also stays in the small picture. When yours is ready, click **Go live** or press Ctrl+Enter.
 
-![One scene is live while another is prepared in the cue](guide/cue.png)
+![One scene is live while another is prepared in the cue](images/guide/cue.png)
 
 ## Groups and reusable nodes
 
 When the canvas gets full, select some nodes and press **Ctrl+G**. They become one node.
 
-![Inside a group, and the panel of that group](guide/group.png)
+![Inside a group, and the panel of that group](images/guide/group.png)
 
 - **Double-click** a group to look inside, and press Esc to get out.
 - Under **Show on this group** in its panel, pick the knobs you want to reach from outside.

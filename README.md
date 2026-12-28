@@ -1,19 +1,19 @@
 <p align="center">
-  <img src="docs/banner.jpg" alt="Livebeat: live visuals that dance to your music" width="100%">
+  <img src="docs/images/readme/banner.jpg" alt="Livebeat: live visuals that dance to your music" width="100%">
 </p>
 
 Livebeat is an app for Mac and Windows I made to play visuals along with music. It listens to what's playing, finds the beat, and makes everything on screen move with it: kicks flash, build-ups tighten, drops explode.
 
 <table>
   <tr>
-    <td><img src="docs/logo.jpg" alt="The Zoey logo inside a glowing purple tunnel"></td>
-    <td><img src="docs/spectrum.jpg" alt="A ring of coloured bars around the logo"></td>
-    <td><img src="docs/particles.jpg" alt="The logo made of flying sparks"></td>
+    <td><img src="docs/images/readme/logo.jpg" alt="The Zoey logo inside a glowing purple tunnel"></td>
+    <td><img src="docs/images/readme/spectrum.jpg" alt="A ring of coloured bars around the logo"></td>
+    <td><img src="docs/images/readme/particles.jpg" alt="The logo made of flying sparks"></td>
   </tr>
   <tr>
-    <td><img src="docs/ball-planet.jpg" alt="A planet made of rainbow balls"></td>
-    <td><img src="docs/neon-edges.jpg" alt="Floating neon rings"></td>
-    <td><img src="docs/hexagon-tunnel.jpg" alt="A twisting pink tunnel"></td>
+    <td><img src="docs/images/readme/ball-planet.jpg" alt="A planet made of rainbow balls"></td>
+    <td><img src="docs/images/readme/neon-edges.jpg" alt="Floating neon rings"></td>
+    <td><img src="docs/images/readme/hexagon-tunnel.jpg" alt="A twisting pink tunnel"></td>
   </tr>
 </table>
 

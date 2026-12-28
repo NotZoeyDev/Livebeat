@@ -16,7 +16,7 @@ Click a node in the app to see all its knobs, each with a line on what it does. 
 
 Every node except Audio in and Output also has **Skip**, the dot on its header. Over half, it leaves the node out, so music can switch a node on and off.
 
-![What the nodes that draw make](guide/sources.jpg)
+![What the nodes that draw make](images/guide/sources.jpg)
 
 ## Sound
 
@@ -105,7 +105,7 @@ Cable a drawing into one of these and it goes on the faces, the model or the wal
 
 Effects take a drawing in and give a changed one out. Put several behind each other.
 
-![The same picture with each effect](guide/effects.jpg)
+![The same picture with each effect](images/guide/effects.jpg)
 
 **Light**
 
