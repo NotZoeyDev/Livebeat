@@ -371,7 +371,8 @@ priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
         .Cancel => .Send(.LetGo)
         .Wheel { dx, dy, precise } => {
             let far: f32 = if precise { 1.0 } else { 16.0 }
-            if ev.mods.cmd { .Send(.Zoom { by: std.f32.exp(0.0 - dy * far * 0.006), x: ev.x, y: ev.y }) }
+            // In points from any device: a notch of a mouse wheel is 24 on Windows, which zooms by 15%.
+            if ev.mods.cmd { .Send(.Zoom { by: std.f32.exp(0.0 - dy * 0.006), x: ev.x, y: ev.y }) }
             else { .Send(.Scroll { dx: dx * far, dy: dy * far }) }
         }
         _ => .Pass

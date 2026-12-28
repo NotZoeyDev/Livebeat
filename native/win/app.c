@@ -1,7 +1,9 @@
-// What the app needs from Windows around its window: the File menu, its icon, file windows, the clipboard, and what
+// What the app needs from Windows around its window: the menus, its icon, file windows, the clipboard, and what
 // a program needs to know to run itself. The twin of ../mac/menu.m and of the ends of ../mac/engine.m and ../mac/agent.m.
 #include "win.h"
 
+#include <commctrl.h>
+#include <ctype.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -105,7 +107,14 @@ static uint64_t shortcut(WPARAM key) {
     if (GetKeyState(VK_CONTROL) >= 0 || GetKeyState(VK_MENU) < 0) return 0;
     const bool shift = GetKeyState(VK_SHIFT) < 0;
     if (key == 'S') return shift ? VIZ_MENU_SAVE_AS : VIZ_MENU_SAVE;
-    return shift ? 0 : key == 'N' ? VIZ_MENU_NEW : key == 'O' ? VIZ_MENU_OPEN : 0;
+    if (shift) return 0;
+    switch (key) {
+    case 'N': return VIZ_MENU_NEW;
+    case 'O': return VIZ_MENU_OPEN;
+    case 'T': return VIZ_MENU_NEW_SCENE;
+    case 'W': return VIZ_MENU_DELETE_SCENE;
+    default: return 0;
+    }
 }
 
 // Windows only has light menu bars. These are the messages with which it asks a window to draw one otherwise. They are
@@ -164,6 +173,9 @@ static void cover_line(HWND window) {
     ReleaseDC(window, dc);
 }
 
+// The letters the menus open by, with Alt.
+static bool opens_menu(WPARAM letter) { return letter && letter < 128 && strchr("fesv", tolower((int)letter)); }
+
 static LRESULT CALLBACK with_menu(HWND window, UINT message, WPARAM w, LPARAM l) {
     if (message == WM_KEYDOWN && !(l & 1 << 30)) { // once, however long it is held
         const uint64_t wanted = shortcut(w);
@@ -181,14 +193,19 @@ static LRESULT CALLBACK with_menu(HWND window, UINT message, WPARAM w, LPARAM l)
         break;
     case WM_COMMAND:
         if (l != 0 || HIWORD(w) != 0) break;
-        picked = LOWORD(w);
+        // These two the window does itself.
+        if (LOWORD(w) == VIZ_MENU_EXIT) PostMessageW(window, WM_CLOSE, 0, 0);
+        else if (LOWORD(w) == VIZ_MENU_FULL_SCREEN) {
+            PostMessageW(window, WM_KEYDOWN, VK_F11, 1);
+            PostMessageW(window, WM_KEYUP, VK_F11, (LPARAM)0xC0000001);
+        } else picked = LOWORD(w);
         return 0;
-    // `ui` knows of no menu and keeps these to itself: Alt on its own, and Alt with the menu's letter.
+    // `ui` knows of no menu and keeps these to itself: Alt on its own, and Alt with a menu's letter.
     case WM_SYSCOMMAND:
         if ((w & 0xFFF0) == SC_KEYMENU) return DefWindowProcW(window, message, w, l);
         break;
     case WM_SYSCHAR:
-        if (w == 'f' || w == 'F') return DefWindowProcW(window, message, w, l);
+        if (opens_menu(w)) return DefWindowProcW(window, message, w, l);
         break;
     }
     const LRESULT result = CallWindowProcW(below, window, message, w, l);
@@ -209,20 +226,61 @@ static void darken_menus(void) {
     flush();
 }
 
+typedef struct { UINT item; const wchar_t *title; } MenuLine; // without a title it is a line between the others
+
+static HMENU add_menu(const wchar_t *title, const MenuLine *lines, size_t count) {
+    HMENU menu = CreatePopupMenu();
+    for (size_t i = 0; i < count; i++) AppendMenuW(menu, lines[i].title ? MF_STRING : MF_SEPARATOR, lines[i].item, lines[i].title);
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)menu, title);
+    return menu;
+}
+
+void viz_menu_state(uint64_t off, uint64_t on) {
+    static uint64_t was_off, was_on;
+    if (!bar) return;
+    for (UINT i = 1; i < VIZ_MENU_COUNT; i++) {
+        const uint64_t bit = 1ull << i;
+        if ((off ^ was_off) & bit) EnableMenuItem(bar, i, off & bit ? MF_GRAYED : MF_ENABLED);
+        if (!((on ^ was_on) & bit)) continue;
+        if (i == VIZ_MENU_PREVIEW) ModifyMenuW(bar, i, MF_STRING, i, on & bit ? L"Close &Preview" : L"Open &Preview");
+        else CheckMenuItem(bar, i, on & bit ? MF_CHECKED : MF_UNCHECKED);
+    }
+    was_off = off;
+    was_on = on;
+}
+
+// The keys are only written here: those of files and scenes are in `shortcut`, the others in `draw_desk`.
 void viz_menu_make(void) {
+    static const MenuLine file[] = {
+        {VIZ_MENU_NEW, L"&New Project…\tCtrl+N"}, {VIZ_MENU_OPEN, L"&Open…\tCtrl+O"}, {0},
+        {VIZ_MENU_SAVE, L"&Save\tCtrl+S"}, {VIZ_MENU_SAVE_AS, L"Save &As…\tCtrl+Shift+S"}, {0},
+        {VIZ_MENU_EXIT, L"E&xit\tAlt+F4"},
+    };
+    static const MenuLine edit[] = {
+        {VIZ_MENU_UNDO, L"&Undo\tCtrl+Z"}, {VIZ_MENU_REDO, L"&Redo\tCtrl+Shift+Z"}, {0},
+        {VIZ_MENU_CUT, L"Cu&t\tCtrl+X"}, {VIZ_MENU_COPY, L"&Copy\tCtrl+C"}, {VIZ_MENU_PASTE, L"&Paste\tCtrl+V"},
+        {VIZ_MENU_DUPLICATE, L"&Duplicate\tCtrl+D"}, {VIZ_MENU_DELETE, L"De&lete\tDel"}, {VIZ_MENU_SELECT_ALL, L"Select &All\tCtrl+A"}, {0},
+        {VIZ_MENU_GROUP, L"&Group\tCtrl+G"}, {VIZ_MENU_UNGROUP, L"U&ngroup\tCtrl+Shift+G"}, {VIZ_MENU_SKIP, L"&Skip\tCtrl+B"},
+    };
+    static const MenuLine scenes[] = {
+        {VIZ_MENU_NEW_SCENE, L"&New Scene\tCtrl+T"}, {VIZ_MENU_COPY_SCENE, L"&Copy Scene"}, {VIZ_MENU_DELETE_SCENE, L"&Delete Scene\tCtrl+W"}, {0},
+        {VIZ_MENU_SCENE_LEFT, L"Move &Left"}, {VIZ_MENU_SCENE_RIGHT, L"Move &Right"}, {0},
+        {VIZ_MENU_CUE, L"C&ue"}, {VIZ_MENU_GO_LIVE, L"&Go Live\tCtrl+Enter"}, {VIZ_MENU_AUTO, L"Change &Automatically"},
+    };
+    static const MenuLine view[] = {
+        {VIZ_MENU_PREVIEW, L"Open &Preview"}, {VIZ_MENU_FULL_SCREEN, L"&Full Screen\tF11"}, {0},
+        {VIZ_MENU_ZOOM_IN, L"Zoom &In\tCtrl+="}, {VIZ_MENU_ZOOM_OUT, L"Zoom &Out\tCtrl+-"}, {VIZ_MENU_FIT, L"Fit &Everything\tCtrl+0"}, {0},
+        {VIZ_MENU_RELOAD, L"&Reload Nodes"},
+    };
     HWND window = app_window();
     if (bar || !window) return;
     darken_menus();
     bar = CreateMenu();
-    HMENU file_menu = CreatePopupMenu();
     recents = CreatePopupMenu();
-    AppendMenuW(file_menu, MF_STRING, VIZ_MENU_NEW, L"&New Project…\tCtrl+N");
-    AppendMenuW(file_menu, MF_STRING, VIZ_MENU_OPEN, L"&Open…\tCtrl+O");
-    AppendMenuW(file_menu, MF_POPUP, (UINT_PTR)recents, L"Open &Recent");
-    AppendMenuW(file_menu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(file_menu, MF_STRING, VIZ_MENU_SAVE, L"&Save\tCtrl+S");
-    AppendMenuW(file_menu, MF_STRING, VIZ_MENU_SAVE_AS, L"Save &As…\tCtrl+Shift+S");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)file_menu, L"&File");
+    InsertMenuW(add_menu(L"&File", file, COUNT(file)), 2, MF_BYPOSITION | MF_POPUP, (UINT_PTR)recents, L"Open &Recent");
+    add_menu(L"&Edit", edit, COUNT(edit));
+    add_menu(L"&Scenes", scenes, COUNT(scenes));
+    add_menu(L"&View", view, COUNT(view));
     viz_menu_recent(NULL, 0);
     below = (WNDPROC)SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)with_menu);
     SetMenu(window, bar);
@@ -327,6 +385,45 @@ uint64_t viz_ask_file(uint32_t what, const uint8_t *title, size_t title_len, con
     free(words);
     free(start);
     return len;
+}
+
+// Programs get the controls of Windows 95 unless they ask for newer ones in a file built into them, which Blood does
+// not. Windows' own shell has such a file, and a program may borrow it for a while.
+static bool borrow_new_controls(ULONG_PTR *borrowed) {
+    static HANDLE newer;
+    wchar_t folder[MAX_PATH];
+    if (!newer) {
+        GetSystemDirectoryW(folder, COUNT(folder));
+        newer = CreateActCtxW(&(ACTCTXW){.cbSize = sizeof(ACTCTXW), .dwFlags = ACTCTX_FLAG_RESOURCE_NAME_VALID | ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID, .lpSource = L"shell32.dll", .lpAssemblyDirectory = folder, .lpResourceName = MAKEINTRESOURCEW(124)});
+    }
+    return newer != INVALID_HANDLE_VALUE && ActivateActCtx(newer, borrowed);
+}
+
+uint64_t viz_ask(const uint8_t *question, size_t question_len, const uint8_t *more, size_t more_len, const uint8_t *yes, size_t yes_len, const uint8_t *no, size_t no_len) {
+    wchar_t *asked = wide(question, question_len), *rest = wide(more, more_len), *yes_word = wide(yes, yes_len), *no_word = wide(no, no_len);
+    const TASKDIALOG_BUTTON buttons[] = {{IDYES, yes_word}, {IDNO, no_word}};
+    const TASKDIALOGCONFIG look = {
+        .cbSize = sizeof look, .hwndParent = app_window(), .dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW | TDF_ALLOW_DIALOG_CANCELLATION,
+        .dwCommonButtons = TDCBF_CANCEL_BUTTON, .pszWindowTitle = L"Livebeat", .pszMainInstruction = asked, .pszContent = rest,
+        .cButtons = no_len > 0 ? 2 : 1, .pButtons = buttons, .nDefaultButton = IDYES,
+    };
+    int answer = IDCANCEL;
+    bool shown = false;
+    ULONG_PTR borrowed;
+    if (borrow_new_controls(&borrowed)) {
+        HMODULE controls = LoadLibraryW(L"comctl32.dll");
+        typeof(&TaskDialogIndirect) show = controls ? (typeof(show))(void *)GetProcAddress(controls, "TaskDialogIndirect") : NULL;
+        shown = show && SUCCEEDED(show(&look, &answer, NULL, NULL));
+        if (controls) FreeLibrary(controls);
+        DeactivateActCtx(0, borrowed);
+    }
+    // Without an answer the app could never close.
+    if (!shown) answer = MessageBoxW(app_window(), asked, L"Livebeat", no_len > 0 ? MB_YESNOCANCEL : MB_OKCANCEL);
+    free(asked);
+    free(rest);
+    free(yes_word);
+    free(no_word);
+    return answer == IDYES || answer == IDOK ? 1 : answer == IDNO ? 2 : 0;
 }
 
 uint64_t viz_program(uint8_t *out, size_t cap) {

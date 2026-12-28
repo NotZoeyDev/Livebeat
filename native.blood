@@ -6,6 +6,7 @@ pub extern service Host {
     fn close() = "viz_close"
     fn pump(milliseconds: u32) = "viz_pump"
     fn ask_file(what: u32, title: [u8], folder: [u8], mut out: [u8]) -> u64 = "viz_ask_file"
+    fn ask(question: [u8], more: [u8], yes: [u8], no: [u8]) -> u64 = "viz_ask"
     fn agent_open() -> u64 = "viz_agent_open"
     fn agent_close() = "viz_agent_close"
     fn agent_take(mut out: [u8]) -> u64 = "viz_agent_take"
@@ -20,6 +21,7 @@ pub extern service Host {
     /// macOS only.
     fn show_hand(which: u32) = "viz_show_hand"
     fn menu_make() = "viz_menu_make"
+    fn menu_state(off: u64, on: u64) = "viz_menu_state"
     fn menu_recent(paths: [u8]) = "viz_menu_recent"
     fn menu_take() -> u64 = "viz_menu_take"
     fn screen_is_open() -> u32 = "viz_screen_is_open"

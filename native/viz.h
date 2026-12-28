@@ -196,9 +196,21 @@ void viz_wear_icon(void);
 void viz_mind_title_bar(void);
 // Main thread, macOS only: the pointer in the app's window is an open hand (1), a closed one (2) or `ui`'s own (0).
 void viz_show_hand(uint32_t which);
-// Main thread. The File menu, and the projects its Open Recent lists, as paths on lines of their own.
-enum { VIZ_MENU_NEW = 1, VIZ_MENU_OPEN, VIZ_MENU_SAVE, VIZ_MENU_SAVE_AS, VIZ_MENU_CLEAR, VIZ_MENU_RECENT = 100 };
+// Main thread. The app's menus, and the projects File > Open Recent lists, as paths on lines of their own.
+// A Mac's menu bar has some of these from `ui` already, and those never come up here.
+enum {
+    VIZ_MENU_NEW = 1, VIZ_MENU_OPEN, VIZ_MENU_SAVE, VIZ_MENU_SAVE_AS, VIZ_MENU_CLEAR, VIZ_MENU_EXIT,
+    VIZ_MENU_UNDO, VIZ_MENU_REDO, VIZ_MENU_CUT, VIZ_MENU_COPY, VIZ_MENU_PASTE, VIZ_MENU_DUPLICATE, VIZ_MENU_DELETE,
+    VIZ_MENU_SELECT_ALL, VIZ_MENU_GROUP, VIZ_MENU_UNGROUP, VIZ_MENU_SKIP,
+    VIZ_MENU_NEW_SCENE, VIZ_MENU_COPY_SCENE, VIZ_MENU_DELETE_SCENE, VIZ_MENU_SCENE_LEFT, VIZ_MENU_SCENE_RIGHT,
+    VIZ_MENU_CUE, VIZ_MENU_GO_LIVE, VIZ_MENU_AUTO,
+    VIZ_MENU_PREVIEW, VIZ_MENU_FULL_SCREEN, VIZ_MENU_ZOOM_IN, VIZ_MENU_ZOOM_OUT, VIZ_MENU_FIT, VIZ_MENU_RELOAD,
+    VIZ_MENU_COUNT, VIZ_MENU_RECENT = 100,
+};
+_Static_assert(VIZ_MENU_COUNT <= 64, "viz_menu_state has a bit for each");
 void viz_menu_make(void);
+// The items that would do nothing now, and those that are on, as bits by their number.
+void viz_menu_state(uint64_t off, uint64_t on);
 void viz_menu_recent(const uint8_t *paths, size_t len);
 // What was picked since the last call, or 0. VIZ_MENU_RECENT is the first recent project, the next ones follow.
 uint64_t viz_menu_take(void);
@@ -232,6 +244,9 @@ void viz_pump(uint32_t milliseconds);
 // thread only. Copies the path and returns its length, 0 when cancelled.
 enum { VIZ_OPEN_PROJECT, VIZ_SAVE_PROJECT, VIZ_PICK_IMAGE, VIZ_PICK_VIDEO, VIZ_PICK_FOLDER, VIZ_PICK_SHADER, VIZ_PICK_MODEL };
 uint64_t viz_ask_file(uint32_t what, const uint8_t *title, size_t title_len, const uint8_t *folder, size_t folder_len, uint8_t *out, size_t cap);
+// Main thread: a question over the app's window, with `more` in small below it. Returns 1 for yes, 2 for no and 0 for
+// neither. `yes` and `no` name the buttons beside Cancel. Without `no` it can only be done or cancelled.
+uint64_t viz_ask(const uint8_t *question, size_t question_len, const uint8_t *more, size_t more_len, const uint8_t *yes, size_t yes_len, const uint8_t *no, size_t no_len);
 // Main thread: the trackpad pinch since the last call as [factor, x, y], in points from the window's
 // top left. Returns 0 when there was none.
 uint64_t viz_take_pinch(float *out, size_t cap);

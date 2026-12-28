@@ -69,7 +69,8 @@ pub enum Msg {
     GoLive
     /// Adds a scene, a copy of this one or an empty one, and shows it.
     AddScene { copy: bool }
-    /// These change the scene on the canvas.
+    /// These change the scene on the canvas. The first asks before it removes one with something in it.
+    CloseScene
     RemoveScene
     NameScene { text: str }
     ShiftScene { right: bool }
@@ -238,7 +239,7 @@ pub struct Desk {
     priv counted_at: u64 = 0
 }
 
-pub struct Errands { pub open: Option<str> = .None, pub menu: bool = false, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
+pub struct Errands { pub open: Option<str> = .None, pub menu: bool = false, pub close_scene: bool = false, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
 
 pub fn Desk.new(move settings: Settings, move graph: Graph, project: str) -> Desk {
     let live = graph.scene
@@ -272,11 +273,12 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
     if d.errands.ask != .Nothing {
         let ask = d.errands.ask
         d.errands.ask = .Nothing
-        // What is open now is safe before anything replaces it.
-        d.save()
-        std.sys.Fs.make_dir_all("projects") catch { std.sys.IoError { path, kind } => { d.project_problem = "could not make $path: $kind"; return } }
-        let title = match ask { .New => "Name the new project", .SaveAs => "Save a copy under another name and go on in that", _ => "Open a project" }
-        if ask_file(if ask == .Open { .OpenProject } else { .SaveProject }, title, "projects") is .Some(path) { d.turn_to(ask, path) }
+        let _ = d.ask_for(ask)
+    }
+    if d.errands.close_scene {
+        d.errands.close_scene = false
+        let name = d.graph.scene_name(d.graph.scene)
+        if Host.ask("Delete the scene \"$name\"?", "Everything on its canvas goes with it. Undo brings it back.", "Delete", "") == 1 { d.act(.RemoveScene) }
     }
     if d.errands.open is .Some(wanted) {
         let path = wanted.clone()
@@ -654,6 +656,36 @@ pub fn Desk.reopen(mut d: Desk, path: str) needs { std.sys.Fs } {
     d.project_problem = "$path is not there any more"
 }
 
+/// Asks for the file of a project and goes on in that. False when the user gave none or it did not work.
+priv fn Desk.ask_for(mut d: Desk, ask: Ask) -> bool needs { Host, std.sys.Fs } {
+    // What is open now is safe before anything replaces it.
+    d.save()
+    std.sys.Fs.make_dir_all("projects") catch { std.sys.IoError { path, kind } => { d.project_problem = "could not make $path: $kind"; return false } }
+    let title = match ask { .New => "Name the new project", .SaveAs => "Save a copy under another name and go on in that", _ => "Open a project" }
+    let .Some(path) = ask_file(if ask == .Open { .OpenProject } else { .SaveProject }, title, "projects") else { return false }
+    d.turn_to(ask, path)
+    d.project_problem.is_empty()
+}
+
+/// Whether this is still the project the app starts with, which nobody has given a name.
+pub fn Desk.is_unnamed(d: Desk) -> bool { d.project == DEFAULT_PROJECT || (!d.home.is_empty() && d.project == "${d.home}/$DEFAULT_PROJECT") }
+
+/// Whether the app may close. Changes are in the file within a second, so it only asks when there is no real file yet,
+/// or when writing it fails.
+priv fn Desk.may_quit(mut d: Desk) -> bool needs { Host, std.sys.Fs } {
+    // Trying again tells a problem with writing from an older one.
+    if !d.project_problem.is_empty() { d.errands.save = true }
+    d.save()
+    let failed = !d.project_problem.is_empty()
+    if !failed && (!d.is_unnamed() || d.past.is_empty()) { return true }
+    let more = if failed { "${sentence(d.project_problem)}. Without saving, your last changes are lost." } else { "It has no name yet. Without one it stays in $DEFAULT_PROJECT and opens again next time." }
+    match Host.ask("Save this project before quitting?", more, "Save As...", "Don't Save") {
+        1 => d.ask_for(.SaveAs)
+        2 => true
+        _ => false
+    }
+}
+
 /// The project's name as people read it.
 pub fn Desk.project_name(d: Desk) -> str {
     let parts = d.project.split("/")
@@ -712,7 +744,7 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.errands.save = true
         }
         .SaveAs => d.errands.ask = .SaveAs
-        .Save => d.errands.save = true
+        .Save => { if d.is_unnamed() { d.errands.ask = .SaveAs } else { d.errands.save = true } }
         .Add { kind } => {
             if d.inside != 0 && kind == "output" { d.notice = "Output stays outside of groups"; return }
             let id = d.graph.add(kind, 0.0, 0.0)
@@ -810,6 +842,12 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
                 let _ = d.graph.add(AUDIO_IN, 12.0, 16.0)
                 let _ = d.graph.add("output", 712.0, 16.0)
             }
+        }
+        .CloseScene => {
+            if d.graph.scenes.len() == 1 { return }
+            // A new scene comes with these two.
+            let here = d.graph.scene
+            if d.graph.nodes.any({ n => n.scene == here && n.kind != AUDIO_IN && n.kind != "output" }) { d.errands.close_scene = true } else { d.answer(.RemoveScene) }
         }
         .RemoveScene => {
             if d.graph.scenes.len() == 1 { return }
@@ -1130,7 +1168,44 @@ pub fn Desk.save(mut d: Desk) needs { std.sys.Fs } {
 priv const PREVIEW_SLOT: ui.ExternalSlot = ui.ExternalSlot { raw: 1 }
 priv const CUE_SLOT: ui.ExternalSlot = ui.ExternalSlot { raw: 2 }
 
-/// What an item of the File menu does, as numbered in `native/viz.h`.
+/// The key an item of the menus stands for, with its modifiers. Pressing that instead makes it work on the text of a
+/// field as well as on the canvas.
+pub fn menu_key(item: u64) -> Option<(i32, u32)> {
+    // As `ui_host_abi.h` numbers them.
+    let (cmd, shift) = (1u32, 2u32)
+    match item {
+        7 => .Some((122, cmd))
+        8 => .Some((122, cmd | shift))
+        9 => .Some((120, cmd))
+        10 => .Some((99, cmd))
+        11 => .Some((118, cmd))
+        13 => .Some((0xF728, 0))
+        14 => .Some((97, cmd))
+        28 => .Some((61, cmd))
+        29 => .Some((45, cmd))
+        30 => .Some((48, cmd))
+        _ => .None
+    }
+}
+
+/// The items of the menus that would do nothing now, and those that are on, as bits by their number. While a text
+/// field is being typed in, the items for text always work.
+pub fn Desk.menu_state(d: Desk, typing: bool) -> (u64, u64) {
+    let (none, scenes, i) = (d.selected.is_empty(), d.graph.scenes.len(), d.graph.scene_at(d.graph.scene) ?? 0)
+    let off: u64 = 0
+    for (item, dead) in [
+        (7u64, d.past.is_empty() && !typing), (8, d.future.is_empty() && !typing), (9, none && !typing), (10, none && !typing)
+        (12, none), (13, none && !typing), (15, none || d.inside != 0)
+        (16, d.inside != 0 || !d.selected.any { id => d.graph.group_at(id) is .Some(_) })
+        (17, !d.picked().any { id => d.graph.at(id) is .Some(n) && d.can_skip(n) })
+        (18, scenes >= MOST_SCENES), (19, scenes >= MOST_SCENES), (20, scenes == 1), (21, i == 0), (22, i + 1 == scenes), (24, d.cue() is .None)
+    ] { if dead { off |= 1u64 << item } }
+    let on: u64 = 0
+    for (item, lit) in [(23u64, d.cueing), (25, d.graph.auto), (26, d.screen)] { if lit { on |= 1u64 << item } }
+    (off, on)
+}
+
+/// What an item of the menus does, as numbered in `native/viz.h`.
 pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
     match item {
         1 => .Some(.NewProject)
@@ -1138,6 +1213,20 @@ pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
         3 => .Some(.Save)
         4 => .Some(.SaveAs)
         5 => .Some(.ForgetRecent)
+        12 => .Some(.Duplicate)
+        15 => .Some(.Fold)
+        16 => .Some(.Unfold)
+        17 => .Some(.Skip)
+        18 => .Some(.AddScene { copy: false })
+        19 => .Some(.AddScene { copy: true })
+        20 => .Some(.CloseScene)
+        21 => .Some(.ShiftScene { right: false })
+        22 => .Some(.ShiftScene { right: true })
+        23 => .Some(.Cue)
+        24 => .Some(.GoLive)
+        25 => .Some(.Auto)
+        26 => .Some(.ToggleScreen)
+        31 => .Some(.Reload)
         _ => if item >= 100 && item - 100 < d.settings.recent.len() { .Some(.OpenRecent { path: d.settings.recent[item - 100].clone() }) } else { .None }
     }
 }
@@ -1165,7 +1254,7 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
     desk.start_controls()
     if Host.agent_open() != 1 { desk.agent_problem = last_native_error() }
     defer Host.agent_close()
-    let window = ui.Window.open(1480.0, 860.0, "Livebeat", .Dark, ui.SurfaceMode.Standard { min_w_pt: 1080.0, min_h_pt: 700.0 })
+    let window = ui.Window.open(1480.0, 860.0, "Livebeat", .Dark, ui.SurfaceMode.Standard { tabbed: true, min_w_pt: 1080.0, min_h_pt: 700.0 })
     if !window.is_open() { fail WindowError {} }
     defer window.close()
     Host.wear_icon()
@@ -1200,12 +1289,16 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
                 move cmds
             }
             show_look(mut window, pointer_look(desk, scene))
-            if desk.menu_message(Host.menu_take()) is .Some(msg) { desk.act(msg) }
+            let (off, on) = desk.menu_state(is_typing(scene))
+            Host.menu_state(off, on)
+            let item = Host.menu_take()
+            if menu_key(item) is .Some((key, mods)) { let _ = window.post_event(ui.engine.EV_KEY, mods, key, 0) }
+            else if desk.menu_message(item) is .Some(msg) { desk.act(msg) }
             if Host.take_pinch(mut pinch) == 1 {
                 let (x, y) = (pinch[1] - LEFT - 2.0 * GAP, pinch[2] - TOP - STRIP)
                 if x > 0.0 && y > 0.0 { desk.act(.Zoom { by: pinch[0], x, y }) }
             }
-            if !open { Renderer.request_stop() }
+            if !open && (!window.is_open() || desk.may_quit()) { Renderer.request_stop() }
             // Dragging changes the graph many times a second; the file only needs the result.
             if std.perf.now_ns() - saved_at > 1_000_000_000 {
                 desk.save()

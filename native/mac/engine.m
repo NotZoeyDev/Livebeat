@@ -1085,6 +1085,21 @@ uint64_t viz_ask_file(uint32_t what, const uint8_t *title, size_t title_len, con
     }
 }
 
+uint64_t viz_ask(const uint8_t *question, size_t question_len, const uint8_t *more, size_t more_len, const uint8_t *yes, size_t yes_len, const uint8_t *no, size_t no_len) {
+    @autoreleasepool {
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = viz_string(question, question_len);
+        alert.informativeText = viz_string(more, more_len);
+        [alert addButtonWithTitle:viz_string(yes, yes_len)];
+        // The second button counts as no, so without one Cancel takes its place.
+        if (no_len > 0) [alert addButtonWithTitle:viz_string(no, no_len)];
+        [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
+        const NSModalResponse answer = [alert runModal];
+        if (answer == NSAlertFirstButtonReturn) return 1;
+        return no_len > 0 && answer == NSAlertSecondButtonReturn ? 2 : 0;
+    }
+}
+
 uint64_t viz_take_pinch(float *out, size_t cap) {
     static id monitor;
     static float factor = 1.0f, x, y;

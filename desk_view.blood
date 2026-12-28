@@ -71,6 +71,12 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
 @derive(Copy, Eq)
 pub enum Look { Arrow, Beam, Hand, Open, Closed }
 
+/// Whether the keys go to a text field.
+pub fn is_typing(scene: ui.Scene<Msg>) -> bool {
+    let at = scene.focused()
+    !at.is_none() && scene.slab.v.fields.any { f => f.id == at }
+}
+
 /// How the pointer looks over what it is on, or with what it holds.
 pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
     match d.grab {
@@ -520,7 +526,7 @@ priv fn draw_scene(d: Desk, mut v: ui.View<Msg>) {
         v.space()
         ui.kit.button(mut v, "left", "Left", ui.kit.ButtonStyle { disabled: i == 0, ..ghost }, .Dark, .ShiftScene { right: false })
         ui.kit.button(mut v, "right", "Right", ui.kit.ButtonStyle { disabled: i == last, ..ghost }, .Dark, .ShiftScene { right: true })
-        ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { disabled: last == 0, ..ghost }, .Dark, .RemoveScene)
+        ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { disabled: last == 0, ..ghost }, .Dark, .CloseScene)
     }
     v.scroll("scene settings", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
         let look = field_style(mut v, false)
