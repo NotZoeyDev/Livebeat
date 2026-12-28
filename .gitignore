@@ -22,8 +22,9 @@
 /projects
 /groups
 
-# Nodes made for one show
-/nodes/turkey/
+# Nodes someone made for themselves. The app opens with this one
+/nodes/*
+!/nodes/neon_rings/
 
 # macOS
 .DS_Store
