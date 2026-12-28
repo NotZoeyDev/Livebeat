@@ -1,0 +1,43 @@
+namespace stage
+
+/// A number a node takes. People can connect a cable to it, and its value is always a formula,
+/// worked out every frame and kept between `low` and `high`. In a formula `x` is what comes
+/// through the cable, and the music can be read by name.
+pub struct Knob {
+    /// Lower case with underscores.
+    pub name: str
+    /// The formula it starts with: `"0.5"`, `"lows * 0.8 + 0.2"`, `"kick"`.
+    pub start: str
+    pub low: f32
+    pub high: f32
+    /// What turning it up does, in a few words.
+    pub about: str
+}
+
+/// What a node is, besides its knobs.
+pub struct About {
+    /// One short sentence for the node list.
+    pub text: str
+    /// The name of the drawing it takes in, or empty when it draws from nothing.
+    pub takes: str = ""
+    /// The names of the numbers it gives, separated by commas, or empty when it gives a drawing.
+    pub gives: str = ""
+}
+
+/// Writes a node's description for the app. Every node exports this:
+/// `@export("node_describe") pub fn info(mut out: [u8]) -> u64 { stage.describe(ABOUT, KNOBS, mut out) }`
+pub fn describe(about: About, knobs: [Knob], mut out: [u8]) -> u64 {
+    let text = "about\t${about.text}\n"
+    if !about.takes.is_empty() { text.push("takes\t${about.takes}\n") }
+    if !about.gives.is_empty() { text.push("gives\t${about.gives}\n") }
+    for k in knobs {
+        text.push("knob\t${k.name}\t${k.start}\t")
+        std.text.push_f32(mut text, k.low, 4)
+        text.push("\t")
+        std.text.push_f32(mut text, k.high, 4)
+        text.push("\t${k.about}\n")
+    }
+    let n = std.num.min<u64>(text.len(), out.len)
+    for i in 0..n { out[i] = text.byte(i) }
+    n
+}

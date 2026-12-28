@@ -1,0 +1,277 @@
+// C ABI between Blood and the native macOS layer. One output per process.
+//
+// Threads: `viz_pump` belongs to the main thread (Syphon discovery arrives on its run loop).
+// `viz_clock_start`, `viz_clock_wait` and `viz_render` belong to one render thread.
+// `viz_set_shader` may run on any thread and never stalls the render thread.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#define VIZ_CHANNELS 4
+#define VIZ_UNIFORM_BINDING 4 // iChannel0..3 take bindings 0..3
+#define VIZ_CLOCK_STOPPED UINT64_MAX
+
+// Byte-for-byte the std140 `VizFrame` block declared in shadertoy.blood.
+typedef struct {
+    float resolution[4];
+    float mouse[4];
+    float date[4];
+    float time;
+    float time_delta;
+    int32_t frame;
+    float sample_rate;
+    float channel_resolution[VIZ_CHANNELS][4];
+    float channel_time[4];
+} VizFrame;
+_Static_assert(sizeof(VizFrame) == 144, "VizFrame must match the std140 block");
+
+// Twins of `Music` and `Shape` in stage/stage.blood.
+typedef struct { float r, g, b, a; } VizColor;
+typedef struct {
+    float time, beat, bpm, energy;
+    float volume, lows, mids, highs;
+    float kick, snare, hat, drop;
+    float build, breakdown;
+    uint32_t kicks, snares;
+} VizMusic;
+typedef struct {
+    float x, y, w, h;
+    float turned, rounded, stroke, glowing;
+    VizColor color;
+    float detail, inner, light;
+    uint32_t kind;
+} VizShape;
+
+// Pictures the shapes can show: images, then videos and folders, then full frames passes draw into.
+#define VIZ_IMAGES 32
+#define VIZ_MEDIA 16
+#define VIZ_PICTURES 72
+#define VIZ_FIRST_PICTURE (VIZ_IMAGES + VIZ_MEDIA)
+#define VIZ_SLOTS (VIZ_FIRST_PICTURE + VIZ_PICTURES)
+#define VIZ_SHADERS 32
+#define VIZ_MESHES 24 // bodies 3D nodes show
+#define VIZ_CLOUDS 8 // nodes with particles visible at once
+#define VIZ_CLOUD_SIZE 100000
+
+// What the shaders hear: the loudness of rising pitches, then one stretch of the sound itself.
+#define VIZ_BARS 64
+#define VIZ_WAVE 256
+
+// One GPU pass, the twin of `Pass` in player.blood. `target`, `source` and `second` are slots.
+enum {
+    VIZ_DRAW, VIZ_TRAILS, VIZ_GLOW, VIZ_VIGNETTE, VIZ_MASK, VIZ_SHADER, VIZ_FINISH, VIZ_BLEND, VIZ_COLOUR, VIZ_KALEIDOSCOPE,
+    VIZ_BLUR, VIZ_SPLIT, VIZ_MIRROR, VIZ_GLITCH, VIZ_GRADIENT,
+    VIZ_STIR, VIZ_SPARKS, VIZ_MORE, VIZ_SOLID, VIZ_TUNNEL,
+    VIZ_PIXELATE, VIZ_HALFTONE, VIZ_ASCII, VIZ_EDGES, VIZ_POSTERIZE, VIZ_RECOLOUR, VIZ_WARP, VIZ_DISPLACE, VIZ_TILES, VIZ_TV, VIZ_RAYS, VIZ_CUT, VIZ_KINDS
+};
+typedef struct {
+    uint32_t kind, target, source, second; // VIZ_FINISH: target 0 is the output and 1 the cue, which only the window shows
+    uint32_t first, count; // VIZ_DRAW: the shapes. VIZ_SHADER: which one, and whether `source` is a picture for it
+    // VIZ_STIR moves the particles of place `first`, born where `count` says, all anew if `second`; VIZ_SPARKS draws them.
+    // VIZ_MORE only holds more settings for the 3D pass after it. VIZ_SOLID: which body, how many, and in `second` whether `source` goes on it.
+    float set[8];          // the effect's settings
+} VizPass;
+// A corner of a triangle of a body, the twin of `Corner` in solid.metal.inc.
+typedef struct { float at[3], normal[3], uv[2]; uint32_t edges; } VizCorner;
+_Static_assert(sizeof(VizCorner) == 36, "VizCorner must match Corner in solid.metal.inc");
+// One particle, only ever read and written on the GPU.
+typedef struct { float at[2], speed[2], age, life; uint16_t tint[4]; } VizSpark;
+_Static_assert(sizeof(VizSpark) == 32, "VizSpark must match Spark in scene.metal.inc");
+_Static_assert(sizeof(VizPass) == 56, "VizPass must match Pass");
+_Static_assert(sizeof(VizMusic) == 64, "VizMusic must match stage.Music");
+_Static_assert(sizeof(VizShape) == 64, "VizShape must match stage.Shape");
+
+// Every `uint64_t` status is 1 on success and 0 on failure, with the reason in viz_last_error.
+
+// An empty name opens the renderer without a Syphon server, for previews.
+uint64_t viz_open(const uint8_t *name, size_t name_len, uint32_t width, uint32_t height, uint32_t max_shapes);
+void viz_close(void);
+
+// Loads an image, or finds it again if it is loaded. Returns its slot, UINT64_MAX on failure.
+uint64_t viz_image_load(const uint8_t *path, size_t path_len);
+// Forgets every image whose bit is not set in `slots`, so its place can be used again.
+void viz_image_keep(uint64_t slots);
+// Height over width.
+float viz_image_aspect(uint64_t slot);
+
+// Loads a node built from nodes/ and returns its handle, 0 on failure. Each build needs its own
+// path: the dynamic loader hands back the old image for a path it already knows.
+uint64_t viz_node_load(const uint8_t *path, size_t path_len);
+// Copies what `stage.describe` wrote and returns the length.
+uint64_t viz_node_describe(uint64_t handle, uint8_t *out, size_t cap);
+// Render thread: draws from arena[source ..] into arena[out ..]; returns the shapes written.
+uint64_t viz_node_draw(uint64_t handle, const VizMusic *music, const float *values, size_t value_count, VizShape *arena,
+                       size_t arena_len, uint64_t source, uint64_t source_count, uint64_t out);
+uint64_t viz_node_numbers(uint64_t handle, const VizMusic *music, const float *values, size_t value_count, float *out, size_t cap);
+// Copies why a node was switched off and returns the length, 0 while it is fine.
+uint64_t viz_node_failed(uint64_t handle, uint8_t *out, size_t cap);
+
+// --- Controls: MIDI and OSC ---
+// The place of a control such as "midi 1 cc 74" in viz_controls_read, whether it moved yet or not.
+// UINT64_MAX when there are too many.
+uint64_t viz_control(const uint8_t *key, size_t key_len);
+// Render thread: every control's value, 0 to 1. A tap shorter than a frame still shows once.
+uint64_t viz_controls_read(float *out, size_t cap);
+// Copies the key of the control moved last since the previous call; returns its length or 0.
+uint64_t viz_control_touched(uint8_t *out, size_t cap);
+// Main thread. Listens to every MIDI input there is, also those plugged in later.
+// Comes up in the background and tries until it does; ask again to hear whether it is there. 0 while it is refused.
+uint64_t viz_midi_start(void);
+// What this program does as `hold-midi`, the helper that viz_midi_start sends ahead.
+void viz_midi_hold(void);
+uint64_t viz_midi_inputs(uint8_t *out, size_t cap);
+uint64_t viz_osc_start(uint32_t port);
+// Takes one message sent to "/livebeat/...": copies the address, writes the number, returns the
+// address's length, 0 when there is none.
+uint64_t viz_osc_take(uint8_t *out, size_t cap, float *value, size_t value_cap);
+
+// Compiles complete Vulkan GLSL for VIZ_SHADER passes, or finds it again. Returns its place,
+// UINT64_MAX on failure.
+uint64_t viz_shader_load(const uint8_t *glsl, size_t glsl_len);
+void viz_shader_keep(uint64_t places);
+
+// Main thread. A camera or, without `is_camera`, what another app sends through Syphon, by its name. It is one slot
+// for all who show it, and need not be there yet: `viz_live_tend`, called about once a second, connects it when it
+// comes and lets go when it leaves. Copies what is wrong now and returns its length, 0 when all is well.
+// A renderer without a Syphon server shows a made-up picture instead.
+uint64_t viz_live_open(uint32_t is_camera, const uint8_t *name, size_t name_len);
+uint64_t viz_live_tend(uint64_t slot, uint8_t *out, size_t cap);
+// The names there are now, one a line.
+uint64_t viz_live_names(uint32_t is_camera, uint8_t *out, size_t cap);
+
+// --- Videos and folders ---
+// `owner` is the node, so two nodes can play the same file at their own pace. Both return a slot,
+// UINT64_MAX on failure. Nothing here ever waits for a file while a show runs.
+uint64_t viz_video_open(uint64_t owner, const uint8_t *path, size_t path_len);
+uint64_t viz_folder_open(uint64_t owner, const uint8_t *path, size_t path_len);
+// Render thread: the second of the video to show now, on a line that runs on through every repeat.
+void viz_video_want(uint64_t slot, double place);
+// Render thread: the picture to show now, and the one to have ready.
+void viz_folder_want(uint64_t slot, uint64_t now, uint64_t next);
+// [height over width or 0 while nothing is ready, quarter turns, seconds, pictures in the folder]
+void viz_media_info(uint64_t slot, float *out, size_t cap);
+// Closes everything whose slot's bit is not set.
+void viz_media_keep(uint64_t slots);
+
+// Writes the names of all input devices, one per line, and returns the length.
+uint64_t viz_audio_inputs(uint8_t *out, size_t cap);
+// Starts capturing the input device called `name`, or else the first whose name contains it.
+// The input in use stays when `name` is not found.
+uint64_t viz_audio_start(const uint8_t *name, size_t name_len);
+void viz_audio_stop(void);
+float viz_audio_rate(void);
+// Drains captured audio as mono, oldest first; returns how many samples were written.
+uint64_t viz_audio_read(float *out, size_t cap);
+
+void viz_clock_start(uint32_t fps);
+// Sleeps until the next frame deadline and returns its tick. Late callers skip whole ticks, so
+// a gap between results is that many missed frames. Returns VIZ_CLOCK_STOPPED after a stop.
+uint64_t viz_clock_wait(void);
+
+// Runs `passes` in order and submits the frame. Returns 0 without drawing while the GPU is still
+// busy with the previous frames.
+uint64_t viz_render(const VizShape *shapes, size_t shape_count, const VizPass *passes,
+                    size_t pass_count, const float *sound, size_t sound_len);
+// Waits for the GPU, then writes the latest frame, `width` pixels wide or in full for 0. A path that
+// ends in .jpg gets a JPEG, any other a PNG.
+uint64_t viz_snapshot(const uint8_t *path, size_t path_len, uint32_t width);
+
+// A small live copy of the output, or of the cue for `which` 1, for the app's own window, as an id<MTLTexture>.
+// The first call turns it on. Read it again for every window frame: it alternates between textures, so the one
+// being shown is never the one being drawn.
+uint64_t viz_preview_texture(uint32_t which);
+
+// Main thread. Opens the output in a window of its own, or closes it. The user can close it too, and takes it
+// to full screen and back with a double click.
+void viz_screen_show(uint32_t open);
+uint32_t viz_screen_is_open(void);
+// Main thread, once the app has a window: its picture in the Dock.
+void viz_wear_icon(void);
+// Main thread, once the app has a window: a double click on its title bar zooms it, or what the user chose.
+void viz_mind_title_bar(void);
+// Main thread. The File menu, and the projects its Open Recent lists, as paths on lines of their own.
+enum { VIZ_MENU_NEW = 1, VIZ_MENU_OPEN, VIZ_MENU_SAVE, VIZ_MENU_SAVE_AS, VIZ_MENU_CLEAR, VIZ_MENU_RECENT = 100 };
+void viz_menu_make(void);
+void viz_menu_recent(const uint8_t *paths, size_t len);
+// What was picked since the last call, or 0. VIZ_MENU_RECENT is the first recent project, the next ones follow.
+uint64_t viz_menu_take(void);
+
+// How many frames in a row, up to the last finished one, had a cue and took too long to keep up.
+uint64_t viz_cue_slow(void);
+// The last frame's shape count, the area those shapes cover in screens, and its GPU passes. Area is what costs
+// GPU time.
+void viz_load(float *out, size_t cap);
+// Drains GPU milliseconds per finished frame, up to `cap`; returns how many were written.
+uint64_t viz_take_gpu_ms(float *out, size_t cap);
+uint64_t viz_gpu_errors(void);
+uint64_t viz_has_clients(void);
+uint64_t viz_thermal_state(void); // 0 nominal, 1 fair, 2 serious, 3 critical
+
+// --- Agents ---
+// The app: opens the socket agents reach it by, takes one question at a time, and answers it.
+uint64_t viz_agent_open(void);
+void viz_agent_close(void);
+// Copies the question and returns its length, 0 when none waits. One longer than `cap` stays.
+uint64_t viz_agent_take(uint8_t *out, size_t cap);
+void viz_agent_answer(const uint8_t *text, size_t len);
+// `livebeat mcp`: asks the open app and waits for its answer. 0 when it is not open.
+uint64_t viz_agent_ask(const uint8_t *text, size_t len, uint8_t *out, size_t cap);
+// The whole path of this program.
+uint64_t viz_program(uint8_t *out, size_t cap);
+uint64_t viz_enter_folder(const uint8_t *path, size_t path_len);
+
+void viz_pump(uint32_t milliseconds);
+// Main thread: lets the user pick a file, starting in `folder` unless that is empty. Blocks this
+// thread only. Copies the path and returns its length, 0 when cancelled.
+enum { VIZ_OPEN_PROJECT, VIZ_SAVE_PROJECT, VIZ_PICK_IMAGE, VIZ_PICK_VIDEO, VIZ_PICK_FOLDER, VIZ_PICK_SHADER, VIZ_PICK_MODEL };
+uint64_t viz_ask_file(uint32_t what, const uint8_t *title, size_t title_len, const uint8_t *folder, size_t folder_len, uint8_t *out, size_t cap);
+// Main thread: the trackpad pinch since the last call as [factor, x, y], in points from the window's
+// top left. Returns 0 when there was none.
+uint64_t viz_take_pinch(float *out, size_t cap);
+// The text on the system's clipboard. Reading returns its length and copies it only when it fits.
+void viz_clipboard_write(const uint8_t *text, size_t len);
+uint64_t viz_clipboard_read(uint8_t *out, size_t cap);
+void viz_request_stop(void);
+uint64_t viz_stop_requested(void);
+
+// Copies the calling thread's last error and returns its full length.
+uint64_t viz_last_error(uint8_t *out, size_t cap);
+
+// Test receiver: attaches to the Syphon server `name` the way OBS does, listens for `seconds`,
+// then writes the last frame to `png`. out = [frames, fps, longest gap ms, width, height].
+uint64_t viz_probe(const uint8_t *name, size_t name_len, double seconds, const uint8_t *png,
+                   size_t png_len, double *out, size_t out_len);
+
+// The place of a body, UINT64_MAX when there is none: one of those made here, or read from a file. Window thread only.
+uint64_t viz_body_make(uint32_t which);
+uint64_t viz_model_load(const uint8_t *path, size_t path_len);
+// Lets go of all whose bit is not set.
+void viz_model_keep(uint64_t places);
+
+// Internal to native/.
+#ifdef __OBJC__
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+NSString *viz_string(const uint8_t *bytes, size_t len);
+id<MTLDevice> viz_device(void);
+// Previews have no Syphon server and wait for pictures instead of skipping them.
+bool viz_is_preview(void);
+// The output itself, nil without one.
+NSString *viz_server_uuid(void);
+// The corners of a body, three to a triangle.
+id<MTLBuffer> viz_body(uint32_t place);
+id<MTLTexture> viz_make_texture(MTLPixelFormat format, NSUInteger width, NSUInteger height, MTLStorageMode storage, bool mips);
+void viz_fill_mips(id<MTLTexture> texture);
+// `largest` limits both sides; 0 does not. Leaves the reason in viz_last_error when it fails.
+id<MTLTexture> viz_read_image(NSString *file, int largest);
+// For that window: the last finished frame, which turns the copies on, and how to draw it.
+id<MTLTexture> viz_screen_texture(void);
+void viz_screen_stop_copies(void);
+id<MTLRenderPipelineState> viz_show_pipeline(void);
+// What a medium shows now. `held` must live until the GPU is done with it.
+id<MTLTexture> viz_media_texture(int index, NSMutableArray *held);
+bool viz_write_picture(id<MTLTexture> bgra, NSString *path, uint32_t width, bool bottom_first);
+#endif
+void viz_fail(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+// Returns a malloc'd MSL string whose fragment function is `viz_fragment`, or NULL.
+char *viz_translate(const char *glsl);

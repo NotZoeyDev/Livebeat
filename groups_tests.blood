@@ -1,0 +1,269 @@
+/// Groups by hand, at the places the canvas really draws things.
+namespace livebeat
+
+/// Audio in 1, image 2, particles 3, glow 4 and output 5 in a row, the kick on the glow.
+priv fn sparks() -> Desk fails { GraphError } {
+    let g = Graph {}
+    for kind in ["audio in", "image", "particles", "glow", "output"] { let _ = g.add(kind, 20.0 + 200.0 * g.nodes.len().to_f32(), 20.0) }
+    let kinds = built_in_kinds()
+    for (from, output, to, input) in [(2u64, "drawing", 3u64, "drawing"), (3, "drawing", 4, "drawing"), (4, "drawing", 5, "drawing"), (1, "kick", 4, "amount")] {
+        g.connect(kinds, Cable { from, output: output.clone(), to, input: input.clone() })?
+    }
+    Desk.new(Settings {}, move g, "graph.json")
+}
+
+priv fn folded() -> Desk fails { GraphError } {
+    let d = sparks()?
+    d.act(.SelectAll)
+    d.act(.Fold)
+    d
+}
+
+priv fn names(dots: Vec<Dot>) -> Vec<str> { [o.text.clone() for o in dots] }
+
+/// Drags from one point of the canvas to another.
+priv fn drag(mut d: Desk, a: (f32, f32), b: (f32, f32)) {
+    d.act(.Press { x: a.0, y: a.1 })
+    d.act(.Drag { x: (a.0 + b.0) / 2.0, y: (a.1 + b.1) / 2.0 + 30.0 })
+    d.act(.Release { x: b.0, y: b.1 })
+}
+
+test "folding leaves the running graph as it is, and undo unfolds" {
+    let d = sparks()?
+    provide { std.sys.MemFs, Renderer } {
+        let (before, _) = prepare(d.graph, d.kinds)
+        let cables = d.graph.cables.clone()
+        d.act(.SelectAll)
+        d.act(.Fold)
+        let (after, _) = prepare(d.graph, d.kinds)
+        assert [s.id for s in before] == [s.id for s in after] && d.graph.cables == cables
+    }
+    // Audio in and Output stay outside; what crosses the edge gets a dot.
+    let cards = d.cards()
+    assert cards.len() == 3 && cards[2].is_group && d.selected == [cards[2].id] && d.graph.members(cards[2].id) == [2, 3, 4]
+    assert names(cards[2].face.inputs) == ["Amount"] && names(cards[2].face.outputs) == ["Drawing"]
+    assert cards[2].x == 220.0 && d.past.len() == 1
+    d.act(.Undo)
+    assert d.cards().len() == 5 && d.graph.groups.is_empty()
+    d.act(.Redo)
+    assert d.cards().len() == 3
+}
+
+test "nothing to fold is told, and a group melts into a new one" {
+    let d = sparks()?
+    d.selected = [1, 5]
+    d.act(.Fold)
+    assert d.graph.groups.is_empty() && d.notice.contains("Output") && d.past.is_empty()
+    d.selected = [3, 4]
+    d.act(.Fold)
+    let first = d.selected[0]
+    d.act(.ShowPort { node: 3, name: "size", is_word: false, on: true })
+    d.selected = [first, 2]
+    d.act(.Fold)
+    assert d.graph.groups.len() == 1 && d.graph.members(d.selected[0]) == [2, 3, 4] && d.graph.shows(3, "size", false)
+    // The cable between the two is inside now.
+    assert !d.graph.shows(3, "drawing", false)
+}
+
+test "cables go on and off a group as on any node" {
+    let d = folded()?
+    let id = d.selected[0]
+    d.act(.ShowPort { node: 3, name: "size", is_word: false, on: true })
+    let to = d.dot(3, "size", true) ?? (0.0, 0.0)
+    let from = d.dot(1, "lows", false) ?? (0.0, 0.0)
+    assert to.0 == 220.0
+    drag(mut d, from, to)
+    assert d.graph.cable_into(3, "size") == .Some(Cable { from: 1, output: "lows", to: 3, input: "size" })
+    // Onto the row, and off again into nothing.
+    let amount = d.dot(4, "amount", true) ?? (0.0, 0.0)
+    drag(mut d, d.dot(1, "snare", false) ?? (0.0, 0.0), (amount.0 + 40.0, amount.1))
+    assert d.graph.cable_into(4, "amount") is .Some(c) && c.output == "snare"
+    drag(mut d, to, (to.0 - 60.0, 500.0))
+    assert d.graph.cable_into(3, "size") is .None && d.graph.shows(3, "size", false)
+    // Its output too.
+    drag(mut d, d.dot(5, "drawing", true) ?? (0.0, 0.0), (700.0, 600.0))
+    assert d.graph.cable_into(5, "drawing") is .None && names(d.group_face(0).outputs) == ["Drawing"]
+    drag(mut d, d.dot(4, "drawing", false) ?? (0.0, 0.0), d.dot(5, "drawing", true) ?? (0.0, 0.0))
+    assert d.graph.cable_into(5, "drawing") is .Some(_) && d.graph.group_at(id) is .Some(_)
+    // One with a cable from outside cannot be hidden.
+    d.act(.ShowPort { node: 4, name: "amount", is_word: false, on: false })
+    assert d.graph.shows(4, "amount", false) && !d.notice.is_empty()
+}
+
+test "a group moves, copies, skips, unfolds and goes as one" {
+    let d = folded()?
+    let id = d.selected[0]
+    d.act(.Press { x: 300.0, y: 30.0 })
+    d.act(.Drag { x: 340.0, y: 130.0 })
+    d.act(.Release { x: 340.0, y: 130.0 })
+    assert d.graph.groups[0].x == 260.0 && d.graph.groups[0].y == 120.0
+    d.act(.Duplicate)
+    assert d.graph.groups.len() == 2 && d.graph.nodes.len() == 8 && d.selected.len() == 1 && d.selected[0] != id
+    let copy = d.selected[0]
+    let inside = d.graph.members(copy)
+    assert inside.len() == 3 && d.graph.groups[1].inputs.len() == 1 && inside.contains(d.graph.groups[1].inputs[0].node) && inside.contains(d.graph.groups[1].outputs[0].node)
+    // The kick drives the copy as well.
+    assert d.graph.cable_into(d.graph.groups[1].inputs[0].node, "amount") is .Some(c) && c.from == 1
+    d.act(.Skip)
+    for m in inside { assert d.graph.at(m) is .Some(i) && setting_in(d.graph.nodes[i].knobs, SKIP) == .Some("1") }
+    d.act(.Delete)
+    assert d.graph.groups.len() == 1 && d.graph.nodes.len() == 5
+    d.select([id])
+    d.act(.Unfold)
+    assert d.graph.groups.is_empty() && d.selected == [2, 3, 4]
+    // They land where the group was, as far apart as they were.
+    assert d.graph.at(2) is .Some(i) && d.graph.nodes[i].x == 260.0 && d.graph.nodes[i].y == 120.0
+    assert d.graph.at(4) is .Some(j) && d.graph.nodes[j].x == 660.0
+}
+
+test "inside a group the canvas shows only its nodes, new ones join, and the way back is kept" {
+    let d = folded()?
+    let id = d.selected[0]
+    d.pan_x = 7.0
+    d.act(.Press { x: 307.0, y: 30.0, twice: true })
+    assert d.inside == id && d.cards().len() == 3 && d.selected.is_empty() && d.dot(1, "kick", false) is .None
+    d.act(.Fold)
+    d.act(.SelectAll)
+    d.act(.Fold)
+    assert d.graph.groups.len() == 1 && !d.notice.is_empty()
+    d.act(.Add { kind: "blur" })
+    d.act(.Add { kind: "output" })
+    assert d.graph.members(id).len() == 4 && d.graph.nodes.len() == 6
+    // Copies made inside stay inside, as plain nodes.
+    d.act(.SelectAll)
+    d.act(.Duplicate)
+    assert d.graph.groups.len() == 1 && d.graph.members(id).len() == 8
+    d.act(.Undo)
+    d.act(.CloseGroup)
+    assert d.inside == 0 && d.selected == [id] && d.pan_x == 7.0
+    // Undoing the group itself while inside it leads out.
+    d.act(.OpenGroup { id })
+    d.act(.Undo)
+    d.act(.Undo)
+    assert d.inside == 0 && d.graph.groups.is_empty()
+    d.act(.Redo)
+    d.act(.OpenGroup { id })
+    d.act(.SelectAll)
+    d.act(.Delete)
+    assert d.graph.groups.is_empty()
+}
+
+test "knobs and settings on a group change its nodes" {
+    let d = folded()?
+    d.act(.ShowPort { node: 2, name: "file", is_word: true, on: true })
+    d.act(.ShowPort { node: 3, name: "amount", is_word: false, on: true })
+    // Two of a name say whose they are.
+    assert names(d.group_face(0).inputs) == ["Glow Amount", "Particles Amount"]
+    d.act(.Slide { knob: "amount", value: 40.0, node: 3 })
+    d.act(.Maths { knob: "amount", text: "x * 2 +", node: 4 })
+    d.act(.Word { word: "file", text: "/a.png", node: 2 })
+    assert setting_in(d.graph.nodes[d.graph.at(3) ?? 9].knobs, "amount") == .Some("40") && d.draft is .Some(draft) && draft.node == 4
+    assert word_of(d.graph.nodes[d.graph.at(2) ?? 9], "file") == "/a.png"
+    // Without a node they mean the one selected, and a group is none.
+    d.act(.Slide { knob: "amount", value: 10.0 })
+    assert setting_in(d.graph.nodes[d.graph.at(3) ?? 9].knobs, "amount") == .Some("40")
+    d.act(.Learn { knob: "amount", node: 3 })
+    d.act(.Learned { key: "midi 1 cc 7" })
+    assert control_of(d.graph.nodes[d.graph.at(3) ?? 9], "amount") is .Some(_)
+}
+
+test "a group from the library works in another project, and no name leads out of the folder" {
+    provide { std.sys.MemFs } {
+        let d = folded()?
+        let id = d.selected[0]
+        for (name, file) in [("Logo sparks", "Logo sparks"), ("../../x/y", "-..-..-x-y"), ("", "Group")] {
+            d.act(.NameGroup { text: name.clone() })
+            save_group(d.graph, id)?
+            assert std.sys.Fs.exists("groups/$file.json")?
+        }
+        std.sys.write_text("groups/broken.json", "{}")?
+        let saved = saved_groups()
+        assert [s.name.clone() for s in saved] == ["-..-..-x-y", "Group", "Logo sparks"]
+
+        let other = Desk.new(Settings {}, Graph.blank(), "other.json")
+        other.saved = move saved
+        other.act(.AddSaved { name: "Logo sparks" })
+        let new = other.selected[0]
+        assert other.graph.groups[0].name == "Logo sparks" && other.graph.members(new).len() == 3 && other.past.len() == 1
+        // It hears that project's Audio in, and still has its output.
+        let glow = other.graph.groups[0].inputs[0].node
+        assert other.graph.cable_into(glow, "amount") is .Some(c) && c.from == 1 && other.group_face(0).outputs.len() == 1
+        other.graph.save("other.json")?
+        let back = Graph.load("other.json")?
+        assert back.groups.len() == 1 && back.members(new).len() == 3 && back.next_id > new
+        // Into an open group go its nodes.
+        other.act(.OpenGroup { id: new })
+        other.act(.AddSaved { name: "Logo sparks" })
+        assert other.graph.groups.len() == 1 && other.graph.members(new).len() == 6
+    }
+}
+
+test "a scene copied or removed takes its groups along, and a broken file loses only the group" {
+    let d = folded()?
+    d.act(.AddScene { copy: true })
+    assert d.graph.groups.len() == 2 && d.graph.groups[1].scene == d.graph.scene && d.cards().len() == 3
+    d.act(.RemoveScene)
+    assert d.graph.groups.len() == 1 && d.graph.nodes.len() == 5
+    d.graph.nodes[2].group = 999
+    d.graph.groups.push(Group { id: 77, name: "empty", x: 0.0, y: 0.0 })
+    d.graph.mend()
+    assert d.graph.nodes[2].group == 0 && d.graph.groups.len() == 1
+}
+
+test "a group lays out without faults, closed and open" {
+    let d = folded()?
+    let id = d.selected[0]
+    d.act(.ShowPort { node: 2, name: "file", is_word: true, on: true })
+    d.act(.ShowPort { node: 3, name: "amount", is_word: false, on: true })
+    d.saved = [Saved { name: "Group 1", part: d.graph.part_of(d.picked(), "") }]
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    for step in 0u64..5 {
+        if step == 1 { d.act(.OpenGroup { id }) }
+        if step == 2 { d.select([3]) }
+        if step == 3 { d.act(.SelectAll) }
+        if step == 4 { scene.input_with(mut d, .Key { key: .Escape, mods: ui.Mods {} }, draw_desk, on_message); assert d.inside == 0 }
+        scene.invalidate()
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+        if findings.len() > 0 { provide { std.sys.SystemStdio } { for f in findings { std.sys.Stdio.eprintln("$step: ${f.detail} ${f.rect.x} ${f.rect.y} ${f.rect.w} ${f.rect.h} ${f.measured}") } } }
+        assert findings.is_empty()
+    }
+}
+
+test "an agent folds, shows, moves and unfolds, and works on the nodes inside" {
+    let d = sparks()?
+    ask_as_agent(mut d, r##"{"ask":"Edit","changes":[{"action":"group","nodes":[2,"#3"],"text":"Sparks","label":"g"},
+        {"action":"show_on_group","node":3,"knob":"amount"},{"action":"show_on_group","node":2,"knob":"file"},{"action":"move","node":"g","x":5,"y":6},{"action":"knob","node":3,"knob":"amount","formula":"50"}]}"##, true)
+    assert d.graph.groups[0].name == "Sparks" && d.graph.groups[0].x == 5.0 && d.graph.shows(2, "file", true) && d.past.len() == 1
+    let id = d.graph.groups[0].id
+    let look = d.describe()
+    assert look.contains("GROUP \"Sparks\"") && look.contains("in group #$id")
+    ask_as_agent(mut d, r#"{"ask":"Edit","changes":[{"action":"show_on_group","node":4,"knob":"amount"}]}"#, false)
+    ask_as_agent(mut d, r#"{"ask":"Edit","changes":[{"action":"group","nodes":[1,5]}]}"#, false)
+    ask_as_agent(mut d, "{\"ask\":\"Edit\",\"changes\":[{\"action\":\"ungroup\",\"node\":$id}]}", true)
+    assert d.graph.groups.is_empty()
+    d.act(.Undo)
+    ask_as_agent(mut d, "{\"ask\":\"Edit\",\"changes\":[{\"action\":\"remove\",\"node\":\"#$id\"}]}", true)
+    assert d.graph.groups.is_empty() && d.graph.nodes.len() == 3
+}
+
+priv fn ask_as_agent(mut d: Desk, question: str, ok: bool) {
+    let q = std.json.decode<Question>(question) catch { std.json.Bad { .. } => { assert false; return } }
+    assert d.consider(q) is .Some(a) && a.ok == ok
+}
+
+test "a double click opens a group" {
+    let d = folded()?
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    // The canvas starts at the first scene's left edge, under the row of scenes.
+    let (x, y) = (LEFT + 2.0 * GAP + 300.0, TOP + STRIP + 32.0)
+    for _ in 0u64..2 {
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        scene.input_with(mut d, .Down { x, y }, draw_desk, on_message)
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        scene.input_with(mut d, .Up { x, y }, draw_desk, on_message)
+    }
+    assert d.inside != 0 && d.graph.groups.len() == 1
+}

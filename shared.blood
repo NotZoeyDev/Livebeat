@@ -1,0 +1,172 @@
+/// What the scenes of a project have in common: values with a name that any formula can read, and the
+/// rules that move the show from scene to scene by itself, and how that looks.
+namespace livebeat
+
+/// A value any formula in the project can read by its name. Its own formula reads the music, the others,
+/// and as `x` its MIDI or OSC control. One that comes later in the list, or itself, reads as it was a frame ago.
+@derive(std.Json, Eq)
+pub struct Shared {
+    pub id: u64
+    pub name: str
+    pub formula: str = "0.5"
+    pub control: str = ""
+}
+
+/// Moves the show on when its formula rises over half.
+@derive(std.Json, Eq)
+pub struct Rule {
+    pub id: u64
+    /// The scene it holds in, or nothing for all of them.
+    pub scene: Option<u64> = .None
+    pub formula: str
+    /// One of [[GOALS]], or a scene as `#12`.
+    pub to: str = "next"
+}
+
+/// How the show goes from any scene to another.
+@derive(std.Json, Eq)
+pub struct Transition {
+    /// One of [[STYLES]].
+    pub style: str = "fade"
+    pub seconds: f32 = 1.0
+}
+
+/// In the order the GPU numbers them.
+pub const STYLES: [str; 10] = ["fade", "cut", "black", "flash", "wipe", "slide", "circle", "zoom", "blocks", "glitch"]
+/// The longest one can take.
+pub const LONGEST_CHANGE: f32 = 16.0
+
+pub fn Transition.number(t: Transition) -> u64 {
+    for i in 0..STYLES.len { if STYLES[i] == t.style { return i } }
+    0
+}
+
+pub fn is_style(name: str) -> bool {
+    for i in 0..STYLES.len { if STYLES[i] == name { return true } }
+    false
+}
+
+/// How long it really takes: a cut takes no time.
+pub fn Transition.length(t: Transition) -> f32 { if t.style == "cut" { 0.0 } else { std.f32.clamp(t.seconds, 0.0, LONGEST_CHANGE) } }
+
+/// Where a rule can lead besides one scene: the next in the row, any other, or the one before.
+pub const GOALS: [str; 3] = ["next", "any", "back"]
+pub const MOST_RULES: u64 = 32
+priv const LONGEST_NAME: u64 = 24
+
+pub fn Graph.shared_at(g: Graph, id: u64) -> Option<u64> { g.shared.find_index { s => s.id == id } }
+
+pub fn Graph.rule_at(g: Graph, id: u64) -> Option<u64> { g.rules.find_index { r => r.id == id } }
+
+/// The names formulas can read, in the order the player fills them.
+pub fn Graph.shared_names(g: Graph) -> Vec<str> { [s.name.clone() for s in g.shared] }
+
+/// Reads a formula of this project.
+pub fn Graph.parse(g: Graph, text: str) -> Formula fails { FormulaError } { Formula.parse_with(text, g.shared_names())? }
+
+/// A name as formulas need it: `Main colour` is `main_colour`.
+pub fn shared_name(text: str) -> str { text.lower().replace(" ", "_").replace("-", "_") }
+
+/// Why `name` cannot be the name of the shared value `id`, or nothing.
+pub fn Graph.name_problem(g: Graph, id: u64, name: str) -> str {
+    if name.is_empty() { return "it needs a name" }
+    if name.len() > LONGEST_NAME { return "that name is too long" }
+    if !is_word(name) { return "use letters, digits and _, with a letter first" }
+    if means_something(name) { return "\"$name\" already means something in formulas" }
+    if (g.shared.any { s => s.id != id && s.name == name }) { return "there is a \"$name\" already" }
+    // A step of a formula may have this name; the formula would then read that instead.
+    if g.shared_at(id) is .Some(i) {
+        let old = g.shared[i].name.clone()
+        if old != name && (g.formulas().any { f => mentions(f, old) && mentions(f, name) }) { return "a formula that reads it uses \"$name\" for something else" }
+    }
+    ""
+}
+
+/// Every formula of the project.
+priv fn Graph.formulas(g: Graph) -> Vec<str> {
+    let all = [s.formula.clone() for s in g.shared]
+    for r in g.rules { all.push(r.formula.clone()) }
+    for n in g.nodes { for f in formulas_in(n) { all.push(f.clone()) } }
+    all
+}
+
+priv fn formulas_in(n: Node) -> Vec<str> {
+    let all = [k.value.clone() for k in n.knobs]
+    if n.kind == MATHS { all.push(word_of(n, "formula")) }
+    all
+}
+
+priv const MATHS: str = "maths"
+
+/// Adds a shared value and returns its id.
+pub fn Graph.add_shared(mut g: Graph, name: str, formula: str) -> u64 {
+    let id = g.next_id
+    g.next_id += 1
+    g.shared.push(Shared { id, name: name.clone(), formula: formula.clone() })
+    id
+}
+
+/// Gives a shared value another name, also in every formula that reads it.
+pub fn Graph.rename_shared(mut g: Graph, id: u64, name: str) {
+    let .Some(i) = g.shared_at(id) else { return }
+    let old = g.shared[i].name.clone()
+    g.shared[i].name = name.clone()
+    for j in 0..g.shared.len() { g.shared[j].formula = swap_word(g.shared[j].formula, old, name) }
+    for j in 0..g.rules.len() { g.rules[j].formula = swap_word(g.rules[j].formula, old, name) }
+    for j in 0..g.nodes.len() {
+        for k in 0..g.nodes[j].knobs.len() { g.nodes[j].knobs[k].value = swap_word(g.nodes[j].knobs[k].value, old, name) }
+        if g.nodes[j].kind != MATHS { continue }
+        for w in 0..g.nodes[j].words.len() { if g.nodes[j].words[w].name == "formula" { g.nodes[j].words[w].value = swap_word(g.nodes[j].words[w].value, old, name) } }
+    }
+}
+
+/// What reads the shared value called `name`, in words for the user: `Glow, a rule`.
+pub fn Graph.readers(g: Graph, name: str) -> Vec<str> {
+    let all: Vec<str> = []
+    for s in g.shared { if s.name != name && mentions(s.formula, name) { all.push(s.name.clone()) } }
+    if (g.rules.any { r => mentions(r.formula, name) }) { all.push("an auto rule") }
+    for n in g.nodes {
+        let what = label(n.kind)
+        if (formulas_in(n).any { f => mentions(f, name) }) && !all.contains(what) { all.push(what) }
+    }
+    all
+}
+
+/// The shared values these nodes read, and what those read, to go along with a copy.
+pub fn Graph.shared_of(g: Graph, nodes: [Node]) -> Vec<Shared> {
+    let texts: Vec<str> = []
+    for n in nodes { for f in formulas_in(n) { texts.push(f.clone()) } }
+    let wanted: Vec<u64> = []
+    let next: u64 = 0
+    while next < texts.len() {
+        for s in g.shared { if !wanted.contains(s.id) && mentions(texts[next], s.name) { wanted.push(s.id); texts.push(s.formula.clone()) } }
+        next += 1
+    }
+    [s.clone() for s in g.shared if wanted.contains(s.id)]
+}
+
+/// Takes in the shared values a copy brought. One of the same name here stays as it is.
+pub fn Graph.take_shared(mut g: Graph, all: [Shared]) {
+    for s in all {
+        if g.shared.len() >= MOST_SHARED || (g.shared.any { have => have.name == s.name }) { continue }
+        let id = g.next_id
+        g.next_id += 1
+        g.shared.push(Shared { id, ..s.clone() })
+    }
+}
+
+/// Where a rule leads, as people read it.
+pub fn Graph.goal_name(g: Graph, to: str) -> str {
+    match to {
+        "next" => "The next one"
+        "any" => "Any other one"
+        "back" => "The one before"
+        _ => if scene_in(to) is .Some(id) { g.scene_name(id) } else { "" }
+    }
+}
+
+/// The scene `#12` stands for.
+pub fn scene_in(to: str) -> Option<u64> { if to.starts_with("#") { try std.num.parse_u64(to[1..to.len()]) } else { .None } }
+
+/// Forgets the rules of a scene that is gone, and those that lead to it.
+pub fn Graph.drop_rules(mut g: Graph, scene: u64) { g.rules.retain { r => r.scene != .Some(scene) && r.to != "#$scene" } }

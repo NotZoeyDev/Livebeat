@@ -1,0 +1,251 @@
+/// Groups: some nodes folded into one on the canvas. The nodes and cables in one stay what they are,
+/// so the player knows nothing of groups and folding never changes the picture. A group only has a
+/// place, a name, and which of its nodes' connections and settings show on it.
+namespace livebeat
+
+/// A connection, knob or setting of one of the nodes in a group.
+@derive(std.Json, Eq)
+pub struct Port { pub node: u64, pub name: str }
+
+@derive(std.Json)
+pub struct Group {
+    pub id: u64
+    pub name: str
+    pub x: f32
+    pub y: f32
+    pub scene: u64 = 0
+    /// The drawings it takes and the knobs it shows, all of which take cables.
+    pub inputs: Vec<Port> = []
+    pub outputs: Vec<Port> = []
+    /// The text settings it shows, such as a file.
+    pub words: Vec<Port> = []
+}
+
+/// A group of the library, kept in `groups/`.
+pub struct Saved { pub name: str, pub part: Part }
+
+priv const LIBRARY: str = "groups"
+
+pub fn Graph.group_at(g: Graph, id: u64) -> Option<u64> { g.groups.find_index { q => q.id == id } }
+
+/// The nodes in a group.
+pub fn Graph.members(g: Graph, group: u64) -> Vec<u64> { [n.id for n in g.nodes if n.group == group] }
+
+/// The group a node is in, 0 for none.
+pub fn Graph.group_of(g: Graph, node: u64) -> u64 { if g.at(node) is .Some(i) { g.nodes[i].group } else { 0 } }
+
+priv fn add_port(mut ports: Vec<Port>, node: u64, name: str) {
+    let port = Port { node, name: name.clone() }
+    if !ports.contains(port) { ports.push(move port) }
+}
+
+/// Puts the groups right after a change to the graph: a cable that crosses the edge of one always has a
+/// dot there, and what is gone leaves no trace.
+pub fn Graph.mend(mut g: Graph) {
+    for i in 0..g.nodes.len() {
+        if g.nodes[i].group == 0 { continue }
+        let home = g.group_at(g.nodes[i].group)
+        if home is .Some(q) && g.groups[q].scene == g.nodes[i].scene { continue }
+        g.nodes[i].group = 0
+    }
+    let used = [n.group for n in g.nodes]
+    g.groups.retain { q => used.contains(q.id) }
+    for q in 0..g.groups.len() {
+        let inside = g.members(g.groups[q].id)
+        g.groups[q].inputs.retain { p => inside.contains(p.node) }
+        g.groups[q].outputs.retain { p => inside.contains(p.node) }
+        g.groups[q].words.retain { p => inside.contains(p.node) }
+    }
+    for c in 0..g.cables.len() {
+        let cable = g.cables[c].clone()
+        let (a, b) = (g.group_of(cable.from), g.group_of(cable.to))
+        if a == b { continue }
+        if g.group_at(a) is .Some(q) { add_port(mut g.groups[q].outputs, cable.from, cable.output) }
+        if g.group_at(b) is .Some(q) { add_port(mut g.groups[q].inputs, cable.to, cable.input) }
+    }
+}
+
+/// Folds nodes into a new group and returns its id. Audio in and Output belong to the scene and stay
+/// out. Groups among them melt into the new one, which goes on showing what they showed.
+pub fn Graph.fold(mut g: Graph, kinds: [Kind], ids: [u64], name: str) -> u64 fails { GraphError } {
+    let inside = [n.id for n in g.nodes if has(ids, n.id) && n.kind != AUDIO_IN && n.kind != "output"]
+    if inside.is_empty() { fail GraphError { message: "a group needs nodes; Audio in and Output stay outside" } }
+    let id = g.next_id
+    let first = g.at(inside[0]) ?? 0
+    let made = Group { id, name: name.clone(), x: std.f32.MAX, y: std.f32.MAX, scene: g.nodes[first].scene }
+    for i in 0..g.nodes.len() {
+        if !inside.contains(g.nodes[i].id) { continue }
+        if g.nodes[i].scene != made.scene { fail GraphError { message: "they are in different scenes" } }
+        // Where a folded node shows is where its group is.
+        let (x, y) = if g.group_at(g.nodes[i].group) is .Some(q) { (g.groups[q].x, g.groups[q].y) } else { (g.nodes[i].x, g.nodes[i].y) }
+        made.x = std.f32.min(made.x, x)
+        made.y = std.f32.min(made.y, y)
+    }
+    for q in g.groups {
+        for p in q.inputs { if inside.contains(p.node) && (g.cable_into(p.node, p.name) is .None) { add_port(mut made.inputs, p.node, p.name) } }
+        for p in q.words { if inside.contains(p.node) { add_port(mut made.words, p.node, p.name) } }
+    }
+    g.next_id += 1
+    for i in 0..g.nodes.len() { if inside.contains(g.nodes[i].id) { g.nodes[i].group = id } }
+    // What nothing takes yet is what the group is for.
+    let leaves = g.cables.any { c => inside.contains(c.from) && !inside.contains(c.to) }
+    if !leaves {
+        for i in 0..g.nodes.len() {
+            let n = g.nodes[i]
+            if !inside.contains(n.id) || (g.cables.any { c => c.from == n.id }) { continue }
+            if kind_named(kinds, n.kind) is .Some(k) { for o in k.output_names() { add_port(mut made.outputs, n.id, o) } }
+        }
+    }
+    g.groups.push(move made)
+    g.mend()
+    id
+}
+
+/// Unfolds a group where it is and returns its nodes.
+pub fn Graph.unfold(mut g: Graph, id: u64) -> Vec<u64> {
+    let .Some(q) = g.group_at(id) else { return [] }
+    let ids = g.members(id)
+    let (left, top) = (std.f32.MAX, std.f32.MAX)
+    for n in g.nodes { if n.group == id { left = std.f32.min(left, n.x); top = std.f32.min(top, n.y) } }
+    let (dx, dy) = (g.groups[q].x - left, g.groups[q].y - top)
+    for i in 0..g.nodes.len() {
+        if g.nodes[i].group != id { continue }
+        g.nodes[i].x += dx
+        g.nodes[i].y += dy
+        g.nodes[i].group = 0
+    }
+    g.mend()
+    ids
+}
+
+/// Shows a connection, knob or setting of a node on its group.
+pub fn Graph.show_port(mut g: Graph, node: u64, name: str, is_word: bool) {
+    let .Some(q) = g.group_at(g.group_of(node)) else { return }
+    if is_word { add_port(mut g.groups[q].words, node, name) } else { add_port(mut g.groups[q].inputs, node, name) }
+}
+
+/// Takes one off again, unless a cable from outside holds it there.
+pub fn Graph.hide_port(mut g: Graph, node: u64, name: str, is_word: bool) {
+    let .Some(q) = g.group_at(g.group_of(node)) else { return }
+    if is_word { g.groups[q].words.retain { p => p.node != node || p.name != name } }
+    else { g.groups[q].inputs.retain { p => p.node != node || p.name != name } }
+    g.mend()
+}
+
+/// Whether a node's knob or setting shows on its group.
+pub fn Graph.shows(g: Graph, node: u64, name: str, is_word: bool) -> bool {
+    let .Some(q) = g.group_at(g.group_of(node)) else { return false }
+    let ports = if is_word { g.groups[q].words } else { g.groups[q].inputs }
+    ports.any { p => p.node == node && p.name == name }
+}
+
+/// Makes plain nodes of the groups in a part, to put down inside another group.
+pub fn Part.loosen(mut p: Part) {
+    p.groups.clear()
+    for i in 0..p.nodes.len() { p.nodes[i].group = 0 }
+}
+
+/// Where the nodes and folded groups of a part are.
+pub fn Part.places(p: Part) -> Vec<(f32, f32)> {
+    let all = [(n.x, n.y) for n in p.nodes if n.group == 0]
+    for q in p.groups { all.push((q.x, q.y)) }
+    all
+}
+
+/// A name that is safe as a file's.
+priv fn plain_name(name: str) -> str {
+    let out = name.trim()
+    for c in ["/", ":", "\\", "\n", "\0"] { out = out.replace(c, "-") }
+    if out.starts_with(".") { out = "-$out" }
+    if out.is_empty() { "Group" } else { out }
+}
+
+/// Keeps a group for other projects. One of the same name is replaced.
+pub fn save_group(g: Graph, id: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(q) = g.group_at(id) else { return }
+    // From no project, so its cables from outside never land on a stranger with the same id.
+    let part = g.part_of(g.members(id), "")
+    std.sys.Fs.make_dir_all(LIBRARY)?
+    let file = "$LIBRARY/${plain_name(g.groups[q].name)}.json"
+    std.sys.write_text("$file.new", std.json.encode(part))?
+    std.sys.Fs.rename("$file.new", file)?
+}
+
+/// The groups of the library by name. What is not one is left out.
+pub fn saved_groups() -> Vec<Saved> needs { std.sys.Fs } {
+    let all: Vec<Saved> = []
+    let entries = std.sys.Fs.list(LIBRARY) catch { std.sys.IoError { .. } => return all }
+    for e in entries {
+        if e.hidden || !e.name.ends_with(".json") { continue }
+        let text = std.sys.Fs.read_text("$LIBRARY/${e.name}") ?? ""
+        if Part.read(text) is .Some(part) && part.groups.len() == 1 { all.push(Saved { name: e.name.replace(".json", ""), part: part.clone() }) }
+    }
+    all.sort_by { a, b => a.name.cmp(b.name) }
+    all
+}
+
+// ── On the canvas ──
+
+/// The nodes that are selected, those in selected groups included.
+pub fn Desk.picked(d: Desk) -> Vec<u64> { [n.id for n in d.graph.nodes if d.selected.contains(n.id) || (n.group != 0 && n.group != d.inside && d.selected.contains(n.group))] }
+
+/// What stands for these nodes on the canvas: a node itself, or the folded group it is in.
+pub fn Desk.standing_for(d: Desk, ids: [u64]) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for id in ids {
+        let group = d.graph.group_of(id)
+        let shown = if group == 0 || group == d.inside { id } else { group }
+        if !all.contains(shown) { all.push(shown) }
+    }
+    all
+}
+
+/// Whether a node or group is there.
+pub fn Desk.exists(d: Desk, id: u64) -> bool { d.graph.at(id) is .Some(_) || d.graph.group_at(id) is .Some(_) }
+
+/// The selected group when it is the only thing selected.
+pub fn Desk.selected_group(d: Desk) -> Option<u64> { if d.only() is .Some(id) { d.graph.group_at(id) } else { .None } }
+
+pub fn Desk.fold_selected(mut d: Desk) {
+    if d.selected.is_empty() { return }
+    if d.inside != 0 { d.notice = "A group cannot hold another group"; return }
+    let ids = d.picked()
+    let name = "Group ${d.graph.groups.len() + 1}"
+    let id = d.graph.fold(d.kinds, ids, name) catch { GraphError { message } => { d.notice = sentence(message); return } }
+    d.select([id])
+    d.changed("")
+}
+
+/// Shows what is in a group on the canvas.
+pub fn Desk.open_group(mut d: Desk, id: u64) {
+    if d.graph.group_at(id) is .None || d.inside == id { return }
+    d.look_at(d.graph.scene, id)
+}
+
+/// Back from a group to its scene, with the group selected.
+pub fn Desk.close_group(mut d: Desk) {
+    if d.inside == 0 { return }
+    let id = d.inside
+    d.look_at(d.graph.scene, 0)
+    if d.graph.group_at(id) is .Some(_) { d.select([id]) }
+}
+
+/// Puts a group of the library on the canvas; into an open group go its nodes.
+pub fn Desk.add_saved(mut d: Desk, name: str) {
+    let .Some(s) = d.saved.find_index { s => s.name == name } else { return }
+    let part = d.saved[s].part.clone()
+    let ids = d.graph.put_down(part, "", d.graph.scene, 0.0, 0.0)
+    if d.inside == 0 {
+        let q = d.graph.groups.len() - 1
+        let (x, y) = d.free_place(d.group_face(q).height(), d.graph.groups[q].id)
+        d.graph.groups[q].x = x
+        d.graph.groups[q].y = y
+        let id = d.graph.groups[q].id
+        d.select([id])
+    } else {
+        for id in ids { if d.graph.at(id) is .Some(i) { d.graph.nodes[i].group = d.inside } }
+        for id in ids { if d.graph.at(id) is .Some(i) { d.settle_in(i) } }
+        d.select(move ids)
+    }
+    d.changed("")
+}

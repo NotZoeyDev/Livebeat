@@ -1,0 +1,6 @@
+Package {
+    name: "neon_rings"
+    caps: []
+    deps: [Dep { name: "stage" }]
+    ffi: Ffi { symbols: ["node_*"] }
+}

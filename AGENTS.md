@@ -1,0 +1,28 @@
+This is a Blood package (`package.blood` + `.blood` files).
+Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics.
+Run `blood check` and `blood test` after edits (both auto-sync disk).
+Run `scripts/vendor.sh` once after cloning: it builds the pinned GLSL translator the package links.
+Build with `blood build livebeat.main -o target/Livebeat`; `blood run livebeat.probe.main -- Visuals 10 out.png` measures what a Syphon receiver gets. `./target/Livebeat` opens the window on the last project (`graph.json` at first); `--graph FILE` picks one and `--headless` runs it without the window. Start it with the capital L: macOS shows the name as typed.
+`./target/Livebeat mcp` is the MCP server through which agents work on the open show (`claude mcp add livebeat -- "$PWD/target/Livebeat" mcp`): `mcp_server.blood` holds its tools, `agents.blood` what the app does with them.
+
+A project is one graph whose nodes each belong to a scene. All scenes stay loaded; the player shows one and fades between two, so a pad can change scenes without the window. With the cue on, the canvas holds another scene than the show (`Desk.live`), and the player draws that one too, after the show and only for the window.
+
+A group (`groups.blood`) folds nodes into one on the canvas and nothing more: `Node.group` says which one, the cables stay between the real nodes, and the player never hears of it. Saved ones are copies in `groups/`.
+
+## Writing a node
+
+A node is a folder in `nodes/` with a `package.blood` and one `.blood` file; copy `nodes/neon_rings`. Read `stage/*.blood` for everything it can use: shapes, colours, easing, `Music`, `Knob`, `About`.
+
+- Every node exports `node_describe`, which writes its `About` and knobs with `stage.describe`.
+- A node that draws exports `node_draw(m, knobs, source, mut shapes) -> u64`: it writes shapes and returns how many. With `takes: "drawing"` in its `About`, `source` holds the shapes coming in through its cable; an effect's result or an image arrives as one `Picture` shape.
+- A node that gives numbers sets `gives: "sine, ramp"` and exports `node_numbers(m, knobs, mut out) -> u64` instead.
+- Both are pure functions. Never keep state; use `m.beat`, `stage.loop_phase` and `stage.random(seed, lane)`.
+- Do one thing. `kinds.blood` lists the built-in nodes: images, videos, cameras, other apps through Syphon, shaders, text, blending, colour, trails, glow, blur, mirrors, warps, tiles, neon edges, halftone, pixels, LFOs, envelopes and more; Switch changes between drawings by beats, seconds or hits.
+- For thousands of moving dots, do not draw them: give your drawing to the built-in `particles` node, which lets them fly from its bright parts in its colours.
+- For 3D there are the built-in `3d shape`, `3d model` and `tunnel`; a drawing cabled into one goes on its faces or walls.
+- Every node has a `skip` knob already.
+- Take motion from beats, not seconds, so loops stay on tempo. `kick`, `snare`, `hat` are 1 on the hit and fade; `volume`, `lows`, `mids`, `highs` run 0 to 1. `build` climbs to 1 before a drop and is 0 on it, `breakdown` is 1 while the bass is away, and `drop` is 1 when it returns, then fades: let things tighten with `build` and open up with `drop`.
+- Give the few things worth changing live a knob. Its `start` is a formula, so make it react: `"lows * 0.7 + 0.3"`. In formulas `x` is what a cable, MIDI knob or OSC fader brings; `formula.blood` lists the functions, such as `smooth(x, 0.3)`, `every(4)` and `if(kick > 0.5, 1, 0)`. `scene_beats` counts the beats since the scene came.
+- Cost is the area covered, not the shape count. Prefer outlines to big fills, keep glows under about 60 points, and stay under about 6 screens.
+- Look before showing it: `./target/Livebeat preview NAME /tmp/pictures glow='x + 0.1'` renders a quiet, groove, kick, build and drop moment through Trails and Glow and prints the cost of each. It also takes a graph file, with `scene=NAME` for one of its scenes, or a shader file. Large white areas mean too much overlapping added light.
+- In the running app, Reload builds and swaps in changed nodes; a node that does not build or crashes leaves the show running.

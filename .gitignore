@@ -1,0 +1,35 @@
+# Build output
+/target/
+.blood/
+*.o
+*.a
+*.dylib
+*.dSYM/
+
+# Built by scripts/vendor.sh
+/native/vendor/include/
+/native/vendor/lib/
+
+# What the app remembers on this Mac
+/settings.json
+/graph.json
+
+# Projects and saved groups live outside the repo; these may be links to them
+/projects
+/groups
+
+# Nodes made for one show
+/nodes/turkey/
+
+# macOS
+.DS_Store
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# Logs and local secrets
+*.log
+.env
+.env.*

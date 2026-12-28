@@ -1,0 +1,29 @@
+namespace livebeat
+
+/// Where a set of frame times sits, in milliseconds.
+@derive(Copy, Show, Eq)
+pub struct Spread { pub p50: f32, pub p95: f32, pub max: f32 }
+
+/// The index of the nearest-rank percentile among `count` sorted samples.
+priv fn rank(count: u64, percent: u64) -> u64 requires count > 0 && percent > 0 && percent <= 100 {
+    (count * percent + 99) / 100 - 1
+}
+
+/// Sorts `samples` in place; `.None` when there are none.
+pub fn Spread.of(mut samples: [f32]) -> Option<Spread> {
+    let n = samples.len
+    if n == 0 { return .None }
+    std.slice.sort_f32(mut samples)
+    .Some(Spread { p50: samples[rank(n, 50)], p95: samples[rank(n, 95)], max: samples[n - 1] })
+}
+
+/// `x` with exactly `decimals` places.
+pub fn fixed(x: f64, decimals: u8) -> str requires decimals <= 18 {
+    let text = ""
+    std.text.push_f64(mut text, x, decimals)
+    text
+}
+
+pub fn thermal_name(state: u64) -> str {
+    match state { 0 => "nominal", 1 => "fair", 2 => "serious", _ => "critical" }
+}

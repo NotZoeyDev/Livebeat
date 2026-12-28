@@ -1,0 +1,38 @@
+/// `livebeat try-node LIBRARY`: draws a new node over many moments and settings, for [[try_out]].
+namespace livebeat
+
+/// The word that makes this program try a node out instead of opening the window.
+pub const TRY_NODE: str = "try-node"
+
+/// Moments that are different enough to reach most of what a node does.
+priv const TRIES: u32 = 48
+
+/// Prints what is wrong and returns 1 when the node fails anywhere.
+pub fn try_node(library: str) -> u8 needs { Renderer, std.sys.Stdio } {
+    let kind = load_kind("node", library) catch { NativeError { message } => { std.sys.Stdio.eprintln(message); return 1 } }
+    let .Custom { handle } = kind.job else { return 1 }
+    let knobs = kind.knobs.len() - 1
+    let values: Vec<f32> = Vec.filled(knobs, 0.0f32)
+    let numbers: Vec<f32> = Vec.filled(kind.numbers.len(), 0.0f32)
+    let arena: Vec<stage.Shape> = Vec.filled(stage.MAX_SHAPES, stage.Shape {})
+    let source: u64 = if kind.drawings.is_empty() { 0 } else { 64 }
+    for i in 0..source { arena[i] = stage.disc(i.to_f32() * 12.0 - 380.0, 0.0, 20.0) }
+    for t in 0..TRIES {
+        // Each setting at its lowest, its highest and in between, not all at once.
+        for k in 0..knobs {
+            let share = match (t + k.to_u32()) % 3 { 0 => 0.0, 1 => 1.0, _ => stage.random(t, k.to_u32()) }
+            values[k] = kind.knobs[k].low + (kind.knobs[k].high - kind.knobs[k].low) * share
+        }
+        let hit = if t % 4 == 0 { 1.0f32 } else { 0.0 }
+        let music = stage.Music {
+            time: t.to_f32() * 3.7, beat: t.to_f32() * 8.63, bpm: 140.0, energy: stage.random(t, 90), volume: stage.random(t, 91), lows: stage.random(t, 92)
+            mids: stage.random(t, 93), highs: stage.random(t, 94), kick: hit, snare: 1.0 - hit, hat: hit * 0.5, drop: if t % 7 == 0 { 1.0 } else { 0.0 }, build: stage.random(t, 95), breakdown: stage.random(t, 96), kicks: t * 5, snares: t * 3
+        }
+        // The first time without anything coming in.
+        let given = if t == 0 { 0 } else { source }
+        if kind.draws() { let _ = Renderer.node_draw(handle, music, values, mut arena, 0, given, source) }
+        else { let _ = Renderer.node_numbers(handle, music, values, mut numbers) }
+        if node_failure(handle) is .Some(why) { std.sys.Stdio.eprintln(why); return 1 }
+    }
+    0
+}

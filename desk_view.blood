@@ -1,0 +1,738 @@
+/// Draws the window: the nodes there are on the left, the canvas in the middle, the live picture,
+/// what the app hears and the selected node's settings on the right.
+namespace livebeat
+
+priv const LEFT: f32 = 184.0
+priv const RIGHT: f32 = 360.0
+priv const GAP: f32 = 12.0
+/// Room for the window buttons. The system also takes clicks up there to move the window.
+priv const TOP: f32 = 36.0
+
+/// The row of scenes over the canvas, with its scrollbar or empty room under it.
+priv const STRIP: f32 = 42.0
+
+/// How long the window shows what an agent did.
+priv const TOLD_NS: u64 = 30_000_000_000
+
+priv fn violet() -> ui.Color { ui.Color.from_rgb(0xa67cff, 1.0) }
+priv fn cyan() -> ui.Color { ui.Color.from_rgb(0x45dcd8, 1.0) }
+priv fn red() -> ui.Color { ui.Color.from_rgb(0xfb9890, 1.0) }
+priv fn green() -> ui.Color { ui.Color.from_rgb(0x7ccd8e, 1.0) }
+priv fn amber() -> ui.Color { ui.Color.from_rgb(0xe0ae57, 1.0) }
+
+priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let size = v.vp()
+    let middle = ui.Size { w: std.f32.max(size.w - LEFT - RIGHT - 4.0 * GAP, 320.0), h: std.f32.max(size.h - TOP - STRIP - GAP, 320.0) }
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets { top: TOP, ..ui.Insets.all(GAP) } })
+    v.key(.Backspace, ui.Mods {}, .Delete)
+    v.key(.Delete, ui.Mods {}, .Delete)
+    let cmd = ui.Mods { cmd: true }
+    let (x, y) = (middle.w * 0.5, middle.h * 0.5)
+    let shift = ui.Mods { cmd: true, shift: true }
+    v.key(.Char { ch: 97 }, cmd, .SelectAll)
+    v.key(.Char { ch: 98 }, cmd, .Skip)
+    v.key(.Char { ch: 99 }, cmd, .Copy)
+    v.key(.Char { ch: 120 }, cmd, .Cut)
+    v.key(.Char { ch: 118 }, cmd, .Paste { w: middle.w, h: middle.h })
+    v.key(.Char { ch: 100 }, cmd, .Duplicate)
+    v.key(.Char { ch: 103 }, cmd, .Fold)
+    v.key(.Char { ch: 103 }, shift, .Unfold)
+    if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
+    for i in 0u32..9 { v.key(.Char { ch: 49 + i }, cmd, .ShowPlace { place: i.to_u64() }) }
+    v.key(.Enter, cmd, .GoLive)
+    v.key(.Char { ch: 122 }, cmd, .Undo)
+    v.key(.Char { ch: 122 }, shift, .Redo)
+    v.key(.Char { ch: 61 }, cmd, .Zoom { by: 1.25, x, y })
+    v.key(.Char { ch: 45 }, cmd, .Zoom { by: 0.8, x, y })
+    v.key(.Char { ch: 48 }, cmd, .Fit { w: middle.w, h: middle.h })
+    v.row("root", ui.Box { h: .Fill, gap: GAP, style: root }) { mut v =>
+        v.col("left", ui.Box { w: .Fixed { pt: LEFT }, h: .Fill, gap: 18.0 }) { mut v =>
+            draw_project(d, mut v)
+            draw_input(d, mut v)
+            draw_controls(d, mut v)
+            draw_library(d, mut v)
+        }
+        v.col("middle", ui.Box { h: .Fill }) { mut v =>
+            draw_scenes(d, mut v, middle.w)
+            draw_canvas(d, mut v, middle)
+        }
+        v.col("right", ui.Box { w: .Fixed { pt: RIGHT }, h: .Fill, gap: 10.0 }) { mut v =>
+            draw_picture(d, mut v, RIGHT)
+            draw_sound(d, mut v, RIGHT)
+            draw_inspector(d, mut v)
+        }
+    }
+}
+
+priv fn note(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
+    let st = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(color) })
+    v.text(key, text, st)
+}
+
+/// A small button, filled while `on`. Red is for what is wrong.
+priv fn violet_button(mut v: ui.View<Msg>, key: str, text: str, on: bool, move msg: Msg) {
+    let t = ui.Theme.dark()
+    let look = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 4.0), radius: 6.0, bg: .Some(if on { violet() } else { t.surface }), color: .Some(if on { t.bg } else { t.text })
+        hover_bg: .Some(ui.Color.over_srgb(if on { violet() } else { t.surface }, t.text, 0.2)), font: ui.Font { align: .Center, ..ui.Font.sized(12.0, ui.FACE_SEMIBOLD) }
+    })
+    v.button_box(key, text, .Hug, .Fixed { pt: 26.0 }, look, move msg)
+}
+
+/// A level from 0 to 1.
+priv fn bar(mut v: ui.View<Msg>, key: str, level: f32, width: f32, height: f32, color: ui.Color) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style { bg: .Some(t.border), radius: height * 0.5 })
+    let fill = v.style(ui.Style { bg: .Some(color), radius: height * 0.5 })
+    v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: height }, style: back }) { mut v =>
+        v.decorative()
+        v.rect("fill", ui.Box { w: .Fixed { pt: width * std.f32.clamp(level, 0.0, 1.0) }, h: .Fixed { pt: height }, style: fill })
+    }
+}
+
+/// The same bar, set by dragging.
+priv fn drag_bar(mut v: ui.View<Msg>, key: str, label: str, level: f32, width: f32, send: |f32| -> Msg) {
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+    let knob = v.style(ui.Style { bg: .Some(ui.Theme.dark().text), radius: 7.0 })
+    v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 18.0 } }) { mut v =>
+        v.button_box("grab", "", .Fill, .Fill, clear, send(level))
+        v.describe_click_label(label)
+        v.on_drag { ev => if ev.kind is .Cancel { .None } else { .Some(send(ev.ratio_x())) } }
+        v.col("face", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            v.decorative()
+            bar(mut v, "level", level, width, 6.0, violet())
+        }
+        v.row("thumb", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            v.spacer("before", .Fixed { pt: (width - 14.0) * std.f32.clamp(level, 0.0, 1.0) }, .Fill)
+            v.rect("dot", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: knob })
+        }
+    }
+}
+
+priv fn draw_library(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.scroll("library", ui.Box { h: .Fill, gap: 3.0 }) { mut v =>
+        v.row("yours", ui.Box { align: .Center }) { mut v =>
+            ui.kit.section_heading(mut v, "title", "Yours", .Dark)
+            v.space()
+            ui.kit.button(mut v, "reload", "Reload", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Reload)
+        }
+        for name in d.folders {
+            let state = if d.building.contains(name) { "building" } else if setting_in(d.failures, name) is .Some(_) { "broken" } else { "" }
+            draw_entry(mut v, name, state)
+        }
+        if d.folders.is_empty() { note(mut v, "none", "Nothing in nodes/ yet", t.muted) }
+        if !d.saved.is_empty() {
+            v.spacer("before groups", .Fill, .Fixed { pt: 9.0 })
+            ui.kit.section_heading(mut v, "head groups", "Groups", .Dark)
+            for s in d.saved { draw_saved(mut v, s.name) }
+        }
+        let group = ""
+        for k in d.kinds {
+            if k.job is .Custom { .. } { continue }
+            if k.group != group {
+                group = k.group.clone()
+                v.spacer("before $group", .Fill, .Fixed { pt: 9.0 })
+                ui.kit.section_heading(mut v, "head $group", group, .Dark)
+            }
+            draw_entry(mut v, k.name, "")
+        }
+    }
+}
+
+priv fn entry_style(mut v: ui.View<Msg>, wrong: bool) -> ui.StyleId {
+    let t = ui.Theme.dark()
+    v.style(ui.Style {
+        pad: ui.Insets.xy(9.0, 4.0), radius: 6.0, bg: .Some(t.surface), hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), 0.2)), clip_children: true
+        color: .Some(if wrong { red() } else { t.text }), font: ui.Font.sized(12.5, ui.FACE_REGULAR)
+    })
+}
+
+/// A group of the library in the list; a click adds a copy.
+priv fn draw_saved(mut v: ui.View<Msg>, name: str) {
+    let row = entry_style(mut v, false)
+    v.button_box("saved $name", name, .Fill, .Fixed { pt: 25.0 }, row, .AddSaved { name: name.clone() })
+}
+
+/// A kind of node in the list; a click adds one.
+priv fn draw_entry(mut v: ui.View<Msg>, name: str, state: str) {
+    let row = entry_style(mut v, state == "broken")
+    v.button_box("add $name", if state.is_empty() { label(name) } else { "${label(name)}  ($state)" }, .Fill, .Fixed { pt: 25.0 }, row, .Add { kind: name.clone() })
+}
+
+/// A name from the code as people read it: `neon_rings` is `Neon rings`.
+pub fn label(name: str) -> str {
+    if name.starts_with("3d ") { return "3D ${name[3..name.len()]}" }
+    match name { "bpm" => "BPM", "lfo" => "LFO", "midi in" => "MIDI in", "osc in" => "OSC in", "rgb split" => "RGB split", "ascii" => "ASCII", "old tv" => "Old TV", _ => sentence(name.replace("_", " ")) }
+}
+
+/// `midi 1 cc 74` as people read it.
+pub fn control_label(key: str) -> str {
+    if key.starts_with("osc ") { return "OSC ${key[4..key.len()]}" }
+    let part = key.split(" ")
+    if part.len() < 3 { return key.clone() }
+    let what = if part[2] == "cc" { "CC" } else { part[2].clone() }
+    let which = if part.len() > 3 { " ${part[3]}" } else { "" }
+    "MIDI $what$which${if part[1] == "1" { "" } else { ", channel ${part[1]}" }}"
+}
+
+/// `text` with a capital first letter.
+priv fn sentence(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    if bytes.is_empty() || bytes[0] < 'a' || bytes[0] > 'z' { return text.clone() }
+    bytes[0] -= 32
+    std.text.from_utf8_slice(bytes.view_of()) ?? text.clone()
+}
+
+priv fn draw_project(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("project", ui.Box { gap: 4.0 }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            let name = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+            v.text("name", d.project_name(), name)
+            v.space()
+            note(mut v, "state", if d.errands.save { "Saving" } else { "Saved" }, t.muted)
+        }
+        if !d.project_problem.is_empty() { note(mut v, "problem", sentence(d.project_problem), red()) }
+    }
+}
+
+priv fn draw_input(d: Desk, mut v: ui.View<Msg>) {
+    let selected = d.inputs.find_index { n => n == d.settings.input }
+    v.col("input", ui.Box { gap: 6.0 }) { mut v =>
+        ui.kit.section_heading(mut v, "title", "Listening to", .Dark)
+        ui.kit.select(mut v, "device", d.settings.input, d.inputs, selected, d.inputs_open, .Dark, .ToggleInputs) { i => .PickInput { input: i } }
+        if !d.input_problem.is_empty() { note(mut v, "problem", sentence(d.input_problem), red()) }
+    }
+}
+
+/// Where MIDI and OSC come in.
+priv fn draw_controls(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("controls", ui.Box { gap: 4.0 }) { mut v =>
+        ui.kit.section_heading(mut v, "title", "Controls", .Dark)
+        note(mut v, "midi", if d.midi.is_empty() { "No MIDI device" } else { std.text.join(d.midi, ", ") }, if d.midi.is_empty() { t.muted } else { t.text })
+        note(mut v, "osc", "OSC on port ${d.settings.osc_port}", t.muted)
+        if !d.control_problem.is_empty() { note(mut v, "problem", sentence(d.control_problem), red()) }
+        if !d.agent_problem.is_empty() { note(mut v, "no agents", sentence(d.agent_problem), red()) }
+        if !d.told.is_empty() && std.perf.now_ns() - d.told_at < TOLD_NS { note(mut v, "agent", "Agent: ${d.told}", violet()) }
+    }
+}
+
+/// What the audience sees; a click opens its own window or closes it.
+priv fn live_picture(d: Desk, mut v: ui.View<Msg>, id: ui.Id, size: ui.Size) {
+    let hint = "Click to ${if d.screen { "close" } else { "open" }} the preview window"
+    v.stack("picture", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } }) { mut v =>
+        v.image("live", size, ui.ImageId.external(PREVIEW_SLOT))
+        if v.is_hovered(id) {
+            let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.55)), pad: ui.Insets.all(10.0) })
+            let words = v.style(ui.Style { font: ui.Font { align: .Center, ..ui.Font.sized(13.0, ui.FACE_SEMIBOLD) }, color: .Some(ui.Theme.dark().text) })
+            v.col("hint", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, style: shade }) { mut v =>
+                v.decorative()
+                v.text("text", hint, words)
+            }
+        }
+    }
+    v.on_click(.ToggleScreen)
+    v.describe_click_label(hint)
+}
+
+priv fn draw_picture(d: Desk, mut v: ui.View<Msg>, width: f32) {
+    let t = ui.Theme.dark()
+    let whole = ui.Size { w: width, h: width * 9.0 / 16.0 }
+    let right = ui.key("root").child("right")
+    if d.cue() is .Some(scene) {
+        let title = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        let small = ui.Size { w: 168.0, h: 94.5 }
+        v.row("show", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            live_picture(d, mut v, right.child("show").child("picture"), small)
+            v.col("live", ui.Box { gap: 4.0 }) { mut v =>
+                note(mut v, "what", "Live", green())
+                v.text("name", d.graph.scene_name(d.live), title)
+                violet_button(mut v, "go", "Go live", true, .GoLive)
+            }
+        }
+        v.image("cue", whole, ui.ImageId.external(CUE_SLOT))
+        v.row("prepared", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            note(mut v, "what", "Cue", violet())
+            note(mut v, "name", d.graph.scene_name(scene), t.text)
+            if d.cue_waits { note(mut v, "waits", "Paused, too heavy beside the show", amber()) }
+        }
+    } else {
+        live_picture(d, mut v, right.child("picture"), whole)
+        if d.cueing { note(mut v, "both", "This scene is live. Pick or add another one to prepare it.", amber()) }
+    }
+    v.row("status", ui.Box { gap: 14.0, align: .Center }) { mut v =>
+        note(mut v, "fps", "${fixed(d.fps.to_f64(), 0)} FPS", if d.fps > 59.0 { green() } else { amber() })
+        note(mut v, "missed", "${d.missed} missed", if d.missed == 0 { t.muted } else { amber() })
+        // Only when something is wrong.
+        if d.crowded { note(mut v, "crowded", "Too many effects", red()) }
+        if d.thermal >= 2 { note(mut v, "heat", "Mac too hot", red()) }
+    }
+}
+
+/// The meters: how loud, how fast, and what hits.
+priv fn draw_sound(d: Desk, mut v: ui.View<Msg>, width: f32) {
+    let t = ui.Theme.dark()
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
+    let half = (width - 24.0 - 16.0) * 0.5
+    v.row("sound", ui.Box { gap: 16.0, style: card }) { mut v =>
+        v.col("levels", ui.Box { w: .Fixed { pt: half }, gap: 6.0 }) { mut v =>
+            for (name, level) in [("volume", d.music.volume), ("lows", d.music.lows), ("mids", d.music.mids), ("highs", d.music.highs)] {
+                v.row(name, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    v.col("name", ui.Box { w: .Fixed { pt: 44.0 } }) { mut v => note(mut v, "text", label(name), t.muted) }
+                    bar(mut v, "bar", level, half - 52.0, 7.0, cyan())
+                }
+            }
+        }
+        v.col("beat", ui.Box { w: .Fixed { pt: half }, gap: 10.0 }) { mut v =>
+            v.row("tempo", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
+                let big = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(if d.locked { t.text } else { t.subtle }) })
+                v.text("bpm", if d.locked { fixed(d.music.bpm.to_f64(), 1) } else { "---" }, big)
+                note(mut v, "unit", if d.locked { "BPM" } else { "No beat yet" }, t.muted)
+                v.space()
+                for i in 0u64..4 {
+                    let on = d.locked && d.music.beat.to_u64() % 4 == i
+                    let dot = v.style(ui.Style { radius: 4.0, bg: .Some(if on { violet() } else { t.border }) })
+                    v.rect("dot$i", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
+                }
+            }
+            v.row("hits", ui.Box { gap: 3.0 }) { mut v =>
+                for (name, level) in [("kick", d.music.kick), ("snare", d.music.snare), ("hat", d.music.hat), ("drop", d.music.drop)] {
+                    let lamp = v.style(ui.Style {
+                        radius: 5.0, pad: ui.Insets.xy(5.0, 4.0)
+                        bg: .Some(ui.Color.over_srgb(t.border, violet(), std.f32.clamp(level, 0.0, 1.0)))
+                    })
+                    v.row(name, ui.Box { w: .Hug, style: lamp }) { mut v => note(mut v, "text", label(name), if level > 0.5 { t.bg } else { t.muted }) }
+                }
+            }
+            v.row("song", ui.Box { gap: 3.0 }) { mut v =>
+                for (name, level) in [("build", d.music.build), ("breakdown", d.music.breakdown)] {
+                    let lamp = v.style(ui.Style {
+                        radius: 5.0, pad: ui.Insets.xy(5.0, 4.0)
+                        bg: .Some(ui.Color.over_srgb(t.border, violet(), std.f32.clamp(level, 0.0, 1.0)))
+                    })
+                    v.row(name, ui.Box { w: .Hug, style: lamp }) { mut v => note(mut v, "text", label(name), if level > 0.5 { t.bg } else { t.muted }) }
+                }
+            }
+        }
+    }
+}
+
+/// The selected node: what it costs, what is wrong with it and everything that can be set.
+priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    if d.selected.len() > 1 {
+        v.row("many", ui.Box { align: .Center }) { mut v =>
+            note(mut v, "count", "${d.selected.len()} selected", t.muted)
+            v.space()
+            if d.inside == 0 { ui.kit.button(mut v, "fold", "Group", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Fold) }
+            ui.kit.button(mut v, "copy", "Duplicate", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Duplicate)
+            ui.kit.button(mut v, "skip", "Skip", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Skip)
+            ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Delete)
+        }
+        return
+    }
+    if d.selected_group() is .Some(q) { return draw_group(d, d.graph.groups[q], mut v) }
+    let .Some(i) = d.selected_node() else {
+        v.row("panels", ui.Box { gap: 6.0 }) { mut v => for p in 0..PANELS.len { chip(mut v, PANELS[p], PANELS[p], p == d.panel, QUARTER, .Panel { place: p }) } }
+        return match d.panel { 1 => draw_transition(d, mut v), 2 => draw_rules(d, mut v), 3 => draw_shared(d, mut v), _ => draw_scene(d, mut v) }
+    }
+    let n = d.graph.nodes[i]
+    v.row("node", ui.Box { align: .Center }) { mut v =>
+        let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        v.text("name", label(n.kind), title)
+        v.space()
+        if n.kind != "audio in" && n.kind != "output" {
+            ui.kit.button(mut v, "skip", if d.skipped.contains(n.id) { "Skipped" } else { "Skip" }, ui.kit.ButtonStyle { kind: if d.skipped.contains(n.id) { .Secondary } else { .Ghost }, size: .Sm }, .Dark, .Skip)
+        }
+        ui.kit.button(mut v, "copy", "Duplicate", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Duplicate)
+        ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Delete)
+    }
+    v.scroll("settings", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        let trouble = d.trouble_with(n.id)
+        if !trouble.is_empty() {
+            let card = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.surface, red(), 0.10)), radius: 8.0, pad: ui.Insets.all(10.0) })
+            let code = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(red()) })
+            v.col("trouble", ui.Box { gap: 2.0, style: card }) { mut v =>
+                let lines = sentence(trouble).lines()
+                for l in 0..std.num.min<u64>(lines.len(), 40) { v.text("line$l", lines[l], code) }
+            }
+        }
+        let .Some(kind) = kind_named(d.kinds, n.kind) else {
+            if trouble.is_empty() { note(mut v, "wait", "Building...", t.muted) }
+            return
+        }
+        note(mut v, "about", sentence(kind.about), t.muted)
+        if kind.job.is_effect() { note(mut v, "cost", "Costs one pass over the whole picture", t.muted) }
+        else if d.reading.shapes > 0 { note(mut v, "cost", "${d.reading.shapes} shapes covering ${fixed(d.reading.screens.to_f64(), 1)} screens", t.muted) }
+        if kind.job == .Switch { ui.kit.button(mut v, "next", "Show the next one now", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Next) }
+        for word in kind.words { draw_word(d, n, word, label(word), mut v) }
+        for k in 0..kind.knobs.len() { draw_knob(d, n, kind.knobs[k], label(kind.knobs[k].name), if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v) }
+        if !kind.knobs.is_empty() { note(mut v, "osc", "OSC: /livebeat/${osc_name(n.kind)}-${n.id}/${kind.knobs[0].name}, 0 to 1", t.muted) }
+        for k in 0..std.num.min<u64>(kind.numbers.len(), d.reading.numbers.len()) {
+            v.row("number $k", ui.Box { align: .Center }) { mut v =>
+                note(mut v, "name", label(kind.numbers[k]), t.muted)
+                v.space()
+                note(mut v, "value", fixed(d.reading.numbers[k].to_f64(), 2), t.text)
+            }
+        }
+    }
+}
+
+/// One text setting of a node.
+priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) {
+    v.col("word ${n.id} $word", ui.Box { gap: 5.0 }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            note(mut v, "name", title, ui.Theme.dark().muted)
+            v.space()
+            if d.inside != 0 { port_button(d, n.id, word, true, mut v) }
+        }
+        if word == CAMERA || word == "source" { return draw_live_choices(d, n, word, mut v) }
+        let choices = word_choices(n.kind, word)
+        if !choices.is_empty() { return draw_choices(mut v, n.id, word, choices, word_of(n, word)) }
+        if word == "file" || word == "folder" { ui.kit.button(mut v, "choose", "Choose...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickFile { word: word.clone(), node: n.id }) }
+        let look = field_style(mut v, false)
+        v.field("${n.id} $word", label(word), word_of(n, word), .{ style: look }) { move text => .Word { word: word.clone(), text: move text, node: n.id } }
+    }
+}
+
+/// The cameras or Syphon sources there are now, and the one picked even when it is away.
+priv fn draw_live_choices(d: Desk, n: Node, word: str, mut v: ui.View<Msg>) {
+    let picked = word_of(n, word)
+    let all = if word == CAMERA { d.cameras.clone() } else { d.sources.clone() }
+    if !picked.is_empty() && !all.contains(picked) { all.push(picked.clone()) }
+    for name in all { chip(mut v, name, name, name == picked, RIGHT, .Word { word: word.clone(), text: name.clone(), node: n.id }) }
+    if all.is_empty() { note(mut v, "none", if word == CAMERA { "No camera found yet" } else { "No other app is sending Syphon" }, ui.Theme.dark().muted) }
+}
+
+/// Puts a knob or setting of a node on the face of its group, or takes it off.
+priv fn port_button(d: Desk, node: u64, name: str, is_word: bool, mut v: ui.View<Msg>) {
+    let on = d.graph.shows(node, name, is_word)
+    ui.kit.button(mut v, "port", if on { "On the group" } else { "Show on group" }, ui.kit.ButtonStyle { kind: if on { .Secondary } else { .Ghost }, size: .Sm }, .Dark, .ShowPort { node, name: name.clone(), is_word, on: !on })
+}
+
+/// The selected group: what it shows of its nodes, and what else it could.
+priv fn draw_group(d: Desk, g: Group, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
+    let members = d.graph.members(g.id)
+    let skipped = members.all { m => d.skipped.contains(m) }
+    v.row("group", ui.Box { align: .Center }) { mut v =>
+        let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        v.text("name", "Group", title)
+        v.space()
+        violet_button(mut v, "open", "Open", true, .OpenGroup { id: g.id })
+        ui.kit.button(mut v, "skip", if skipped { "Skipped" } else { "Skip" }, ghost, .Dark, .Skip)
+        ui.kit.button(mut v, "unfold", "Ungroup", ghost, .Dark, .Unfold)
+        ui.kit.button(mut v, "delete", "Delete", ghost, .Dark, .Delete)
+    }
+    v.scroll("group settings", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        let look = field_style(mut v, false)
+        v.field("group ${g.id}", "Name of the group", g.name, .{ style: look }) { move text => .NameGroup { text: move text } }
+        v.row("library", ui.Box { align: .Center }) { mut v =>
+            let kept = d.saved.any { s => s.name == plain_name(g.name) }
+            note(mut v, "what", if kept { "The library has a group of this name" } else { "Keep it for other projects" }, t.muted)
+            v.space()
+            ui.kit.button(mut v, "save", if kept { "Replace it" } else { "Save to library" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .SaveGroup)
+        }
+        for m in members {
+            let why = d.trouble_with(m)
+            if why.is_empty() { continue }
+            if d.graph.at(m) is .Some(i) { note(mut v, "wrong $m", "${label(d.graph.nodes[i].kind)}: $why", red()) }
+        }
+        for p in g.words { if d.graph.at(p.node) is .Some(i) { draw_word(d, d.graph.nodes[i], p.name, "${label(d.graph.nodes[i].kind)}: ${label(p.name)}", mut v) } }
+        for k in 0..g.inputs.len() {
+            let p = g.inputs[k]
+            let .Some(i) = d.graph.at(p.node) else { continue }
+            let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { continue }
+            let .Some(at) = kind.knob_at(p.name) else { continue }
+            draw_knob(d, d.graph.nodes[i], kind.knobs[at], "${label(kind.name)}: ${label(p.name)}", if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v)
+        }
+        ui.kit.section_heading(mut v, "more", "Show on this group", .Dark)
+        for m in members {
+            let .Some(i) = d.graph.at(m) else { continue }
+            let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { continue }
+            v.col_ix(m, ui.Box { gap: 5.0 }) { mut v =>
+                note(mut v, "node", label(kind.name), t.muted)
+                let all: Vec<(str, bool)> = [(name.clone(), false) for name in kind.drawings]
+                for w in kind.words { all.push((w.clone(), true)) }
+                for b in kind.knobs { all.push((b.name.clone(), false)) }
+                for row in 0..(all.len() + 2) / 3 {
+                    v.row_ix(row, ui.Box { gap: 6.0 }) { mut v =>
+                        for j in row * 3..std.num.min<u64>(row * 3 + 3, all.len()) {
+                            let (name, is_word) = (all[j].0.clone(), all[j].1)
+                            let on = d.graph.shows(m, name, is_word)
+                            chip(mut v, "$name $is_word", label(name), on, THIRD, .ShowPort { node: m, name, is_word, on: !on })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The scene on the canvas, while no node is selected.
+priv fn draw_scene(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
+    let i = d.graph.scene_at(d.graph.scene) ?? 0
+    let s = d.graph.scenes[i]
+    let last = d.graph.scenes.len() - 1
+    v.row("scene", ui.Box { align: .Center }) { mut v =>
+        let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        v.text("name", "Scene", title)
+        v.space()
+        ui.kit.button(mut v, "left", "Left", ui.kit.ButtonStyle { disabled: i == 0, ..ghost }, .Dark, .ShiftScene { right: false })
+        ui.kit.button(mut v, "right", "Right", ui.kit.ButtonStyle { disabled: i == last, ..ghost }, .Dark, .ShiftScene { right: true })
+        ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { disabled: last == 0, ..ghost }, .Dark, .RemoveScene)
+    }
+    v.scroll("scene settings", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        let look = field_style(mut v, false)
+        v.field("scene ${s.id}", "Name of the scene", s.name, .{ style: look }) { move text => .NameScene { text: move text } }
+        let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
+        let bold = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        v.col("control", ui.Box { gap: 7.0, style: card }) { mut v =>
+            let waiting = d.learning == .Some(Learner.Scene { scene: s.id })
+            v.row("head", ui.Box { align: .Center }) { mut v =>
+                v.text("name", "Pad or button", bold)
+                v.space()
+                if s.control.is_empty() {
+                    ui.kit.button(mut v, "learn", if waiting { "Press a control" } else { "Learn" }, ui.kit.ButtonStyle { kind: if waiting { .Secondary } else { .Ghost }, size: .Sm }, .Dark, .LearnScene)
+                } else { ui.kit.button(mut v, "forget", "Unplug", ghost, .Dark, .ForgetScene) }
+            }
+            note(mut v, "what", if s.control.is_empty() { "Learn a MIDI pad or OSC button that shows this scene" } else { control_label(s.control) }, if s.control.is_empty() { t.muted } else { cyan() })
+            note(mut v, "osc", "OSC: /livebeat/scene/${osc_name(s.name).lower()}", t.muted)
+            if i < 9 { note(mut v, "key", "Key: Command ${i + 1}", t.muted) }
+        }
+        note(mut v, "none", "Click a node to change it. Drag from dot to dot to connect.", t.muted)
+    }
+}
+
+/// What the project itself has to set, while no node is selected.
+priv const PANELS: [str; 4] = ["Scene", "Transition", "Auto", "Shared"]
+priv const QUARTER: f32 = (RIGHT - 18.0) / 4.0
+
+/// How the show changes from any scene to another.
+priv fn draw_transition(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let now = d.graph.transition
+    let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    v.text("transition", "Transition", title)
+    v.scroll("transitions", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        note(mut v, "about", "Every scene of the project comes in this way", t.muted)
+        v.col("styles", ui.Box { gap: 6.0 }) { mut v =>
+            for row in 0..(STYLES.len + 2) / 3 {
+                v.row_ix(row, ui.Box { gap: 6.0 }) { mut v =>
+                    for i in row * 3..std.num.min<u64>(row * 3 + 3, STYLES.len) { chip(mut v, STYLES[i], label(STYLES[i]), i == now.number(), THIRD, .Style { place: i }) }
+                }
+            }
+        }
+        if now.style == "cut" { return }
+        let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
+        let bold = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        v.col("length", ui.Box { gap: 7.0, style: card }) { mut v =>
+            v.row("head", ui.Box { align: .Center }) { mut v =>
+                v.text("name", "Length", bold)
+                v.space()
+                note(mut v, "value", "${short(now.seconds, 1)} seconds", t.text)
+            }
+            // Short ones need the finer steps.
+            drag_bar(mut v, "level", "Length", std.f32.sqrt(now.seconds / LONGEST_CHANGE), RIGHT - 24.0) { r => .StyleTime { seconds: LONGEST_CHANGE * r * r } }
+        }
+    }
+}
+
+/// Ready-made rules to start from.
+priv const RULES: [(str, str); 3] = [("Every 32 beats", "scene_beats >= 32"), ("On a drop", "drop > 0.5"), ("In a breakdown", "breakdown > 0.5")]
+
+/// What is typed in a field of a shared value or rule, and what is wrong with it.
+priv fn Desk.typed(d: Desk, id: u64, what: str, saved: str) -> (str, str) {
+    if d.draft is .Some(draft) && draft.node == id && draft.knob == what { return (draft.text.clone(), draft.problem.clone()) }
+    (saved.clone(), if what == "formula" { d.formula_problem(saved) } else { "" })
+}
+
+/// The rules that hold in the scene on the canvas.
+priv fn draw_rules(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
+    let scene = d.graph.scene
+    v.row("auto", ui.Box { align: .Center }) { mut v =>
+        let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        v.text("name", "Auto scenes", title)
+        v.space()
+        violet_button(mut v, "on", if d.graph.auto { "On" } else { "Off" }, d.graph.auto, .Auto)
+    }
+    v.scroll("rules", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        note(mut v, "about", "Changes the scene when a formula rises over half. Add one:", t.muted)
+        v.row("add", ui.Box { gap: 6.0 }) { mut v => for i in 0..RULES.len { chip(mut v, RULES[i].0, RULES[i].0, false, THIRD, .AddRule { formula: RULES[i].1.clone() }) } }
+        let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
+        let goals = [d.graph.goal_name(GOALS[i]) for i in 0..GOALS.len]
+        for s in d.graph.scenes { goals.push(s.name.clone()) }
+        let elsewhere: u64 = 0
+        for r in d.graph.rules {
+            if r.scene is .Some(id) && id != scene { elsewhere += 1; continue }
+            let limited = r.scene is .Some(_)
+            v.col_ix(r.id, ui.Box { gap: 7.0, style: card }) { mut v =>
+                v.row("where", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    chip(mut v, "all", "Any scene", !limited, 92.0, .LimitRule { id: r.id, here: false })
+                    chip(mut v, "here", "Only this one", limited, 110.0, .LimitRule { id: r.id, here: true })
+                    v.space()
+                    ui.kit.button(mut v, "delete", "Delete", ghost, .Dark, .RemoveRule { id: r.id })
+                }
+                note(mut v, "when", "When", t.muted)
+                let (text, problem) = d.typed(r.id, "formula", r.formula)
+                let look = field_style(mut v, !problem.is_empty())
+                v.field("rule ${r.id}", "When the scene changes", text, .{ style: look }) { move text => .TypeRule { id: r.id, text: move text } }
+                if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
+                let open = d.goals_open == r.id
+                v.row("to", ui.Box { align: .Center }) { mut v =>
+                    note(mut v, "what", "Show", t.muted)
+                    v.space()
+                    ui.kit.button(mut v, "change", if open { "Close" } else { "Change" }, ghost, .Dark, .OpenGoals { id: r.id })
+                }
+                for i in 0..goals.len() {
+                    let to = if i < GOALS.len { GOALS[i].clone() } else { "#${d.graph.scenes[i - GOALS.len].id}" }
+                    if open || to == r.to { v.row_ix(i, ui.Box {}) { mut v => chip(mut v, "goal", goals[i], to == r.to, RIGHT - 24.0, if open { .LeadRule { id: r.id, goal: i } } else { .OpenGoals { id: r.id } }) } }
+                }
+            }
+        }
+        if elsewhere > 0 { note(mut v, "others", "$elsewhere more only for other scenes", t.muted) }
+        note(mut v, "words", "scene_beats and scene_time count since the scene came", t.muted)
+    }
+}
+
+/// The values every formula can read by name.
+priv fn draw_shared(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
+    let inner = RIGHT - 24.0
+    v.row("shared", ui.Box { align: .Center }) { mut v =>
+        let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        v.text("name", "Shared values", title)
+        v.space()
+        violet_button(mut v, "add", "+ Add", false, .AddShared)
+    }
+    v.scroll("values", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        note(mut v, "about", "Type the name in the formula of any knob, in any scene", t.muted)
+        let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
+        for i in 0..d.graph.shared.len() {
+            let s = d.graph.shared[i]
+            v.col_ix(s.id, ui.Box { gap: 7.0, style: card }) { mut v =>
+                v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    note(mut v, "what", "Name", t.muted)
+                    v.space()
+                    note(mut v, "value", fixed(d.shared[i].to_f64(), 2), t.text)
+                    let waiting = d.learning == .Some(Learner.Shared { id: s.id })
+                    if s.control.is_empty() { ui.kit.button(mut v, "learn", if waiting { "Move a control" } else { "Learn" }, ui.kit.ButtonStyle { kind: if waiting { .Secondary } else { .Ghost }, size: .Sm }, .Dark, .LearnShared { id: s.id }) }
+                    else { ui.kit.button(mut v, "forget", "Unplug", ghost, .Dark, .ForgetShared { id: s.id }) }
+                    ui.kit.button(mut v, "delete", "Delete", ghost, .Dark, .RemoveShared { id: s.id })
+                }
+                let (name, wrong) = d.typed(s.id, "name", s.name)
+                let look = field_style(mut v, !wrong.is_empty())
+                v.field("shared name ${s.id}", "Name of the shared value", name, .{ style: look }) { move text => .NameShared { id: s.id, text: move text } }
+                if !wrong.is_empty() { note(mut v, "name problem", sentence(wrong), red()) }
+                let (text, problem) = d.typed(s.id, "formula", s.formula)
+                if is_number(text) { drag_bar(mut v, "level", s.name, d.shared[i], inner) { r => .TypeShared { id: s.id, text: short(std.f32.clamp(r, 0.0, 1.0), 2) } } }
+                else { v.col("level", ui.Box { h: .Fixed { pt: 18.0 }, justify: .Center }) { mut v => bar(mut v, "bar", d.shared[i], inner, 6.0, cyan()) } }
+                if !s.control.is_empty() { note(mut v, "control", "x is ${control_label(s.control)}", cyan()) }
+                let look = field_style(mut v, !problem.is_empty())
+                v.field("shared formula ${s.id}", "Formula of ${s.name}", text, .{ style: look }) { move text => .TypeShared { id: s.id, text: move text } }
+                if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
+                let readers = d.graph.readers(s.name)
+                note(mut v, "readers", if readers.is_empty() { "Nothing reads it yet" } else { "Read by ${std.text.join(readers, ", ")}" }, t.muted)
+            }
+        }
+        if !d.graph.shared.is_empty() { note(mut v, "osc", "OSC: /livebeat/shared/${d.graph.shared[0].name}, 0 to 1", t.muted) }
+    }
+}
+
+/// Three buttons fit in a row this wide each.
+priv const THIRD: f32 = (RIGHT - 12.0) / 3.0
+
+/// A button to pick one of several, lit while `on`.
+priv fn chip(mut v: ui.View<Msg>, key: str, text: str, on: bool, width: f32, move msg: Msg) {
+    let t = ui.Theme.dark()
+    let look = v.style(ui.Style {
+        pad: ui.Insets.xy(9.0, 4.0), radius: 6.0, bg: .Some(if on { ui.Color.over_srgb(t.surface, violet(), 0.4) } else { t.surface })
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), if on { 0.45 } else { 0.2 })), color: .Some(t.text), font: ui.Font { align: .Center, ..ui.Font.sized(12.0, ui.FACE_REGULAR) }
+    })
+    v.button_box(key, text, .Fixed { pt: width }, .Fixed { pt: 26.0 }, look, move msg)
+}
+
+/// One of a few words, three to a row.
+priv fn draw_choices(mut v: ui.View<Msg>, node: u64, word: str, choices: [str], picked: str) {
+    for row in 0..(choices.len + 2) / 3 {
+        v.row_ix(row, ui.Box { gap: 6.0 }) { mut v =>
+            for i in row * 3..std.num.min<u64>(row * 3 + 3, choices.len) {
+                chip(mut v, choices[i], label(choices[i]), choices[i] == picked, THIRD, .Word { word: word.clone(), text: choices[i].clone(), node })
+            }
+        }
+    }
+}
+
+priv fn field_style(mut v: ui.View<Msg>, wrong: bool) -> ui.StyleId {
+    let t = ui.Theme.dark()
+    v.style(ui.Style {
+        font: ui.Font.sized(12.5, ui.FACE_MONO), color: .Some(t.text), bg: .Some(t.bg), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0)
+        border_w: 1.0, border: .Some(if wrong { red() } else { t.border })
+    })
+}
+
+priv fn is_number(text: str) -> bool {
+    try { let _ = std.num.parse_f64(text)?; true } catch { std.Malformed { .. } => false }
+}
+
+priv fn draw_knob(d: Desk, n: Node, k: KnobKind, name: str, value: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let inner = RIGHT - 24.0
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let (typed, problem) = if d.draft is .Some(draft) && draft.node == n.id && draft.knob == k.name { (draft.text.clone(), draft.problem.clone()) } else { (formula_of(n, k), "") }
+    let cable = d.graph.cable_into(n.id, k.name)
+    v.col("knob ${n.id} ${k.name}", ui.Box { gap: 7.0, style: card }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text("name", name, title)
+            v.space()
+            note(mut v, "value", fixed(value.to_f64(), 2), t.text)
+            let waiting = d.learning == .Some(Learner.Knob { node: n.id, knob: k.name.clone() })
+            if control_of(n, k.name) is .None {
+                ui.kit.button(mut v, "learn", if waiting { "Move a control" } else { "Learn" }, ui.kit.ButtonStyle { kind: if waiting { .Secondary } else { .Ghost }, size: .Sm }, .Dark, .Learn { knob: k.name.clone(), node: n.id })
+            }
+            if setting_in(n.knobs, k.name) is .Some(_) { ui.kit.button(mut v, "reset", "Reset", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Reset { knob: k.name.clone(), node: n.id }) }
+        }
+        v.row("about", ui.Box { align: .Center }) { mut v =>
+            note(mut v, "text", sentence(k.about), t.muted)
+            if d.inside != 0 { v.space(); port_button(d, n.id, k.name, false, mut v) }
+        }
+        // The Maths node's own numbers have no range worth a slider.
+        if k.high - k.low < 5000.0 {
+            let level = (value - k.low) / (k.high - k.low)
+            if is_number(typed) {
+                drag_bar(mut v, "level", label(k.name), level, inner) { r => .Slide { knob: k.name.clone(), value: k.low + (k.high - k.low) * r, node: n.id } }
+            } else {
+                v.col("level", ui.Box { h: .Fixed { pt: 18.0 }, justify: .Center }) { mut v => bar(mut v, "bar", level, inner, 6.0, cyan()) }
+            }
+        }
+        if cable is .Some(c) {
+            v.row("cable", ui.Box { align: .Center }) { mut v =>
+                let from = if d.graph.at(c.from) is .Some(i) { label(d.graph.nodes[i].kind) } else { "" }
+                note(mut v, "from", "x is ${label(c.output)} from $from", cyan())
+                v.space()
+                ui.kit.button(mut v, "unplug", "Unplug", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Unplug { input: k.name.clone(), node: n.id })
+            }
+        }
+        if control_of(n, k.name) is .Some(key) {
+            v.row("control", ui.Box { align: .Center }) { mut v =>
+                note(mut v, "from", "x is ${control_label(key)}", cyan())
+                v.space()
+                ui.kit.button(mut v, "unplug", "Unplug", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Unplug { input: k.name.clone(), node: n.id })
+            }
+        }
+        let look = field_style(mut v, !problem.is_empty())
+        v.field("${n.id} maths", "Formula for ${label(k.name)}", typed, .{ style: look }) { move text => .Maths { knob: k.name.clone(), text: move text, node: n.id } }
+        if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
+    }
+}

@@ -1,0 +1,669 @@
+/// Works the window's actions by hand, at the places the canvas really draws things.
+namespace livebeat
+
+priv fn desk_with(names: [str]) -> Desk {
+    let g = Graph {}
+    for i in 0..names.len { let _ = g.add(names[i], 20.0 + 200.0 * i.to_f32(), 20.0) }
+    Desk.new(Settings {}, move g, "graph.json")
+}
+
+/// Drags from one dot to another, or to a place `dx` beside it.
+priv fn pull(mut d: Desk, from: (u64, str, bool), to: (u64, str, bool), dx: f32) {
+    let (a, b) = (d.dot(from.0, from.1, from.2) ?? (0.0, 0.0), d.dot(to.0, to.1, to.2) ?? (0.0, 0.0))
+    d.act(.Press { x: a.0, y: a.1 })
+    d.act(.Drag { x: (a.0 + b.0) / 2.0, y: 300.0 })
+    d.act(.Release { x: b.0 + dx, y: b.1 })
+}
+
+test "dragging between dots connects, either way round and onto the row" {
+    let d = desk_with(["audio in", "shape", "output"])
+    pull(mut d, (1, "kick", false), (2, "size", true), 3.0)
+    pull(mut d, (3, "drawing", true), (2, "drawing", false), 0.0)
+    pull(mut d, (1, "lows", false), (2, "hue", true), 40.0)
+    assert d.graph.cables.len() == 3
+    assert d.graph.cable_into(2, "size") == .Some(Cable { from: 1, output: "kick", to: 2, input: "size" })
+    assert d.graph.cable_into(3, "drawing") is .Some(_) && d.graph.cable_into(2, "hue") is .Some(_)
+    assert d.errands.prepare && d.errands.save && d.grab is .Nothing
+}
+
+test "a cable picked up can move, come back unharmed, or be thrown away" {
+    let d = desk_with(["audio in", "shape", "output"])
+    pull(mut d, (1, "kick", false), (2, "size", true), 0.0)
+    d.act(.Press { x: 300.0, y: 100.0 })
+    d.act(.Release { x: 300.0, y: 100.0 })
+    assert d.selected == [2]
+    d.act(.Maths { knob: "size", text: "x * 50" })
+    // Back where it was: the typed formula stays.
+    pull(mut d, (2, "size", true), (2, "size", true), 2.0)
+    assert setting_in(d.graph.nodes[d.graph.at(2) ?? 9].knobs, "size") == .Some("x * 50")
+    // Onto a wrong input: refused, and the old cable stays.
+    pull(mut d, (2, "size", true), (3, "drawing", true), 0.0)
+    assert !d.notice.is_empty() && d.graph.cable_into(2, "size") is .Some(_)
+    pull(mut d, (2, "size", true), (2, "halo", true), 0.0)
+    assert d.graph.cables.len() == 1 && d.graph.cable_into(2, "halo") is .Some(_)
+    pull(mut d, (2, "halo", true), (2, "halo", true), -90.0)
+    assert d.graph.cables.is_empty()
+}
+
+test "nodes move, the canvas pans, and hits follow" {
+    let d = desk_with(["shape", "text"])
+    d.act(.Press { x: 100.0, y: 30.0 })
+    d.act(.Drag { x: 150.0, y: 80.0 })
+    d.act(.Release { x: 150.0, y: 80.0 })
+    let i = d.graph.at(1) ?? 9
+    assert d.graph.nodes[i].x == 70.0 && d.graph.nodes[i].y == 70.0
+    // The one touched last is on top.
+    assert i == 1
+    d.act(.Pan { x: 900.0, y: 600.0 })
+    d.act(.Drag { x: 800.0, y: 590.0 })
+    d.act(.Release { x: 800.0, y: 590.0 })
+    assert d.pan_x == -100.0 && d.pan_y == -10.0 && d.selected == [1]
+    assert d.hit(50.0, 70.0) is .Body { id: 1, .. }
+}
+
+test "several nodes select by box or shift and move together, at any zoom" {
+    let d = desk_with(["shape", "text", "output"])
+    d.act(.Zoom { by: 0.5, x: 0.0, y: 0.0 })
+    // Nodes now start at 10, 110 and 210 points; the box touches the first two.
+    d.act(.Press { x: 5.0, y: 300.0 })
+    d.act(.Drag { x: 130.0, y: 20.0 })
+    assert d.selected == [1, 2]
+    d.act(.Release { x: 130.0, y: 20.0 })
+    d.act(.Press { x: 120.0, y: 15.0 })
+    d.act(.Drag { x: 130.0, y: 35.0 })
+    d.act(.Release { x: 130.0, y: 35.0 })
+    let place = [(n.id, n.x, n.y) for n in d.graph.nodes]
+    assert place.contains((1, 40.0, 60.0)) && place.contains((2, 240.0, 60.0)) && place.contains((3, 420.0, 20.0))
+    assert d.selected == [1, 2]
+    d.act(.Press { x: 220.0, y: 15.0, more: true })
+    d.act(.Release { x: 220.0, y: 15.0 })
+    assert d.selected == [1, 2, 3]
+    d.act(.Press { x: 220.0, y: 15.0, more: true })
+    d.act(.Release { x: 220.0, y: 15.0 })
+    assert d.selected == [1, 2]
+    // A plain click on one of them picks just that one.
+    d.act(.Press { x: 130.0, y: 35.0 })
+    d.act(.Release { x: 131.0, y: 35.0 })
+    assert d.selected == [2]
+    d.act(.SelectAll)
+    d.act(.Delete)
+    assert d.graph.nodes.is_empty()
+}
+
+test "zoom keeps the point under the pointer, has limits, and fit shows everything" {
+    let d = Desk.new(Settings {}, Graph.starter(), "graph.json")
+    let before = (400.0 - d.pan_x) / d.zoom
+    d.act(.Zoom { by: 1.5, x: 400.0, y: 200.0 })
+    assert ((400.0 - d.pan_x) / d.zoom - before).abs() < 0.01 && d.zoom == 1.5
+    d.act(.Zoom { by: 100.0, x: 0.0, y: 0.0 })
+    assert d.zoom == ZOOM_MAX
+    d.act(.Zoom { by: 0.0001, x: 0.0, y: 0.0 })
+    assert d.zoom == ZOOM_MIN
+    d.act(.Fit { w: 600.0, h: 400.0 })
+    for i in 0..d.graph.nodes.len() {
+        let n = d.graph.nodes[i].clone()
+        assert n.x * d.zoom + d.pan_x >= 0.0 && (n.x + NODE_W) * d.zoom + d.pan_x <= 600.0
+        assert n.y * d.zoom + d.pan_y >= 0.0 && (n.y + d.face(i).height()) * d.zoom + d.pan_y <= 400.0
+    }
+}
+
+priv fn text_of(d: Desk) -> str { std.json.encode(d.graph) }
+
+test "every kind of change undoes and redoes, a drag or a typed formula in one go" {
+    let d = desk_with(["audio in", "shape", "output"])
+    let states: Vec<str> = [text_of(d)]
+    // A drag in many small moves, twice in a row.
+    for _ in 0u64..2 {
+        let n = d.graph.nodes[d.graph.at(2) ?? 9].clone()
+        d.act(.Press { x: n.x + 60.0, y: n.y + 10.0 })
+        for i in 1u32..20 { d.act(.Drag { x: n.x + 60.0 + i.to_f32(), y: n.y + 10.0 + 5.0 * i.to_f32() }) }
+        d.act(.Release { x: n.x + 79.0, y: n.y + 105.0 })
+        states.push(text_of(d))
+    }
+    for typed in ["l", "lo", "lows", "lows ", "lows +", "lows + 1"] { d.act(.Maths { knob: "hue", text: typed.clone() }) }
+    states.push(text_of(d))
+    for i in 0u32..9 { d.act(.Slide { knob: "size", value: i.to_f32() * 10.0 }) }
+    states.push(text_of(d))
+    pull(mut d, (1, "kick", false), (2, "halo", true), 0.0)
+    states.push(text_of(d))
+    d.act(.Add { kind: "text" })
+    states.push(text_of(d))
+    d.act(.SelectAll)
+    d.act(.Delete)
+    states.push(text_of(d))
+    assert d.past.len() == states.len() - 1
+
+    for back in 1..states.len() {
+        d.act(.Undo)
+        // Undoing never hands out an id again, so only that number may differ.
+        let wanted = std.json.decode<Graph>(states[states.len() - 1 - back])?
+        assert d.graph.nodes.len() == wanted.nodes.len() && d.graph.cables == wanted.cables
+        for n in wanted.nodes {
+            let m = d.graph.nodes[d.graph.at(n.id) ?? 99].clone()
+            assert m.x == n.x && m.y == n.y && m.knobs == n.knobs
+        }
+    }
+    d.act(.Undo)
+    assert d.past.is_empty() && d.graph.next_id == 5
+    for _ in 1..states.len() { d.act(.Redo) }
+    d.act(.Redo)
+    assert d.graph.nodes.is_empty() && d.future.is_empty()
+    // A new change after an undo ends the redo.
+    d.act(.Undo)
+    d.act(.Add { kind: "glow" })
+    assert d.future.is_empty() && d.graph.nodes[d.graph.nodes.len() - 1].id == 5
+}
+
+test "looking around is nothing to undo" {
+    let d = desk_with(["shape", "output"])
+    d.act(.Press { x: 100.0, y: 30.0 })
+    d.act(.Release { x: 101.0, y: 30.0 })
+    d.act(.Scroll { dx: 5.0, dy: 5.0 })
+    d.act(.Zoom { by: 1.5, x: 0.0, y: 0.0 })
+    d.act(.SelectAll)
+    d.act(.Maths { knob: "hue", text: "lows +" })
+    assert d.past.is_empty() && !d.errands.save
+}
+
+test "projects are made, saved, copied and opened, and other files are left alone" {
+    provide { std.sys.MemFs } {
+        let d = desk_with(["shape"])
+        std.sys.Fs.make_dir_all("projects")?
+        d.act(.SaveAs)
+        assert d.errands.ask == .SaveAs
+        d.turn_to(.SaveAs, "projects/One set.json")
+        assert d.project_name() == "One set" && d.project_problem.is_empty()
+        d.act(.Add { kind: "text" })
+        d.save()
+
+        d.turn_to(.New, "projects/Two.json")
+        assert d.past.is_empty() && d.graph.nodes.len() == 2 && d.errands.fresh
+        d.act(.Add { kind: "glow" })
+        d.save()
+        d.turn_to(.Open, "projects/One set.json")
+        assert d.graph.nodes.len() == 2 && d.graph.nodes[1].kind == "text" && Settings.load().project == "projects/One set.json"
+        assert Graph.load("projects/Two.json")?.nodes.len() == 3
+
+        // Not a project: nothing changes, and it is never written to.
+        std.sys.write_text("notes.json", "{\"a\": 1}")?
+        d.turn_to(.Open, "notes.json")
+        assert d.project_problem.contains("not a project") && d.project_name() == "One set" && d.graph.nodes.len() == 2
+        d.act(.Add { kind: "glow" })
+        d.save()
+        assert std.sys.Fs.read_text("notes.json")? == "{\"a\": 1}"
+    }
+}
+
+test "a wrong formula is shown but the last good one keeps running" {
+    let d = desk_with(["shape"])
+    d.act(.Press { x: 100.0, y: 30.0 })
+    d.act(.LetGo)
+    d.act(.Maths { knob: "hue", text: "kick" })
+    d.act(.Maths { knob: "hue", text: "kick +" })
+    assert d.draft is .Some(t) && t.text == "kick +" && !t.problem.is_empty()
+    assert setting_in(d.graph.nodes[0].knobs, "hue") == .Some("kick")
+    d.act(.Slide { knob: "hue", value: 0.25 })
+    assert d.draft is .None && setting_in(d.graph.nodes[0].knobs, "hue") == .Some("0.25")
+    d.act(.Slide { knob: "size", value: 100.0 })
+    assert setting_in(d.graph.nodes[0].knobs, "size") == .Some("100")
+    d.act(.Reset { knob: "hue" })
+    assert setting_in(d.graph.nodes[0].knobs, "hue") is .None
+    d.act(.Delete)
+    assert d.graph.nodes.is_empty() && d.selected.is_empty()
+}
+
+test "a node of yours can be placed before it builds, and a broken build keeps the old one" {
+    let d = desk_with([])
+    d.act(.Add { kind: "wobble" })
+    let ready = Kind.custom("wobble", 7, "about\tWobbles\nknob\tspeed\t0.5\t0\t1\tfaster\n")?
+    d.take_outcome(Outcome { name: "wobble", kind: .Some(move ready), problem: "" })
+    assert d.trouble_with(1).is_empty() && [o.name.clone() for o in d.face(0).inputs] == ["speed"]
+    d.take_outcome(Outcome { name: "wobble", kind: .None, problem: "line 3 is wrong" })
+    assert d.trouble_with(1) == "line 3 is wrong" && kind_named(d.kinds, "wobble") is .Some(_)
+}
+
+priv fn on_message(mut d: Desk, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    d.act(move msg)
+    cmds
+}
+
+/// Presses, moves in two steps and lets go, in window coordinates.
+priv fn drag_by_mouse(mut scene: ui.Scene<Msg>, mut d: Desk, mut shell: ui.FakeShell, from: (f32, f32), to: (f32, f32)) {
+    scene.input_with(mut d, .Down { x: from.0, y: from.1 }, draw_desk, on_message)
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    scene.input_with(mut d, .Move { x: (from.0 + to.0) / 2.0, y: from.1 }, draw_desk, on_message)
+    scene.input_with(mut d, .Move { x: to.0, y: to.1 }, draw_desk, on_message)
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    scene.input_with(mut d, .Up { x: to.0, y: to.1 }, draw_desk, on_message)
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+}
+
+test "real mouse, wheel and key events reach the canvas" {
+    let d = desk_with(["audio in", "shape"])
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    let (left, top) = (LEFT + 2.0 * GAP, TOP + STRIP)
+    let (a, b) = (d.dot(1, "kick", false) ?? (0.0, 0.0), d.dot(2, "size", true) ?? (0.0, 0.0))
+    drag_by_mouse(mut scene, mut d, mut shell, (left + a.0, top + a.1), (left + b.0, top + b.1))
+    assert d.graph.cable_into(2, "size") == .Some(Cable { from: 1, output: "kick", to: 2, input: "size" })
+    drag_by_mouse(mut scene, mut d, mut shell, (left + 300.0, top + 30.0), (left + 340.0, top + 230.0))
+    let moved = d.graph.at(2) ?? 9
+    assert d.selected == [2] && d.graph.nodes[moved].x == 260.0 && d.graph.nodes[moved].y == 220.0
+    scene.input_with(mut d, .Key { key: .Char { ch: 61 }, mods: ui.Mods { cmd: true } }, draw_desk, on_message)
+    assert d.zoom == 1.25
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    scene.input_with(mut d, .Key { key: .Char { ch: 45 }, mods: ui.Mods { cmd: true } }, draw_desk, on_message)
+    assert d.zoom == 1.0 && d.selected == [2]
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    scene.input_with(mut d, .Wheel { x: left + 500.0, y: top + 500.0, dy: 40.0 }, draw_desk, on_message)
+    assert d.pan_y != 0.0
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    scene.input_with(mut d, .Key { key: .Backspace, mods: ui.Mods {} }, draw_desk, on_message)
+    assert d.graph.at(2) is .None && d.graph.cables.is_empty()
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    scene.input_with(mut d, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true } }, draw_desk, on_message)
+    assert d.graph.at(2) is .Some(_) && d.graph.cables.len() == 1
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    scene.input_with(mut d, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true, shift: true } }, draw_desk, on_message)
+    assert d.graph.at(2) is .None
+}
+
+test "new nodes land beside the others, wherever the canvas is" {
+    let d = Desk.new(Settings {}, Graph.starter(), "graph.json")
+    d.pan_x = -300.0
+    for _ in 0u64..6 { d.act(.Add { kind: "text" }) }
+    for i in 0..d.graph.nodes.len() {
+        for j in 0..i {
+            let (a, b) = (d.graph.nodes[i].clone(), d.graph.nodes[j].clone())
+            assert (a.x - b.x).abs() >= NODE_W || a.y + d.face(i).height() <= b.y || b.y + d.face(j).height() <= a.y
+        }
+    }
+}
+
+test "the whole window lays out without faults whatever is selected" {
+    let d = Desk.new(Settings {}, Graph.starter(), "graph.json")
+    d.folders = ["neon_rings"]
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    for id in 0u64..9 {
+        d.selected = if id == 0 { [] } else if id == 8 { [1, 2] } else { [id] }
+        d.failures = if id == 2 { [Setting { name: "neon_rings", value: "one\ntwo" }] } else { [] }
+        scene.invalidate()
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+        if findings.len() > 0 { provide { std.sys.SystemStdio } { for f in findings { std.sys.Stdio.eprintln("$id: ${f.detail} ${f.rect.x} ${f.rect.y} ${f.rect.w} ${f.rect.h} ${f.measured}") } } }
+        assert findings.is_empty()
+    }
+}
+
+test "learning waits for one control, and skip flips all selected nodes at once" {
+    let d = desk_with(["glow", "trails", "output"])
+    d.act(.Press { x: 100.0, y: 30.0 })
+    d.act(.Release { x: 100.0, y: 30.0 })
+    d.act(.Learn { knob: "amount" })
+    assert d.learning is .Some(_) && d.errands.learn
+    d.act(.Learned { key: "midi 1 cc 7" })
+    assert d.learning is .None && control_of(d.graph.nodes[d.graph.at(1) ?? 9], "amount") == .Some("midi 1 cc 7")
+    // Nothing waits any more, so a second one changes nothing.
+    d.act(.Learned { key: "midi 1 cc 8" })
+    assert d.past.len() == 1
+    d.act(.Undo)
+    assert d.graph.nodes[d.graph.at(1) ?? 9].controls.is_empty()
+    d.act(.SelectAll)
+    d.act(.Skip)
+    assert d.past.len() == 1 && setting_in(d.graph.nodes[d.graph.at(1) ?? 9].knobs, SKIP) == .Some("1") && setting_in(d.graph.nodes[d.graph.at(3) ?? 9].knobs, SKIP) is .None
+    d.act(.Skip)
+    assert setting_in(d.graph.nodes[d.graph.at(2) ?? 9].knobs, SKIP) is .None
+}
+
+test "the dot on a node's header takes a cable to skip it" {
+    let d = desk_with(["audio in", "glow"])
+    pull(mut d, (1, "kick", false), (2, SKIP, true), 0.0)
+    assert d.graph.cable_into(2, SKIP) is .Some(_) && setting_in(d.graph.nodes[d.graph.at(2) ?? 9].knobs, SKIP) == .Some("x")
+}
+
+test "names and controls read well" {
+    assert label("neon_rings") == "Neon rings" && label("midi in") == "MIDI in" && label("3d shape") == "3D shape"
+    assert control_label("midi 1 cc 74") == "MIDI CC 74" && control_label("midi 10 note 36") == "MIDI note 36, channel 10" && control_label("osc /1/fader") == "OSC /1/fader"
+}
+
+test "a resize moves everything at once, without drawing anew" {
+    let d = desk_with(["shape", "output"])
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    // The system only takes the quick way for a drawing that never asked for the window's size.
+    assert !scene.reads_viewport()
+    for (w, h) in [(1080.0f32, 700.0f32), (2200.0, 1300.0)] {
+        scene.input_with(mut d, .Resize { width: w, height: h }, draw_desk, on_message)
+        let kind = scene.step_outline_with(d, mut shell, ui.OutlineText {}, |_, _| { assert false })
+        assert kind is .Relayout
+        let root = ui.key("root")
+        let (canvas, right) = (scene.rect_of(root.child("middle").child("canvas")) ?? ui.Rect.zero(), scene.rect_of(root.child("right")) ?? ui.Rect.zero())
+        assert (canvas.w - (w - LEFT - RIGHT - 4.0 * GAP)).abs() < 1.0 && (canvas.h - (h - TOP - STRIP - GAP)).abs() < 1.0
+        assert (right.x + right.w - (w - GAP)).abs() < 1.0
+    }
+}
+
+test "copies keep their settings and cables, also in another scene or project" {
+    let d = desk_with(["audio in", "shape", "glow", "output"])
+    pull(mut d, (1, "kick", false), (2, "size", true), 0.0)
+    pull(mut d, (2, "drawing", false), (3, "drawing", true), 0.0)
+    pull(mut d, (3, "drawing", false), (4, "drawing", true), 0.0)
+    d.selected = [2, 3]
+    d.act(.Duplicate)
+    // The kick still drives it, and it is a step of its own.
+    assert d.selected == [5, 6] && d.graph.cable_into(5, "size") is .Some(k) && k.from == 1
+    assert d.graph.cable_into(6, "drawing") is .Some(c) && c.from == 5 && d.graph.nodes[4].knobs == d.graph.nodes[d.graph.at(2) ?? 9].knobs
+    d.act(.Undo)
+    assert d.graph.nodes.len() == 4
+    d.act(.SelectAll)
+    d.act(.Copy)
+    let text = (d.errands.copy ?? "").clone()
+
+    // In an empty scene its Output stays the only one.
+    d.act(.AddScene { copy: false })
+    d.selected = []
+    d.paste(text, 900.0, 800.0)
+    let here = [n.kind.clone() for n in d.graph.nodes if n.scene == d.graph.scene]
+    assert here.len() == 5 && [k.clone() for k in here if k == "output"].len() == 1
+    for id in d.selected { assert d.graph.at(id) is .Some(i) && d.graph.nodes[i].scene == d.graph.scene }
+
+    // In another project, where the ids mean something else.
+    let other = desk_with(["glow", "text", "audio in"])
+    other.project = "other.json"
+    let part = d.graph.part_of([2], d.project)
+    other.paste(std.json.encode(part), 900.0, 800.0)
+    let new = other.selected[0]
+    assert other.graph.cable_into(new, "size") is .Some(c) && c.from == 3
+    other.graph.remove(3)
+    other.paste(std.json.encode(part), 900.0, 800.0)
+    // Without anything to hear, the knob goes back to how it starts.
+    assert other.graph.cable_into(other.selected[0], "size") is .None && other.graph.at(other.selected[0]) is .Some(i) && setting_in(other.graph.nodes[i].knobs, "size") is .None
+}
+
+test "pasting shows where things land, never hides them, and refuses other text" {
+    let d = desk_with(["shape"])
+    d.selected = [1]
+    d.act(.Cut)
+    let text = (d.errands.copy ?? "").clone()
+    assert d.graph.nodes.is_empty() && d.past.len() == 1
+    d.paste(text, 900.0, 800.0)
+    d.paste(text, 900.0, 800.0)
+    assert d.graph.nodes[0].x == 20.0 && d.graph.nodes[1].x == 44.0 && d.past.len() == 3
+    d.pan_x = -5000.0
+    d.paste(text, 900.0, 800.0)
+    let x = d.graph.nodes[2].x + d.pan_x
+    assert x >= 0.0 && x < 900.0
+    for wrong in ["", "hello", "{}", "[1]", "{\"livebeat\":\"nodes\",\"project\":\"\",\"nodes\":[],\"cables\":[]}"] {
+        d.paste(wrong, 900.0, 800.0)
+        assert d.graph.nodes.len() == 3 && !d.notice.is_empty() && d.past.len() == 4
+    }
+    d.selected = []
+    d.act(.Duplicate)
+    d.act(.Copy)
+    d.act(.Cut)
+    assert d.graph.nodes.len() == 3 && d.past.len() == 4
+}
+
+test "scenes are added, changed and removed as steps, and undo never changes the picture on screen" {
+    let d = desk_with(["shape", "output"])
+    d.act(.AddScene { copy: true })
+    let two = d.graph.scene
+    assert two != 0 && d.graph.nodes.len() == 4 && d.errands.show && d.graph.scenes[1].name == "Scene 2" && d.is_bare() == false
+    for typed in ["D", "Dr", "Drop"] { d.act(.NameScene { text: typed.clone() }) }
+    d.act(.StyleTime { seconds: 0.04 })
+    assert d.graph.scenes[1].name == "Drop" && d.graph.transition.seconds == 0.1 && d.past.len() == 3
+    d.act(.SelectAll)
+    assert d.selected.len() == 2
+    d.act(.ShowPlace { place: 0 })
+    d.act(.ShowPlace { place: 7 })
+    assert d.graph.scene == 0 && d.selected.is_empty() && d.past.len() == 3
+    // The steps were made in the other scene: they are undone there, while this one stays.
+    d.act(.Undo)
+    assert d.graph.scene == 0 && d.notice.contains("Drop") && d.graph.transition.seconds == 1.0
+    d.act(.Redo)
+    assert d.graph.scene == 0 && d.notice.contains("Drop") && d.graph.transition.seconds == 0.1
+    d.act(.Show { scene: two })
+    d.act(.ShiftScene { right: false })
+    d.act(.ShiftScene { right: false })
+    assert d.graph.scenes[0].id == two && d.past.len() == 4
+    d.act(.RemoveScene)
+    assert d.graph.scene == 0 && d.graph.nodes.len() == 2
+    d.act(.RemoveScene)
+    assert d.graph.scenes.len() == 1
+    for _ in 0u64..5 { d.act(.Undo) }
+    // The scene on screen is only left when it is not there any more.
+    assert d.graph.scenes.len() == 1 && d.graph.scene == 0 && d.graph.nodes.len() == 2 && d.past.is_empty()
+    for _ in 0u64..5 { d.act(.Redo) }
+    assert d.graph.scenes.len() == 1
+}
+
+test "each scene keeps its own nodes, view and control" {
+    let d = desk_with(["shape", "output"])
+    d.act(.Zoom { by: 0.5, x: 0.0, y: 0.0 })
+    d.act(.AddScene { copy: false })
+    let two = d.graph.scene
+    assert d.zoom == 1.0 && d.hit(100.0, 30.0) is .Body { id: 4, .. }
+    d.act(.Show { scene: 0 })
+    assert d.zoom == 0.5 && d.hit(30.0, 15.0) is .Body { id: 1, .. }
+    d.act(.LearnScene)
+    d.act(.Learned { key: "midi 1 note 36" })
+    d.act(.Show { scene: two })
+    d.act(.LearnScene)
+    d.act(.Learned { key: "midi 1 note 36" })
+    assert d.graph.scenes[0].control.is_empty() && d.graph.scenes[1].control == "midi 1 note 36"
+    d.act(.LearnScene)
+    d.act(.LearnScene)
+    assert d.learning is .None
+    d.act(.ForgetScene)
+    assert d.graph.scenes[1].control.is_empty()
+}
+
+test "keys copy, paste and change scenes, but not while a name is typed" {
+    let d = desk_with(["shape", "output"])
+    d.act(.AddScene { copy: true })
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let cmd = ui.Mods { cmd: true }
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    scene.input_with(mut d, .Key { key: .Char { ch: 49 }, mods: cmd }, draw_desk, on_message)
+    assert d.graph.scene == 0
+    d.selected = [1]
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    scene.input_with(mut d, .Key { key: .Char { ch: 99 }, mods: cmd }, draw_desk, on_message)
+    assert d.errands.copy is .Some(_)
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    scene.input_with(mut d, .Key { key: .Char { ch: 118 }, mods: cmd }, draw_desk, on_message)
+    assert d.errands.paste is .Some(_)
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    scene.input_with(mut d, .Key { key: .Char { ch: 100 }, mods: cmd }, draw_desk, on_message)
+    assert d.graph.nodes.len() == 5
+}
+
+test "with the cue on, nothing done on the canvas reaches the screen until it goes live" {
+    let d = Desk.new(Settings {}, Graph.starter(), "graph.json")
+    // Without a cue there is nothing to send.
+    d.act(.GoLive)
+    d.act(.Cue)
+    assert d.cueing && d.cue() is .None && !d.errands.show
+    d.act(.AddScene { copy: true })
+    let two = d.graph.scene
+    assert two != 0 && d.live == 0 && d.cue() == .Some(two) && !d.errands.show
+    d.act(.ShowPlace { place: 0 })
+    d.act(.ShowPlace { place: 1 })
+    d.act(.StyleTime { seconds: 2.0 })
+    // Undoing the scene itself leaves the canvas with the show.
+    d.act(.Undo)
+    d.act(.Undo)
+    assert d.graph.scenes.len() == 1 && d.graph.scene == 0 && d.live == 0 && !d.errands.show
+    d.act(.Redo)
+    d.act(.ShowPlace { place: 1 })
+    d.act(.GoLive)
+    assert d.live == two && d.graph.scene == two && d.errands.show && d.cueing && d.cue() is .None
+    d.errands.show = false
+    // A pad: the canvas stays.
+    d.act(.ShowPlace { place: 0 })
+    d.went_live(0)
+    d.act(.ShowPlace { place: 1 })
+    assert d.cue() == .Some(two)
+    // Removing the prepared scene does not touch the show, and turning the cue off neither.
+    d.act(.RemoveScene)
+    assert d.graph.scene == 0 && d.live == 0 && !d.errands.show
+    d.act(.Undo)
+    d.act(.ShowPlace { place: 1 })
+    d.act(.Cue)
+    assert !d.cueing && d.graph.scene == 0 && !d.errands.show
+    d.act(.ShowPlace { place: 1 })
+    assert d.live == two && d.errands.show
+}
+
+test "removing the live scene by undo with the cue on shows one that is there" {
+    let d = Desk.new(Settings {}, Graph.starter(), "graph.json")
+    d.act(.Cue)
+    d.act(.AddScene { copy: true })
+    d.act(.GoLive)
+    d.act(.ShowPlace { place: 0 })
+    d.errands.show = false
+    d.act(.Undo)
+    assert d.graph.scenes.len() == 1 && d.live == 0 && d.graph.scene == 0 && d.errands.show
+}
+
+test "a project saves the scene on screen, not the one in the cue" {
+    provide { std.sys.MemFs } {
+        let d = Desk.new(Settings {}, Graph.starter(), "graph.json")
+        d.act(.Cue)
+        d.act(.AddScene { copy: true })
+        let two = d.graph.scene
+        d.save()
+        assert Graph.load("graph.json")?.scene == 0 && d.graph.scene == two && d.live == 0
+        // Another project starts with its own scene on both.
+        d.turn_to(.New, "b.json")
+        assert d.cue() is .None && d.live == d.graph.scene && !d.errands.show && d.errands.fresh
+    }
+}
+
+test "the window lays out without faults while a scene is prepared, also when it is small" {
+    let d = Desk.new(Settings {}, Graph.starter(), "graph.json")
+    d.act(.Cue)
+    d.cue_waits = true
+    for (w, h) in [(1480.0f32, 860.0f32), (1080.0, 700.0)] {
+        let scene = ui.Scene.open<Msg>(1024, w, h)
+        let shell = ui.FakeShell {}
+        for step in 0u64..3 {
+            if step == 1 { d.act(.AddScene { copy: true }) }
+            if step == 2 { d.act(.SelectAll) }
+            scene.invalidate()
+            let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+            let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+            if findings.len() > 0 { provide { std.sys.SystemStdio } { for f in findings { std.sys.Stdio.eprintln("$w $step: ${f.detail} ${f.rect.x} ${f.rect.y} ${f.rect.w} ${f.rect.h} ${f.measured}") } } }
+            assert findings.is_empty()
+        }
+        scene.input_with(mut d, .Key { key: .Enter, mods: ui.Mods { cmd: true } }, draw_desk, on_message)
+        assert d.cue() is .None
+    }
+}
+
+test "the live picture says what a click does while the pointer is on it, and does it" {
+    let d = Desk.new(Settings {}, Graph.starter(), "graph.json")
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let right = ui.key("root").child("right")
+    for (cueing, open) in [(false, false), (false, true), (true, false), (true, true)] {
+        if cueing && !d.cueing { d.act(.Cue); d.act(.AddScene { copy: true }) }
+        d.screen = open
+        d.errands.screen = .None
+        // With the cue on, the live picture is the small one on top.
+        let hint = (if cueing { right.child("show") } else { right }).child("picture").child("hint")
+        let (x, y) = (1480.0 - RIGHT - GAP + 60.0, TOP + 50.0)
+        for (at, shown) in [(400.0f32, false), (x, true)] {
+            scene.input_with(mut d, .Move { x: at, y }, draw_desk, on_message)
+            for _ in 0u64..2 {
+                scene.invalidate()
+                let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+            }
+            assert (scene.rect_of(hint) is .Some(_)) == shown
+            assert ui.lint_layout(scene, ui.LayoutLintConfig {}).is_empty()
+        }
+        scene.input_with(mut d, .Down { x, y }, draw_desk, on_message)
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        scene.input_with(mut d, .Up { x, y }, draw_desk, on_message)
+        assert d.errands.screen == .Some(!open)
+    }
+}
+
+test "the menu lists recent projects once each, opens them, and drops one that is gone" {
+    provide { std.sys.MemFs } {
+        let d = desk_with(["shape"])
+        d.home = "/live"
+        std.sys.Fs.make_dir_all("projects")?
+        d.turn_to(.SaveAs, "projects/A.json")
+        d.turn_to(.New, "projects/B.json")
+        d.turn_to(.SaveAs, "projects/C.json")
+        assert d.settings.recent == ["projects/C.json", "projects/B.json", "projects/A.json"] && d.errands.menu
+        let .Some(msg) = d.menu_message(102) else { assert false; return }
+        d.act(msg)
+        assert d.errands.open == .Some("projects/A.json")
+        d.reopen("projects/A.json")
+        assert d.project_name() == "A" && d.settings.recent == ["projects/A.json", "projects/C.json", "projects/B.json"]
+        // The same file by its whole path, as the system's window gives it.
+        d.project = "/live/projects/C.json"
+        d.remember_project()
+        assert d.settings.recent == ["projects/C.json", "projects/A.json", "projects/B.json"]
+        std.sys.Fs.remove("projects/B.json")?
+        d.reopen("projects/B.json")
+        assert d.project_problem.contains("not there any more") && d.settings.recent.len() == 2 && d.graph.nodes.len() == 1
+        d.save()
+        assert Settings.load().recent == d.settings.recent
+        for i in 0u64..15 { d.settings.remember("$i.json") }
+        assert d.settings.recent.len() == 10 && d.settings.recent[0] == "14.json"
+        d.act(.ForgetRecent)
+        assert d.settings.recent.is_empty() && d.menu_message(100) is .None && d.menu_message(0) is .None
+        assert d.menu_message(1) is .Some(.NewProject) && d.menu_message(4) is .Some(.SaveAs)
+    }
+}
+
+test "tabs keep a least width, scroll only when they must, and bring the scene at work into sight" {
+    // Few: as wide as they may be. More: narrower, still without a scrollbar.
+    assert tab_places(3, 0, 600.0, 0.0, true) == (150.0f32, 0.0f32, 0.0f32)
+    assert tab_places(5, 4, 616.0, 99.0, true) == (120.0f32, 0.0f32, 0.0f32)
+    // Ten of 110 and the gaps between are 1136.
+    assert tab_places(10, 0, 600.0, 0.0, true) == (110.0f32, 536.0f32, 0.0f32)
+    assert tab_places(10, 9, 600.0, 0.0, true).2 == 536.0 && tab_places(10, 4, 600.0, 0.0, true).2 == 0.0
+    assert tab_places(10, 0, 600.0, 300.0, true).2 == 0.0 && tab_places(10, 0, 600.0, 300.0, false).2 == 300.0
+    assert tab_places(10, 0, 600.0, 9999.0, false).2 == 536.0
+}
+
+test "many scenes scroll by wheel, bar and key without faults, also in the smallest window" {
+    let d = desk_with(["shape", "output"])
+    for _ in 0u64..13 { d.act(.AddScene { copy: true }) }
+    for typed in ["A very long name that will never fit on a tab"] { d.act(.NameScene { text: typed.clone() }) }
+    for (w, h) in [(1480.0f32, 860.0f32), (1080.0, 700.0)] {
+        let scene = ui.Scene.open<Msg>(2048, w, h)
+        let shell = ui.FakeShell {}
+        let left = LEFT + 2.0 * GAP
+        d.act(.ShowPlace { place: 0 })
+        for step in 0u64..5 {
+            // A little at a time, so tabs are cut on both sides.
+            if step == 1 || step == 2 { scene.input_with(mut d, .Wheel { x: left + 60.0, y: TOP + 10.0, dy: 47.0 }, draw_desk, on_message) }
+            if step == 2 { assert d.tabs_at > 0.0 && !d.tabs_follow && d.pan_y == 0.0 }
+            if step == 3 { drag_by_mouse(mut scene, mut d, mut shell, (left + 20.0, TOP + 34.0), (left + 400.0, TOP + 34.0)); assert d.tabs_at > 94.0 }
+            if step == 4 { d.act(.ShowPlace { place: 1 }); assert d.tabs_follow }
+            scene.invalidate()
+            let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+            let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+            if findings.len() > 0 { provide { std.sys.SystemStdio } { for f in findings { std.sys.Stdio.eprintln("$w $step: ${f.detail} ${f.rect.x} ${f.rect.y} ${f.rect.w} ${f.rect.h} ${f.measured}") } } }
+            assert findings.is_empty()
+        }
+        // The first tab in sight is a real button.
+        d.act(.ScrollTabs { x: 30.0 })
+        scene.invalidate()
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        let at = (left + 20.0, TOP + 12.0)
+        scene.input_with(mut d, .Down { x: at.0, y: at.1 }, draw_desk, on_message)
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        scene.input_with(mut d, .Up { x: at.0, y: at.1 }, draw_desk, on_message)
+        assert d.graph.scene == d.graph.scenes[0].id
+    }
+}

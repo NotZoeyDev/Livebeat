@@ -1,0 +1,22 @@
+namespace livebeat
+
+test "percentiles use the nearest rank whatever the input order" {
+    let samples: Vec<f32> = [(100 - i).to_f32() for i in 0u64..100]
+    let .Some(spread) = Spread.of(mut samples) else { fail NotFound {} }
+    assert spread == Spread { p50: 50.0, p95: 95.0, max: 100.0 }
+}
+
+test "one sample is every percentile and none is no spread" {
+    let one: Vec<f32> = [7.5]
+    assert Spread.of(mut one) == .Some(Spread { p50: 7.5, p95: 7.5, max: 7.5 })
+    let none: Vec<f32> = []
+    assert Spread.of(mut none) is .None
+}
+
+test "both ways of writing shaders are completed, and other text is refused" {
+    assert (try wrap_shadertoy("just some notes")) is .Err(_)
+    assert wrap_shadertoy("void mainImage(out vec4 c, in vec2 p) { c = vec4(1.0); }")?.contains("mainImage(color")
+    let sandbox = wrap_shadertoy("#version 120\nuniform float time;\nuniform vec2 mouse, resolution;\nvoid main( void ) { gl_FragColor = vec4(time); }")?
+    assert !sandbox.contains("uniform float time") && !sandbox.contains("#version 120") && !sandbox.contains("gl_FragColor")
+    assert sandbox.contains("time = iTime;") && sandbox.contains("mouse = vec2(0.5);") && sandbox.contains("resolution = viz_resolution.xy;") && !sandbox.contains("surfacePosition =")
+}

@@ -1,0 +1,65 @@
+/// The nodes that draw the sound itself: bars of rising pitch, and the wave.
+namespace livebeat
+
+/// How many pitches and points of the wave [[Listener.sound]] gives, the twins of `VIZ_BARS` and
+/// `VIZ_WAVE` in `native/viz.h`.
+pub const BARS: u64 = 64
+pub const WAVE: u64 = 256
+pub const SOUND: u64 = BARS + WAVE
+
+/// The value at `at`, 0 to 1, along `list`.
+priv fn along(list: [f32], at: f32) -> f32 {
+    let place = std.f32.clamp(at, 0.0, 1.0) * (list.len - 1).to_f32()
+    let i = std.num.min<u64>(place.to_u64(), list.len - 2)
+    list[i] + (list[i + 1] - list[i]) * (place - i.to_f32())
+}
+
+/// `k`: bars, height, width, radius, thickness, rainbow, then x, y, turn, opacity, hue, colour, light.
+pub fn draw_spectrum(k: [f32], ring: bool, sound: [f32], mut out: [stage.Shape]) -> u64 {
+    let n: u64 = 0
+    let bars = k[0].to_u64()
+    let count = bars.to_f32()
+    let step = if ring { stage.TAU * k[3] / count } else { k[2] / count }
+    let wide = std.f32.max(step * k[4], 1.0)
+    for i in 0..bars {
+        let at = (i.to_f32() + 0.5) / count
+        // Around a ring the low notes sit at the bottom and both halves are alike.
+        let pitch = if ring { 1.0 - (2.0 * at - 1.0).abs() } else { at }
+        let tall = std.f32.max(along(sound[0..BARS], pitch) * k[1], wide * 0.5)
+        let bar = if ring {
+            let angle = at * stage.TAU - stage.TAU * 0.25
+            let (sn, cs) = std.f32.sin_cos(angle)
+            let far = k[3] + tall * 0.5
+            stage.rect(far * cs, far * sn, tall, wide).turn(angle)
+        } else { stage.rect((at - 0.5) * k[2], tall * 0.5, wide, tall) }
+        let color = stage.oklch(k[12], k[11] * 0.32, k[10] + k[5] * pitch)
+        stage.put(mut out, mut n, bar.round(wide * 0.3).paint(color).fade(k[9]).place(k[6], k[7], 1.0, k[8] * stage.TAU))
+    }
+    n
+}
+
+/// `k`: height, width, radius, thickness, halo, then x, y, turn, opacity, hue, colour, light.
+pub fn draw_waveform(k: [f32], ring: bool, sound: [f32], mut out: [stage.Shape]) -> u64 {
+    let n: u64 = 0
+    let wave = sound[BARS..SOUND]
+    let color = stage.oklch(k[11], k[10] * 0.32, k[9])
+    let before = (0.0f32, 0.0f32)
+    let points: u64 = 128
+    for i in 0..points + 1 {
+        let at = i.to_f32() / points.to_f32()
+        let up = along(wave, at) * k[0] * 0.5
+        let here = if ring {
+            // The end is bent back to the start, or the ring would have a step in it.
+            let close = std.f32.smoothstep(0.88, 1.0, at)
+            let (sn, cs) = std.f32.sin_cos(at * stage.TAU)
+            let far = std.f32.max(k[2] + up * (1.0 - close) + along(wave, 0.0) * k[0] * 0.5 * close, 0.0)
+            (far * cs, far * sn)
+        } else { ((at - 0.5) * k[1], up) }
+        if i > 0 {
+            let line = stage.line(before.0, before.1, here.0, here.1, k[3])
+            stage.put(mut out, mut n, line.glow(k[4]).paint(color).fade(k[8]).place(k[5], k[6], 1.0, k[7] * stage.TAU))
+        }
+        before = here
+    }
+    n
+}

@@ -1,0 +1,136 @@
+namespace livebeat
+
+priv const VERSION: str = "0.1.0"
+priv const REPORT_NS: u64 = 5_000_000_000
+
+/// Live music visuals at 1080p60 into a Syphon server. Opens the window; with --headless it runs
+/// the project in the terminal instead. `livebeat mcp` lets agents work on the open show, and
+/// `livebeat preview` renders pictures away from it.
+@derive(cli.Command)
+priv struct Cli {
+    @cli.Command(value_name: "NAME", help: "Syphon server name (default: Visuals)")
+    priv name: Option<str>
+    @cli.Command(value_name: "FILE", complete: "files", help: "Project to open and save (default: the last one open)")
+    priv graph: Option<str>
+    @cli.Command(value_name: "DEVICE", help: "Audio input, by any part of its name (default: the last one used)")
+    priv input: Option<str>
+    @cli.Command(value_name: "PORT", help: "Where OSC messages arrive (default: the last one used, 8000 at first)")
+    priv osc: Option<u64>
+    @cli.Command(help: "Run without the window")
+    priv headless: bool
+    @cli.Command(value_name: "N", help: "With --headless: stop after N seconds")
+    priv seconds: Option<u64>
+    @cli.Command(value_name: "FILE", complete: "files", help: "With --headless: run a shader file instead of a project")
+    priv glsl: Option<str>
+}
+
+/// Runs the main thread's loop, reporting every few seconds, until a stop or the time limit.
+priv fn supervise(e: Engine, mut graph: Graph, kinds: [Kind], limit_ns: Option<u64>) needs { Host, Renderer, std.sys.Fs, std.sys.Stdio } {
+    let start = std.perf.now_ns()
+    let samples: Vec<f32> = Vec.filled(4096, 0.0f32)
+    let load = [0.0f32; 3]
+    let tended = start
+    loop (reported: u64 = start, rendered: u64 = 0) {
+        Host.pump(50)
+        // A pad may have moved on to another scene.
+        let on_screen = e.player.with { mut p => p.heading() }
+        graph.scene = on_screen
+        if receive_osc(mut graph, kinds) {
+            let (steps, _) = prepare(graph, kinds)
+            swap_in(e, graph, move steps, false)
+            if graph.scene != on_screen { let to = graph.scene; e.player.with { mut p => p.show(to) } }
+        }
+        let now = std.perf.now_ns()
+        if now - tended > 1_000_000_000 {
+            tended = now
+            let inputs = e.player.with { mut p => p.live_inputs() }
+            let _ = tend_live(inputs)
+        }
+        if limit_ns is .Some(limit) && now - start >= limit { Renderer.request_stop() }
+        let stopping = Renderer.stop_requested() == 1
+        if !stopping && now - reported < REPORT_NS { continue(reported, rendered) }
+
+        let total = e.rendered.load(.Relaxed)
+        let count = Renderer.take_gpu_ms(mut samples)
+        let gpu = match Spread.of(mut samples.items.slice_mut(0, count)) {
+            .Some(s) => "${fixed(s.p50.to_f64(), 2)} / ${fixed(s.p95.to_f64(), 2)} / ${fixed(s.max.to_f64(), 2)} ms",
+            .None => "no frames",
+        }
+        let fps = (total - rendered).to_f64() * 1e9 / (now - reported).to_f64()
+        Renderer.load(mut load)
+        let music = e.music.with { m => m }
+        let tempo = if e.locked.load(.Relaxed) == 0 { "no beat yet" } else { "${fixed(music.bpm.to_f64(), 1)} bpm" }
+        std.sys.Stdio.eprintln("${(now - start) / 1_000_000_000}s  ${fixed(fps, 1)} fps  missed ${e.missed.load(.Relaxed)}  gpu p50/p95/max $gpu  $tempo  kicks ${music.kicks}  shapes ${load[0].to_u64()} over ${fixed(load[1].to_f64(), 1)} screens in ${load[2].to_u64()} passes  thermal ${thermal_name(Renderer.thermal_state())}  receiver ${if Renderer.has_clients() == 1 { "yes" } else { "no" }}  gpu errors ${Renderer.gpu_errors()}")
+        for k in kinds {
+            if k.job is .Custom { handle } && node_failure(handle) is .Some(why) { std.sys.Stdio.eprintln("${k.name} is switched off: $why") }
+        }
+        if stopping { break }
+        continue(now, total)
+    }
+}
+
+/// Builds what `g` uses and puts it on screen, telling what is wrong on the way.
+priv fn show_graph(e: Engine, g: Graph) -> Vec<Kind> needs { Renderer, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let kinds = kinds_for(g)
+    let (steps, troubles) = prepare(g, kinds)
+    for t in troubles { std.sys.Stdio.eprintln("node ${t.node}: ${t.message}") }
+    swap_in(e, g, move steps, true)
+    kinds
+}
+
+priv fn run(c: Cli)
+    needs { Host, Renderer, ui.WindowHost, ui.MacUnsafeHost, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
+    fails { GraphError, NativeError, WindowError, std.sys.IoError }
+{
+    let name = c.name.clone() ?? "Visuals"
+    let settings = Settings.load()
+    // The last project may have been moved or deleted since.
+    let last = if std.sys.Fs.exists(settings.project)? { settings.project.clone() } else { DEFAULT_PROJECT.clone() }
+    let graph_file = c.graph.clone() ?? last
+    if c.input is .Some(i) { settings.input = i.clone() }
+    if c.osc is .Some(port) { settings.osc_port = port.to_u32() }
+    let graph = if c.glsl is .Some(file) { Graph.of_shader(file) } else { Graph.load(graph_file)? }
+    check_native(Host.open(name, WIDTH, HEIGHT, stage.MAX_SHAPES.to_u32()))?
+    defer Host.close()
+    defer Host.audio_stop()
+
+    let e = Engine.new()
+    defer Engine.release(move e)
+    if !c.headless { return run_window(e, move settings, move graph, graph_file)? }
+
+    let kinds = show_graph(e, graph)
+    check_native(Host.audio_start(settings.input))?
+    check_native(Host.midi_start())?
+    check_native(Host.osc_start(settings.osc_port))?
+    std.sys.Stdio.eprintln("${c.glsl ?? graph_file} on Syphon server \"$name\", ${WIDTH}x$HEIGHT at $FPS fps, listening to ${settings.input}. Ctrl-C stops.")
+    let limit_ns: Option<u64> = match c.seconds { .Some(s) => .Some(s * 1_000_000_000), .None => .None }
+    scope {
+        let renderer = fork { render_loop(e) }
+        supervise(e, mut graph, kinds, limit_ns)
+        std.tasks.Task.join_ok(move renderer)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.FsSys, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks, Host, Renderer, ui.WindowHost, ui.MacUnsafeHost } {
+        let args = std.os.args()
+        if args.len() > 0 {
+            if args[0] == "mcp" { return serve_agents() }
+            if args[0] == "hold-midi" { Host.midi_hold(); return 0 }
+            if args[0] == TRY_NODE && args.len() == 2 { return try_node(args[1]) }
+            if args[0] == PREVIEW_WORD { return preview(args.view_of()[1..args.len()]) }
+        }
+        let c: Cli = try { cli.parse_versioned<Cli>("livebeat", VERSION, args)? } catch {
+            u => return match u.kind {
+                .Version | .Help { .. } | .Completion { .. } => { std.sys.Stdio.eprintln(u.message); 0 },
+                .Error { .. } => { let code = u.code; std.sys.Stdio.eprintln(cli.show(move u)); code },
+            },
+        }
+        try { run(c)?; 0 } catch {
+            GraphError { message } => { std.sys.Stdio.eprintln("livebeat: $message"); 1 },
+            WindowError {} => { std.sys.Stdio.eprintln("livebeat: could not open the window"); 1 },
+            NativeError { message } => { std.sys.Stdio.eprintln("livebeat: $message"); 1 },
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("livebeat: $path: $kind"); 1 },
+        }
+    }
+}

@@ -1,0 +1,1205 @@
+/// The window: what it shows and what each action does. `desk_view.blood` and `canvas.blood`
+/// draw it.
+namespace livebeat
+
+/// How many steps can be undone.
+const MOST_UNDOS: u64 = 200
+
+/// The window could not open.
+@derive(Copy, Show)
+pub struct WindowError {}
+
+pub enum Msg {
+    ToggleInputs
+    /// Opens the output's window, or closes it, full screen or not.
+    ToggleScreen
+    PickInput { input: u64 }
+    Reload
+    Undo
+    Redo
+    NewProject
+    OpenProject
+    OpenRecent { path: str }
+    ForgetRecent
+    Save
+    SaveAs
+    Add { kind: str }
+    Delete
+    SelectAll
+    /// Moves the selected Switch on now.
+    Next
+    /// The pointer on the canvas, in points from its corner. `more` adds to the selection.
+    Press { x: f32, y: f32, more: bool = false, twice: bool = false }
+    Pan { x: f32, y: f32 }
+    Drag { x: f32, y: f32 }
+    Release { x: f32, y: f32 }
+    LetGo
+    Scroll { dx: f32, dy: f32 }
+    /// Zooms by a factor, keeping the point under `x`, `y` in place.
+    Zoom { by: f32, x: f32, y: f32 }
+    /// Shows the whole graph in a canvas this large.
+    Fit { w: f32, h: f32 }
+    /// Leaves the selected nodes out, or takes them in again.
+    Skip
+    Copy
+    Cut
+    /// Puts down what was copied, in a canvas this large.
+    Paste { w: f32, h: f32 }
+    Duplicate
+    /// Folds the selected nodes into a group, or unfolds the selected group.
+    Fold
+    Unfold
+    OpenGroup { id: u64 }
+    CloseGroup
+    /// These change the selected group.
+    NameGroup { text: str }
+    /// Shows something of a node on its group, or hides it.
+    ShowPort { node: u64, name: str, is_word: bool, on: bool }
+    /// Keeps the selected group in the library.
+    SaveGroup
+    AddSaved { name: str }
+    /// Puts a scene on the canvas, and on screen too unless the cue is on.
+    Show { scene: u64 }
+    ShowPlace { place: u64 }
+    /// Scrolls the row of scenes to `x`.
+    ScrollTabs { x: f32 }
+    /// Turns the cue on or off: preparing a scene on the canvas while another one is on screen.
+    Cue
+    /// Puts the scene on the canvas on screen.
+    GoLive
+    /// Adds a scene, a copy of this one or an empty one, and shows it.
+    AddScene { copy: bool }
+    /// These change the scene on the canvas.
+    RemoveScene
+    NameScene { text: str }
+    ShiftScene { right: bool }
+    LearnScene
+    ForgetScene
+    /// How the show changes scenes, by the place in [[STYLES]], and how long that takes.
+    Style { place: u64 }
+    StyleTime { seconds: f32 }
+    /// Turns the rules on or off.
+    Auto
+    /// Opens a part of the project's own settings, by its place in [[PANELS]].
+    Panel { place: u64 }
+    /// A rule that holds in every scene and leads to the next one.
+    AddRule { formula: str }
+    RemoveRule { id: u64 }
+    TypeRule { id: u64, text: str }
+    /// Keeps a rule to the scene on the canvas, or not.
+    LimitRule { id: u64, here: bool }
+    OpenGoals { id: u64 }
+    /// Leads a rule to one of [[GOALS]], or to the scene that many places after them.
+    LeadRule { id: u64, goal: u64 }
+    AddShared
+    RemoveShared { id: u64 }
+    NameShared { id: u64, text: str }
+    TypeShared { id: u64, text: str }
+    LearnShared { id: u64 }
+    ForgetShared { id: u64 }
+    /// Waits for a MIDI or OSC control to move and gives it the knob, or stops waiting. Here and below,
+    /// `node` is the one meant, 0 for the one selected.
+    Learn { knob: str, node: u64 = 0 }
+    Learned { key: str }
+    StopLearning
+    Maths { knob: str, text: str, node: u64 = 0 }
+    Slide { knob: str, value: f32, node: u64 = 0 }
+    Reset { knob: str, node: u64 = 0 }
+    Unplug { input: str, node: u64 = 0 }
+    Word { word: str, text: str, node: u64 = 0 }
+    /// Lets the user pick the file of a setting.
+    PickFile { word: str, node: u64 = 0 }
+}
+
+/// What the pointer is dragging.
+pub enum Grab {
+    Nothing
+    Canvas { x: f32, y: f32 }
+    /// The selected nodes, taken by `id`; `x`, `y` is where the pointer was last.
+    Nodes { id: u64, x: f32, y: f32, moved: bool, more: bool }
+    /// A box being drawn from `x0`, `y0`. `had` was selected before it.
+    Box { x0: f32, y0: f32, x: f32, y: f32, had: Vec<u64> }
+    /// A cable from an output to the pointer. `old` is the cable it was picked up from.
+    Loose { from: u64, output: str, old: Option<Cable>, x: f32, y: f32 }
+    /// A cable from an input, looking for an output.
+    Seeking { to: u64, input: str, x: f32, y: f32 }
+}
+
+/// What to ask the user a file for.
+@derive(Copy, Eq)
+pub enum Ask { Nothing, New, Open, SaveAs }
+
+/// What waits for a MIDI or OSC control to move.
+@derive(Eq)
+pub enum Learner { Knob { node: u64, knob: str }, Scene { scene: u64 }, Shared { id: u64 } }
+
+/// Where the canvas was in a scene or a group in it.
+@derive(Copy)
+priv struct View { scene: u64, group: u64, pan_x: f32, pan_y: f32, zoom: f32 }
+
+/// A formula being typed that is not right yet. The node keeps its last good one. Of a shared value or a
+/// rule, `node` is its id and `knob` is "name" or "formula".
+pub struct Draft { pub node: u64, pub knob: str, pub text: str, pub problem: str }
+
+/// The one selected node's numbers in the last frame. Of a group, `values` are those of the inputs it shows.
+pub struct Reading { pub values: Vec<f32> = [], pub numbers: Vec<f32> = [], pub shapes: u64 = 0, pub screens: f32 = 0.0 }
+
+pub struct Desk {
+    pub settings: Settings
+    pub inputs: Vec<str>
+    pub input_problem: str = ""
+    pub inputs_open: bool = false
+
+    /// What it calls its scene is the one on the canvas here. That is the one on screen unless `cueing`.
+    pub graph: Graph
+    /// The scene on screen.
+    pub live: u64
+    pub cueing: bool = false
+    /// The cue stands still because the GPU could not keep up with both.
+    pub cue_waits: bool = false
+    /// The file the graph is saved in, by itself, after every change.
+    pub project: str
+    /// The folder the app runs in, as files are named from there.
+    pub home: str = ""
+    /// Why it could not be opened or saved.
+    pub project_problem: str = ""
+    /// The graph before each change, oldest first, and those undone, newest last.
+    pub past: Vec<Graph> = []
+    pub future: Vec<Graph> = []
+    /// The change being made, so a drag or a word typed is undone at once and not bit by bit.
+    priv step: str = ""
+    /// Set by the action being answered when it changed the graph: the name of its step.
+    priv edited: Option<str> = .None
+    priv stirred: bool = false
+    priv stirred_at: u64 = 0
+    pub kinds: Vec<Kind>
+    /// The folders in `nodes/`, whether built or not.
+    pub folders: Vec<str>
+    pub building: Vec<str> = []
+    /// Nodes that did not build, with the compiler's words.
+    pub failures: Vec<Setting> = []
+    pub troubles: Vec<Trouble> = []
+    /// Why the last connection was refused, or what an undo changed out of sight.
+    pub notice: str = ""
+
+    pub pan_x: f32 = 0.0
+    pub pan_y: f32 = 0.0
+    pub zoom: f32 = 1.0
+    /// How far the row of scenes is scrolled, and whether it keeps the scene on the canvas in sight.
+    pub tabs_at: f32 = 0.0
+    pub tabs_follow: bool = true
+    priv views: Vec<View> = []
+    /// Nodes and folded groups.
+    pub selected: Vec<u64> = []
+    /// The group the canvas shows the inside of, 0 for the scene itself.
+    pub inside: u64 = 0
+    /// The groups in the library.
+    pub saved: Vec<Saved> = []
+    pub grab: Grab = .Nothing
+    pub draft: Option<Draft> = .None
+    pub reading: Reading = Reading {}
+    /// The input each Switch shows, as node id and place.
+    pub showing: Vec<(u64, u64)> = []
+    pub skipped: Vec<u64> = []
+    /// More effects are visible at once than fit.
+    pub crowded: bool = false
+    pub learning: Option<Learner> = .None
+    /// Which of [[PANELS]] shows while no node is selected.
+    pub panel: u64 = 0
+    /// The rule whose list of places to go is open, 0 for none.
+    pub goals_open: u64 = 0
+    /// The shared values of the last frame.
+    pub shared: [f32; 32] = [0.0; 32]
+    pub midi: Vec<str> = []
+    /// Whether the output's own window is open.
+    pub screen: bool = false
+    /// The cameras there are and the apps sending Syphon, to pick from.
+    pub cameras: Vec<str> = []
+    pub sources: Vec<str> = []
+    /// What is wrong with cameras and Syphon sources, which come and go while the graph stays the same.
+    pub live_troubles: Vec<Trouble> = []
+    /// Why MIDI or OSC does not work yet, and why agents cannot come in.
+    pub control_problem: str = ""
+    pub agent_problem: str = ""
+    /// What an agent did last, and when.
+    pub told: str = ""
+    pub told_at: u64 = 0
+
+    /// Work for [[Desk.settle]], which has the machine and the engine.
+    pub errands: Errands = Errands {}
+
+    pub music: stage.Music = stage.Music {}
+    pub locked: bool = false
+    pub fps: f32 = 0.0
+    pub missed: u64 = 0
+    pub thermal: u64 = 0
+    priv counted: u64 = 0
+    priv missed_then: u64 = 0
+    priv counted_at: u64 = 0
+}
+
+pub struct Errands { pub open: Option<str> = .None, pub menu: bool = false, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
+
+pub fn Desk.new(move settings: Settings, move graph: Graph, project: str) -> Desk {
+    let live = graph.scene
+    Desk { settings: move settings, inputs: [], live, graph: move graph, project: project.clone(), kinds: built_in_kinds(), folders: [] }
+}
+
+/// The selected node when it is the only one, which is when its settings show.
+pub fn Desk.only(d: Desk) -> Option<u64> { if d.selected.len() == 1 { .Some(d.selected[0]) } else { .None } }
+
+/// The node an action means: the one named, or else the one selected.
+priv fn Desk.meaning(d: Desk, node: u64) -> Option<u64> { if node != 0 { .Some(node) } else if d.selected_node() is .Some(_) { d.only() } else { .None } }
+
+/// Its place in the graph.
+pub fn Desk.selected_node(d: Desk) -> Option<u64> { if d.only() is .Some(id) { d.graph.at(id) } else { .None } }
+
+/// Everything wrong with a node: its graph, its build, its run.
+pub fn Desk.trouble_with(d: Desk, id: u64) -> str {
+    let .Some(i) = d.graph.at(id) else { return "" }
+    if setting_in(d.failures, d.graph.nodes[i].kind) is .Some(why) { return why }
+    if d.building.contains(d.graph.nodes[i].kind) { return "" }
+    for t in d.troubles { if t.node == id { return t.message.clone() } }
+    for t in d.live_troubles { if t.node == id { return t.message.clone() } }
+    ""
+}
+
+/// The scene being prepared, when it is not the one on screen.
+pub fn Desk.cue(d: Desk) -> Option<u64> { if d.graph.scene != d.live { .Some(d.graph.scene) } else { .None } }
+
+/// Does what the last actions left to do.
+pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } {
+    if d.errands.ask != .Nothing {
+        let ask = d.errands.ask
+        d.errands.ask = .Nothing
+        // What is open now is safe before anything replaces it.
+        d.save()
+        std.sys.Fs.make_dir_all("projects") catch { std.sys.IoError { path, kind } => { d.project_problem = "could not make $path: $kind"; return } }
+        let title = match ask { .New => "Name the new project", .SaveAs => "Save a copy under another name and go on in that", _ => "Open a project" }
+        if ask_file(if ask == .Open { .OpenProject } else { .SaveProject }, title, "projects") is .Some(path) { d.turn_to(ask, path) }
+    }
+    if d.errands.open is .Some(wanted) {
+        let path = wanted.clone()
+        d.errands.open = .None
+        d.reopen(path)
+    }
+    if d.errands.menu {
+        d.errands.menu = false
+        Host.menu_recent(std.bytes.of_str(std.text.join(d.settings.recent, "\n")).view_of())
+    }
+    if d.errands.rescan {
+        d.errands.rescan = false
+        d.inputs = input_names()
+        d.folders = node_folders() ?? d.folders.clone()
+        d.saved = saved_groups()
+    }
+    if d.errands.rebuild {
+        d.errands.rebuild = false
+        // The nodes on the canvas first; the rest only fill the list.
+        let order = [f.clone() for f in d.folders if d.uses(f)]
+        for f in d.folders { if !order.contains(f) { order.push(f.clone()) } }
+        for name in order {
+            if d.building.contains(name) { continue }
+            d.building.push(name.clone())
+            let _ = e.orders.send(name.clone())
+        }
+    }
+    if d.errands.tune_in {
+        d.errands.tune_in = false
+        d.input_problem = try { check_native(Host.audio_start(d.settings.input))?; "" } catch { NativeError { message } => message }
+    }
+    if d.errands.screen is .Some(open) {
+        d.errands.screen = .None
+        Host.screen_show(if open { 1 } else { 0 })
+    }
+    if d.errands.keep is .Some(id) {
+        d.errands.keep = .None
+        save_group(d.graph, id) catch { std.sys.IoError { path, kind } => { d.notice = "Could not save $path: $kind" } }
+        d.saved = saved_groups()
+    }
+    if d.errands.pick is .Some((node, asked)) {
+        let word = asked.clone()
+        d.errands.pick = .None
+        let kind = if d.graph.at(node) is .Some(i) { d.graph.nodes[i].kind.clone() } else { "" }
+        let what: Pick = match kind { "video" => .Video, "image folder" => .Folder, "shader" => .Shader, "3d model" => .Model, _ => .Image }
+        if ask_file(what, "Choose the $word for ${label(kind)}", "") is .Some(path) { d.act(.Word { word, text: path, node }) }
+    }
+    if d.errands.copy is .Some(text) {
+        Host.clipboard_write(text)
+        d.errands.copy = .None
+    }
+    if d.errands.paste is .Some((w, h)) {
+        d.errands.paste = .None
+        d.paste(clipboard_text(), w, h)
+    }
+    if d.errands.learn {
+        d.errands.learn = false
+        // What moved before does not count.
+        let _ = touched_control()
+    }
+    if d.errands.next is .Some(id) {
+        d.errands.next = .None
+        e.player.with { mut p => p.ask_next(id) }
+    }
+    if d.errands.prepare {
+        d.errands.prepare = false
+        let (steps, troubles) = prepare(d.graph, d.kinds)
+        d.troubles = move troubles
+        let fresh = d.errands.fresh
+        d.errands.fresh = false
+        swap_in(e, d.graph, move steps, fresh)
+    }
+    // After the scenes themselves, which may be new.
+    if d.errands.show {
+        d.errands.show = false
+        let (live, cue) = (d.live, d.cue())
+        // Together, or a frame between them would let go of the scene that just goes live.
+        e.player.with { mut p =>
+            p.show(live)
+            p.cue_up(cue)
+        }
+    }
+}
+
+priv fn Desk.uses(d: Desk, kind: str) -> bool { d.graph.nodes.any { n => n.kind == kind } }
+
+/// Reads the engine, once per window frame.
+priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
+    while e.outcomes.try_recv() is .Ok(outcome) { d.take_outcome(move outcome) }
+    // A second without a change ends a step, unless something is still held.
+    if d.stirred {
+        d.stirred = false
+        d.stirred_at = std.perf.now_ns()
+    } else if d.grab is .Nothing && std.perf.now_ns() - d.stirred_at > 1_000_000_000 { d.step = "" }
+    d.music = e.music.with { mut m => m }
+    d.locked = e.locked.load(.Relaxed) == 1
+    d.missed = e.missed.load(.Relaxed)
+    d.thermal = Renderer.thermal_state()
+    d.screen = Host.screen_is_open() == 1
+    if d.learning is .Some(_) && touched_control() is .Some(key) { d.act(.Learned { key }) }
+    // A pad moves on to another scene without asking the window.
+    let on_screen = e.player.with { mut p => p.heading() }
+    if on_screen != d.live && !d.errands.show && !d.errands.fresh && d.graph.scene_at(on_screen) is .Some(_) { d.went_live(on_screen) }
+    // OSC changes scenes on screen, not on the canvas.
+    let canvas = d.graph.scene
+    d.graph.scene = d.live
+    let received = receive_osc(mut d.graph, d.kinds)
+    let wanted_live = d.graph.scene
+    d.graph.scene = canvas
+    if received {
+        d.show(wanted_live)
+        // A fader on a phone is not something to undo, but it is saved like any other change.
+        d.errands.prepare = true
+        d.errands.save = true
+    }
+    if !d.errands.show {
+        let cue = d.cue()
+        e.player.with { mut p => p.cue_up(cue) }
+    }
+    d.cue_waits = e.player.with { mut p => p.rest > 0 }
+    let wanted = d.only() ?? 0
+    d.showing = e.player.with { mut p => p.showing() }
+    d.skipped = e.player.with { mut p => p.skipped() }
+    d.crowded = e.player.with { mut p => p.crowded }
+    d.shared = e.player.with { mut p => p.shared }
+    d.reading = e.player.with { mut p => match p.step_of(wanted) {
+        .Some(i) => Reading { values: p.steps[i].values.clone(), numbers: p.steps[i].numbers.clone(), shapes: p.steps[i].drawn.count, screens: p.screens(p.steps[i].drawn) }
+        .None => Reading {}
+    } }
+    if d.selected_group() is .Some(q) {
+        let ports = d.graph.groups[q].inputs.clone()
+        for p in ports {
+            let place: Option<u64> = if d.graph.at(p.node) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.knob_at(p.name) } else { .None }
+            let value = e.player.with { mut run => if run.step_of(p.node) is .Some(i) && place is .Some(k) && k < run.steps[i].values.len() { run.steps[i].values[k] } else { 0.0 } }
+            d.reading.values.push(value)
+        }
+    }
+    for i in 0..d.kinds.len() {
+        let .Custom { handle } = d.kinds[i].job else { continue }
+        if node_failure(handle) is .Some(why) && setting_in(d.failures, d.kinds[i].name) is .None {
+            d.failures.push(Setting { name: d.kinds[i].name.clone(), value: "it was switched off: $why" })
+        }
+    }
+    let now = std.perf.now_ns()
+    if now - d.counted_at > 1_000_000_000 {
+        // The share of frames that made it, which holds still where counting them against a second does not.
+        let total = e.rendered.load(.Relaxed)
+        let (drawn, lost) = ((total - d.counted).to_f32(), (d.missed - d.missed_then).to_f32())
+        d.fps = if drawn > 0.0 { FPS.to_f32() * drawn / (drawn + lost) } else { 0.0 }
+        d.counted = total
+        d.missed_then = d.missed
+        d.counted_at = now
+        d.start_controls()
+        d.midi = midi_names()
+        d.sources = live_names(false)
+        if d.selected_node() is .Some(i) && d.graph.nodes[i].kind == CAMERA { d.cameras = live_names(true) }
+        let inputs = e.player.with { mut p => p.live_inputs() }
+        d.live_troubles = tend_live(inputs)
+    }
+}
+
+/// Listens to MIDI and OSC, each on its own, or says why not yet. Asked every second: MIDI goes on trying by
+/// itself, and another app may give the OSC port back.
+priv fn Desk.start_controls(mut d: Desk) needs { Host, Renderer } {
+    let problems: Vec<str> = []
+    if Host.midi_start() != 1 { problems.push(last_native_error()) }
+    if Host.osc_start(d.settings.osc_port) != 1 { problems.push(last_native_error()) }
+    d.control_problem = std.text.join(problems, "; ")
+}
+
+/// A finished build joins the kinds, or tells why it did not; the version before it then stays.
+pub fn Desk.take_outcome(mut d: Desk, move outcome: Outcome) {
+    let Outcome { name, kind, problem } = move outcome
+    d.building.retain { b => b != name }
+    d.failures.retain { f => f.name != name }
+    if move kind is .Some(ready) {
+        d.kinds.retain { k => k.name != name }
+        d.kinds.push(move ready)
+        d.errands.prepare = true
+    } else { d.failures.push(Setting { name, value: problem }) }
+}
+
+/// The graph changed: run it, save it and make it a step to undo. Changes in a row with the same
+/// `step` undo together; an empty one always stands alone.
+pub fn Desk.changed(mut d: Desk, step: str) {
+    d.graph.mend()
+    d.edited = .Some(step.clone())
+    d.errands.prepare = true
+    d.errands.save = true
+}
+
+pub fn Desk.remember(mut d: Desk, move before: Graph, step: str) {
+    if step.is_empty() || step != d.step || d.past.is_empty() { d.past.push(move before) }
+    if d.past.len() > MOST_UNDOS { let _ = d.past.remove(0) ?? Graph {} }
+    d.step = step.clone()
+    d.future.clear()
+    d.stirred = true
+}
+
+/// Puts a scene on the canvas. The rest of the show is not touched.
+priv fn Desk.turn_canvas(mut d: Desk, scene: u64) {
+    if scene == d.graph.scene { return }
+    d.look_at(scene, 0)
+    d.errands.save = true
+}
+
+/// Turns the canvas to a scene or a group in it, where it was the last time.
+pub fn Desk.look_at(mut d: Desk, scene: u64, group: u64) {
+    let (old, inside) = (d.graph.scene, d.inside)
+    d.views.retain { w => w.scene != old || w.group != inside }
+    d.views.push(View { scene: old, group: inside, pan_x: d.pan_x, pan_y: d.pan_y, zoom: d.zoom })
+    d.graph.scene = scene
+    d.inside = group
+    d.tabs_follow = true
+    let known = false
+    for w in d.views { if w.scene == scene && w.group == group { d.pan_x = w.pan_x; d.pan_y = w.pan_y; d.zoom = w.zoom; known = true } }
+    if !known && group != 0 {
+        // Under the way back.
+        let (left, top) = (std.f32.MAX, std.f32.MAX)
+        for n in d.graph.nodes { if n.group == group { left = std.f32.min(left, n.x); top = std.f32.min(top, n.y) } }
+        d.zoom = 1.0
+        d.pan_x = 24.0 - left
+        d.pan_y = 60.0 - top
+    }
+    d.select([])
+    d.grab = .Nothing
+    d.notice = ""
+    d.step = ""
+}
+
+/// Follows the show to a scene. The canvas stays with the cue while that is on.
+pub fn Desk.went_live(mut d: Desk, scene: u64) {
+    d.live = scene
+    d.errands.save = true
+    if !d.cueing { d.turn_canvas(scene) }
+}
+
+/// Puts a scene on screen.
+pub fn Desk.show(mut d: Desk, scene: u64) {
+    if scene == d.live || d.graph.scene_at(scene) is .None { return }
+    d.went_live(scene)
+    d.errands.show = true
+}
+
+/// Goes to a scene on the canvas; the show goes along unless the cue is on.
+priv fn Desk.open(mut d: Desk, scene: u64) {
+    if d.cueing { if d.graph.scene_at(scene) is .Some(_) { d.turn_canvas(scene) } } else { d.show(scene) }
+}
+
+/// Prepares a scene on the canvas and in the cue, without touching the show.
+pub fn Desk.prepare_scene(mut d: Desk, scene: u64) {
+    d.cueing = true
+    d.open(scene)
+}
+
+/// Undoes or redoes to `graph`, whose scene is where the change was made, and stays in the scene that
+/// is on the canvas, or else on screen, as long as there is one: an undo must never cut the show to another picture.
+priv fn Desk.step_to(mut d: Desk, move graph: Graph) {
+    let (here, there) = (d.graph.scene, graph.scene)
+    // Nor set the rules going.
+    graph.auto = d.graph.auto
+    if graph.scene_at(here) is .Some(_) { graph.scene = here } else if graph.scene_at(d.live) is .Some(_) { graph.scene = d.live }
+    d.restore(move graph)
+    if d.graph.scene != there { d.notice = "That was in the scene ${d.graph.scene_name(there)}" }
+}
+
+/// Puts copies of `part` on the canvas and selects them.
+priv fn Desk.put_part(mut d: Desk, part: Part, dx: f32, dy: f32) {
+    let plain = part.clone()
+    if d.inside != 0 { plain.loosen() }
+    let ids = d.graph.put_down(plain, d.project, d.graph.scene, dx, dy)
+    if ids.is_empty() { d.notice = "A scene has one Output"; return }
+    if d.inside != 0 { for id in ids { if d.graph.at(id) is .Some(i) && d.graph.nodes[i].kind != "output" { d.graph.nodes[i].group = d.inside } } }
+    let shown = d.standing_for(ids)
+    d.select(move shown)
+    d.changed("")
+}
+
+/// Pastes nodes from the clipboard's text: beside where they were, or in the corner of what the
+/// `w` by `h` canvas shows when that is out of sight.
+pub fn Desk.paste(mut d: Desk, text: str, w: f32, h: f32) {
+    let .Some(part) = Part.read(text) else { d.notice = "There are no nodes on the clipboard"; return }
+    if d.inside != 0 { part.loosen() }
+    let places = part.places()
+    let (left, top) = places[0]
+    for (x, y) in places { left = std.f32.min(left, x); top = std.f32.min(top, y) }
+    let (dx, dy) = (0.0f32, 0.0f32)
+    let (x, y) = (left * d.zoom + d.pan_x, top * d.zoom + d.pan_y)
+    if x < 0.0 || y < 0.0 || x > w - NODE_W * d.zoom || y > h - 60.0 {
+        dx = (24.0 - d.pan_x) / d.zoom - left
+        dy = (24.0 - d.pan_y) / d.zoom - top
+    }
+    // Never exactly on another one, or it would look as if nothing happened.
+    let (first_x, first_y) = places[0]
+    let cards = d.cards()
+    while (cards.any { n => (n.x - first_x - dx).abs() < 1.0 && (n.y - first_y - dy).abs() < 1.0 }) { dx += 24.0; dy += 24.0 }
+    let before = d.graph.clone()
+    d.edited = .None
+    d.put_part(part, dx, dy)
+    if d.edited is .Some(_) { d.edited = .None; d.remember(move before, "") }
+}
+
+/// Puts another state of the same project on the canvas.
+priv fn Desk.restore(mut d: Desk, move graph: Graph) {
+    // Ids are never used twice, or a new node could inherit an old one's trail.
+    graph.next_id = std.num.max<u64>(graph.next_id, d.graph.next_id)
+    if graph.scene_at(d.live) is .None || !d.cueing && graph.scene != d.live {
+        d.live = graph.scene
+        d.errands.show = true
+    }
+    d.graph = move graph
+    if d.inside != 0 && d.graph.group_at(d.inside) is .None { d.look_at(d.graph.scene, 0) }
+    let still = [id for id in d.selected if d.exists(id)]
+    d.selected = move still
+    d.draft = .None
+    d.learning = .None
+    d.grab = .Nothing
+    d.notice = ""
+    d.step = ""
+    d.errands.prepare = true
+    d.errands.save = true
+}
+
+/// Goes on in the file the user picked. A file that cannot be read changes nothing.
+pub fn Desk.turn_to(mut d: Desk, ask: Ask, path: str) needs { std.sys.Fs } {
+    d.project_problem = ""
+    if ask != .SaveAs {
+        let graph = if ask == .New { Graph.blank() } else {
+            try { Graph.load(path)? } catch {
+                GraphError { message } => { d.project_problem = message; return },
+                std.sys.IoError { kind, .. } => { d.project_problem = "could not open $path: $kind"; return },
+            }
+        }
+        d.restore(move graph)
+        d.selected = []
+        d.past.clear()
+        d.future.clear()
+        d.live = d.graph.scene
+        d.errands.fresh = true
+        d.errands.show = false
+        d.inside = 0
+        d.views.clear()
+        d.zoom = 1.0
+        d.pan_x = 12.0
+        d.pan_y = 16.0
+        if !d.is_bare() {
+            let (left, top) = (std.f32.MAX, std.f32.MAX)
+            for c in d.cards() { left = std.f32.min(left, c.x); top = std.f32.min(top, c.y) }
+            d.pan_x -= left
+            d.pan_y -= top
+        }
+    }
+    d.project = path.clone()
+    d.settings.project = path.clone()
+    d.remember_project()
+    d.errands.save = true
+    d.save()
+}
+
+/// Lists the open project as the last one. A file has one name there, however it was opened.
+pub fn Desk.remember_project(mut d: Desk) {
+    let inside = "${d.home}/"
+    d.settings.remember(if d.home.is_empty() || !d.project.starts_with(inside) { d.project.clone() } else { d.project[inside.len()..d.project.len()].clone() })
+    d.errands.menu = true
+}
+
+/// Opens a project from the recent ones, or drops it from them when it is gone.
+pub fn Desk.reopen(mut d: Desk, path: str) needs { std.sys.Fs } {
+    // What is open now is safe before anything replaces it.
+    d.save()
+    if std.sys.Fs.exists(path) ?? false { return d.turn_to(.Open, path) }
+    d.settings.recent.retain { p => p != path }
+    d.errands.menu = true
+    d.errands.save = true
+    d.project_problem = "$path is not there any more"
+}
+
+/// The project's name as people read it.
+pub fn Desk.project_name(d: Desk) -> str {
+    let parts = d.project.split("/")
+    parts[parts.len() - 1].replace(".json", "")
+}
+
+/// Answers one click, drag or key. Pure: anything that needs the machine is left as an errand.
+pub fn Desk.act(mut d: Desk, move msg: Msg) {
+    let before = d.graph.clone()
+    d.edited = .None
+    d.answer(move msg)
+    if d.edited is .Some(step) { let name = step.clone(); d.remember(move before, name) }
+}
+
+priv fn Desk.answer(mut d: Desk, move msg: Msg) {
+    let (inputs_open, goals_open) = (d.inputs_open, d.goals_open)
+    d.inputs_open = false
+    d.goals_open = 0
+    match move msg {
+        .ToggleInputs => {
+            d.inputs_open = !inputs_open
+            d.errands.rescan = true
+        }
+        .ToggleScreen => d.errands.screen = .Some(!d.screen)
+        .PickInput { input } => {
+            d.settings.input = d.inputs[input].clone()
+            d.errands.tune_in = true
+            d.errands.save = true
+        }
+        .Reload => {
+            d.errands.rescan = true
+            d.errands.rebuild = true
+        }
+        .Undo => {
+            if (try d.past.pop()) is .Ok(graph) {
+                let now = d.graph.clone()
+                now.scene = graph.scene
+                d.future.push(move now)
+                d.step_to(move graph)
+            }
+        }
+        .Redo => {
+            if (try d.future.pop()) is .Ok(graph) {
+                let now = d.graph.clone()
+                now.scene = graph.scene
+                d.past.push(move now)
+                d.step_to(move graph)
+            }
+        }
+        .NewProject => d.errands.ask = .New
+        .OpenProject => d.errands.ask = .Open
+        .OpenRecent { path } => d.errands.open = .Some(path)
+        .ForgetRecent => {
+            d.settings.recent.clear()
+            d.errands.menu = true
+            d.errands.save = true
+        }
+        .SaveAs => d.errands.ask = .SaveAs
+        .Save => d.errands.save = true
+        .Add { kind } => {
+            if d.inside != 0 && kind == "output" { d.notice = "Output stays outside of groups"; return }
+            let id = d.graph.add(kind, 0.0, 0.0)
+            let i = d.graph.nodes.len() - 1
+            d.graph.nodes[i].group = d.inside
+            d.settle_in(d.graph.nodes.len() - 1)
+            d.select([id])
+            d.changed("")
+        }
+        .Delete => {
+            if d.selected.is_empty() { return }
+            for id in d.picked() { d.graph.remove(id) }
+            d.select([])
+            d.changed("")
+        }
+        .SelectAll => { let all = [c.id for c in d.cards()]; d.select(move all) }
+        .Next => d.errands.next = d.only()
+        .Press { x, y, more, twice } => {
+            if twice && d.hit(x, y) is .Body { id, .. } && d.graph.group_at(id) is .Some(_) { return d.open_group(id) }
+            d.press(x, y, more)
+        }
+        .Pan { x, y } => d.grab = .Canvas { x: x - d.pan_x, y: y - d.pan_y }
+        .Drag { x, y } => d.drag(x, y)
+        .Release { x, y } => d.release(x, y)
+        .LetGo => d.grab = .Nothing
+        .Scroll { dx, dy } => { d.pan_x -= dx; d.pan_y -= dy }
+        .Zoom { by, x, y } => d.zoom_by(by, x, y)
+        .Fit { w, h } => d.fit(w, h)
+        .Skip => {
+            // One press does the same to all of them.
+            let ids = [id for id in d.picked() if d.graph.at(id) is .Some(i) && d.can_skip(i)]
+            let on = !ids.all { id => d.is_set_skipped(id) }
+            for id in ids {
+                d.graph.unplug(id, SKIP)
+                d.graph.set_knob(id, SKIP, if on { .Some("1") } else { .None })
+                d.draft = .None
+                d.changed("")
+            }
+        }
+        .Copy => { if !d.selected.is_empty() { d.errands.copy = .Some(std.json.encode(d.graph.part_of(d.picked(), d.project))) } }
+        .Cut => {
+            if d.selected.is_empty() { return }
+            d.errands.copy = .Some(std.json.encode(d.graph.part_of(d.picked(), d.project)))
+            d.answer(.Delete)
+        }
+        .Paste { w, h } => d.errands.paste = .Some((w, h))
+        .Duplicate => {
+            if d.selected.is_empty() { return }
+            let part = d.graph.part_of(d.picked(), d.project)
+            d.put_part(part, 24.0, 24.0)
+        }
+        .Fold => d.fold_selected()
+        .Unfold => {
+            if d.inside != 0 { return }
+            let ids: Vec<u64> = []
+            for id in d.selected.clone() { for m in d.graph.unfold(id) { ids.push(m) } }
+            if ids.is_empty() { return }
+            d.select(move ids)
+            d.changed("")
+        }
+        .OpenGroup { id } => d.open_group(id)
+        .CloseGroup => d.close_group()
+        .NameGroup { text } => {
+            if d.selected_group() is .Some(q) {
+                d.graph.groups[q].name = text.replace("\n", " ")
+                d.changed("group name ${d.graph.groups[q].id}")
+            }
+        }
+        .ShowPort { node, name, is_word, on } => {
+            if on { d.graph.show_port(node, name, is_word) } else { d.graph.hide_port(node, name, is_word) }
+            if !on && d.graph.shows(node, name, is_word) { d.notice = "Unplug its cable first" }
+            d.changed("")
+        }
+        .SaveGroup => { if d.selected_group() is .Some(_) { d.errands.keep = d.only() } }
+        .AddSaved { name } => d.add_saved(name)
+        .Show { scene } => { d.open(scene); d.select([]) }
+        .ShowPlace { place } => { if place < d.graph.scenes.len() { d.open(d.graph.scenes[place].id) } }
+        .ScrollTabs { x } => { d.tabs_at = x; d.tabs_follow = false }
+        .Cue => {
+            d.cueing = !d.cueing
+            if !d.cueing { d.turn_canvas(d.live) }
+        }
+        .GoLive => d.show(d.graph.scene)
+        .AddScene { copy } => {
+            if d.graph.scenes.len() >= MOST_SCENES { return }
+            let here = d.graph.scene
+            let id = if copy { d.graph.copy_scene(here, d.graph.scene_name(here)) } else { d.graph.add_scene("Scene ${d.graph.scenes.len() + 1}") }
+            d.changed("")
+            // A copy starts with the same view of the canvas.
+            d.open(id)
+            if !copy {
+                d.pan_x = 0.0
+                d.pan_y = 0.0
+                d.zoom = 1.0
+                let _ = d.graph.add(AUDIO_IN, 12.0, 16.0)
+                let _ = d.graph.add("output", 712.0, 16.0)
+            }
+        }
+        .RemoveScene => {
+            if d.graph.scenes.len() == 1 { return }
+            let old = d.graph.scene
+            d.graph.remove_scene(old)
+            let next = if old == d.live { d.graph.scene } else { d.live }
+            d.graph.scene = old
+            d.leave_removed(next)
+            d.changed("")
+        }
+        .NameScene { text } => {
+            if d.graph.scene_at(d.graph.scene) is .Some(i) {
+                d.graph.scenes[i].name = text.replace("\n", " ")
+                d.changed("scene name ${d.graph.scene}")
+            }
+        }
+        .Style { place } => {
+            if place < STYLES.len { d.graph.transition.style = STYLES[place].clone(); d.changed("") }
+        }
+        .StyleTime { seconds } => {
+            // To a tenth, so it can be set to a round number.
+            d.graph.transition.seconds = std.f32.round(std.f32.clamp(seconds, 0.1, LONGEST_CHANGE) * 10.0) / 10.0
+            d.changed("transition")
+        }
+        .ShiftScene { right } => {
+            let i = d.graph.scene_at(d.graph.scene) ?? 0
+            let j = if right { i + 1 } else { i.wrapping_sub(1) }
+            if j < d.graph.scenes.len() {
+                d.graph.scenes.swap(i, j)
+                d.changed("")
+            }
+        }
+        .LearnScene => d.wait_for(Learner.Scene { scene: d.graph.scene })
+        .ForgetScene => {
+            if d.graph.scene_at(d.graph.scene) is .Some(i) {
+                d.graph.scenes[i].control = ""
+                d.changed("")
+            }
+        }
+        .Auto => {
+            // Like showing a scene, this is nothing to undo.
+            d.graph.auto = !d.graph.auto
+            d.errands.prepare = true
+            d.errands.save = true
+        }
+        .Panel { place } => { d.panel = place; d.draft = .None }
+        .AddRule { formula } => {
+            if d.graph.rules.len() >= MOST_RULES { d.notice = "A project has at most $MOST_RULES rules"; return }
+            d.graph.rules.push(Rule { id: d.graph.next_id, formula })
+            d.graph.next_id += 1
+            d.changed("")
+        }
+        .RemoveRule { id } => { d.graph.rules.retain { r => r.id != id }; d.draft = .None; d.changed("") }
+        .TypeRule { id, text } => {
+            let at = d.graph.rule_at(id)
+            if at is .Some(i) && d.is_right(id, "formula", text, d.formula_problem(text)) {
+                d.graph.rules[i].formula = text.trim()
+                d.changed("rule $id")
+            }
+        }
+        .LimitRule { id, here } => {
+            let scene = d.graph.scene
+            if d.graph.rule_at(id) is .Some(i) { d.graph.rules[i].scene = if here { .Some(scene) } else { .None }; d.changed("") }
+        }
+        .OpenGoals { id } => d.goals_open = if goals_open == id { 0 } else { id }
+        .LeadRule { id, goal } => {
+            let place = goal.wrapping_sub(GOALS.len)
+            if d.graph.rule_at(id) is .Some(i) && place.wrapping_add(GOALS.len) < GOALS.len + d.graph.scenes.len() {
+                d.graph.rules[i].to = if goal < GOALS.len { GOALS[goal].clone() } else { "#${d.graph.scenes[place].id}" }
+                d.changed("")
+            }
+        }
+        .AddShared => {
+            if d.graph.shared.len() >= MOST_SHARED { d.notice = "A project has at most $MOST_SHARED shared values"; return }
+            let n = d.graph.shared.len() + 1
+            while !d.graph.name_problem(0, "shared_$n").is_empty() { n += 1 }
+            let _ = d.graph.add_shared("shared_$n", "0.5")
+            d.changed("")
+        }
+        .RemoveShared { id } => {
+            let at = d.graph.shared_at(id)
+            let .Some(i) = at else { return }
+            let readers = d.graph.readers(d.graph.shared[i].name)
+            if !readers.is_empty() { d.notice = "Still read by ${std.text.join(readers, ", ")}"; return }
+            d.graph.shared.retain { s => s.id != id }
+            d.draft = .None
+            d.changed("")
+        }
+        .NameShared { id, text } => {
+            let name = shared_name(text)
+            let problem = d.graph.name_problem(id, name)
+            if d.is_right(id, "name", text, problem) {
+                d.graph.rename_shared(id, name)
+                d.changed("shared name $id")
+            }
+        }
+        .TypeShared { id, text } => {
+            let at = d.graph.shared_at(id)
+            if at is .Some(i) && d.is_right(id, "formula", text, d.formula_problem(text)) {
+                d.graph.shared[i].formula = text.trim()
+                d.changed("shared $id")
+            }
+        }
+        .LearnShared { id } => d.wait_for(Learner.Shared { id })
+        .ForgetShared { id } => {
+            if d.graph.shared_at(id) is .Some(i) {
+                d.graph.shared[i].control = ""
+                if d.graph.reads_x(d.graph.shared[i].formula) { d.graph.shared[i].formula = "0.5" }
+                d.changed("")
+            }
+        }
+        .Learn { knob, node } => { if d.meaning(node) is .Some(id) { d.wait_for(Learner.Knob { node: id, knob }) } }
+        .Learned { key } => {
+            let waiting: Option<Learner> = .None
+            std.mem.swap(mut waiting, mut d.learning)
+            match waiting {
+                .Some(.Knob { node, knob }) => d.graph.learn(d.kinds, node, knob, key)
+                .Some(.Scene { scene }) => {
+                    // One press shows one scene.
+                    for i in 0..d.graph.scenes.len() {
+                        if d.graph.scenes[i].id == scene { d.graph.scenes[i].control = key.clone() }
+                        else if d.graph.scenes[i].control == key { d.graph.scenes[i].control = "" }
+                    }
+                }
+                .Some(.Shared { id }) => {
+                    let .Some(i) = d.graph.shared_at(id) else { return }
+                    d.graph.shared[i].control = key.clone()
+                    if !d.graph.reads_x(d.graph.shared[i].formula) { d.graph.shared[i].formula = "x" }
+                }
+                .None => return
+            }
+            d.draft = .None
+            d.changed("")
+        }
+        .PickFile { word, node } => { if d.meaning(node) is .Some(id) { d.errands.pick = .Some((id, word)) } }
+        .StopLearning => d.learning = .None
+        .Maths { knob, text, node } => d.type_formula(node, knob, move text)
+        .Slide { knob, value, node } => {
+            if d.knob_of(node, knob) is .Some(k) {
+                d.type_formula(node, knob, hand_set(k, value))
+            }
+        }
+        .Reset { knob, node } => {
+            if d.meaning(node) is .Some(id) {
+                d.draft = .None
+                d.graph.set_knob(id, knob, .None)
+                d.changed("")
+            }
+        }
+        .Unplug { input, node } => {
+            if d.meaning(node) is .Some(id) {
+                d.draft = .None
+                d.graph.unplug(id, input)
+                d.changed("")
+            }
+        }
+        .Word { word, text, node } => {
+            if d.meaning(node) is .Some(id) {
+                d.graph.set_word(id, word, text)
+                d.changed("word $id $word")
+            }
+        }
+    }
+}
+
+/// Waits for a control to move, or no longer when it did already.
+priv fn Desk.wait_for(mut d: Desk, move who: Learner) {
+    d.learning = if d.learning == .Some(who.clone()) { .None } else { .Some(who) }
+    d.errands.learn = true
+}
+
+/// Leaves a scene that is gone for `next`.
+priv fn Desk.leave_removed(mut d: Desk, next: u64) {
+    let gone = d.graph.scene
+    d.turn_canvas(next)
+    d.views.retain { w => w.scene != gone }
+    if gone == d.live {
+        d.live = next
+        d.errands.show = true
+    }
+}
+
+/// Whether a node is skipped by hand, not by a cable, control or formula.
+priv fn Desk.is_set_skipped(d: Desk, id: u64) -> bool { if d.graph.at(id) is .Some(i) { setting_in(d.graph.nodes[i].knobs, SKIP) == .Some("1") } else { false } }
+
+pub fn Desk.select(mut d: Desk, move ids: Vec<u64>) {
+    if d.selected != ids {
+        d.draft = .None
+        d.learning = .None
+    }
+    d.selected = move ids
+}
+
+priv fn Desk.knob_of(d: Desk, node: u64, name: str) -> Option<KnobKind> {
+    let .Some(i) = d.graph.at(d.meaning(node) ?? 0) else { return .None }
+    let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return .None }
+    let .Some(k) = kind.knob_at(name) else { return .None }
+    .Some(kind.knobs[k].clone())
+}
+
+/// What is wrong with a formula in this project, or nothing.
+pub fn Desk.formula_problem(d: Desk, text: str) -> str { try { let _ = d.graph.parse(text)?; "" } catch { FormulaError { message } => message } }
+
+/// Whether something typed for a shared value or rule can be taken; if not, it stays a draft.
+priv fn Desk.is_right(mut d: Desk, id: u64, what: str, text: str, problem: str) -> bool {
+    d.draft = if problem.is_empty() { .None } else { .Some(Draft { node: id, knob: what.clone(), text: text.clone(), problem: problem.clone() }) }
+    problem.is_empty()
+}
+
+priv fn Desk.type_formula(mut d: Desk, node: u64, knob: str, move text: str) {
+    let .Some(id) = d.meaning(node) else { return }
+    let problem = d.formula_problem(text)
+    if problem.is_empty() {
+        d.graph.set_knob(id, knob, .Some(text.clone()))
+        d.changed("knob $id $knob")
+        d.draft = .None
+    } else { d.draft = .Some(Draft { node: id, knob: knob.clone(), text: move text, problem }) }
+}
+
+priv fn Desk.press(mut d: Desk, x: f32, y: f32, more: bool) {
+    d.notice = ""
+    d.step = ""
+    match d.hit(x, y) {
+        .Nothing => {
+            if !more { d.select([]) }
+            d.grab = .Box { x0: x, y0: y, x, y, had: d.selected.clone() }
+        }
+        .Output { id, name } => d.grab = .Loose { from: id, output: name, old: .None, x, y }
+        .Input { id, name } => {
+            d.grab = match d.graph.cable_into(id, name) {
+                .Some(c) => .Loose { from: c.from, output: c.output.clone(), old: .Some(c.clone()), x, y }
+                .None => .Seeking { to: id, input: name, x, y }
+            }
+        }
+        .Body { id, row: _ } => {
+            if more && d.selected.contains(id) {
+                let rest = [s for s in d.selected if s != id]
+                return d.select(move rest)
+            }
+            if !d.selected.contains(id) {
+                let ids = if more { d.selected.clone() } else { [] }
+                ids.push(id)
+                d.select(move ids)
+            }
+            d.grab = .Nodes { id, x, y, moved: false, more }
+            if d.graph.group_at(id) is .Some(q) { for j in q + 1..d.graph.groups.len() { d.graph.groups.swap(j - 1, j) } }
+            let .Some(i) = d.graph.at(id) else { return }
+            // Last is on top.
+            for j in i + 1..d.graph.nodes.len() { d.graph.nodes.swap(j - 1, j) }
+        }
+    }
+}
+
+priv fn Desk.drag(mut d: Desk, x: f32, y: f32) {
+    match d.grab {
+        .Nothing => ()
+        .Canvas { x: from_x, y: from_y } => { d.pan_x = x - from_x; d.pan_y = y - from_y }
+        .Nodes { id, x: from_x, y: from_y, moved, more } => {
+            let (dx, dy) = (x - from_x, y - from_y)
+            // A click is allowed to tremble.
+            if !moved && dx.abs() < 3.0 && dy.abs() < 3.0 { return }
+            for s in d.selected {
+                if d.graph.at(s) is .Some(i) {
+                    d.graph.nodes[i].x += dx / d.zoom
+                    d.graph.nodes[i].y += dy / d.zoom
+                } else if d.graph.group_at(s) is .Some(q) {
+                    d.graph.groups[q].x += dx / d.zoom
+                    d.graph.groups[q].y += dy / d.zoom
+                }
+            }
+            d.edited = .Some("move")
+            d.errands.save = true
+            d.grab = .Nodes { id, x, y, moved: true, more }
+        }
+        .Box { x0, y0, x: _, y: _, had } => {
+            let ids = had.clone()
+            for id in d.nodes_in(std.f32.min(x0, x), std.f32.min(y0, y), std.f32.max(x0, x), std.f32.max(y0, y)) { if !ids.contains(id) { ids.push(id) } }
+            d.grab = .Box { x0, y0, x, y, had: had.clone() }
+            d.select(move ids)
+        }
+        .Loose { from, output, old, x: _, y: _ } => d.grab = .Loose { from, output: output.clone(), old: old.clone(), x, y }
+        .Seeking { to, input, x: _, y: _ } => d.grab = .Seeking { to, input: input.clone(), x, y }
+    }
+}
+
+priv fn Desk.release(mut d: Desk, x: f32, y: f32) {
+    let grab: Grab = .Nothing
+    std.mem.swap(mut grab, mut d.grab)
+    // A plain click on one of several selected nodes picks just that one.
+    if grab is .Nodes { id, moved: false, more: false, .. } { return d.select([id]) }
+    let wanted: Option<Cable> = match (grab, d.hit(x, y)) {
+        (.Loose { from, output, .. }, .Input { id, name }) => .Some(Cable { from, output: output.clone(), to: id, input: name })
+        // Anywhere on an input's row will do.
+        (.Loose { from, output, .. }, .Body { row: .Some((id, name)), .. }) => .Some(Cable { from, output: output.clone(), to: id, input: name })
+        (.Seeking { to, input, .. }, .Output { id, name }) => .Some(Cable { from: id, output: name, to, input: input.clone() })
+        _ => .None
+    }
+    let old: Option<Cable> = if grab is .Loose { old: .Some(c), .. } { .Some(c.clone()) } else { .None }
+    if old == wanted { return }
+    d.draft = .None
+    if wanted is .Some(cable) {
+        d.graph.connect(d.kinds, cable) catch { GraphError { message } => { d.notice = "Not connected: $message"; return } }
+    }
+    if old is .Some(c) { d.graph.drop_moved(c) }
+    d.changed("")
+}
+
+pub fn Desk.save(mut d: Desk) needs { std.sys.Fs } {
+    if !d.errands.save { return }
+    d.errands.save = false
+    // The project opens with what was on screen, never with something half prepared.
+    let canvas = d.graph.scene
+    d.graph.scene = d.live
+    d.project_problem = try { d.settings.save()?; d.graph.save(d.project)?; "" } catch { std.sys.IoError { path, kind } => "could not save $path: $kind" }
+    d.graph.scene = canvas
+}
+
+priv const PREVIEW_SLOT: ui.ExternalSlot = ui.ExternalSlot { raw: 1 }
+priv const CUE_SLOT: ui.ExternalSlot = ui.ExternalSlot { raw: 2 }
+
+/// What an item of the File menu does, as numbered in `native/viz.h`.
+pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
+    match item {
+        1 => .Some(.NewProject)
+        2 => .Some(.OpenProject)
+        3 => .Some(.Save)
+        4 => .Some(.SaveAs)
+        5 => .Some(.ForgetRecent)
+        _ => if item >= 100 && item - 100 < d.settings.recent.len() { .Some(.OpenRecent { path: d.settings.recent[item - 100].clone() }) } else { .None }
+    }
+}
+
+/// Opens the window and runs the show until it closes.
+pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_file: str)
+    needs { Host, Renderer, ui.WindowHost, ui.MacUnsafeHost, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.tasks.Tasks }
+    fails { WindowError }
+{
+    let desk = Desk.new(move settings, move graph, graph_file)
+    desk.errands = Errands { rescan: true, rebuild: true, tune_in: true, prepare: true, fresh: true }
+    desk.start_controls()
+    if Host.agent_open() != 1 { desk.agent_problem = last_native_error() }
+    defer Host.agent_close()
+    let window = ui.Window.open(1480.0, 860.0, "Livebeat", .Dark, ui.SurfaceMode.Standard { min_w_pt: 1080.0, min_h_pt: 700.0 })
+    if !window.is_open() { fail WindowError {} }
+    defer window.close()
+    Host.wear_icon()
+    Host.mind_title_bar()
+    Host.menu_make()
+    desk.home = std.sys.cwd() ?? ""
+    desk.remember_project()
+    desk.project_problem = try { desk.settings.save()?; "" } catch { std.sys.IoError { path, kind } => "could not save $path: $kind" }
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let events: Vec<ui.engine.HostEvent> = Vec.filled(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+
+    let pinch = [0.0f32; 3]
+    let compiler = compiler_path()
+    let question: Vec<u8> = Vec.filled(65_536, 0u8)
+    scope {
+        let renderer = fork { render_loop(e) }
+        let builder = fork { build_loop(e, compiler) }
+        let saved_at = std.perf.now_ns()
+        while Renderer.stop_requested() == 0 {
+            desk.answer_agent(e, mut question)
+            desk.settle(e)
+            desk.refresh(e)
+            let _ = window.bind_external(PREVIEW_SLOT, .MetalTexture, Renderer.preview_texture(0), true)
+            if desk.cue() is .Some(_) { let _ = window.bind_external(CUE_SLOT, .MetalTexture, Renderer.preview_texture(1), true) }
+            scene.invalidate()
+            let kind = scene.step_host_with(desk, mut window, draw_desk)
+            let active = scene.wants_frame()
+            let _ = window.present(mut scene, kind, active)
+            let open = window.poll_inputs_with(8, mut events, mut scene, mut desk, ui.OutlineText {}, draw_desk) { mut d, move msg, move cmds =>
+                d.act(move msg)
+                move cmds
+            }
+            if desk.menu_message(Host.menu_take()) is .Some(msg) { desk.act(msg) }
+            if Host.take_pinch(mut pinch) == 1 {
+                let (x, y) = (pinch[1] - LEFT - 2.0 * GAP, pinch[2] - TOP - STRIP)
+                if x > 0.0 && y > 0.0 { desk.act(.Zoom { by: pinch[0], x, y }) }
+            }
+            if !open { Renderer.request_stop() }
+            // Dragging changes the graph many times a second; the file only needs the result.
+            if std.perf.now_ns() - saved_at > 1_000_000_000 {
+                desk.save()
+                saved_at = std.perf.now_ns()
+            }
+        }
+        std.sync.Channel.close(e.orders)
+        std.tasks.Task.join_ok(move builder)
+        std.tasks.Task.join_ok(move renderer)
+    }
+    desk.save()
+}

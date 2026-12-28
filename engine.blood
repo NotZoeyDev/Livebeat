@@ -1,0 +1,133 @@
+/// The running show: what the render task, the node builder and the window share.
+namespace livebeat
+
+pub const WIDTH: u32 = 1920
+pub const HEIGHT: u32 = 1080
+pub const FPS: u32 = 60
+/// More samples than any one frame brings, so a short stall is caught up in one read.
+priv const AUDIO_CHUNK: u64 = 16_384
+/// Frames without a single sample before the input counts as silent.
+priv const DEAF_AFTER: u64 = 15
+
+/// How building a node went: `kind` when it is ready, or else `problem`.
+pub struct Outcome { pub name: str, pub kind: Option<Kind>, pub problem: str }
+
+pub struct Engine {
+    pub rendered: std.sync.Atomic<u64>
+    /// Frames that never appeared: skipped by the clock, or refused by a busy GPU.
+    pub missed: std.sync.Atomic<u64>
+    /// 1 once a steady tempo was found.
+    pub locked: std.sync.Atomic<u64>
+    pub music: std.sync.Mutex<stage.Music>
+    /// The graph on screen. The window prepares a new one and swaps it in whole.
+    pub player: std.sync.Mutex<Player>
+    /// Names of nodes to build.
+    pub orders: std.sync.Channel<str>
+    pub outcomes: std.sync.Channel<Outcome>
+}
+
+pub fn Engine.new() -> Engine {
+    Engine {
+        rendered: std.sync.Atomic.new<u64>(0), missed: std.sync.Atomic.new<u64>(0), locked: std.sync.Atomic.new<u64>(0)
+        music: std.sync.Mutex.new(stage.Music {}), player: std.sync.Mutex.new(Player.new())
+        orders: std.sync.Channel.unbounded<str>(), outcomes: std.sync.Channel.unbounded<Outcome>()
+    }
+}
+
+pub fn Engine.release(move e: Engine) {
+    let Engine { rendered: _, missed: _, locked: _, music, player, orders, outcomes } = move e
+    let _ = std.sync.Mutex.into_inner(move music)
+    let _ = std.sync.Mutex.into_inner(move player)
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move outcomes)
+}
+
+/// Draws one frame per clock tick until a stop.
+pub fn render_loop(e: Engine) needs { Renderer } {
+    let rate = Renderer.audio_rate()
+    let listener = Listener.new(rate)
+    let samples: Vec<f32> = Vec.filled(AUDIO_CHUNK, 0.0f32)
+    let silence = [0.0f32; 800]
+    let quiet: u64 = 0
+    Renderer.clock_start(FPS)
+    loop (last: u64 = 0) {
+        let tick = Renderer.clock_wait()
+        if tick == CLOCK_STOPPED { break }
+        let elapsed = tick - last
+        let seconds = elapsed.to_f32() / FPS.to_f32()
+        if Renderer.audio_rate() != rate {
+            rate = Renderer.audio_rate()
+            listener = Listener.new(rate)
+        }
+        let count = Renderer.audio_read(mut samples)
+        listener.hear(samples.view_of()[0..count])
+        // Without input the levels would hang where they were, so an absent device is silence.
+        quiet = if count == 0 { quiet + elapsed } else { 0 }
+        if quiet > DEAF_AFTER { listener.hear(silence) }
+
+        let music = listener.frame(seconds)
+        let drawn = e.player.with { mut p =>
+            listener.sound(mut p.sound)
+            p.run(music, seconds)
+        }
+        e.music.with { mut m => m = music }
+        e.locked.store(if listener.is_locked() { 1 } else { 0 }, .Relaxed)
+        let _ = e.missed.fetch_add(elapsed - 1 + (if drawn { 0 } else { 1 }), .Relaxed)
+        if drawn { let _ = e.rendered.fetch_add(1, .Relaxed) }
+        continue(tick)
+    }
+}
+
+/// Puts the prepared steps of `g` on screen and lets go of the files only the old ones used. `fresh` forgets
+/// what the old ones remember, for another project.
+pub fn swap_in(e: Engine, g: Graph, move steps: Vec<Step>, fresh: bool) needs { Renderer } {
+    let (cues, commons, movers) = (cues_of(g), commons_of(g), movers_of(g))
+    let (files, shaders, bodies) = e.player.with { mut p =>
+        p.set_cues(move cues)
+        p.set_transition(g.transition)
+        p.set_shared(move commons)
+        p.set_rules(move movers, g.auto)
+        if fresh {
+            p.steps = []
+            p.cut_to(g.scene)
+        }
+        p.adopt(move steps)
+        (p.files(), p.shaders(), p.bodies())
+    }
+    Renderer.image_keep(files)
+    Renderer.media_keep(files)
+    Renderer.shader_keep(shaders)
+    Renderer.model_keep(bodies)
+}
+
+/// Builds the nodes ordered, one after another, until the orders close. The one a graph uses now
+/// keeps running until the window puts the new one in its place.
+pub fn build_loop(e: Engine, compiler: str) needs { Renderer, std.sys.Fs, std.sys.Process } {
+    while true {
+        let name = e.orders.recv() catch { std.sync.ChannelClosed {} => return }
+        let _ = e.outcomes.send(build_kind(compiler, name))
+    }
+}
+
+pub fn build_kind(compiler: str, name: str) -> Outcome needs { Renderer, std.sys.Fs, std.sys.Process } {
+    try {
+        let library = build_node(compiler, name)?
+        try_out(program_path(), library)?
+        Outcome { name: name.clone(), kind: .Some(load_kind(name, library)?), problem: "" }
+    } catch {
+        BuildError { message } | NativeError { message } => Outcome { name: name.clone(), kind: .None, problem: message },
+        std.sys.IoError { path, kind } => Outcome { name: name.clone(), kind: .None, problem: "$path: $kind" },
+    }
+}
+
+/// The built-in kinds and those from `nodes/` that `g` uses, built now. One that does not build is
+/// left out and its reason printed.
+pub fn kinds_for(g: Graph) -> Vec<Kind> needs { Renderer, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let kinds = built_in_kinds()
+    for n in g.nodes {
+        if kind_named(kinds, n.kind) is .Some(_) { continue }
+        let Outcome { name: _, kind, problem } = build_kind(compiler_path(), n.kind)
+        if move kind is .Some(ready) { kinds.push(move ready) } else { std.sys.Stdio.eprintln(problem) }
+    }
+    kinds
+}

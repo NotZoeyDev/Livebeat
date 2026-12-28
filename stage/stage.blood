@@ -1,0 +1,85 @@
+/// What nodes are written with: the music, shapes, colours and easing.
+///
+/// A node is a pure function from [[Music]], its [[Knob]] values and an optional incoming drawing
+/// to shapes or numbers: same input, same output. Take motion from `beat` and [[loop_phase]],
+/// never from a stored previous frame. The canvas is 1920 x 1080 points with the origin in the
+/// centre, `x` to the right and `y` up.
+namespace stage
+
+pub const WIDTH: f32 = 1920.0
+pub const HEIGHT: f32 = 1080.0
+pub const TAU: f32 = 6.2831855
+
+/// Shapes one whole frame has room for, all nodes together; [[put]] ignores the rest.
+pub const MAX_SHAPES: u64 = 32_768
+
+/// The music right now. Levels and hits run 0 to 1 and are already smoothed and gain-matched.
+/// The C twin is `VizMusic` in `native/viz.h`.
+@repr(C) @derive(Copy, Show)
+pub struct Music {
+    /// Seconds since the show started.
+    pub time: f32 = 0.0
+    /// Beats since the show started, locked to the detected tempo. It never runs backwards.
+    pub beat: f32 = 0.0
+    pub bpm: f32 = 120.0
+    /// Loudness of the last few seconds: low in a breakdown, high in a chorus.
+    pub energy: f32 = 0.0
+    /// Loudness now: overall, bass (30 to 150 Hz), middle (180 Hz to 4 kHz) and treble (6 to
+    /// 16 kHz). 1 is as loud as that range has been lately.
+    pub volume: f32 = 0.0
+    pub lows: f32 = 0.0
+    pub mids: f32 = 0.0
+    pub highs: f32 = 0.0
+    /// 1 on the hit, then a fast fade.
+    pub kick: f32 = 0.0
+    pub snare: f32 = 0.0
+    pub hat: f32 = 0.0
+    /// 1 when the bass returns after a breakdown, then a fade over about eight beats.
+    pub drop: f32 = 0.0
+    /// Climbs to 1 while the tension rises towards a drop, and is 0 again on it.
+    pub build: f32 = 0.0
+    /// 1 while the bass is away, build-ups included.
+    pub breakdown: f32 = 0.0
+    /// Hits so far: a new seed or a new state for every hit.
+    pub kicks: u32 = 0
+    pub snares: u32 = 0
+}
+
+/// Linear RGB with straight alpha. Values above 1 are brighter than white and bloom harder.
+@repr(C) @derive(Copy, Show, Eq)
+pub struct Color { pub r: f32, pub g: f32, pub b: f32, pub a: f32 = 1.0 }
+
+/// One shape for the GPU. Build it with [[disc]], [[polygon]] and the others, then chain
+/// `.paint(..)`, `.outline(..)`, `.glow(..)`. The C twin is `VizShape` in `native/viz.h`.
+@repr(C) @derive(Copy, Show)
+pub struct Shape {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// Half width and half height.
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub turned: f32 = 0.0
+    pub rounded: f32 = 0.0
+    pub stroke: f32 = 0.0
+    pub glowing: f32 = 0.0
+    pub color: Color = Color { r: 1.0, g: 1.0, b: 1.0 }
+    /// Sides, points, half sweep, character code or picture slot.
+    pub detail: f32 = 0.0
+    /// Star inner radius as a share of the outer one. A picture is mirrored with 1 and upside down with 2.
+    pub inner: f32 = 0.0
+    /// 0 covers what is below, 1 adds light to it.
+    pub light: f32 = 0.0
+    pub kind: Kind = .Disc
+}
+
+@repr(u32) @derive(Copy, Show, Eq)
+pub enum Kind { Disc, Box, Polygon, Star, Arc, Glyph, Picture }
+
+/// Adds `shape` on top of the frame.
+@inline(always)
+pub fn put(mut shapes: [Shape], mut count: u64, shape: Shape) {
+    if count < shapes.len {
+        shapes[count] = shape
+        count += 1
+    }
+}

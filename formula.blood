@@ -1,0 +1,372 @@
+/// The small maths language of knobs: `x + 0.1`, `if(kick > 0.5, 1, lows)`, `smooth(highs, 0.3)`.
+/// `x` is what comes through a knob's cable, 0 without one. The Maths node also has `y`. Steps can
+/// have names, separated by `;` or a new line: `a = lows * 2; min(a, 1)`.
+namespace livebeat
+
+/// Everything a formula can read, in the order [[signals_of]] fills: the music, then the cables.
+pub const SIGNALS: [str; 18] = ["volume", "lows", "mids", "highs", "kick", "snare", "hat", "drop", "build", "breakdown", "energy", "beat", "bpm", "time", "x", "y", "scene_beats", "scene_time"]
+/// How many of [[SIGNALS]] are the music.
+pub const SOUNDS: u64 = 14
+priv const BEAT: u64 = 11
+priv const BPM: u64 = 12
+pub const X: u64 = 14
+pub const Y: u64 = 15
+/// How long the scene has been on screen.
+pub const SCENE_BEATS: u64 = 16
+pub const SCENE_TIME: u64 = 17
+/// Here start the project's shared values, in the order of its list.
+pub const SHARED: u64 = 18
+pub const MOST_SHARED: u64 = 32
+/// Room for all a formula can read.
+pub const ROOM: u64 = 50
+
+/// The music part filled in, the rest at 0.
+pub fn signals_of(m: stage.Music) -> [f32; 50] {
+    let all = [0.0f32; 50]
+    let music = [m.volume, m.lows, m.mids, m.highs, m.kick, m.snare, m.hat, m.drop, m.build, m.breakdown, m.energy, m.beat, m.bpm, m.time]
+    for i in 0..SOUNDS { all[i] = music[i] }
+    all
+}
+
+@derive(Copy, Eq)
+priv enum Call { Abs, Sin, Cos, Sqrt, Floor, Round, Fract, Random, Every, Toggle, Min, Max, Pow, Smooth, Clamp, Mix, If }
+
+@derive(Copy)
+priv enum Op { Number { value: f32 }, Read { signal: u64 }, Add, Sub, Mul, Div, Negate, Not, And, Or, Less, More, Same, Apply { call: Call, cell: u64 }, Keep { place: u64 }, Use { place: u64 } }
+
+priv const DEEPEST: u64 = 16
+priv const MOST_NAMES: u64 = 16
+
+/// A checked formula, ready to run every frame without allocating. `cells` is what `smooth` and
+/// `toggle` remember between frames.
+pub struct Formula { priv steps: Vec<Op>, priv cells: Vec<f32>, pub text: str }
+
+@derive(Show, Eq)
+pub struct FormulaError { pub message: str }
+
+/// Reads one formula, front to back. `depth` is how many values wait on the stack while it runs.
+priv struct Reader { text: str, at: u64, steps: Vec<Op>, names: Vec<str>, shared: Vec<str>, cells: u64, depth: u64, nested: u64 }
+
+pub fn Formula.parse(text: str) -> Formula fails { FormulaError } { Formula.parse_with(text, [])? }
+
+/// The same, where `shared` are the names of the project's shared values.
+pub fn Formula.parse_with(text: str, shared: Vec<str>) -> Formula fails { FormulaError } {
+    let r = Reader { text: text.clone(), at: 0, steps: [], names: [], shared: shared.clone(), cells: 0, depth: 0, nested: 0 }
+    while read_naming(mut r)? { }
+    read_either(mut r)?
+    skip_spaces(mut r)
+    if r.at < r.text.len() { fail FormulaError { message: "did not expect \"${rest(r)}\"" } }
+    Formula { steps: std.mem.take(mut r.steps), cells: Vec.filled(r.cells, UNSET), text: text.trim() }
+}
+
+/// A cell that nothing was put in yet. No formula value is this large.
+priv const UNSET: f32 = 3.0e38
+
+/// Always 0.
+pub fn Formula.zero() -> Formula { Formula { steps: [.Number { value: 0.0 }], cells: [], text: "0" } }
+
+/// Goes on with what `old` remembers, if it is the same formula.
+pub fn Formula.resume(mut f: Formula, old: Formula) { if f.text == old.text { f.cells = old.cells.clone() } }
+
+priv fn truth(yes: bool) -> f32 { if yes { 1.0 } else { 0.0 } }
+
+/// Runs the formula on `signals` from [[signals_of]], `seconds` after the last time. Dividing by
+/// zero and the like give no usable number; the knob then falls back to its lowest value.
+@budget(max_heap_allocs: 0)
+pub fn Formula.value(mut f: Formula, signals: [f32], seconds: f32) -> f32 {
+    let stack = [0.0f32; 18]
+    let named = [0.0f32; 16]
+    let n: u64 = 0
+    for i in 0..f.steps.len() {
+        let step = f.steps[i]
+        match step {
+            .Number { value } => { stack[n] = value; n += 1 }
+            .Read { signal } => { stack[n] = signals[signal]; n += 1 }
+            .Use { place } => { stack[n] = named[place]; n += 1 }
+            .Keep { place } => { n -= 1; named[place] = stack[n] }
+            .Negate => stack[n - 1] = 0.0 - stack[n - 1]
+            .Not => stack[n - 1] = truth(stack[n - 1] <= 0.5)
+            .Add => { n -= 1; stack[n - 1] = stack[n - 1] + stack[n] }
+            .Sub => { n -= 1; stack[n - 1] = stack[n - 1] - stack[n] }
+            .Mul => { n -= 1; stack[n - 1] = stack[n - 1] * stack[n] }
+            .Div => { n -= 1; stack[n - 1] = stack[n - 1] / stack[n] }
+            .And => { n -= 1; stack[n - 1] = truth(stack[n - 1] > 0.5 && stack[n] > 0.5) }
+            .Or => { n -= 1; stack[n - 1] = truth(stack[n - 1] > 0.5 || stack[n] > 0.5) }
+            .Less => { n -= 1; stack[n - 1] = truth(stack[n - 1] < stack[n]) }
+            .More => { n -= 1; stack[n - 1] = truth(stack[n - 1] > stack[n]) }
+            .Same => { n -= 1; stack[n - 1] = truth((stack[n - 1] - stack[n]).abs() < 0.0001) }
+            .Apply { call, cell } => {
+                n -= Call.inputs(call) - 1
+                let (a, b, c) = (stack[n - 1], stack[n], stack[n + 1])
+                stack[n - 1] = match call {
+                    .Abs => a.abs(), .Sin => std.f32.sin(a), .Cos => std.f32.cos(a), .Sqrt => std.f32.sqrt(a)
+                    .Floor => std.f32.floor(a), .Round => std.f32.floor(a + 0.5), .Fract => std.f32.fract(a)
+                    .Random => stage.random(std.f32.clamp(a.abs(), 0.0, 4.0e9).to_u32(), 91)
+                    .Every => pulse(signals[BEAT], signals[BPM], a)
+                    .Min => std.f32.min(a, b), .Max => std.f32.max(a, b), .Pow => std.f32.pow(a, b)
+                    .Clamp => std.f32.max(b, std.f32.min(a, c)), .Mix => a + (b - a) * c
+                    .If => if a > 0.5 { b } else { c }
+                    .Smooth => {
+                        let next = approach(f.cells[cell], a, b, seconds)
+                        f.cells[cell] = next
+                        next
+                    }
+                    .Toggle => {
+                        // One cell is where it stands, the next whether the input is still up.
+                        let up = a > 0.5
+                        let on = f.cells[cell] == 1.0
+                        if up && f.cells[cell + 1] != 1.0 { on = !on }
+                        f.cells[cell] = truth(on)
+                        f.cells[cell + 1] = truth(up)
+                        truth(on)
+                    }
+                }
+            }
+        }
+    }
+    stack[0]
+}
+
+/// 1 on every `beats`th beat, then the same fade a kick has.
+priv fn pulse(beat: f32, bpm: f32, beats: f32) -> f32 {
+    if beats <= 0.0 || bpm <= 0.0 { return 0.0 }
+    std.f32.exp(0.0 - std.f32.fract(beat / beats) * beats * 60.0 / bpm / 0.13)
+}
+
+/// `from` on its way to `to`, about two thirds of it in `time` seconds. Starts there when nothing
+/// came before.
+pub fn approach(from: f32, to: f32, time: f32, seconds: f32) -> f32 {
+    if !to.is_finite() { return if from == UNSET { 0.0 } else { from } }
+    if from == UNSET || !(time > 0.0) { to } else { to + (from - to) * std.f32.exp(0.0 - seconds / time) }
+}
+
+priv fn Call.inputs(c: Call) -> u64 {
+    match c {
+        .Abs | .Sin | .Cos | .Sqrt | .Floor | .Round | .Fract | .Random | .Every | .Toggle => 1
+        .Min | .Max | .Pow | .Smooth => 2
+        .Clamp | .Mix | .If => 3
+    }
+}
+
+priv fn call_named(name: str) -> Option<Call> {
+    match name {
+        "abs" => .Some(.Abs), "sin" => .Some(.Sin), "cos" => .Some(.Cos), "sqrt" => .Some(.Sqrt)
+        "floor" => .Some(.Floor), "fract" => .Some(.Fract), "min" => .Some(.Min), "max" => .Some(.Max)
+        "pow" => .Some(.Pow), "clamp" => .Some(.Clamp), "mix" => .Some(.Mix)
+        "round" => .Some(.Round), "random" => .Some(.Random), "every" => .Some(.Every), "toggle" => .Some(.Toggle)
+        "smooth" => .Some(.Smooth), "if" => .Some(.If)
+        _ => .None
+    }
+}
+
+priv fn signal_named(name: str) -> Option<u64> {
+    for i in 0..SIGNALS.len { if SIGNALS[i] == name { return .Some(i) } }
+    .None
+}
+
+/// Whether formulas know `name` without a project.
+pub fn means_something(name: str) -> bool { signal_named(name) is .Some(_) || call_named(name) is .Some(_) || name == "and" || name == "or" || name == "not" }
+
+priv fn known_names(shared: [str]) -> str {
+    let names = [SIGNALS[i].clone() for i in 0..SIGNALS.len]
+    for s in shared { names.push(s.clone()) }
+    std.text.join(names, ", ")
+}
+
+priv fn rest(r: Reader) -> str { r.text[r.at..r.text.len()].clone() }
+
+priv fn skip_spaces(mut r: Reader) {
+    while r.at < r.text.len() && (r.text.byte(r.at) == ' ' || r.text.byte(r.at) == '\t') { r.at += 1 }
+}
+
+/// Takes `symbol` if it comes next.
+priv fn take(mut r: Reader, symbol: u8) -> bool {
+    skip_spaces(mut r)
+    let found = r.at < r.text.len() && r.text.byte(r.at) == symbol
+    if found { r.at += 1 }
+    found
+}
+
+priv fn is_letter(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_' }
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' || b == '.' }
+
+/// The next name, in lower case: the window shows `Kick`, so that must work too.
+priv fn read_word(mut r: Reader) -> str {
+    let from = r.at
+    while r.at < r.text.len() && (is_letter(r.text.byte(r.at)) || r.at > from && r.text.byte(r.at) >= '0' && r.text.byte(r.at) <= '9') { r.at += 1 }
+    let name = std.bytes.of_str(r.text[from..r.at])
+    for i in 0..name.len() { if name[i] >= 'A' && name[i] <= 'Z' { name[i] += 32 } }
+    std.text.from_utf8_slice(name.view_of()) ?? ""
+}
+
+/// Adds a step that leaves `depth` values waiting.
+priv fn emit(mut r: Reader, step: Op, depth: u64) fails { FormulaError } {
+    if depth + 2 > DEEPEST { fail FormulaError { message: "the formula is nested too deeply" } }
+    r.steps.push(step)
+    r.depth = depth
+}
+
+/// Takes `word` if it comes next as a whole word.
+priv fn take_word(mut r: Reader, word: str) -> bool {
+    skip_spaces(mut r)
+    let from = r.at
+    if r.at < r.text.len() && is_letter(r.text.byte(r.at)) && read_word(mut r) == word { return true }
+    r.at = from
+    false
+}
+
+/// Reads one `name = value;`. False, with nothing taken, when the next step has no name.
+priv fn read_naming(mut r: Reader) -> bool fails { FormulaError } {
+    while take(mut r, ';') || take(mut r, '\n') { }
+    let from = r.at
+    if r.at == r.text.len() || !is_letter(r.text.byte(r.at)) { return false }
+    let name = read_word(mut r)
+    if !take(mut r, '=') || take(mut r, '=') {
+        r.at = from
+        return false
+    }
+    if means_something(name) {
+        fail FormulaError { message: "\"$name\" already means something; pick another name" }
+    }
+    read_either(mut r)?
+    if !take(mut r, ';') && !take(mut r, '\n') { fail FormulaError { message: "after \"$name = ...\" comes a \";\" and what to do with it" } }
+    let place = r.names.find_index { n => n == name } ?? r.names.len()
+    if place == MOST_NAMES { fail FormulaError { message: "a formula can have $MOST_NAMES names" } }
+    if place == r.names.len() { r.names.push(name) }
+    emit(mut r, .Keep { place }, r.depth - 1)?
+    true
+}
+
+priv fn read_either(mut r: Reader) fails { FormulaError } {
+    r.nested += 1
+    if r.nested > DEEPEST { fail FormulaError { message: "the formula is nested too deeply" } }
+    read_both(mut r)?
+    while take_word(mut r, "or") {
+        read_both(mut r)?
+        emit(mut r, .Or, r.depth - 1)?
+    }
+    r.nested -= 1
+}
+
+priv fn read_both(mut r: Reader) fails { FormulaError } {
+    read_comparison(mut r)?
+    while take_word(mut r, "and") {
+        read_comparison(mut r)?
+        emit(mut r, .And, r.depth - 1)?
+    }
+}
+
+priv fn read_comparison(mut r: Reader) fails { FormulaError } {
+    let nots: u64 = 0
+    while take_word(mut r, "not") { nots += 1 }
+    read_sum(mut r)?
+    // `<=` is "not more", so every comparison is one of three.
+    let (step, turned): (Op, bool) = if take(mut r, '<') { if take(mut r, '=') { (.More, true) } else { (.Less, false) } }
+        else if take(mut r, '>') { if take(mut r, '=') { (.Less, true) } else { (.More, false) } }
+        else if take(mut r, '=') { let _ = take(mut r, '='); (.Same, false) }
+        else if take(mut r, '!') { let _ = take(mut r, '='); (.Same, true) }
+        else { (.Negate, false) }
+    if step is .Less | .More | .Same {
+        read_sum(mut r)?
+        emit(mut r, step, r.depth - 1)?
+        if turned { nots += 1 }
+    }
+    if nots > 0 { emit(mut r, .Not, r.depth)? }
+    if nots > 1 && nots % 2 == 0 { emit(mut r, .Not, r.depth)? }
+}
+
+priv fn read_sum(mut r: Reader) fails { FormulaError } {
+    read_product(mut r)?
+    while true {
+        let step: Op = if take(mut r, '+') { .Add } else if take(mut r, '-') { .Sub } else { break }
+        read_product(mut r)?
+        emit(mut r, step, r.depth - 1)?
+    }
+}
+
+priv fn read_product(mut r: Reader) fails { FormulaError } {
+    read_value(mut r)?
+    while true {
+        let step: Op = if take(mut r, '*') { .Mul } else if take(mut r, '/') { .Div } else { break }
+        read_value(mut r)?
+        emit(mut r, step, r.depth - 1)?
+    }
+}
+
+priv fn read_value(mut r: Reader) fails { FormulaError } {
+    let negative = false
+    while take(mut r, '-') { negative = !negative }
+    skip_spaces(mut r)
+    if r.at == r.text.len() { fail FormulaError { message: "the formula stops too early" } }
+    let next = r.text.byte(r.at)
+    if take(mut r, '(') {
+        read_either(mut r)?
+        if !take(mut r, ')') { fail FormulaError { message: "a \"(\" is never closed" } }
+    } else if is_digit(next) {
+        let from = r.at
+        while r.at < r.text.len() && is_digit(r.text.byte(r.at)) { r.at += 1 }
+        let digits = r.text[from..r.at].clone()
+        let value = std.num.parse_f64(digits) catch { std.Malformed { .. } => fail FormulaError { message: "\"$digits\" is not a number" } }
+        emit(mut r, .Number { value: value.to_f32() }, r.depth + 1)?
+    } else if is_letter(next) {
+        read_name(mut r)?
+    } else {
+        fail FormulaError { message: "did not expect \"${rest(r)}\"" }
+    }
+    if negative { emit(mut r, .Negate, r.depth)? }
+}
+
+priv fn read_name(mut r: Reader) fails { FormulaError } {
+    let word = read_word(mut r)
+    if call_named(word) is .Some(call) {
+        if !take(mut r, '(') { fail FormulaError { message: "$word needs its inputs in brackets" } }
+        let want = Call.inputs(call)
+        for i in 0..want {
+            if i > 0 && !take(mut r, ',') { fail FormulaError { message: "$word takes $want inputs" } }
+            read_either(mut r)?
+        }
+        if !take(mut r, ')') { fail FormulaError { message: "$word takes $want inputs, then a \")\"" } }
+        let cell = r.cells
+        r.cells += match call { .Smooth => 1, .Toggle => 2, _ => 0 }
+        return emit(mut r, .Apply { call, cell }, r.depth + 1 - want)?
+    }
+    let known = r.names.find_index { n => n == word }
+    if known is .Some(place) { return emit(mut r, .Use { place }, r.depth + 1)? }
+    let common = r.shared.find_index { n => n == word }
+    if common is .Some(place) && place < MOST_SHARED { return emit(mut r, .Read { signal: SHARED + place }, r.depth + 1)? }
+    let .Some(signal) = signal_named(word) else { fail FormulaError { message: "nothing is called \"$word\"; there is ${known_names(r.shared)}" } }
+    emit(mut r, .Read { signal }, r.depth + 1)?
+}
+
+/// Whether the formula reads the signal at index `signal` of [[SIGNALS]].
+pub fn Formula.reads(f: Formula, signal: u64) -> bool {
+    for step in f.steps { if step is .Read { signal: s } && s == signal { return true } }
+    false
+}
+
+/// Whether `text` could be a name in a formula.
+pub fn is_word(text: str) -> bool {
+    if text.is_empty() || !is_letter(text.byte(0)) { return false }
+    for i in 0..text.len() { if !is_letter(text.byte(i)) && !(text.byte(i) >= '0' && text.byte(i) <= '9') { return false } }
+    true
+}
+
+/// `text` with every whole word `old` turned into `new`, however it is capitalised.
+pub fn swap_word(text: str, old: str, new: str) -> str {
+    let r = Reader { text: text.clone(), at: 0, steps: [], names: [], shared: [], cells: 0, depth: 0, nested: 0 }
+    let out = ""
+    while r.at < text.len() {
+        let from = r.at
+        if is_letter(text.byte(r.at)) {
+            let word = read_word(mut r)
+            if word == old { out.push(new) } else { out.push(text[from..r.at]) }
+            continue
+        }
+        // Digits right behind a name belong to it; those of a number do not start one.
+        while r.at < text.len() && !is_letter(text.byte(r.at)) { r.at += 1 }
+        out.push(text[from..r.at])
+    }
+    out
+}
+
+pub fn mentions(text: str, word: str) -> bool { swap_word(text, word, "") != text }

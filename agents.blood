@@ -1,0 +1,513 @@
+/// What agents can do in the open app. `livebeat mcp` sends a [[Question]] over the socket and the
+/// window answers it between two of its frames, so an agent works on the same graph as the user,
+/// with the same steps to undo.
+namespace livebeat
+
+@derive(std.Json, Copy, Eq)
+pub enum Ask.Agent { Look, Nodes, Edit, Undo, Redo, Picture, Adopt, Project, Projects, Open, New, Copy, Show, Cue }
+
+@derive(std.Json)
+pub struct Question {
+    pub ask: Ask.Agent
+    pub changes: Vec<Change> = []
+    /// What the user reads about an edit, the node an adopted library is for, or a project.
+    pub text: str = ""
+    /// A picture to write, or a library to load.
+    pub path: str = ""
+    pub width: u32 = 0
+}
+
+@derive(std.Json)
+pub struct Answer { pub ok: bool, pub text: str }
+
+/// One change to the graph. Nodes go by id, or by the `label` an earlier change of the same edit
+/// gave a new one.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Change {
+    pub action: str
+    /// What to put in a group.
+    pub nodes: Vec<std.json.Value> = []
+    pub node: std.json.Value = .Null
+    pub kind: str = ""
+    pub scene: std.json.Value = .Null
+    pub seconds: Option<f32> = .None
+    pub label: str = ""
+    pub x: Option<f32> = .None
+    pub y: Option<f32> = .None
+    pub knob: str = ""
+    /// Nothing puts back the formula the knob starts with.
+    pub formula: Option<str> = .None
+    pub word: str = ""
+    pub text: str = ""
+    pub from: std.json.Value = .Null
+    pub output: str = ""
+    pub to: std.json.Value = .Null
+    pub input: str = ""
+}
+
+priv fn refuse(message: str) fails { GraphError } { fail GraphError { message: message.clone() } }
+
+/// The place in the graph of the node an agent means.
+priv fn Desk.meant(d: Desk, who: std.json.Value, labels: [(str, u64)]) -> u64 fails { GraphError } {
+    let name = who.as_str() ?? (if who.as_u64() is .Some(n) { "$n" } else { "" })
+    if name.is_empty() { fail GraphError { message: "it does not say which node" } }
+    for (label, id) in labels { if label == name { if d.graph.at(id) is .Some(i) { return i } } }
+    let digits = if name.starts_with("#") { name[1..name.len()].clone() } else { name.clone() }
+    let number: Option<u64> = try std.num.parse_u64(digits)
+    if number is .Some(id) { if d.graph.at(id) is .Some(i) { return i } }
+    fail GraphError { message: "there is no node \"$name\"" }
+}
+
+priv fn Desk.kind_at(d: Desk, i: u64) -> Kind fails { GraphError } {
+    let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { fail GraphError { message: "${d.graph.nodes[i].kind} is not built" } }
+    kind.to_owned()
+}
+
+/// The scene an agent means, by label, name, place or id.
+priv fn Desk.meant_scene(d: Desk, who: std.json.Value, labels: [(str, u64)]) -> u64 fails { GraphError } {
+    let name = who.as_str() ?? (if who.as_u64() is .Some(n) { "$n" } else { "" })
+    if name.is_empty() { fail GraphError { message: "it does not say which scene" } }
+    for (label, id) in labels { if label == name && d.graph.scene_at(id) is .Some(_) { return id } }
+    for s in d.graph.scenes { if name == "#${s.id}" { return s.id } }
+    if d.graph.scene_called(name) is .Some(id) { return id }
+    fail GraphError { message: "there is no scene \"$name\"; there are ${std.text.join([s.name.clone() for s in d.graph.scenes], ", ")}" }
+}
+
+/// The place in the graph of the group an agent means, by label or id.
+priv fn Desk.meant_group(d: Desk, who: std.json.Value, labels: [(str, u64)]) -> Option<u64> {
+    let name = who.as_str() ?? (if who.as_u64() is .Some(n) { "$n" } else { "" })
+    for (label, id) in labels { if label == name { return d.graph.group_at(id) } }
+    let number: Option<u64> = try std.num.parse_u64(name.replace("#", ""))
+    if number is .Some(id) { d.graph.group_at(id) } else { .None }
+}
+
+/// The input meant when none is named: the only drawing a node takes.
+priv fn input_of(kind: Kind, input: str) -> str fails { GraphError } {
+    if !input.is_empty() {
+        if !kind.drawings.contains(input) && kind.knob_at(input) is .None { refuse("${kind.name} has no input \"$input\"; it has ${std.text.join(inputs_of(kind), ", ")}")? }
+        return input.clone()
+    }
+    if kind.drawings.len() != 1 { refuse("say which input of ${kind.name}: ${std.text.join(inputs_of(kind), ", ")}")? }
+    kind.drawings[0].clone()
+}
+
+priv fn inputs_of(kind: Kind) -> Vec<str> {
+    let all = kind.drawings.clone()
+    for k in kind.knobs { all.push(k.name.clone()) }
+    all
+}
+
+priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fails { GraphError } {
+    match c.action {
+        "add" => {
+            if kind_named(d.kinds, c.kind) is .None { refuse("there is no kind of node called \"${c.kind}\"; list_nodes shows them, build_node makes new ones")? }
+            let scene = if c.scene.is_null() { d.graph.scene } else { d.meant_scene(c.scene, labels)? }
+            let id = d.graph.add(c.kind, 0.0, 0.0)
+            let i = d.graph.nodes.len() - 1
+            d.graph.nodes[i].scene = scene
+            if c.x is .Some(x) && c.y is .Some(y) { d.graph.nodes[i].x = x; d.graph.nodes[i].y = y } else { d.settle_in(i) }
+            if !c.label.is_empty() { labels.retain { l => l.0 != c.label }; labels.push((c.label.clone(), id)) }
+        }
+        "group" => {
+            let ids: Vec<u64> = []
+            for n in c.nodes {
+                if d.meant_group(n, labels) is .Some(q) { for m in d.graph.members(d.graph.groups[q].id) { ids.push(m) } }
+                else { ids.push(d.graph.nodes[d.meant(n, labels)?].id) }
+            }
+            let id = d.graph.fold(d.kinds, ids, if c.text.trim().is_empty() { "Group ${d.graph.groups.len() + 1}" } else { c.text.trim() })?
+            if d.inside != 0 && d.graph.group_at(d.inside) is .None { d.look_at(d.graph.scene, 0) }
+            if !c.label.is_empty() { labels.retain { l => l.0 != c.label }; labels.push((c.label.clone(), id)) }
+        }
+        "ungroup" => {
+            let .Some(q) = d.meant_group(c.node, labels) else { fail GraphError { message: "it does not say which group" } }
+            let id = d.graph.groups[q].id
+            if d.inside == id { refuse("the user is working in that group")? }
+            let _ = d.graph.unfold(id)
+        }
+        "show_on_group" | "hide_on_group" => {
+            let i = d.meant(c.node, labels)?
+            let kind = d.kind_at(i)?
+            if d.graph.nodes[i].group == 0 { refuse("that node is in no group")? }
+            let is_word = kind.words.contains(c.knob)
+            if !is_word && !kind.drawings.contains(c.knob) && kind.knob_at(c.knob) is .None { refuse("${kind.name} has no \"${c.knob}\"")? }
+            let id = d.graph.nodes[i].id
+            if c.action == "show_on_group" { d.graph.show_port(id, c.knob, is_word) } else { d.graph.hide_port(id, c.knob, is_word) }
+        }
+        "remove" => {
+            if d.meant_group(c.node, labels) is .Some(q) {
+                for m in d.graph.members(d.graph.groups[q].id) { d.graph.remove(m) }
+                return
+            }
+            let i = d.meant(c.node, labels)?
+            let id = d.graph.nodes[i].id
+            d.graph.remove(id)
+        }
+        "move" => {
+            let (.Some(x), .Some(y)) = (c.x, c.y) else { fail GraphError { message: "moving needs x and y" } }
+            if d.meant_group(c.node, labels) is .Some(q) {
+                d.graph.groups[q].x = x
+                d.graph.groups[q].y = y
+                return
+            }
+            let i = d.meant(c.node, labels)?
+            d.graph.nodes[i].x = x
+            d.graph.nodes[i].y = y
+        }
+        "knob" => {
+            let i = d.meant(c.node, labels)?
+            let kind = d.kind_at(i)?
+            if kind.knob_at(c.knob) is .None { refuse("${kind.name} has no knob \"${c.knob}\"; it has ${std.text.join([k.name.clone() for k in kind.knobs], ", ")}")? }
+            if c.formula is .Some(f) { let _ = d.graph.parse(f) catch { FormulaError { message } => fail GraphError { message: "the formula \"$f\": $message" } } }
+            let id = d.graph.nodes[i].id
+            d.graph.set_knob(id, c.knob, c.formula)
+        }
+        "word" => {
+            let i = d.meant(c.node, labels)?
+            let kind = d.kind_at(i)?
+            if c.word == CAMERA && kind.name == CAMERA { refuse("only the user turns a camera on: ask them to click the node and pick one")? }
+            if !kind.words.contains(c.word) { refuse(if kind.words.is_empty() { "${kind.name} has no words to set" } else { "${kind.name} has no word \"${c.word}\"; it has ${std.text.join(kind.words, ", ")}" })? }
+            let choices = word_choices(kind.name, c.word)
+            if !choices.is_empty() && !choices.contains(c.text) { refuse("${c.word} can be ${std.text.join(choices, ", ")}")? }
+            if kind.name == "maths" { let _ = d.graph.parse(c.text) catch { FormulaError { message } => fail GraphError { message: "the formula \"${c.text}\": $message" } } }
+            let id = d.graph.nodes[i].id
+            d.graph.set_word(id, c.word, c.text)
+        }
+        "connect" => {
+            let (a, b) = (d.meant(c.from, labels)?, d.meant(c.to, labels)?)
+            let giver = d.kind_at(a)?
+            let input = input_of(d.kind_at(b)?, c.input)?
+            let outputs = giver.output_names()
+            if c.output.is_empty() && outputs.len() != 1 { refuse("say which output of ${giver.name}: ${std.text.join(outputs, ", ")}")? }
+            let output = if c.output.is_empty() { outputs[0].clone() } else { c.output.clone() }
+            let cable = Cable { from: d.graph.nodes[a].id, output, to: d.graph.nodes[b].id, input }
+            d.graph.connect(d.kinds, cable)?
+        }
+        "disconnect" => {
+            let i = d.meant(c.to, labels)?
+            let input = input_of(d.kind_at(i)?, c.input)?
+            let id = d.graph.nodes[i].id
+            if d.graph.cable_into(id, input) is .None { refuse("nothing is connected to $input there")? }
+            d.graph.unplug(id, input)
+        }
+        "add_scene" => {
+            if d.graph.scenes.len() >= MOST_SCENES { refuse("a project holds $MOST_SCENES scenes")? }
+            let name = if c.text.trim().is_empty() { "Scene ${d.graph.scenes.len() + 1}" } else { c.text.trim() }
+            let id = if c.scene.is_null() { d.graph.add_scene(name) } else { d.graph.copy_scene(d.meant_scene(c.scene, labels)?, name) }
+            if c.scene.is_null() {
+                d.graph.nodes.push(Node { id: d.graph.next_id, kind: AUDIO_IN, x: 12.0, y: 16.0, scene: id })
+                d.graph.nodes.push(Node { id: d.graph.next_id + 1, kind: "output", x: 712.0, y: 16.0, scene: id })
+                d.graph.next_id += 2
+            }
+            if !c.label.is_empty() { labels.retain { l => l.0 != c.label }; labels.push((c.label.clone(), id)) }
+        }
+        "scene" => {
+            let id = d.meant_scene(c.scene, labels)?
+            let i = d.graph.scene_at(id) ?? 0
+            if !c.text.trim().is_empty() { d.graph.scenes[i].name = c.text.trim() }
+        }
+        "remove_scene" => {
+            let id = d.meant_scene(c.scene, labels)?
+            if id == d.live { refuse("that scene is on screen; show another one first")? }
+            if id == d.graph.scene { refuse("the user has that scene on the canvas; cue another one first")? }
+            d.graph.remove_scene(id)
+        }
+        "shared" => {
+            let name = shared_name(c.text.trim())
+            let formula = (c.formula ?? "0.5").trim()
+            let _ = d.graph.parse(formula) catch { FormulaError { message } => fail GraphError { message: "the formula \"$formula\": $message" } }
+            let known = d.graph.shared.find_index { s => s.name == name }
+            if known is .Some(i) { d.graph.shared[i].formula = formula; return }
+            let problem = d.graph.name_problem(0, name)
+            if !problem.is_empty() { refuse("\"$name\" cannot be a shared value: $problem")? }
+            if d.graph.shared.len() >= MOST_SHARED { refuse("a project has at most $MOST_SHARED shared values")? }
+            let _ = d.graph.add_shared(name, formula)
+        }
+        "remove_shared" => {
+            let name = shared_name(c.text.trim())
+            if !(d.graph.shared.any { s => s.name == name }) { refuse("there is no shared value \"$name\"")? }
+            let readers = d.graph.readers(name)
+            if !readers.is_empty() { refuse("$name is still read by ${std.text.join(readers, ", ")}")? }
+            d.graph.shared.retain { s => s.name != name }
+        }
+        "rule" => {
+            if d.graph.rules.len() >= MOST_RULES { refuse("a project has at most $MOST_RULES rules")? }
+            let formula = (c.formula ?? "").trim()
+            if formula.is_empty() { refuse("a rule needs a formula that says when")? }
+            let _ = d.graph.parse(formula) catch { FormulaError { message } => fail GraphError { message: "the formula \"$formula\": $message" } }
+            let scene: Option<u64> = if c.scene.is_null() { .None } else { .Some(d.meant_scene(c.scene, labels)?) }
+            let goal = c.to.as_str() ?? ""
+            let to = if c.to.is_null() { "next" } else if goal == "next" || goal == "any" || goal == "back" { goal } else { "#${d.meant_scene(c.to, labels)?}" }
+            let id = d.graph.next_id
+            d.graph.next_id += 1
+            d.graph.rules.push(Rule { id, scene, formula, to })
+            if !c.label.is_empty() { labels.retain { l => l.0 != c.label }; labels.push((c.label.clone(), id)) }
+        }
+        "remove_rule" => {
+            let name = c.node.as_str() ?? (if c.node.as_u64() is .Some(n) { "$n" } else { "" })
+            let id = scene_in(if name.starts_with("#") { name } else { "#$name" }) ?? 0
+            for (label, made) in labels { if label == name { id = made } }
+            if d.graph.rule_at(id) is .None { refuse("there is no rule \"$name\"")? }
+            d.graph.rules.retain { r => r.id != id }
+        }
+        "transition" => {
+            let style = c.text.trim().lower()
+            if !style.is_empty() {
+                if d.graph.transition.style != style && !is_style(style) { refuse("there is no transition \"$style\"; there are ${std.text.join([STYLES[i].clone() for i in 0..STYLES.len], ", ")}")? }
+                d.graph.transition.style = style
+            }
+            if c.seconds is .Some(s) {
+                if !(s > 0.0 && s <= LONGEST_CHANGE) { refuse("a transition takes up to ${short(LONGEST_CHANGE, 0)} seconds; use the transition cut for none")? }
+                d.graph.transition.seconds = s
+            }
+        }
+        "auto" => {
+            if c.text != "on" && c.text != "off" { refuse("auto takes the text on or off")? }
+            d.graph.auto = c.text == "on"
+        }
+        _ => refuse("\"${c.action}\" is not an action; use add, remove, move, knob, word, connect, disconnect, group, ungroup, show_on_group, hide_on_group, add_scene, scene, remove_scene, shared, remove_shared, rule, remove_rule, transition or auto")?
+    }
+}
+
+/// Makes all the changes as one step to undo, or none of them when one cannot be made. Returns the
+/// new nodes that got a label.
+pub fn Desk.edit(mut d: Desk, changes: [Change], about: str) -> Vec<(str, u64)> fails { GraphError } {
+    if changes.is_empty() { refuse("there are no changes in it")? }
+    let before = d.graph.clone()
+    let labels: Vec<(str, u64)> = []
+    for i in 0..changes.len {
+        d.make_change(changes[i], mut labels) catch { GraphError { message } => {
+            d.graph = move before
+            fail GraphError { message: "change ${i + 1} (${changes[i].action}): $message. Nothing was changed." }
+        } }
+    }
+    d.graph.mend()
+    if d.inside != 0 && d.graph.group_at(d.inside) is .None { d.look_at(d.graph.scene, 0) }
+    // What the user holds or types into may just have gone, or been folded away.
+    let still = [id for id in d.selected if d.graph.group_at(id) is .Some(_) || (d.graph.at(id) is .Some(i) && d.is_here(d.graph.nodes[i]))]
+    if still.len() != d.selected.len() { d.grab = .Nothing }
+    d.select(move still)
+    d.changed("")
+    d.edited = .None
+    d.remember(move before, "")
+    d.tell(if about.is_empty() { "changed the project" } else { about })
+    labels
+}
+
+/// Shows the user for a while what an agent did.
+priv fn Desk.tell(mut d: Desk, what: str) {
+    d.told = what.clone()
+    d.told_at = std.perf.now_ns()
+}
+
+/// The project in words: every node with its cables and what differs from how it starts.
+pub fn Desk.describe(d: Desk) -> str {
+    let m = d.music
+    let tempo = if d.locked { "${fixed(m.bpm.to_f64(), 1)} BPM" } else { "no beat found yet" }
+    let out = "Project ${d.project_name()}: ${fixed(d.fps.to_f64(), 0)} FPS, ${d.missed} frames missed since the start. Hears ${d.settings.input}, $tempo.\nSound now: volume ${fixed(m.volume.to_f64(), 2)}, lows ${fixed(m.lows.to_f64(), 2)}, mids ${fixed(m.mids.to_f64(), 2)}, highs ${fixed(m.highs.to_f64(), 2)}, energy ${fixed(m.energy.to_f64(), 2)}, build ${fixed(m.build.to_f64(), 2)}, breakdown ${fixed(m.breakdown.to_f64(), 2)}, beat ${fixed(m.beat.to_f64(), 1)}.\n"
+    for (what, why) in [("Sound", d.input_problem.clone()), ("Project file", d.project_problem.clone()), ("Controls", d.control_problem.clone()), ("Agents", d.agent_problem.clone())] { if !why.is_empty() { out = "${out}PROBLEM: $what: $why\n" } }
+    if d.crowded { out = "${out}PROBLEM: more effects are visible at once than fit\n" }
+    if d.thermal >= 2 { out = "${out}PROBLEM: the Mac is too hot\n" }
+    if !d.building.is_empty() { out = "${out}Still building: ${std.text.join(d.building, ", ")}\n" }
+    for i in 0..d.graph.shared.len() { let s = d.graph.shared[i]; out = "${out}Shared value ${s.name} = ${s.formula}${if s.control.is_empty() { "" } else { " with x from ${s.control}" }}, now ${fixed(d.shared[i].to_f64(), 2)}\n" }
+    out = "${out}Scenes change with the transition ${d.graph.transition.style}${if d.graph.transition.style == "cut" { "" } else { " over ${short(d.graph.transition.seconds, 1)} s" }}\n"
+    if !d.graph.rules.is_empty() { out = "${out}Rules that change scenes are ${if d.graph.auto { "ON" } else { "off" }}:\n" }
+    for r in d.graph.rules { out = "$out  #${r.id} in ${if r.scene is .Some(id) { d.graph.scene_name(id) } else { "any scene" }}, when ${r.formula}: show ${if scene_in(r.to) is .Some(_) { d.graph.goal_name(r.to) } else { r.to }}\n" }
+    for s in d.graph.scenes {
+        out = "$out\n=== Scene \"${s.name}\" (#${s.id})${if s.id == d.live { ", ON SCREEN" } else { "" }}${if d.cue() == .Some(s.id) { ", IN THE CUE and on the user's canvas" } else { "" }}${if s.control.is_empty() { "" } else { ", shown by ${s.control}" }} ===\n${d.describe_scene(s.id)}"
+    }
+    out
+}
+
+/// The nodes of one scene.
+priv fn Desk.describe_scene(d: Desk, scene: u64) -> str {
+    let out = ""
+    for q in d.graph.groups {
+        if q.scene == scene { out = "$out\n#${q.id} GROUP \"${q.name}\" at ${short(q.x, 0)}, ${short(q.y, 0)}, holds ${std.text.join(["#$m" for m in d.graph.members(q.id)], ", ")}${if q.inputs.is_empty() { "" } else { "; shows ${std.text.join(["#${p.node} ${p.name}" for p in q.inputs], ", ")}" }}\n" }
+    }
+    for n in d.graph.nodes {
+        if n.scene != scene { continue }
+        out = "$out\n#${n.id} ${n.kind} at ${short(n.x, 0)}, ${short(n.y, 0)}${if d.skipped.contains(n.id) { " (skipped now)" } else { "" }}${if n.group == 0 { "" } else { " in group #${n.group}" }}\n"
+        for c in d.graph.cables {
+            if c.to == n.id { out = "$out  ${c.input} <- #${c.from} ${c.output}\n" }
+        }
+        for c in n.controls { out = "$out  ${c.name} <- ${c.value}\n" }
+        for k in n.knobs { out = "$out  ${k.name} = ${k.value}\n" }
+        for w in n.words { out = "$out  ${w.name}: ${w.value}\n" }
+        let trouble = d.trouble_with(n.id)
+        if !trouble.is_empty() { out = "$out  PROBLEM: $trouble\n" }
+    }
+    out
+}
+
+/// Every kind of node there is, with all that can be connected and set.
+pub fn Desk.describe_kinds(d: Desk) -> str {
+    let out = "Formulas can read ${std.text.join([SIGNALS[i].clone() for i in 0..SOUNDS], ", ")}, the shared values of the project by name, scene_beats and scene_time, which count since the scene came, and x, which is what a cable brings (0 without one).\nEvery node but audio in and output also has the knob skip: 1 leaves it out.\n"
+    for k in d.kinds {
+        out = "$out\n${k.name} (${k.group}): ${k.about}\n"
+        if !k.drawings.is_empty() { out = "$out  takes drawings: ${std.text.join(k.drawings, ", ")}\n" }
+        if k.job != .Output { out = "$out  gives: ${if k.draws() { "a drawing" } else { "numbers ${std.text.join(k.numbers, ", ")}" }}\n" }
+        for b in k.knobs { if b.name != SKIP { out = "$out  knob ${b.name} = ${b.start}  [${short(b.low, 3)} to ${short(b.high, 3)}] ${b.about}\n" } }
+        for w in k.words {
+            let choices = word_choices(k.name, w)
+            out = "$out  word $w: ${starting_words(k.name, w)}${if choices.is_empty() { "" } else { "  [${std.text.join(choices, " | ")}]" }}\n"
+        }
+    }
+    out = "$out\nSyphon sources to receive now: ${if d.sources.is_empty() { "none" } else { std.text.join(d.sources, " | ") }}\n"
+    for f in d.failures { out = "$out\n${f.name} DOES NOT WORK: ${f.value}\n" }
+    out
+}
+
+priv const PROJECTS: str = "projects"
+
+/// The file of the project an agent calls `name`. Plain names stay inside `projects/`; only a
+/// project the user keeps elsewhere goes by its whole path.
+pub fn project_file(name: str) -> str needs { std.sys.Fs } fails { GraphError, std.sys.IoError } {
+    let plain = name.trim()
+    if plain.starts_with("/") && plain.ends_with(".json") { return plain }
+    if plain.ends_with(".json") { plain = plain[0..plain.len() - 5].clone() }
+    let leads_out = ["/", ":", "\\", "\n", "\t"].any { c => plain.contains(c) }
+    if plain.is_empty() || plain.len() > 100 || plain.starts_with(".") || leads_out {
+        fail GraphError { message: "\"$name\" cannot be a project's name; use plain words" }
+    }
+    let file = "$PROJECTS/$plain.json"
+    if "$plain.json" == DEFAULT_PROJECT && !std.sys.Fs.exists(file)? { DEFAULT_PROJECT.clone() } else { file }
+}
+
+/// The projects there are, the open one marked.
+pub fn Desk.list_projects(d: Desk) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    if std.sys.Fs.exists(DEFAULT_PROJECT)? { names.push(DEFAULT_PROJECT.replace(".json", "")) }
+    if std.sys.Fs.exists(PROJECTS)? {
+        for entry in std.sys.Fs.list(PROJECTS)? { if !entry.hidden && entry.name.ends_with(".json") { names.push(entry.name.replace(".json", "")) } }
+    }
+    // A new one may not be in its file yet.
+    if !names.contains(d.project_name()) { names.push(d.project_name()) }
+    names.sort()
+    let out = "Open now: ${d.project_name()} (${d.project})\nThere are:\n"
+    for name in names { out = "$out  $name\n" }
+    out
+}
+
+/// Puts another project on screen: one that exists, a new one, or a copy of this one.
+pub fn Desk.change_project(mut d: Desk, ask: Ask, name: str) -> str needs { std.sys.Fs } fails { GraphError, std.sys.IoError } {
+    if ask != .Open && name.trim().starts_with("/") { refuse("give a new project a plain name")? }
+    let file = project_file(name)?
+    let exists = std.sys.Fs.exists(file)?
+    if ask == .Open && !exists { refuse("there is no project \"$name\"; list_projects shows them")? }
+    if ask != .Open && exists { refuse("there is a project \"$name\" already; open it or choose another name")? }
+    // Nothing the user made may be lost by leaving it.
+    d.save()
+    if d.errands.save || !d.project_problem.is_empty() { refuse("the open project is not saved: ${d.project_problem}")? }
+    if ask != .Open { std.sys.Fs.make_dir_all(PROJECTS)? }
+    let before = d.project_name()
+    d.turn_to(ask, file)
+    if !d.project_problem.is_empty() {
+        let problem = d.project_problem.clone()
+        // One that could not be read leaves the old one open and well.
+        if d.project != file { d.project_problem = "" }
+        refuse(problem)?
+    }
+    let now = d.project_name()
+    d.tell(match ask { .Open => "opened $now", .New => "started the project $now", _ => "went on in a copy, $now" })
+    "$now is open and on screen now. $before is saved as it was."
+}
+
+/// Answers all that needs no machine; nothing for the rest.
+pub fn Desk.consider(mut d: Desk, q: Question) -> Option<Answer> {
+    match q.ask {
+        .Look => .Some(Answer { ok: true, text: d.describe() })
+        .Nodes => .Some(Answer { ok: true, text: d.describe_kinds() })
+        .Edit => {
+            let labels = d.edit(q.changes, q.text) catch { GraphError { message } => return .Some(Answer { ok: false, text: message }) }
+            let text = "Done."
+            for (label, id) in labels { text = "$text $label is #$id." }
+            .Some(Answer { ok: true, text })
+        }
+        .Show => {
+            let id = d.meant_scene(.Str { value: q.text.clone() }, []) catch { GraphError { message } => return .Some(Answer { ok: false, text: message }) }
+            let name = d.graph.scene_name(id)
+            d.show(id)
+            d.tell("showed the scene $name")
+            .Some(Answer { ok: true, text: "$name is on screen." })
+        }
+        .Cue => {
+            let id = d.meant_scene(.Str { value: q.text.clone() }, []) catch { GraphError { message } => return .Some(Answer { ok: false, text: message }) }
+            let name = d.graph.scene_name(id)
+            if id == d.live { return .Some(Answer { ok: false, text: "$name is on screen already" }) }
+            d.prepare_scene(id)
+            d.tell("put $name in the cue")
+            .Some(Answer { ok: true, text: "$name is in the cue. The user sees it beside the show and presses Go live when it is right." })
+        }
+        .Undo => {
+            if d.past.is_empty() { return .Some(Answer { ok: false, text: "there is nothing to undo" }) }
+            d.act(.Undo)
+            d.tell("undid the last change")
+            .Some(Answer { ok: true, text: "Undone. ${d.past.len()} earlier steps left." })
+        }
+        .Redo => {
+            if d.future.is_empty() { return .Some(Answer { ok: false, text: "there is nothing to redo" }) }
+            d.act(.Redo)
+            d.tell("redid a change")
+            .Some(Answer { ok: true, text: "Redone." })
+        }
+        _ => .None
+    }
+}
+
+/// Runs the changed graph before the answer goes out, so it can say what is wrong with it.
+priv fn Desk.run_and_tell(mut d: Desk, e: Engine, answer: str) -> str needs { Host, Renderer, std.sys.Fs } {
+    d.settle(e)
+    let text = answer.clone()
+    for n in d.graph.nodes {
+        let trouble = d.trouble_with(n.id)
+        if !trouble.is_empty() { text = "$text\nPROBLEM with #${n.id} ${n.kind}: $trouble" }
+    }
+    text
+}
+
+priv fn Desk.reply(mut d: Desk, e: Engine, q: Question) -> Answer needs { Host, Renderer, std.sys.Fs } {
+    if d.consider(q) is .Some(answer) {
+        if q.ask is .Edit | .Undo | .Redo | .Show | .Cue && answer.ok { return Answer { ok: true, text: d.run_and_tell(e, answer.text) } }
+        return Answer { ok: answer.ok, text: answer.text.clone() }
+    }
+    match q.ask {
+        .Picture => try { check_native(Renderer.snapshot(q.path, q.width))?; Answer { ok: true, text: "" } } catch { NativeError { message } => Answer { ok: false, text: message } }
+        .Project => {
+            d.errands.save = true
+            d.save()
+            Answer { ok: d.project_problem.is_empty(), text: if d.project_problem.is_empty() { d.project.clone() } else { d.project_problem.clone() } }
+        }
+        .Projects | .Open | .New | .Copy => try {
+            if q.ask == .Projects { return Answer { ok: true, text: d.list_projects()? } }
+            let done = d.change_project(match q.ask { .Open => .Open, .New => .New, _ => .SaveAs }, q.text)?
+            Answer { ok: true, text: d.run_and_tell(e, done) }
+        } catch {
+            GraphError { message } => Answer { ok: false, text: message },
+            std.sys.IoError { path, kind } => Answer { ok: false, text: "$path: $kind" },
+        }
+        _ => {
+            let kind = load_kind(q.text, q.path) catch { NativeError { message } => return Answer { ok: false, text: message } }
+            d.take_outcome(Outcome { name: q.text.clone(), kind: .Some(move kind), problem: "" })
+            if !d.folders.contains(q.text) { d.folders.push(q.text.clone()); d.folders.sort() }
+            d.tell("built the node ${q.text}")
+            Answer { ok: true, text: "" }
+        }
+    }
+}
+
+/// Answers the agent that waits, if one does.
+pub fn Desk.answer_agent(mut d: Desk, e: Engine, mut buffer: Vec<u8>) needs { Host, Renderer, std.sys.Fs } {
+    let len = Host.agent_take(mut buffer)
+    if len == 0 { return }
+    if len > buffer.len() {
+        buffer = Vec.filled(len, 0u8)
+        len = Host.agent_take(mut buffer)
+        if len == 0 || len > buffer.len() { return }
+    }
+    let answer = match try std.json.decode_bytes<Question>(buffer.view_of()[0..len]) {
+        .Ok(q) => d.reply(e, q)
+        .Err(bad) => Answer { ok: false, text: "this Livebeat and the open one differ; restart both (${bad.format()})" }
+    }
+    Host.agent_answer(std.json.encode(answer))
+}

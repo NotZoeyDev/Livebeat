@@ -1,0 +1,6 @@
+/// `stage`: the drawing and music vocabulary visuals are written in. Pure Blood with no host
+/// access, so a visual can reach nothing but the frame it draws.
+Package {
+    name: "stage"
+    caps: []
+}

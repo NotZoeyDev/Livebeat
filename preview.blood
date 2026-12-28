@@ -1,0 +1,145 @@
+/// Renders a graph file or a single node without audio or Syphon at five musical moments, for
+/// looking before going live: `livebeat preview NODE|GRAPH.json|SHADER FOLDER [--small] [KNOB=FORMULA ...]`. A node
+/// is shown through Trails and Glow, of a project the scene last open or the one given as `scene=NAME`. Also reports what each moment costs.
+namespace livebeat
+
+/// The word that makes this program render pictures instead of opening the window.
+pub const PREVIEW_WORD: str = "preview"
+
+priv const TEMPO: f32 = 140.0
+/// Long enough for trails to settle and for a 16-beat loop to fill.
+priv const LEAD_IN: u32 = 480
+
+/// One scripted moment. `offset` is how far into the beat its picture is taken.
+priv struct Moment { name: str, energy: f32, drums: f32, drop: f32, offset: f32, build: f32 = 0.0, breakdown: f32 = 0.0 }
+
+/// The fade of a hit that repeats every `every` beats, `shift` beats in.
+priv fn hit(beat: f32, every: f32, shift: f32, release: f32) -> f32 {
+    std.f32.exp(0.0 - std.f32.rem_euclid(beat - shift, every) * 60.0 / TEMPO / release)
+}
+
+/// The music `beat` beats into `moment`: kick on every beat, snare on 2 and 4, hats between.
+priv fn score(moment: Moment, beat: f32) -> stage.Music {
+    let kick = hit(beat, 1.0, 0.0, 0.13) * moment.drums
+    let snare = hit(beat, 2.0, 1.0, 0.12) * moment.drums
+    let hat = hit(beat, 1.0, 0.5, 0.06) * std.f32.max(moment.drums, 0.3)
+    stage.Music {
+        time: beat * 60.0 / TEMPO, beat, bpm: TEMPO, energy: moment.energy
+        volume: std.f32.max(moment.energy, kick), lows: std.f32.max(kick, 0.5 * moment.drums)
+        mids: 0.4 + 0.3 * snare, highs: hat, kick, snare, hat, drop: moment.drop, build: moment.build, breakdown: moment.breakdown
+        kicks: if moment.drums > 0.0 { beat.to_u32() + 1 } else { 0 }
+        snares: if moment.drums > 0.0 { ((beat + 1.0) / 2.0).to_u32() } else { 0 }
+    }
+}
+
+/// A spectrum and a wave that suit the moment.
+priv fn pretend_sound(m: stage.Music, mut out: [f32]) {
+    for i in 0..BARS {
+        let pitch = i.to_f32() / BARS.to_f32()
+        let level = if pitch < 0.3 { m.lows } else if pitch < 0.7 { m.mids } else { std.f32.max(m.highs, 0.15) }
+        out[i] = level * (0.55 + 0.45 * stage.random(i.to_u32(), (m.beat * 4.0).to_u32()))
+    }
+    for i in 0..WAVE {
+        let t = i.to_f32() / WAVE.to_f32() * stage.TAU
+        out[BARS + i] = (std.f32.sin(t * 2.0) * m.lows + 0.35 * std.f32.sin(t * 9.0) * m.mids) * 0.7
+    }
+}
+
+/// `node` with trails and glow behind it, and words to work on if it takes a drawing.
+priv fn graph_around(node: str, settings: [str]) -> Graph {
+    let g = Graph {}
+    let id = g.add(node, 0.0, 0.0)
+    for words in settings {
+        let at = words.find("=") ?? words.len()
+        if at < words.len() { g.set_knob(id, words[0..at].trim(), .Some(words[at + 1..words.len()].trim())) }
+    }
+    g
+}
+
+priv fn finish_around(mut g: Graph, kinds: [Kind]) fails { GraphError } {
+    let .Some(kind) = kind_named(kinds, g.nodes[0].kind) else { fail GraphError { message: "${g.nodes[0].kind} is not built" } }
+    if !kind.draws() { fail GraphError { message: "${kind.name} gives numbers; preview a graph file that uses them" } }
+    if kind.drawings.len() > 0 {
+        let words = g.add("text", 0.0, 0.0)
+        g.connect(kinds, Cable { from: words, output: "drawing", to: 1, input: kind.drawings[0].clone() })?
+    }
+    let last: u64 = 1
+    for name in ["trails", "glow", "output"] {
+        let next = g.add(name, 0.0, 0.0)
+        g.connect(kinds, Cable { from: last, output: "drawing", to: next, input: "drawing" })?
+        last = next
+    }
+}
+
+priv fn render(what: str, folder: str, small: bool, settings: [str])
+    needs { Host, Renderer, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { GraphError, NativeError, std.sys.IoError }
+{
+    check_native(Host.open("", 1920, 1080, stage.MAX_SHAPES.to_u32()))?
+    defer Host.close()
+    let is_shader = [".txt", ".glsl", ".frag", ".fs"].any { end => what.ends_with(end) }
+    let is_file = what.ends_with(".json") || is_shader
+    let parts = what.split("/")
+    let name = parts[parts.len() - 1].replace(".json", "").replace(".txt", "")
+    if is_file && !std.sys.Fs.exists(what)? { fail GraphError { message: "there is no $what" } }
+    let g = if is_shader { Graph.of_shader(what) } else if is_file { Graph.load(what)? } else { graph_around(what, settings) }
+    for s in settings {
+        if !is_file || !s.starts_with("scene=") { continue }
+        let .Some(scene) = g.scene_called(s[6..s.len()]) else { fail GraphError { message: "there is no scene \"${s[6..s.len()]}\"" } }
+        g.scene = scene
+    }
+    let kinds = kinds_for(g)
+    if !is_file { finish_around(mut g, kinds)? }
+    let (steps, troubles) = prepare(g, kinds)
+    for t in troubles { std.sys.Stdio.eprintln("node ${t.node}: ${t.message}") }
+    let player = Player.new()
+    player.set_cues(cues_of(g))
+    player.set_shared(commons_of(g))
+    player.cut_to(g.scene)
+    player.adopt(move steps)
+    let moments: Vec<Moment> = [
+        Moment { name: "quiet", energy: 0.2, drums: 0.0, drop: 0.0, offset: 0.5, breakdown: 1.0 }
+        Moment { name: "groove", energy: 0.7, drums: 0.9, drop: 0.0, offset: 0.6 }
+        Moment { name: "kick", energy: 0.8, drums: 1.0, drop: 0.0, offset: 0.06 }
+        Moment { name: "build", energy: 0.6, drums: 0.3, drop: 0.0, offset: 0.4, build: 0.9, breakdown: 1.0 }
+        Moment { name: "drop", energy: 1.0, drums: 1.0, drop: 0.9, offset: 0.1 }
+    ]
+    let samples: Vec<f32> = Vec.filled(4096, 0.0f32)
+    let load = [0.0f32; 3]
+    for moment in moments {
+        let last_beat = 21.0 + moment.offset
+        for f in 0u32..LEAD_IN {
+            let music = score(moment, last_beat - (LEAD_IN - 1 - f).to_f32() / FPS.to_f32() * TEMPO / 60.0)
+            pretend_sound(music, mut player.sound)
+            // Trying again after a busy GPU is still the same moment.
+            let step = 1.0 / FPS.to_f32()
+            while !player.run(music, step) { Host.pump(1); step = 0.0 }
+        }
+        for k in kinds {
+            if k.job is .Custom { handle } && node_failure(handle) is .Some(why) { fail NativeError { message: "${k.name} failed: $why" } }
+        }
+        let picture = "$folder/$name-${moment.name}.${if small { "jpg" } else { "png" }}"
+        check_native(Renderer.snapshot(picture, if small { 960 } else { 0 }))?
+        let count = Renderer.take_gpu_ms(mut samples)
+        Renderer.load(mut load)
+        if Spread.of(mut samples.items.slice_mut(0, count)) is .Some(cost) {
+            std.sys.Stdio.eprintln("$picture  gpu p95 ${fixed(cost.p95.to_f64(), 2)} ms  shapes ${load[0].to_u64()} over ${fixed(load[1].to_f64(), 1)} screens in ${load[2].to_u64()} passes")
+        }
+    }
+}
+
+/// Renders what `args` ask for; returns the exit code.
+pub fn preview(args: [str]) -> u8 needs { Host, Renderer, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if args.len < 2 {
+        std.sys.Stdio.eprintln("usage: livebeat preview NODE|GRAPH.json|SHADER FOLDER [--small] [KNOB=FORMULA ...]")
+        return 2
+    }
+    try {
+        std.sys.Fs.make_dir_all(args[1])?
+        render(args[0], args[1], args.len > 2 && args[2] == "--small", args[2..args.len])?
+        0
+    } catch {
+        GraphError { message } | NativeError { message } => { std.sys.Stdio.eprintln("preview: $message"); 1 },
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("preview: $path: $kind"); 1 },
+    }
+}

@@ -1,0 +1,83 @@
+/// Neon polygon rings fly out of the centre, one born on every beat, and snap a turn on the kick.
+/// Shards burst on each snare and dust drifts behind. Made to go through Trails and Glow.
+namespace neon_rings
+
+priv const RINGS: u32 = 14
+priv const DUST: u32 = 420
+priv const SHARDS: u32 = 90
+
+/// The main colour and its warmer neighbours, with a cool accent on every fourth ring.
+priv fn ring_color(index: u32, hue: f32) -> stage.Color {
+    if index % 4 == 3 { stage.oklch(0.78, 0.15, hue - 0.24) } else { stage.oklch(0.62, 0.27, hue + 0.11 * stage.random(index, 1)) }
+}
+
+priv const ABOUT: stage.About = stage.About { text: "Rings that fly out on the beat" }
+
+priv const KNOBS: [stage.Knob; 4] = [
+    stage.Knob { name: "glow", start: "lows * 0.7 + 0.3", low: 0.0, high: 1.5, about: "light around the rings" }
+    stage.Knob { name: "punch", start: "kick", low: 0.0, high: 1.5, about: "how hard rings jump and flash" }
+    stage.Knob { name: "sparkle", start: "highs", low: 0.0, high: 1.0, about: "brightness of the dust" }
+    stage.Knob { name: "hue", start: "0.8", low: 0.0, high: 1.0, about: "main colour, once around the wheel" }
+]
+
+@export("node_describe")
+pub fn info(mut out: [u8]) -> u64 { stage.describe(ABOUT, KNOBS, mut out) }
+
+@export("node_draw")
+pub fn draw(m: stage.Music, knobs: [f32], _source: [stage.Shape], mut shapes: [stage.Shape]) -> u64 {
+    let n: u64 = 0
+    let (glow, punch, sparkle, hue) = (knobs[0], knobs[1], knobs[2], knobs[3])
+    // Dust: two slow orbits, each mote twinkling with the hats.
+    for i in 0u32..DUST {
+        let far = 120.0 + 1050.0 * std.f32.sqrt(stage.random(i, 10))
+        let way: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let angle = stage.TAU * stage.random(i, 11) + way * m.beat * stage.TAU / 96.0
+        let twinkle = 0.25 + 0.75 * sparkle * stage.random(i, 12 + m.kicks)
+        let mote = stage.disc(far * std.f32.cos(angle), far * std.f32.sin(angle), 1.5 + 2.5 * stage.random(i, 13))
+        stage.put(mut shapes, mut n, mote.paint(stage.oklch(0.8, 0.12, hue)).fade(twinkle).add())
+    }
+
+    // Rings: each lives RINGS beats, so the loop is seamless and always on the beat.
+    let born = m.beat.to_u32()
+    for k in 0u32..RINGS {
+        if k > born { break }
+        let index = born - k
+        let age = (m.beat - index.to_f32()) / RINGS.to_f32()
+        // Slow near the centre and fast past the camera.
+        let radius = 90.0 + 1150.0 * age * age + 26.0 * punch * (1.0 - age)
+        let sides = 3.0 + (index / 4 % 4).to_f32()
+        let quarter = stage.snap(std.f32.fract(m.beat) * 2.2) + (born - index).to_f32()
+        let way: f32 = if index % 2 == 0 { 1.0 } else { -1.0 }
+        let shown = stage.ease_out(age * 6.0) * (1.0 - stage.ease_in(age))
+        let ring = stage.polygon(0.0, 0.0, radius, sides)
+            .turn(way * quarter * stage.TAU / 24.0)
+            .outline(2.5 + 9.0 * age + 5.0 * punch)
+            .glow((14.0 + 44.0 * age) * (0.3 + glow))
+            .paint(ring_color(index, hue).boost(0.9 + 0.5 * punch))
+            .fade(shown)
+            .add()
+        stage.put(mut shapes, mut n, ring)
+    }
+
+    // Shards: thrown from the logo by the latest snare, fading as its hit does.
+    if m.snares > 0 && m.snare > 0.02 {
+        let flight = 1.0 - m.snare
+        for i in 0u32..SHARDS {
+            let seed = m.snares * SHARDS + i
+            let angle = stage.TAU * stage.random(seed, 20)
+            let far = 210.0 + (260.0 + 620.0 * stage.random(seed, 21)) * stage.ease_out(flight)
+            let long = 14.0 + 46.0 * stage.random(seed, 22) * m.snare
+            let (s, c) = std.f32.sin_cos(angle)
+            let shard = stage.line(far * c, far * s, (far + long) * c, (far + long) * s, 3.0)
+            stage.put(mut shapes, mut n, shard.paint(stage.oklch(0.85, 0.14, hue + 0.12).boost(1.8)).fade(m.snare).add())
+        }
+    }
+
+    // Four arcs around the logo meter the bass.
+    for i in 0u32..4 {
+        let at = stage.TAU * (0.125 + 0.25 * i.to_f32()) + m.beat * stage.TAU / 64.0
+        let meter = stage.arc(0.0, 0.0, 330.0 + 18.0 * punch, 5.0 + 6.0 * m.lows, at, 0.25 + 1.0 * m.lows)
+        stage.put(mut shapes, mut n, meter.paint(stage.oklch(0.72, 0.2, hue + 0.04).boost(1.3)).glow(22.0).add())
+    }
+    n
+}

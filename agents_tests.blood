@@ -1,0 +1,150 @@
+/// Works the open project the way an agent does.
+namespace livebeat
+
+priv fn told(mut d: Desk, question: str) -> Answer {
+    let q = std.json.decode<Question>(question) catch { std.json.Bad { .. } => return Answer { ok: false, text: "unreadable" } }
+    d.consider(q) ?? Answer { ok: false, text: "not answered" }
+}
+
+priv fn starter() -> Desk { Desk.new(Settings {}, Graph.starter(), "graph.json") }
+
+test "an agent's edit is one step, with labels, and undo takes all of it back" {
+    let d = starter()
+    let (nodes, cables) = (d.graph.nodes.len(), d.graph.cables.len())
+    let a = told(mut d, r##"{"ask":"Edit","text":"a star","changes":[
+        {"action":"add","kind":"shape","label":"star"},
+        {"action":"knob","node":"star","knob":"star","formula":"0.5"},
+        {"action":"connect","from":1,"output":"snare","to":"star","input":"size"},
+        {"action":"connect","from":"star","to":"6","input":"3"},
+        {"action":"disconnect","to":"#6","input":"front"},
+        {"action":"remove","node":5}]}"##)
+    assert a.ok && a.text == "Done. star is #9."
+    assert d.graph.nodes.len() == nodes && d.told == "a star"
+    assert d.graph.cable_into(9, "size") is .Some(_) && d.graph.cable_into(6, "3") is .Some(_) && d.graph.cable_into(6, "front") is .None
+    assert d.errands.prepare && d.errands.save && d.past.len() == 1
+    assert told(mut d, r#"{"ask":"Undo"}"#).ok
+    assert d.graph.nodes.len() == nodes && d.graph.cables.len() == cables && d.graph.at(9) is .None && d.graph.at(5) is .Some(_)
+    assert !told(mut d, r#"{"ask":"Undo"}"#).ok
+    assert told(mut d, r#"{"ask":"Redo"}"#).ok && d.graph.at(9) is .Some(_)
+}
+
+test "one bad change leaves everything as it was and says which" {
+    for (change, word) in [
+        (r#"{"action":"add","kind":"nonsense"}"#, "nonsense"), (r#"{"action":"knob","node":4,"knob":"amount","formula":"1 +"}"#, "formula")
+        (r#"{"action":"knob","node":2,"knob":"nope","formula":"1"}"#, "not built"), (r#"{"action":"knob","node":4,"knob":"nope","formula":"1"}"#, "amount")
+        (r#"{"action":"knob","node":99,"knob":"amount"}"#, "99"), (r#"{"action":"remove"}"#, "which node"), (r#"{"action":"dance"}"#, "dance")
+        (r#"{"action":"connect","from":7,"to":3}"#, "loop"), (r#"{"action":"connect","from":1,"to":4,"input":"amount"}"#, "which output")
+        (r#"{"action":"connect","from":1,"output":"kick","to":4}"#, "drawing"), (r#"{"action":"word","node":5,"word":"fit","text":"huge"}"#, "whole")
+        (r#"{"action":"disconnect","to":4,"input":"amount"}"#, "nothing"), (r#"{"action":"move","node":4,"x":1}"#, "y")
+    ] {
+        let d = starter()
+        let before = std.json.encode(d.graph)
+        let fine = r#"{"action":"move","node":3,"x":5,"y":5}"#
+        let a = told(mut d, "{\"ask\":\"Edit\",\"changes\":[$fine,$change]}")
+        assert !a.ok && a.text.contains("change 2") && a.text.contains(word) && a.text.contains("Nothing was changed")
+        assert std.json.encode(d.graph) == before && d.past.is_empty() && !d.errands.save
+    }
+}
+
+test "an edit lets go of what the user held when it is gone" {
+    let d = starter()
+    d.act(.SelectAll)
+    let count = d.selected.len()
+    assert told(mut d, r#"{"ask":"Edit","changes":[{"action":"remove","node":4}]}"#).ok
+    assert d.selected.len() == count - 1 && !d.selected.contains(4)
+}
+
+test "the project and the kinds are told in words" {
+    let d = starter()
+    let look = told(mut d, r#"{"ask":"Look"}"#).text
+    assert look.contains("#4 glow at 540, 16") && look.contains("  drawing <- #3 drawing") && look.contains("  punch = x")
+    let kinds = told(mut d, r#"{"ask":"Nodes"}"#).text
+    assert kinds.contains("glow (Effects)") && kinds.contains("[soft | zoom | spin]") && kinds.contains("smooth")
+}
+
+test "a node's name can never lead out of nodes/" {
+    for name in ["", "../x", "a/b", "A", "1a", "a-b", "a b", ".x", "é"] { assert !is_node_name(name) }
+    assert is_node_name("neon_rings2")
+}
+
+priv fn refused(name: str) -> bool needs { std.sys.Fs } {
+    try { let _ = write_node(name, "x", true)?; false } catch { ToolError { .. } => true, std.sys.IoError { .. } => false }
+}
+
+test "writing a node asks before replacing one, and can be taken back" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("nodes")?
+        assert write_node("fresh", "one", false)? is .None
+        assert std.sys.Fs.read_text("nodes/fresh/package.blood")?.contains("\"fresh\"")
+        assert (try { let _ = write_node("fresh", "two", false)?; false } catch { ToolError { .. } => true, std.sys.IoError { .. } => false })
+        let old = write_node("fresh", "two", true)?
+        assert old == .Some("one") && std.sys.Fs.read_text("nodes/fresh/fresh.blood")? == "two"
+        unwrite_node("fresh", old)?
+        assert std.sys.Fs.read_text("nodes/fresh/fresh.blood")? == "one"
+        unwrite_node("fresh", .None)?
+        assert !std.sys.Fs.exists("nodes/fresh")?
+        for name in ["glow", "rgb_split", "stage", "../out"] { assert !std.sys.Fs.exists("nodes/$name")? && refused(name) }
+    }
+}
+
+/// Why a project could not be changed to, or nothing.
+priv fn stopped(mut d: Desk, ask: Ask, name: str) -> str needs { std.sys.Fs } {
+    try { let _ = d.change_project(ask, name)?; "" } catch { GraphError { message } => message, std.sys.IoError { path, .. } => path }
+}
+
+test "an agent starts, copies and switches projects without losing or overwriting one" {
+    provide { std.sys.MemFs } {
+        let d = starter()
+        let nodes = d.graph.nodes.len()
+        assert d.list_projects()?.contains("  graph\n")
+        // A change not saved yet is in the old file afterwards.
+        assert told(mut d, r#"{"ask":"Edit","changes":[{"action":"add","kind":"text"}]}"#).ok
+        assert stopped(mut d, .New, "Friday techno") == ""
+        assert d.project == "projects/Friday techno.json" && d.graph.nodes.len() == 2 && d.past.is_empty() && d.told == "started the project Friday techno"
+        assert Graph.load("graph.json")?.nodes.len() == nodes + 1 && d.settings.project == d.project
+        assert stopped(mut d, .Open, "graph") == "" && d.graph.nodes.len() == nodes + 1
+        assert stopped(mut d, .SaveAs, "copy.json") == "" && d.project == "projects/copy.json" && d.graph.nodes.len() == nodes + 1
+        assert stopped(mut d, .New, "copy").contains("already") && stopped(mut d, .SaveAs, "graph").contains("already")
+        assert stopped(mut d, .Open, "nope").contains("no project")
+        std.sys.write_text("projects/bad.json", "{}")?
+        assert stopped(mut d, .Open, "bad").contains("not a project") && d.project_problem.is_empty()
+        for name in ["", "../x", "a/b", ".hidden", "a:b"] { assert stopped(mut d, .New, name).contains("plain words") }
+        assert stopped(mut d, .New, "/tmp/x.json").contains("plain name")
+        assert d.project == "projects/copy.json" && d.graph.nodes.len() == nodes + 1
+        assert d.list_projects()?.contains("  Friday techno\n") && std.sys.Fs.read_text("projects/bad.json")? == "{}"
+    }
+}
+
+test "an agent builds a scene off screen and shows it when asked" {
+    let d = starter()
+    let nodes = d.graph.nodes.len()
+    let a = told(mut d, r##"{"ask":"Edit","changes":[
+        {"action":"add_scene","text":"Tunnel","label":"t"},{"action":"transition","text":"Slide","seconds":3},{"action":"add","kind":"gradient","scene":"t","label":"g"},
+        {"action":"add_scene","text":"Second","scene":"Scene 1"},{"action":"scene","scene":"Second","text":"Rings"},{"action":"add","kind":"text","scene":"rings"}]}"##)
+    assert a.ok && d.graph.scene == 0 && d.graph.scenes.len() == 3 && d.past.len() == 1
+    let tunnel = d.graph.scene_called("tunnel") ?? 0
+    assert [n.kind.clone() for n in d.graph.nodes if n.scene == tunnel] == ["audio in", "output", "gradient"] && !d.errands.show
+    assert [n.id for n in d.graph.nodes if n.scene == 0].len() == nodes
+    let look = told(mut d, r#"{"ask":"Look"}"#).text
+    assert look.contains("\"Scene 1\" (#0), ON SCREEN") && look.contains("\"Tunnel\"") && look.contains("the transition slide over 3 s")
+    assert !told(mut d, r#"{"ask":"Edit","changes":[{"action":"remove_scene","scene":"Scene 1"}]}"#).ok
+    assert !told(mut d, r#"{"ask":"Edit","changes":[{"action":"transition","seconds":99}]}"#).ok
+    assert !told(mut d, r#"{"ask":"Edit","changes":[{"action":"transition","text":"spin"}]}"#).ok && d.graph.transition.style == "slide"
+    assert !told(mut d, r#"{"ask":"Show","text":"nope"}"#).ok
+    assert told(mut d, r#"{"ask":"Show","text":"tunnel"}"#).ok && d.graph.scene == tunnel && d.errands.show && d.past.len() == 1
+    assert told(mut d, r#"{"ask":"Edit","changes":[{"action":"remove_scene","scene":"Scene 1"}]}"#).ok && d.graph.scene == tunnel
+}
+
+test "an agent puts a scene in the cue without touching the show" {
+    let d = starter()
+    assert told(mut d, r#"{"ask":"Edit","changes":[{"action":"add_scene","text":"Tunnel"},{"action":"add_scene","text":"Rings"}]}"#).ok
+    assert !told(mut d, r#"{"ask":"Cue","text":"Scene 1"}"#).ok && !told(mut d, r#"{"ask":"Cue","text":"nope"}"#).ok && !d.cueing
+    assert told(mut d, r#"{"ask":"Cue","text":"tunnel"}"#).ok
+    assert d.cueing && d.live == 0 && d.cue() == d.graph.scene_called("tunnel") && !d.errands.show
+    let look = told(mut d, r#"{"ask":"Look"}"#).text
+    assert look.contains("\"Scene 1\" (#0), ON SCREEN") && look.contains("IN THE CUE")
+    for name in ["Scene 1", "Tunnel"] { assert !told(mut d, "{\"ask\":\"Edit\",\"changes\":[{\"action\":\"remove_scene\",\"scene\":\"$name\"}]}").ok }
+    // Showing another one leaves the user's canvas alone.
+    assert told(mut d, r#"{"ask":"Show","text":"Rings"}"#).ok
+    assert d.live == (d.graph.scene_called("rings") ?? 0) && d.cue() == d.graph.scene_called("tunnel")
+}

@@ -1,0 +1,88 @@
+namespace stage
+
+@inline(always)
+pub fn disc(x: f32, y: f32, radius: f32) -> Shape { Shape { x, y, w: radius, h: radius, kind: .Disc } }
+
+/// A rectangle by full width and height.
+@inline(always)
+pub fn rect(x: f32, y: f32, width: f32, height: f32) -> Shape { Shape { x, y, w: width * 0.5, h: height * 0.5, kind: .Box } }
+
+/// A regular polygon with 3 or more `sides`; `radius` reaches the corners.
+@inline(always)
+pub fn polygon(x: f32, y: f32, radius: f32, sides: f32) -> Shape { Shape { x, y, w: radius, h: radius, detail: sides, kind: .Polygon } }
+
+/// `inner` is the radius of the notches as a share of `radius`, 0.2 to 0.9.
+@inline(always)
+pub fn star(x: f32, y: f32, radius: f32, points: f32, inner: f32) -> Shape {
+    Shape { x, y, w: radius, h: radius, detail: points, inner, kind: .Star }
+}
+
+/// A straight line with round ends.
+pub fn line(x0: f32, y0: f32, x1: f32, y1: f32, thickness: f32) -> Shape {
+    let (dx, dy) = (x1 - x0, y1 - y0)
+    let half = thickness * 0.5
+    Shape {
+        x: (x0 + x1) * 0.5, y: (y0 + y1) * 0.5
+        w: std.f32.sqrt(dx * dx + dy * dy) * 0.5 + half, h: half
+        turned: std.f32.atan2(dy, dx), rounded: half, kind: .Box
+    }
+}
+
+/// Part of a ring, `sweep` radians long and centred on the angle `at`.
+@inline(always)
+pub fn arc(x: f32, y: f32, radius: f32, thickness: f32, at: f32, sweep: f32) -> Shape {
+    Shape { x, y, w: radius, h: radius, turned: at, stroke: thickness, detail: sweep * 0.5, kind: .Arc }
+}
+
+/// The width of one character as a share of the text size.
+pub const GLYPH_ADVANCE: f32 = 0.602
+
+/// Centres one line of ASCII text at `(x, y)`, each letter styled like `style`.
+pub fn text(mut shapes: [Shape], mut count: u64, words: str, x: f32, y: f32, size: f32, style: Shape) {
+    let step = size * GLYPH_ADVANCE
+    let first = x - step * (words.len().to_f32() - 1.0) * 0.5
+    for i in 0..words.len() {
+        let code = words.byte(i)
+        if code <= 32 || code >= 127 { continue }
+        put(mut shapes, mut count, Shape {
+            x: first + step * i.to_f32(), y, w: step * 0.5, h: size * 0.5, detail: code.to_f32(), kind: .Glyph, ..style
+        })
+    }
+}
+
+// ── Styling, chained after a constructor ──
+
+@inline(always)
+pub fn Shape.paint(s: Shape, color: Color) -> Shape { Shape { color, ..s } }
+
+/// Only the outline, `width` points thick and centred on the edge. Much cheaper than a fill.
+@inline(always)
+pub fn Shape.outline(s: Shape, width: f32) -> Shape { Shape { stroke: width, ..s } }
+
+/// Soft light reaching `radius` points past the edge.
+@inline(always)
+pub fn Shape.glow(s: Shape, radius: f32) -> Shape { Shape { glowing: radius, ..s } }
+
+/// Turns the shape anticlockwise by `angle` radians more.
+@inline(always)
+pub fn Shape.turn(s: Shape, angle: f32) -> Shape { Shape { turned: s.turned + angle, ..s } }
+
+@inline(always)
+pub fn Shape.round(s: Shape, radius: f32) -> Shape { Shape { rounded: radius, ..s } }
+
+@inline(always)
+pub fn Shape.fade(s: Shape, opacity: f32) -> Shape { Shape { color: Color { a: s.color.a * opacity, ..s.color }, ..s } }
+
+/// Adds light instead of covering, so overlaps get brighter.
+@inline(always)
+pub fn Shape.add(s: Shape) -> Shape { Shape { light: 1.0, ..s } }
+
+/// Moves the shape about the origin: grows it by `scale`, turns it by `angle`, then shifts it.
+pub fn Shape.place(s: Shape, x: f32, y: f32, scale: f32, angle: f32) -> Shape {
+    let (sn, cs) = std.f32.sin_cos(angle)
+    Shape {
+        x: (s.x * cs - s.y * sn) * scale + x, y: (s.x * sn + s.y * cs) * scale + y
+        w: s.w * scale, h: s.h * scale, turned: s.turned + angle
+        rounded: s.rounded * scale, stroke: s.stroke * scale, glowing: s.glowing * scale, ..s
+    }
+}

@@ -1,0 +1,76 @@
+namespace stage
+
+/// Position, 0 to 1, inside a loop of `beats` beats. Four beats make a bar.
+@inline(always)
+pub fn loop_phase(m: Music, beats: f32) -> f32 { std.f32.fract(m.beat / beats) }
+
+/// Which repeat of a `beats`-long loop is playing, counted from 0.
+@inline(always)
+pub fn loop_index(m: Music, beats: f32) -> u32 { (m.beat / beats).to_u32() }
+
+/// 0 to 1 and back over one phase, without a corner.
+@inline(always)
+pub fn swing(phase: f32) -> f32 { 0.5 - 0.5 * std.f32.cos(phase * TAU) }
+
+/// Fast start, soft landing.
+@inline(always)
+pub fn ease_out(t: f32) -> f32 {
+    let rest = 1.0 - std.f32.clamp(t, 0.0, 1.0)
+    1.0 - rest * rest * rest
+}
+
+/// Soft start, fast finish.
+@inline(always)
+pub fn ease_in(t: f32) -> f32 {
+    let u = std.f32.clamp(t, 0.0, 1.0)
+    u * u * u
+}
+
+@inline(always)
+pub fn ease_in_out(t: f32) -> f32 { std.f32.smoothstep(0.0, 1.0, t) }
+
+/// Overshoots its target a little, then settles: the snap in "snap open".
+@inline(always)
+pub fn snap(t: f32) -> f32 {
+    let u = std.f32.clamp(t, 0.0, 1.0) - 1.0
+    1.0 + 2.7 * u * u * u + 1.7 * u * u
+}
+
+@inline(always)
+pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// A steady random number, 0 to 1, for `seed` and `lane`. Use another lane for each property.
+@overflow(wrap)
+pub fn random(seed: u32, lane: u32) -> f32 {
+    let h: u32 = seed * 0x9E3779B1 ^ lane * 0x85EBCA77
+    h = (h ^ (h >> 15)) * 0x2C1B3C6D
+    h = (h ^ (h >> 12)) * 0x297A2D39
+    h = h ^ (h >> 15)
+    (h >> 8).to_f32() / 16_777_216.0
+}
+
+/// A colour from perceptual lightness (0 to 1), chroma (0 to about 0.3) and hue (in turns:
+/// 0.0 pink, 0.1 orange, 0.3 yellow, 0.4 green, 0.55 cyan, 0.72 blue, 0.82 violet, 0.92 magenta).
+/// Equal steps look equal, which HSV cannot promise.
+pub fn oklch(lightness: f32, chroma: f32, hue: f32) -> Color {
+    let (s, c) = std.f32.sin_cos(hue * TAU)
+    let (a, b) = (chroma * c, chroma * s)
+    let l = lightness + 0.39633778 * a + 0.21580376 * b
+    let m = lightness - 0.105561346 * a - 0.06385417 * b
+    let n = lightness - 0.08948418 * a - 1.2914855 * b
+    let (l3, m3, n3) = (l * l * l, m * m * m, n * n * n)
+    Color {
+        r: std.f32.max(4.0767417 * l3 - 3.3077116 * m3 + 0.23096994 * n3, 0.0)
+        g: std.f32.max(0.0 - 1.268438 * l3 + 2.6097574 * m3 - 0.34131938 * n3, 0.0)
+        b: std.f32.max(0.0 - 0.0041960863 * l3 - 0.7034186 * m3 + 1.7076147 * n3, 0.0)
+    }
+}
+
+@inline(always)
+pub fn Color.mix(a: Color, b: Color, t: f32) -> Color {
+    Color { r: mix(a.r, b.r, t), g: mix(a.g, b.g, t), b: mix(a.b, b.b, t), a: mix(a.a, b.a, t) }
+}
+
+/// Scales brightness; above 1 it blooms.
+@inline(always)
+pub fn Color.boost(c: Color, by: f32) -> Color { Color { r: c.r * by, g: c.g * by, b: c.b * by, ..c } }

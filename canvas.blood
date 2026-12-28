@@ -1,0 +1,457 @@
+/// The node canvas: where everything on it is, what the pointer is over, and its drawing.
+namespace livebeat
+
+pub const NODE_W: f32 = 150.0
+pub const HEADER: f32 = 26.0
+pub const ROW: f32 = 18.0
+/// How far from a connection's dot still counts.
+priv const REACH: f32 = 10.0
+priv const ZOOM_MIN: f32 = 0.25
+priv const ZOOM_MAX: f32 = 2.0
+
+/// One connection as drawn, of `node` itself or of one in the group.
+pub struct Dot { pub node: u64, pub name: str, pub text: str, pub drawing: bool }
+
+/// A node's or group's connections as drawn. A node that is not built shows those its cables use.
+pub struct Face { pub inputs: Vec<Dot>, pub outputs: Vec<Dot> }
+
+/// A node or a folded group on the canvas.
+pub struct Card { pub id: u64, pub x: f32, pub y: f32, pub face: Face, pub place: u64, pub is_group: bool }
+
+pub enum Hit {
+    Nothing
+    Input { id: u64, name: str }
+    Output { id: u64, name: str }
+    /// `row` is the input beside the pointer, as node and name.
+    Body { id: u64, row: Option<(u64, str)> }
+}
+
+priv fn Desk.takes_drawing(d: Desk, i: u64, input: str) -> bool { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.drawings.contains(input) } else { false } }
+priv fn Desk.gives_drawing(d: Desk, i: u64) -> bool { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.draws() } else { true } }
+
+pub fn Desk.face(d: Desk, i: u64) -> Face {
+    let n = d.graph.nodes[i]
+    let (inputs, outputs): (Vec<str>, Vec<str>) = ([], [])
+    if kind_named(d.kinds, n.kind) is .Some(k) {
+        inputs = k.drawings.clone()
+        for knob in k.knobs { if knob.name != SKIP { inputs.push(knob.name.clone()) } }
+        if k.job != .Output { outputs = k.output_names() }
+    } else {
+        for c in d.graph.cables {
+            if c.to == n.id { inputs.push(c.input.clone()) }
+            if c.from == n.id && !outputs.contains(c.output) { outputs.push(c.output.clone()) }
+        }
+    }
+    let draws = d.gives_drawing(i)
+    Face {
+        inputs: [Dot { node: n.id, name: name.clone(), text: label(name), drawing: d.takes_drawing(i, name) } for name in inputs]
+        outputs: [Dot { node: n.id, name: name.clone(), text: label(name), drawing: draws } for name in outputs]
+    }
+}
+
+/// The face of a folded group, drawings on top.
+pub fn Desk.group_face(d: Desk, q: u64) -> Face {
+    let g = d.graph.groups[q]
+    let f = Face { inputs: [], outputs: [] }
+    for drawing in [true, false] {
+        for p in g.inputs {
+            if d.graph.at(p.node) is .Some(i) && d.takes_drawing(i, p.name) == drawing { f.inputs.push(Dot { node: p.node, name: p.name.clone(), text: d.port_label(g.inputs, p), drawing }) }
+        }
+        for p in g.outputs {
+            if d.graph.at(p.node) is .Some(i) && d.gives_drawing(i) == drawing { f.outputs.push(Dot { node: p.node, name: p.name.clone(), text: d.port_label(g.outputs, p), drawing }) }
+        }
+    }
+    f
+}
+
+/// The name of a port on a group, with its node's where another one is called the same.
+pub fn Desk.port_label(d: Desk, among: [Port], p: Port) -> str {
+    let same: u64 = 0
+    for o in among { if o.name == p.name { same += 1 } }
+    if same < 2 { return label(p.name) }
+    let kind = if d.graph.at(p.node) is .Some(i) { label(d.graph.nodes[i].kind) } else { "" }
+    if p.name == DRAWING { kind } else { "$kind ${label(p.name)}" }
+}
+
+/// Whether a node is on the canvas itself, not in another scene or folded away.
+pub fn Desk.is_here(d: Desk, n: Node) -> bool { n.scene == d.graph.scene && n.group == d.inside }
+
+/// All that is on the canvas, the topmost last.
+pub fn Desk.cards(d: Desk) -> Vec<Card> {
+    let all: Vec<Card> = []
+    for i in 0..d.graph.nodes.len() {
+        let n = d.graph.nodes[i]
+        if d.is_here(n) { all.push(Card { id: n.id, x: n.x, y: n.y, face: d.face(i), place: i, is_group: false }) }
+    }
+    if d.inside != 0 { return all }
+    for q in 0..d.graph.groups.len() {
+        let g = d.graph.groups[q]
+        if g.scene == d.graph.scene { all.push(Card { id: g.id, x: g.x, y: g.y, face: d.group_face(q), place: q, is_group: true }) }
+    }
+    all
+}
+
+pub fn Face.height(f: Face) -> f32 { HEADER + ROW * std.num.max<u64>(f.inputs.len(), f.outputs.len()).to_f32() + 6.0 }
+
+priv fn row_y(row: u64) -> f32 { HEADER + ROW * (row.to_f32() + 0.5) }
+
+/// Where the dot called `name` of a node is, in points on the canvas: on its group when it is folded away,
+/// nowhere when it is out of sight. A connection the node no longer has ends at the header.
+pub fn Desk.dot(d: Desk, id: u64, name: str, is_input: bool) -> Option<(f32, f32)> {
+    let .Some(i) = d.graph.at(id) else { return .None }
+    let n = d.graph.nodes[i]
+    let (left, top, f) = (n.x, n.y, Face { inputs: [], outputs: [] })
+    if d.is_here(n) { f = d.face(i) }
+    else if d.inside == 0 && n.scene == d.graph.scene && d.graph.group_at(n.group) is .Some(q) {
+        left = d.graph.groups[q].x
+        top = d.graph.groups[q].y
+        f = d.group_face(q)
+    } else { return .None }
+    let dots = if is_input { f.inputs } else { f.outputs }
+    let place = dots.find_index { o => o.node == id && o.name == name }
+    let y = if place is .Some(r) { row_y(r) } else { HEADER * 0.5 }
+    .Some(((left + (if is_input { 0.0f32 } else { NODE_W })) * d.zoom + d.pan_x, (top + y) * d.zoom + d.pan_y))
+}
+
+/// What is under a point of the canvas, the topmost first. Dots of a group are those of its nodes.
+pub fn Desk.hit(d: Desk, x: f32, y: f32) -> Hit {
+    let reach = REACH / d.zoom
+    let cards = d.cards()
+    for back in 0..cards.len() {
+        let c = cards[cards.len() - 1 - back]
+        let f = c.face
+        let (left, top) = ((x - d.pan_x) / d.zoom - c.x, (y - d.pan_y) / d.zoom - c.y)
+        if left < -reach || left > NODE_W + reach || top < 0.0 || top > f.height() { continue }
+        let row: Option<u64> = if top >= HEADER { .Some(((top - HEADER) / ROW).to_u64()) } else { .None }
+        if row is .Some(r) {
+            if left <= reach && r < f.inputs.len() { return .Input { id: f.inputs[r].node, name: f.inputs[r].name.clone() } }
+            if left >= NODE_W - reach && r < f.outputs.len() { return .Output { id: f.outputs[r].node, name: f.outputs[r].name.clone() } }
+        }
+        // Skip has its dot on the header.
+        if row is .None && left <= std.f32.min(reach, 12.0) && !c.is_group && d.can_skip(c.place) { return .Input { id: c.id, name: SKIP.clone() } }
+        if left < 0.0 || left > NODE_W { continue }
+        return .Body { id: c.id, row: if row is .Some(r) && r < f.inputs.len() { .Some((f.inputs[r].node, f.inputs[r].name.clone())) } else { .None } }
+    }
+    .Nothing
+}
+
+/// The nodes and groups touching a box given in points on the canvas.
+pub fn Desk.nodes_in(d: Desk, left: f32, top: f32, right: f32, bottom: f32) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    for c in d.cards() {
+        let (x, y) = (c.x * d.zoom + d.pan_x, c.y * d.zoom + d.pan_y)
+        if x < right && x + NODE_W * d.zoom > left && y < bottom && y + c.face.height() * d.zoom > top { ids.push(c.id) }
+    }
+    ids
+}
+
+pub fn Desk.zoom_by(mut d: Desk, by: f32, x: f32, y: f32) {
+    let zoom = std.f32.clamp(d.zoom * by, ZOOM_MIN, ZOOM_MAX)
+    d.pan_x = x - (x - d.pan_x) * zoom / d.zoom
+    d.pan_y = y - (y - d.pan_y) * zoom / d.zoom
+    d.zoom = zoom
+}
+
+/// Whether nothing is on the canvas.
+pub fn Desk.is_bare(d: Desk) -> bool { !d.graph.nodes.any { n => n.scene == d.graph.scene } }
+
+/// Centres all that is on the canvas in a `w` by `h` canvas, smaller if it must be but never enlarged.
+pub fn Desk.fit(mut d: Desk, w: f32, h: f32) {
+    if d.is_bare() { return }
+    let (left, top, right, bottom) = (std.f32.MAX, std.f32.MAX, -std.f32.MAX, -std.f32.MAX)
+    for c in d.cards() {
+        left = std.f32.min(left, c.x)
+        top = std.f32.min(top, c.y)
+        right = std.f32.max(right, c.x + NODE_W)
+        bottom = std.f32.max(bottom, c.y + c.face.height())
+    }
+    d.zoom = std.f32.clamp(std.f32.min((w - 48.0) / (right - left), (h - 48.0) / (bottom - top)), ZOOM_MIN, 1.0)
+    d.pan_x = (w - (left + right) * d.zoom) * 0.5
+    d.pan_y = (h - (top + bottom) * d.zoom) * 0.5
+}
+
+pub fn Desk.can_skip(d: Desk, i: u64) -> bool { kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) && k.knob_at(SKIP) is .Some(_) }
+
+/// Puts node `i` in the first free place.
+pub fn Desk.settle_in(mut d: Desk, i: u64) {
+    let (x, y) = d.free_place_in(d.face(i).height(), d.graph.nodes[i].id, d.graph.nodes[i].scene, d.graph.nodes[i].group)
+    d.graph.nodes[i].x = x
+    d.graph.nodes[i].y = y
+}
+
+/// The first free place in the canvas's visible part for something this high, column by column.
+pub fn Desk.free_place(d: Desk, height: f32, but: u64) -> (f32, f32) { d.free_place_in(height, but, d.graph.scene, d.inside) }
+
+priv fn Desk.free_place_in(d: Desk, height: f32, but: u64, scene: u64, group: u64) -> (f32, f32) {
+    let taken: Vec<(f32, f32, f32)> = []
+    for j in 0..d.graph.nodes.len() {
+        let n = d.graph.nodes[j]
+        if n.id != but && n.scene == scene && n.group == group { taken.push((n.x, n.y, d.face(j).height())) }
+    }
+    if group == 0 { for q in 0..d.graph.groups.len() { let g = d.graph.groups[q]; if g.id != but && g.scene == scene { taken.push((g.x, g.y, d.group_face(q).height())) } } }
+    let (x, y) = (0.0f32, 0.0f32)
+    for column in 0u64..5 {
+        for row in 0u64..24 {
+            x = (12.0 - d.pan_x) / d.zoom + 176.0 * column.to_f32()
+            y = (16.0 - d.pan_y) / d.zoom + 20.0 * row.to_f32()
+            let hit = taken.any { t => t.0 < x + NODE_W + 10.0 && x < t.0 + NODE_W + 10.0 && t.1 < y + height + 10.0 && y < t.1 + t.2 + 10.0 }
+            if !hit { return (x, y) }
+        }
+    }
+    (x, y)
+}
+
+/// Drawings and numbers each have a colour, for their dots and cables.
+priv fn flow_color(is_drawing: bool) -> ui.Color { if is_drawing { violet() } else { cyan() } }
+
+priv fn cable_line(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), zoom: f32, color: ui.Color) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+    let bend = std.f32.clamp(std.f32.sqrt(dx * dx + dy * dy) * 0.45, 20.0 * zoom, 120.0 * zoom)
+    c.cubic_bezier(ui.canvas.Pt.new(a.0, a.1), ui.canvas.Pt.new(a.0 + bend, a.1), ui.canvas.Pt.new(b.0 - bend, b.1), ui.canvas.Pt.new(b.0, b.1), ui.canvas.StrokeStyle { width: std.f32.max(2.0 * zoom, 1.0), ink: color })
+}
+
+/// Whether the cable's output gives a drawing.
+priv fn Desk.carries_drawing(d: Desk, from: u64) -> bool { if d.graph.at(from) is .Some(i) { d.gives_drawing(i) } else { true } }
+
+/// Larger than a canvas can get. While the window is being resized nothing is drawn anew, only
+/// moved and cut, so the cables must already be there.
+priv const ANY_WINDOW: ui.Size = ui.Size { w: 8192.0, h: 8192.0 }
+
+/// A scene's tab gets no narrower than this; then the row scrolls.
+priv const TAB_LEAST: f32 = 110.0
+priv const TAB_MOST: f32 = 150.0
+priv const TAB_GAP: f32 = 4.0
+/// The buttons after the scenes, which always stay.
+priv const TAB_BUTTONS: f32 = 236.0
+
+/// Where the tabs of `count` scenes go in a row `room` wide: how wide each is, how far the row can scroll,
+/// and how far it does. It shows tab `now` until someone scrolls it away.
+pub fn tab_places(count: u64, now: u64, room: f32, wanted: f32, shows_now: bool) -> (f32, f32, f32) {
+    let n = count.to_f32()
+    let width = std.f32.clamp((room + TAB_GAP) / n - TAB_GAP, TAB_LEAST, TAB_MOST)
+    let most = std.f32.max(n * (width + TAB_GAP) - TAB_GAP - room, 0.0)
+    let at = std.f32.clamp(wanted, 0.0, most)
+    if shows_now {
+        let left = now.to_f32() * (width + TAB_GAP)
+        at = std.f32.clamp(std.f32.max(std.f32.min(at, left), left + width - room), 0.0, most)
+    }
+    (width, most, at)
+}
+
+/// The scenes in a row `wide`, and what makes new ones.
+priv fn draw_scenes(d: Desk, mut v: ui.View<Msg>, wide: f32) {
+    let t = ui.Theme.dark()
+    let room = std.f32.max(wide - TAB_BUTTONS - 8.0, TAB_LEAST)
+    let (width, most, at) = tab_places(d.graph.scenes.len(), d.graph.scene_at(d.graph.scene) ?? 0, room, d.tabs_at, d.tabs_follow)
+    v.row("scenes", ui.Box { h: .Fixed { pt: STRIP }, gap: 8.0 }) { mut v =>
+        let tabs = if most > 0.0 { room } else { room - (room - d.graph.scenes.len().to_f32() * (width + TAB_GAP) + TAB_GAP) }
+        v.col("tabs", ui.Box { w: .Fixed { pt: tabs }, h: .Fill }) { mut v =>
+            v.row("row", ui.Box { h: .Fixed { pt: 26.0 } }) { mut v =>
+                let end: f32 = 0.0
+                for i in 0..d.graph.scenes.len() {
+                    let left = i.to_f32() * (width + TAB_GAP) - at
+                    let (from, to) = (std.f32.max(left, 0.0), std.f32.min(left + width, tabs))
+                    if to - from < 1.0 { continue }
+                    if from > end { v.spacer("gap $i", .Fixed { pt: from - end }, .Fill) }
+                    end = to
+                    draw_tab(d, i, left - from, width, to - from, mut v)
+                }
+            }
+            if most > 0.0 {
+                let thumb = std.f32.max(room * room / (room + most), 24.0)
+                let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+                let look = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.border, t.text, 0.35)), radius: 2.0 })
+                v.stack("bar", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: STRIP - 26.0 } }) { mut v =>
+                    v.button_box("grab", "", .Fill, .Fill, clear, .ScrollTabs { x: at })
+                    v.describe_click_label("Scroll the scenes")
+                    v.on_drag { ev => if ev.kind is .Cancel { .None } else { .Some(.ScrollTabs { x: std.f32.clamp((ev.x - ev.rect.x - thumb * 0.5) / (room - thumb), 0.0, 1.0) * most }) } }
+                    v.row("thumb", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                        v.decorative()
+                        v.spacer("before", .Fixed { pt: (room - thumb) * at / most }, .Fill)
+                        v.rect("dot", ui.Box { w: .Fixed { pt: thumb }, h: .Fixed { pt: 4.0 }, style: look })
+                    }
+                }
+            }
+        }
+        v.on_input { move ev => match ev.kind {
+            .Wheel { dx, dy, precise } if most > 0.0 => .Send(.ScrollTabs { x: std.f32.clamp(at + (dx + dy) * (if precise { 1.0f32 } else { 16.0 }), 0.0, most) })
+            _ => .Pass
+        } }
+        let small = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, disabled: d.graph.scenes.len() >= MOST_SCENES }
+        v.row("more", ui.Box { w: .Fixed { pt: TAB_BUTTONS }, gap: 4.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "copy", "+ Copy", small, .Dark, .AddScene { copy: true })
+            ui.kit.button(mut v, "empty", "+ Empty", small, .Dark, .AddScene { copy: false })
+            violet_button(mut v, "cue", "Cue", d.cueing, .Cue)
+            violet_button(mut v, "auto", "Auto", d.graph.auto, .Auto)
+        }
+    }
+}
+
+/// The tab of the scene at place `i`, `width` wide, of which `shown` is in sight from `cut` before its left edge.
+priv fn draw_tab(d: Desk, i: u64, cut: f32, width: f32, shown: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let s = d.graph.scenes[i]
+    let on = s.id == d.graph.scene
+    let wrong = !on && d.graph.nodes.any { n => n.scene == s.id && !d.trouble_with(n.id).is_empty() }
+    let look = v.style(ui.Style {
+        pad: ui.Insets.zero(), radius: 6.0, bg: .Some(if on { ui.Color.over_srgb(t.surface, violet(), 0.4) } else { t.surface })
+        border_w: 1.0, border: .Some(if d.cueing && s.id == d.live { green() } else { ui.Color.clear() })
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), if on { 0.45 } else { 0.2 }))
+    })
+    let clip = v.style(ui.Style { clip_children: true, radius: 6.0 })
+    v.stack_at("tab", s.id, ui.Box { w: .Fixed { pt: shown }, h: .Fill, style: clip }) { mut v =>
+        // The last sliver of one is no use as a button.
+        if shown < 20.0 { v.rect("part", ui.Box { w: .Fill, h: .Fill, style: look }) }
+        else {
+            v.button_box("show", "", .Fill, .Fill, look, .Show { scene: s.id })
+            v.describe_click_label(s.name)
+        }
+        v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            let _ = v.paint_text("${i + 1}  ${s.name}", ui.PaintText { at: ui.Rect.new(cut + 9.0, 5.0, width - 18.0, 16.0), color: if wrong { red() } else { t.text }, font: ui.Font { align: .Center, ..ui.Font.sized(12.0, ui.FACE_REGULAR) } })
+        }
+    }
+}
+
+/// `size` is what the canvas gets in this window, for the zoom buttons.
+priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
+    let t = ui.Theme.dark()
+    let floor = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.bg, t.surface, 0.45)), radius: 10.0, clip_children: true, border_w: 1.0, border: .Some(t.border) })
+    v.stack("canvas", ui.Box { w: .Fill, h: .Fill, style: floor }) { mut v =>
+        v.canvas("cables", ANY_WINDOW) { mut c, _ =>
+            for cable in d.graph.cables {
+                // Both ends in the same folded group.
+                let group = d.graph.group_of(cable.to)
+                if group != d.inside && group == d.graph.group_of(cable.from) { continue }
+                if d.grab is .Loose { old: .Some(held), .. } && held == cable { continue }
+                let (.Some(a), .Some(b)) = (d.dot(cable.from, cable.output, false), d.dot(cable.to, cable.input, true)) else { continue }
+                cable_line(mut c, a, b, d.zoom, flow_color(d.carries_drawing(cable.from)))
+            }
+        }
+        for c in d.cards() { draw_card(d, c, mut v) }
+        // The cable in hand is over everything.
+        v.canvas("held", ANY_WINDOW) { mut c, _ =>
+            match d.grab {
+                .Loose { from, output, x, y, .. } => { if d.dot(from, output, false) is .Some(a) { cable_line(mut c, a, (x, y), d.zoom, t.text) } }
+                .Seeking { to, input, x, y } => { if d.dot(to, input, true) is .Some(b) { cable_line(mut c, (x, y), b, d.zoom, t.text) } }
+                _ => ()
+            }
+        }
+        if d.grab is .Box { x0, y0, x, y, .. } {
+            v.stack("box", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                let at = ui.Rect.new(std.f32.min(x0, x), std.f32.min(y0, y), (x - x0).abs(), (y - y0).abs())
+                let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(0xa67cff, 0.03), radius: 3.0, border_w: 1.0, border_color: violet() })
+            }
+        }
+        draw_zoom(d, mut v, size)
+        if d.graph.group_at(d.inside) is .Some(q) {
+            let pad = v.style(ui.Style { pad: ui.Insets.all(10.0) })
+            v.col("inside", ui.Box { w: .Fill, h: .Fill, style: pad }) { mut v =>
+                v.row("way", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    violet_button(mut v, "back", "Back to ${d.graph.scene_name(d.graph.scene)}", true, .CloseGroup)
+                    note(mut v, "name", "In the group ${d.graph.groups[q].name}", t.text)
+                }
+            }
+        }
+        if !d.notice.is_empty() || d.is_bare() {
+            let pad = v.style(ui.Style { pad: ui.Insets.all(14.0) })
+            v.col("notice", ui.Box { w: .Fill, h: .Fill, justify: .End, style: pad }) { mut v =>
+                v.decorative()
+                if d.notice.is_empty() { note(mut v, "text", "Click a node on the left to add it.", t.muted) }
+                else { note(mut v, "text", "${d.notice}.", amber()) }
+            }
+        }
+    }
+    v.on_input { move ev => match ev.kind {
+        .Down { button: .Left, clicks } => .Send(.Press { x: ev.x, y: ev.y, more: ev.mods.shift || ev.mods.cmd, twice: clicks == 2 })
+        .Down { .. } => .Send(.Pan { x: ev.x, y: ev.y })
+        .Move => { if d.grab is .Nothing { .Pass } else { .Send(.Drag { x: ev.x, y: ev.y }) } }
+        .Up { .. } => .Send(.Release { x: ev.x, y: ev.y })
+        .Cancel => .Send(.LetGo)
+        .Wheel { dx, dy, precise } => {
+            let far: f32 = if precise { 1.0 } else { 16.0 }
+            if ev.mods.cmd { .Send(.Zoom { by: std.f32.exp(0.0 - dy * far * 0.006), x: ev.x, y: ev.y }) }
+            else { .Send(.Scroll { dx: dx * far, dy: dy * far }) }
+        }
+        _ => .Pass
+    } }
+}
+
+/// The undo and zoom buttons in the corner.
+priv fn draw_zoom(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
+    let (x, y) = (size.w * 0.5, size.h * 0.5)
+    let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
+    let pad = v.style(ui.Style { pad: ui.Insets.all(8.0) })
+    v.col("zoom", ui.Box { w: .Fill, h: .Fill, justify: .End, style: pad }) { mut v =>
+        v.row("row", ui.Box { align: .Center, gap: 2.0 }) { mut v =>
+            v.space()
+            ui.kit.button(mut v, "undo", "Undo", ui.kit.ButtonStyle { disabled: d.past.is_empty(), ..ghost }, .Dark, .Undo)
+            ui.kit.button(mut v, "redo", "Redo", ui.kit.ButtonStyle { disabled: d.future.is_empty(), ..ghost }, .Dark, .Redo)
+            v.spacer("gap", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
+            ui.kit.button(mut v, "out", "-", ghost, .Dark, .Zoom { by: 0.8, x, y })
+            ui.kit.button(mut v, "real", "${fixed((d.zoom * 100.0).to_f64(), 0)}%", ghost, .Dark, .Zoom { by: 1.0 / d.zoom, x, y })
+            ui.kit.button(mut v, "in", "+", ghost, .Dark, .Zoom { by: 1.25, x, y })
+            ui.kit.button(mut v, "fit", "Fit", ghost, .Dark, .Fit { w: size.w, h: size.h })
+        }
+    }
+}
+
+priv fn draw_card(d: Desk, card: Card, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let f = card.face
+    let z = d.zoom
+    let (x, y) = (card.x * z + d.pan_x, card.y * z + d.pan_y)
+    let chosen = d.selected.contains(card.id)
+    let members: Vec<u64> = [card.id]
+    if card.is_group { members = d.graph.members(card.id) }
+    let out = members.all { m => d.skipped.contains(m) }
+    let wrong = members.any { m => !d.trouble_with(m).is_empty() }
+    let name = if card.is_group { d.graph.groups[card.place].name.clone() } else { label(d.graph.nodes[card.place].kind) }
+    let waiting = !card.is_group && d.building.contains(d.graph.nodes[card.place].kind)
+    let edge = if wrong { red() } else if chosen { violet() } else { t.border }
+    let small = ui.Font.sized(11.0 * z, ui.FACE_REGULAR)
+    let shown = d.showing.find_index { s => s.0 == card.id }
+    v.stack_at("node", card.id, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        // More than one node, one behind the other.
+        if card.is_group {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + 5.0 * z, y + 5.0 * z, NODE_W * z, f.height() * z), fill: t.surface, radius: 8.0 * z, border_w: 1.0, border_color: edge })
+        }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, NODE_W * z, f.height() * z), fill: t.surface, radius: 8.0 * z, border_w: if chosen || wrong { 2.0 } else { 1.0 }, border_color: edge })
+        // The input a Switch shows now.
+        if shown is .Some(s) {
+            let at = ui.Rect.new(x + 7.0 * z, y + (row_y(d.showing[s].1) - 8.0) * z, 60.0 * z, 16.0 * z)
+            let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.over_srgb(t.surface, violet(), 0.4), radius: 5.0 * z })
+        }
+        let title = ui.PaintText { at: ui.Rect.new(x + 11.0 * z, y + 6.0 * z, (NODE_W - 22.0) * z, 16.0 * z), color: if out { t.subtle } else { t.text }, font: ui.Font.sized(12.5 * z, ui.FACE_SEMIBOLD) }
+        let _ = v.paint_text(if waiting { "$name..." } else if out { "$name (skipped)" } else { name }, title)
+        if !card.is_group && d.can_skip(card.place) {
+            draw_dot(mut v, x, y + HEADER * 0.5 * z, z * 0.8, if out { amber() } else { t.muted }, out || d.is_fed(card.id, SKIP))
+        }
+        for r in 0..f.inputs.len() {
+            let o = f.inputs[r]
+            let live = d.is_fed(o.node, o.name)
+            draw_dot(mut v, x, y + row_y(r) * z, z, flow_color(o.drawing), live)
+            let _ = v.paint_text(o.text, ui.PaintText { at: ui.Rect.new(x + 11.0 * z, y + (row_y(r) - 7.0) * z, (if card.is_group { 92.0f32 } else { 76.0 }) * z, 14.0 * z), color: if live { t.text } else { t.muted }, font: small })
+        }
+        for r in 0..f.outputs.len() {
+            let o = f.outputs[r]
+            let live = d.graph.cables.any { c => c.from == o.node && c.output == o.name }
+            draw_dot(mut v, x + NODE_W * z, y + row_y(r) * z, z, flow_color(o.drawing), live)
+            let right = ui.Font { align: .Right, ..small }
+            let _ = v.paint_text(o.text, ui.PaintText { at: ui.Rect.new(x + (NODE_W - 71.0) * z, y + (row_y(r) - 7.0) * z, 60.0 * z, 14.0 * z), color: if live { t.text } else { t.muted }, font: right })
+        }
+    }
+}
+
+/// Whether a cable or control feeds an input.
+priv fn Desk.is_fed(d: Desk, node: u64, input: str) -> bool {
+    d.graph.cable_into(node, input) is .Some(_) || (d.graph.at(node) is .Some(i) && control_of(d.graph.nodes[i], input) is .Some(_))
+}
+
+/// Filled once something is connected.
+priv fn draw_dot(mut v: ui.View<Msg>, x: f32, y: f32, zoom: f32, color: ui.Color, live: bool) {
+    let half = 4.5 * zoom
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - half, y - half, 2.0 * half, 2.0 * half), fill: if live { color } else { ui.Theme.dark().bg }, radius: half, border_w: 1.5 * zoom, border_color: color })
+}

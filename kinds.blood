@@ -1,0 +1,503 @@
+/// The kinds of node there are: the built-in ones here, and those built from `nodes/`.
+namespace livebeat
+
+/// How a node does its work. The first group draws or gives numbers, [[Job.is_effect]] ones are
+/// GPU passes over a whole picture.
+@derive(Copy, Eq)
+pub enum Job {
+    AudioIn, Maths, Smooth, Lfo, Envelope, Counter, Random, Control
+    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Background, Move, Repeat, Layers, Switch
+    /// From here to Shader a whole picture on the GPU.
+    Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Tunnel, Shader
+    Output
+    /// Built from `nodes/`, by the native layer's handle.
+    Custom { handle: u64 }
+}
+
+pub fn Job.is_effect(j: Job) -> bool {
+    j is .Opacity | .Blend | .Mask | .Colour | .Trails | .Glow | .Blur | .Kaleidoscope | .Mirror | .Split | .Glitch | .Vignette | .Pixelate | .Halftone | .Ascii | .Edges | .Posterize | .Recolour | .Warp | .Displace | .Tiles | .Tv | .Rays | .Cut | .Gradient | .Particles | .Solid | .Model | .Tunnel | .Shader
+}
+
+pub struct KnobKind { pub name: str, pub start: str, pub low: f32, pub high: f32, pub about: str }
+
+/// One kind of node: its connections, top to bottom, and what it says about itself.
+pub struct Kind {
+    pub name: str
+    pub group: str
+    pub about: str
+    pub job: Job
+    /// Drawings it takes in.
+    pub drawings: Vec<str> = []
+    pub knobs: Vec<KnobKind> = []
+    /// Settings that are text, such as a file.
+    pub words: Vec<str> = []
+    /// Numbers it gives. A node gives these or a drawing, never both.
+    pub numbers: Vec<str> = []
+}
+
+/// The setting every node but the first and last has: over half leaves the node out.
+pub const SKIP: str = "skip"
+
+priv fn with_skip(move k: Kind) -> Kind {
+    if k.job != .AudioIn && k.job != .Output { k.knobs.push(knob(SKIP, "0", 0.0, 1.0, "over half leaves this node out")) }
+    move k
+}
+
+/// The name of the one output of a node that draws.
+pub const DRAWING: str = "drawing"
+
+pub fn Kind.draws(k: Kind) -> bool { k.numbers.is_empty() && k.job != .Output }
+
+pub fn Kind.output_names(k: Kind) -> Vec<str> { if k.draws() { [DRAWING.clone()] } else { k.numbers.clone() } }
+
+pub fn Kind.knob_at(k: Kind, name: str) -> Option<u64> { k.knobs.find_index { n => n.name == name } }
+
+pub fn kind_named(kinds: [Kind], name: str) -> Option<view Kind> {
+    for i in 0..kinds.len { if kinds[i].name == name { return .Some(kinds[i]) } }
+    .None
+}
+
+/// Reads what `stage.describe` wrote.
+pub fn Kind.custom(name: str, handle: u64, description: str) -> Kind fails { NativeError } {
+    let k = Kind { name: name.clone(), group: "Yours", about: "", job: .Custom { handle } }
+    for line in description.lines() {
+        let part = line.split("\t")
+        match part[0] {
+            "about" if part.len() == 2 => k.about = part[1].clone()
+            "takes" if part.len() == 2 => k.drawings.push(part[1].clone())
+            "gives" if part.len() == 2 => k.numbers = [n.trim() for n in part[1].split(",")]
+            "knob" if part.len() == 6 => {
+                let low = (std.num.parse_f64(part[3]) ?? 0.0).to_f32()
+                let high = (std.num.parse_f64(part[4]) ?? 1.0).to_f32()
+                let _ = Formula.parse(part[2]) catch { FormulaError { message } => fail NativeError { message: "knob ${part[1]}: $message" } }
+                k.knobs.push(KnobKind { name: part[1].clone(), start: part[2].clone(), low, high, about: part[5].clone() })
+            }
+            _ => fail NativeError { message: "unreadable description: $line" }
+        }
+    }
+    if k.knob_at(SKIP) is .Some(_) || k.drawings.contains(SKIP) { fail NativeError { message: "every node has a \"$SKIP\" already; use another name" } }
+    with_skip(move k)
+}
+
+priv fn knob(name: str, start: str, low: f32, high: f32, about: str) -> KnobKind {
+    KnobKind { name: name.clone(), start: start.clone(), low, high, about: about.clone() }
+}
+
+/// Where a drawing sits, shared by the nodes that place one.
+priv fn placing(size: Vec<KnobKind>) -> Vec<KnobKind> {
+    let all = size.clone()
+    all.push(knob("x", "0", -960.0, 960.0, "right of the centre"))
+    all.push(knob("y", "0", -540.0, 540.0, "above the centre"))
+    all.push(knob("turn", "0", -1.0, 1.0, "full turns to the left"))
+    all.push(knob("opacity", "1", 0.0, 1.0, "how solid it is"))
+    all
+}
+
+/// Colour, shared by the nodes that have one.
+priv fn coloured(more: Vec<KnobKind>) -> Vec<KnobKind> { coloured_from("0.8", "0.6", "0.7", more) }
+
+priv fn coloured_from(hue: str, colour: str, light: str, more: Vec<KnobKind>) -> Vec<KnobKind> {
+    let all = more.clone()
+    all.push(knob("hue", hue, 0.0, 1.0, "around the colour wheel"))
+    all.push(knob("colour", colour, 0.0, 1.0, "from grey to vivid"))
+    all.push(knob("light", light, 0.0, 1.0, "from black to white"))
+    all
+}
+
+/// A kind of node, and its setting that says which one.
+pub const CAMERA: str = "camera"
+
+/// The groups of the node list, top to bottom.
+priv const GROUPS: [str; 8] = ["Sound", "Numbers", "Media", "Draw", "3D", "Arrange", "Effects", "Output"]
+
+pub fn built_in_kinds() -> Vec<Kind> {
+    let plain = plain_kinds()
+    let all: Vec<Kind> = []
+    for group in GROUPS { for k in plain { if k.group == group { all.push(with_skip(k.clone())) } } }
+    all
+}
+
+/// Counting settings, shared by the nodes that move on by themselves.
+priv fn counting(every: str) -> Vec<KnobKind> {
+    [knob("every", every, 1.0, 128.0, "how many until the next"), knob("trigger", "x", 0.0, 1.0, "counts when it passes half")]
+}
+
+/// What a 3D body has besides its shape: how it turns, how many there are, and where the camera is.
+priv fn in_space(tumble: str) -> Vec<KnobKind> {
+    [
+        knob("size", "1 + kick * 0.12", 0.0, 5.0, "how large each is"), knob("copies", "1", 0.0, 300.0, "how many"), knob("spread", "3", 0.0, 20.0, "how far apart")
+        knob("spin", "beat / 8", -10000.0, 10000.0, "full turns around itself"), knob("tumble", tumble, -10000.0, 10000.0, "full turns head over heels"), knob("stagger", "1", 0.0, 1.0, "how differently copies are turned; 0 turns them all alike")
+        knob("orbit", "0", -10000.0, 10000.0, "full turns of the camera around all"), knob("tilt", "0.05", -0.25, 0.25, "how far the camera looks down"), knob("distance", "3.5", 0.5, 40.0, "how far away the camera is")
+        knob("lines", "3 + kick * 3", 0.0, 20.0, "how thick the edges are"), knob("hue", "0.75", 0.0, 1.0, "around the colour wheel"), knob("rainbow", "0.2", -1.0, 1.0, "how the colour changes from copy to copy")
+        knob("colour", "0.6", 0.0, 1.0, "from grey to vivid"), knob("light", "0.65", 0.0, 1.0, "from black to white")
+    ]
+}
+
+priv fn anything(name: str, start: str, about: str) -> KnobKind { knob(name, start, -10000.0, 10000.0, about) }
+
+priv fn plain_kinds() -> Vec<Kind> {
+    [
+        Kind {
+            name: "audio in", group: "Sound", about: "What the app hears, as numbers", job: .AudioIn
+            numbers: [SIGNALS[i].clone() for i in 0..SOUNDS]
+        }
+        Kind {
+            name: "maths", group: "Numbers", about: "A number worked out from two others", job: .Maths, numbers: ["result"]
+            knobs: [knob("x", "x", -10000.0, 10000.0, "the first number"), knob("y", "x", -10000.0, 10000.0, "the second number")], words: ["formula"]
+        }
+        Kind {
+            name: "smooth", group: "Numbers", about: "Softens a number, up and down at their own speed", job: .Smooth, numbers: ["result"]
+            knobs: [anything("number", "x", "what to soften"), knob("rise", "0.05", 0.0, 10.0, "seconds on the way up"), knob("fall", "0.4", 0.0, 10.0, "seconds on the way down")]
+        }
+        Kind {
+            name: "lfo", group: "Numbers", about: "A number that swings with the beat", job: .Lfo, numbers: ["result"], words: ["wave"]
+            knobs: [knob("beats", "4", 0.25, 128.0, "length of one swing"), knob("shift", "0", 0.0, 1.0, "where in the swing it starts"), anything("low", "0", "its lowest"), anything("high", "1", "its highest")]
+        }
+        Kind {
+            name: "envelope", group: "Numbers", about: "A trigger sends it up, then it falls", job: .Envelope, numbers: ["result"]
+            knobs: [
+                knob("trigger", "x", 0.0, 1.0, "starts when it passes half"), knob("attack", "0.02", 0.0, 8.0, "seconds to get up")
+                knob("hold", "0", 0.0, 8.0, "seconds to stay up"), knob("release", "0.5", 0.0, 16.0, "seconds to fall")
+            ]
+        }
+        Kind {
+            name: "counter", group: "Numbers", about: "Counts, and starts over at the wrap", job: .Counter, numbers: ["count", "share"], words: ["count"]
+            knobs: [knob("wrap", "4", 1.0, 128.0, "how many before it starts over"), knob("trigger", "x", 0.0, 1.0, "counts when it passes half")]
+        }
+        Kind {
+            name: "random", group: "Numbers", about: "A new surprise every so often", job: .Random, numbers: ["result"], words: ["count"]
+            knobs: { let all = counting("1"); all.push(anything("low", "0", "its lowest")); all.push(anything("high", "1", "its highest")); all }
+        }
+        Kind {
+            name: "midi in", group: "Numbers", about: "A MIDI knob, fader or pad, for as many cables as you like", job: .Control, numbers: ["value", "presses"]
+            knobs: [knob("value", "x", 0.0, 1.0, "press Learn, then move it")]
+        }
+        Kind {
+            name: "osc in", group: "Numbers", about: "An OSC message, for as many cables as you like", job: .Control, numbers: ["value", "presses"], words: ["address"]
+            knobs: [knob("value", "x", 0.0, 1.0, "press Learn, or type its address")]
+        }
+        Kind {
+            name: "spectrum", group: "Sound", about: "Bars of low to high notes", job: .Spectrum, words: ["shape"]
+            knobs: {
+                let all: Vec<KnobKind> = [
+                    knob("bars", "48", 4.0, 64.0, "how many"), knob("height", "360", 0.0, 1080.0, "of the loudest bar"), knob("width", "1500", 0.0, 1920.0, "of a line of bars")
+                    knob("radius", "240", 0.0, 900.0, "of a ring of bars"), knob("thickness", "0.6", 0.05, 1.0, "share of its place a bar fills"), knob("rainbow", "0.15", -1.0, 1.0, "how the colour changes with the notes")
+                ]
+                coloured(placing(all))
+            }
+        }
+        Kind {
+            name: "waveform", group: "Sound", about: "The sound itself, as a line", job: .Waveform, words: ["shape"]
+            knobs: coloured(placing([
+                knob("height", "400", 0.0, 1080.0, "of the loudest wave"), knob("width", "1920", 0.0, 1920.0, "of a line"), knob("radius", "300", 0.0, 900.0, "of a ring")
+                knob("thickness", "6", 1.0, 60.0, "of the line"), knob("halo", "20", 0.0, 100.0, "soft light around it")
+            ]))
+        }
+        Kind {
+            name: "image", group: "Media", about: "A picture from a file", job: .Image, words: ["file", "fit"]
+            knobs: placing([knob("width", "600", 0.0, 1920.0, "how wide it is")])
+        }
+        Kind {
+            name: "image folder", group: "Media", about: "The pictures of a folder, one after another", job: .Folder, words: ["folder", "fit", "count", "order"]
+            knobs: { let all = counting("4"); all.push(knob("width", "1920", 0.0, 1920.0, "how wide they are, by width")); placing(all) }
+        }
+        Kind {
+            name: "video", group: "Media", about: "A film that repeats, without its sound", job: .Video, words: ["file", "fit", "timing"]
+            knobs: placing([
+                knob("speed", "1", 0.0, 4.0, "how fast, at its own speed"), knob("beats", "16", 1.0, 256.0, "how many it lasts, locked to beats")
+                knob("width", "1920", 0.0, 1920.0, "how wide it is, by width")
+            ])
+        }
+        Kind {
+            name: CAMERA, group: "Media", about: "What a camera sees. It is on as long as the project has a node with it", job: .Camera, words: [CAMERA, "fit", "flip"]
+            knobs: placing([knob("width", "1920", 0.0, 1920.0, "how wide it is, by width")])
+        }
+        Kind {
+            name: "syphon in", group: "Media", about: "The picture of another app, live", job: .Receive, words: ["source", "fit", "flip"]
+            knobs: placing([knob("width", "1920", 0.0, 1920.0, "how wide it is, by width")])
+        }
+        Kind {
+            name: "shader", group: "Media", about: "A GLSL picture, from Shadertoy or GLSL Sandbox", job: .Shader, words: ["file"], drawings: ["picture"]
+            knobs: [knob("speed", "1", 0.0, 4.0, "how fast its time runs"), knob("resolution", "1", 0.1, 1.0, "less is lighter on the Mac, but softer")]
+        }
+        Kind {
+            name: "text", group: "Draw", about: "One line of words", job: .Text, words: ["words"]
+            knobs: coloured(placing([knob("size", "160", 0.0, 800.0, "height of the letters")]))
+        }
+        Kind {
+            name: "shape", group: "Draw", about: "A circle, polygon or star", job: .Shape
+            knobs: coloured(placing([
+                knob("size", "200", 0.0, 1200.0, "from the centre to a corner"), knob("sides", "6", 0.0, 24.0, "corners; under 3 is a circle")
+                knob("star", "0", 0.0, 0.9, "how deep the notches go"), knob("outline", "8", 0.0, 100.0, "line thickness; 0 fills it")
+                knob("halo", "30", 0.0, 150.0, "soft light around the edge")
+            ]))
+        }
+        Kind { name: "background", group: "Draw", about: "One colour over everything", job: .Background, knobs: coloured([]) }
+        Kind {
+            name: "gradient", group: "Draw", about: "Colours that run into each other", job: .Gradient, words: ["shape"]
+            knobs: [
+                knob("hue", "0.75", 0.0, 1.0, "the first colour, around the wheel"), knob("spread", "0.2", -1.0, 1.0, "how far around the wheel it runs"), knob("colour", "0.7", 0.0, 1.0, "from grey to vivid")
+                knob("light", "0.25", 0.0, 1.0, "where it starts"), knob("far_light", "0.65", 0.0, 1.0, "where it ends"), knob("turn", "0.25", -1.0, 1.0, "its direction, in full turns")
+                knob("move", "beat / 16", -10000.0, 10000.0, "slides the colours along")
+            ]
+        }
+        Kind {
+            name: "particles", group: "Draw", about: "Thousands of sparks that fly with the music. With a drawing they come from its bright parts, in its colours", job: .Particles
+            drawings: [DRAWING.clone()], words: ["from"]
+            knobs: coloured_from("0.75", "0.6", "0.55", [
+                knob("amount", "30", 0.0, 100.0, "how many, in thousands"), knob("size", "4 + kick * 3", 0.5, 60.0, "of each spark"), knob("speed", "0.3 + lows * 0.6", 0.0, 4.0, "how fast they set off")
+                knob("push", "kick * 0.8 + drop * 0.6 - build * 0.2", -3.0, 3.0, "blows them out of the centre; under 0 pulls them in"), knob("swirl", "0.25", -3.0, 3.0, "carries them around the centre"), knob("currents", "0.5 + mids * 0.5", 0.0, 4.0, "eddies like in smoke")
+                knob("fall", "0", -3.0, 3.0, "how heavy they are; under 0 they rise"), knob("life", "2.5", 0.1, 12.0, "seconds until they fade")
+            ])
+        }
+        Kind {
+            name: "3d shape", group: "3D", about: "Bodies in space, one or hundreds. A drawing goes on their faces", job: .Solid
+            drawings: [DRAWING.clone()], words: ["shape", "arrange", "look"], knobs: in_space("beat / 12")
+        }
+        Kind {
+            name: "3d model", group: "3D", about: "A model from a file: obj, stl, ply, usdz or abc. A drawing goes on it", job: .Model
+            drawings: [DRAWING.clone()], words: ["file", "arrange", "look"], knobs: in_space("0")
+        }
+        Kind {
+            name: "tunnel", group: "3D", about: "A flight without end. A drawing goes on its walls", job: .Tunnel, drawings: [DRAWING.clone()]
+            knobs: [
+                knob("travel", "beat / 2", -100000.0, 100000.0, "how far along it is"), knob("turn", "beat / 64", -10000.0, 10000.0, "full turns of the view"), knob("twist", "0.3", -3.0, 3.0, "how much the walls wind")
+                knob("bend", "0.5", 0.0, 2.0, "how much the way curves"), knob("sides", "0", 0.0, 12.0, "corners; under 3 is round"), knob("rings", "1", 0.0, 8.0, "how close the rings are"), knob("lanes", "8", 0.0, 48.0, "how many lines run along")
+                knob("lines", "0.03 + kick * 0.05", 0.0, 0.5, "how thick they are"), knob("hue", "0.75", 0.0, 1.0, "around the colour wheel"), knob("rainbow", "0.12", -1.0, 1.0, "how the colour changes along the way")
+                knob("colour", "0.6", 0.0, 1.0, "from grey to vivid"), knob("light", "0.65", 0.0, 1.0, "from black to white")
+            ]
+        }
+        Kind {
+            name: "move", group: "Arrange", about: "Shifts, grows and turns a drawing", job: .Move, drawings: ["drawing"]
+            knobs: placing([knob("scale", "1", 0.0, 5.0, "how large it gets")])
+        }
+        Kind {
+            name: "repeat", group: "Arrange", about: "Copies a drawing around a ring", job: .Repeat, drawings: ["drawing"]
+            knobs: [
+                knob("copies", "8", 1.0, 64.0, "how many"), knob("radius", "300", 0.0, 1200.0, "how far out")
+                knob("turn", "beat / 16", -10000.0, 10000.0, "full turns of the ring"), knob("scale", "1", 0.0, 5.0, "size of each copy")
+            ]
+        }
+        Kind { name: "layers", group: "Arrange", about: "Stacks drawings, the last on top", job: .Layers, drawings: ["back", "2", "3", "4", "5", "front"] }
+        Kind {
+            name: "switch", group: "Arrange", about: "Shows one drawing at a time and moves on by itself", job: .Switch
+            drawings: ["1", "2", "3", "4", "5", "6", "7", "8"], words: ["count", "order"]
+            knobs: [
+                knob("every", "16", 1.0, 128.0, "how many until the next"), knob("fade", "0", 0.0, 8.0, "seconds to blend over")
+                knob("trigger", "x", 0.0, 1.0, "counts when it passes half")
+            ]
+        }
+        Kind {
+            name: "mask", group: "Arrange", about: "Shows a drawing only where another is bright", job: .Mask, drawings: ["drawing", "mask"]
+            knobs: [knob("invert", "0", 0.0, 1.0, "shows the dark parts instead")]
+        }
+        Kind { name: "opacity", group: "Arrange", about: "Fades a drawing as a whole", job: .Opacity, drawings: ["drawing"], knobs: [knob("amount", "1", 0.0, 1.0, "how solid it is")] }
+        Kind {
+            name: "blend", group: "Arrange", about: "Mixes two drawings by their light", job: .Blend, drawings: ["back", "front"], words: ["mode"]
+            knobs: [knob("amount", "1", 0.0, 1.0, "how much of the front")]
+        }
+        Kind {
+            name: "colour", group: "Effects", about: "Changes the colours of a drawing", job: .Colour, drawings: ["drawing"]
+            knobs: [
+                knob("hue", "0", -1.0, 1.0, "turns all colours around the wheel"), knob("saturation", "1", 0.0, 2.0, "from grey to vivid"), knob("brightness", "1", 0.0, 3.0, "overall light")
+                knob("contrast", "1", 0.0, 2.0, "dark darker, light lighter"), knob("invert", "0", 0.0, 1.0, "turns it into its negative")
+            ]
+        }
+        Kind {
+            name: "trails", group: "Effects", about: "Lets moving light linger", job: .Trails, drawings: ["drawing"]
+            knobs: [
+                knob("amount", "0.84 + energy * 0.08", 0.0, 0.97, "how long light stays"), knob("zoom", "1.012 + kick * 0.03", 0.9, 1.1, "old light flies outwards")
+                knob("turn", "0", -0.05, 0.05, "old light swirls")
+            ]
+        }
+        Kind {
+            name: "glow", group: "Effects", about: "Bright parts shine", job: .Glow, drawings: ["drawing"]
+            knobs: [knob("amount", "0.5 + kick * 0.35 + drop * 0.6", 0.0, 3.0, "how much it shines")]
+        }
+        Kind {
+            name: "blur", group: "Effects", about: "Softens, zooms or spins", job: .Blur, drawings: ["drawing"], words: ["kind"]
+            knobs: [knob("amount", "0.4", 0.0, 1.0, "how far it smears")]
+        }
+        Kind {
+            name: "kaleidoscope", group: "Effects", about: "Mirrored slices around the centre", job: .Kaleidoscope, drawings: ["drawing"]
+            knobs: [
+                knob("slices", "8", 1.0, 32.0, "how many"), knob("turn", "0", -10000.0, 10000.0, "full turns of the whole"), knob("zoom", "1", 0.1, 5.0, "how large it is")
+                knob("inside", "beat / 32", -10000.0, 10000.0, "full turns of the drawing in the slices")
+            ]
+        }
+        Kind { name: "mirror", group: "Effects", about: "One side twice", job: .Mirror, drawings: ["drawing"], words: ["keep"] }
+        Kind {
+            name: "rgb split", group: "Effects", about: "Pulls red and blue apart", job: .Split, drawings: ["drawing"], words: ["way"]
+            knobs: [knob("amount", "kick * 24", 0.0, 200.0, "how far apart"), knob("turn", "0", -1.0, 1.0, "the direction, in full turns")]
+        }
+        Kind {
+            name: "glitch", group: "Effects", about: "Tears the picture into shifted slices", job: .Glitch, drawings: ["drawing"]
+            knobs: [knob("amount", "snare", 0.0, 1.0, "how torn it is"), knob("slices", "24", 2.0, 100.0, "how many"), knob("speed", "14", 1.0, 60.0, "new tears a second")]
+        }
+        Kind { name: "vignette", group: "Effects", about: "Darkens the edges", job: .Vignette, drawings: ["drawing"], knobs: [knob("amount", "0.65", 0.0, 1.0, "how dark the edges get")] }
+        Kind {
+            name: "warp", group: "Effects", about: "Bends the picture", job: .Warp, drawings: ["drawing"], words: ["way"]
+            knobs: [knob("amount", "0.2 + kick * 0.3", -2.0, 2.0, "how far it bends"), knob("waves", "3", 0.1, 30.0, "how many, for waves, ripples and melt"), knob("move", "beat / 4", -100000.0, 100000.0, "carries them along")]
+        }
+        Kind {
+            name: "displace", group: "Effects", about: "A second drawing bends the first, like glass over it", job: .Displace, drawings: ["drawing", "glass"]
+            knobs: [knob("amount", "120 + kick * 160", -600.0, 600.0, "how far it bends"), knob("soft", "20", 1.0, 80.0, "how round the glass is")]
+        }
+        Kind {
+            name: "tiles", group: "Effects", about: "The picture many times, side by side", job: .Tiles, drawings: ["drawing"], words: ["row"]
+            knobs: [
+                knob("count", "3", 0.2, 20.0, "how many across"), knob("turn", "0", -1.0, 1.0, "full turns of the whole")
+                knob("across", "beat / 16", -100000.0, 100000.0, "slides them sideways, in tiles"), knob("up", "0", -100000.0, 100000.0, "slides them upwards, in tiles")
+            ]
+        }
+        Kind {
+            name: "rays", group: "Effects", about: "Beams of light out of the bright parts", job: .Rays, drawings: ["drawing"]
+            knobs: [
+                knob("amount", "0.8 + kick", 0.0, 5.0, "how bright they are"), knob("length", "0.6", 0.0, 1.0, "how far they reach")
+                knob("x", "0", -960.0, 960.0, "where they come from, right of the centre"), knob("y", "0", -540.0, 540.0, "and above it")
+            ]
+        }
+        Kind {
+            name: "edges", group: "Effects", about: "Turns outlines into neon lines", job: .Edges, drawings: ["drawing"]
+            knobs: [knob("amount", "2 + kick * 1.5", 0.0, 6.0, "how bright they are"), knob("width", "2", 0.5, 12.0, "of the lines"), knob("under", "0", 0.0, 1.0, "how much of the drawing stays")]
+        }
+        Kind {
+            name: "recolour", group: "Effects", about: "New colours by how bright it is", job: .Recolour, drawings: ["drawing"]
+            knobs: [
+                knob("hue", "0.75", 0.0, 1.0, "of the dark parts, around the wheel"), knob("spread", "0.35", -1.0, 1.0, "how far around the wheel the bright parts are"), knob("colour", "0.7", 0.0, 1.0, "from grey to vivid")
+                knob("repeats", "1", 0.2, 12.0, "how often the colours come around"), knob("move", "beat / 16", -100000.0, 100000.0, "carries the colours along"), knob("amount", "1", 0.0, 1.0, "how much of it")
+            ]
+        }
+        Kind {
+            name: "posterize", group: "Effects", about: "Only a few flat colours", job: .Posterize, drawings: ["drawing"]
+            knobs: [knob("levels", "4", 1.0, 32.0, "how many of each"), knob("soft", "0.05", 0.0, 1.0, "how soft the steps are")]
+        }
+        Kind {
+            name: "halftone", group: "Effects", about: "Printed dots or lines", job: .Halftone, drawings: ["drawing"], words: ["print"]
+            knobs: [knob("size", "14", 4.0, 120.0, "from one to the next"), knob("turn", "0.12", -1.0, 1.0, "full turns of the grid"), knob("weight", "1 + kick * 0.3", 0.1, 3.0, "how fat they are")]
+        }
+        Kind {
+            name: "pixelate", group: "Effects", about: "Large pixels, like a wall of lamps", job: .Pixelate, drawings: ["drawing"], words: ["cells"]
+            knobs: [knob("size", "16 + kick * 24", 1.0, 240.0, "of one"), knob("gap", "0", 0.0, 0.95, "dark space between them")]
+        }
+        Kind {
+            name: "ascii", group: "Effects", about: "Made of letters", job: .Ascii, drawings: ["drawing"]
+            knobs: [knob("size", "18", 6.0, 90.0, "of one letter"), knob("fade", "0.4", 0.0, 1.0, "how much darker the dark ones are")]
+        }
+        Kind {
+            name: "old tv", group: "Effects", about: "A round screen with lines, bleeding colours and noise", job: .Tv, drawings: ["drawing"]
+            knobs: [
+                knob("curve", "0.4", 0.0, 1.0, "how round the screen is"), knob("lines", "0.5", 0.0, 1.0, "how dark the lines are")
+                knob("noise", "0.1 + snare * 0.4", 0.0, 1.0, "snow and jumping rows"), knob("bleed", "0.4", 0.0, 1.0, "how far colours run")
+            ]
+        }
+        Kind {
+            name: "cut out", group: "Effects", about: "Takes the dark, the bright or one colour away, such as a green screen", job: .Cut, drawings: ["drawing"], words: ["take"]
+            knobs: [knob("amount", "0.3", 0.0, 1.0, "how much goes"), knob("soft", "0.15", 0.0, 1.0, "how soft the edge is"), knob("hue", "0.4", 0.0, 1.0, "of the colour that goes")]
+        }
+        Kind { name: "output", group: "Output", about: "Sends the picture to Syphon", job: .Output, drawings: ["drawing"], knobs: [knob("brightness", "1", 0.0, 2.0, "overall light")] }
+    ]
+}
+
+/// The settings a new node of `kind` starts with.
+pub fn starting_words(kind: str, word: str) -> str {
+    match (kind, word) {
+        ("maths", "formula") => "x + y"
+        ("image", "file") => "/Users/zoey/Documents/Visuals/Logos/zoey-logo_color-outline.png"
+        ("text", "words") => "ZOEY"
+        ("switch" | "random", "count") => "beats"
+        ("counter", "count") => "kicks"
+        ("lfo", "wave") => "sine"
+        ("switch" | "image folder", "order") => "in order"
+        ("image folder", "count") => "beats"
+        ("image", "fit") => "by width"
+        (_, "fit") => "fill"
+        (_, "flip") => "no"
+        ("video", "timing") => "own speed"
+        ("spectrum" | "waveform" | "gradient", "shape") => "line"
+        ("particles", "from") => "centre"
+        ("3d shape", "shape") => "cube"
+        (_, "arrange") => "ring"
+        (_, "look") => "both"
+        ("blend", "mode") => "add"
+        ("blur", "kind") => "soft"
+        ("mirror", "keep") => "left"
+        ("rgb split", "way") => "sideways"
+        ("warp", "way") => "waves"
+        ("tiles", "row") => "mirrored"
+        ("halftone", "print") => "dots"
+        ("pixelate", "cells") => "squares"
+        ("cut out", "take") => "dark"
+        _ => ""
+    }
+}
+
+/// What a setting can be, when it is a choice rather than free text.
+pub fn word_choices(kind: str, word: str) -> Vec<str> {
+    match (kind, word) {
+        (_, "count") => [COUNTS[i].clone() for i in 0..COUNTS.len]
+        ("lfo", "wave") => [WAVES[i].clone() for i in 0..WAVES.len]
+        (_, "order") => ["in order", "shuffled"]
+        (_, "fit") => ["by width", "fill", "whole"]
+        // In the order the GPU numbers them.
+        (_, "flip") => ["no", "mirrored", "upside down"]
+        ("video", "timing") => ["own speed", "locked to beats"]
+        ("spectrum" | "waveform" | "gradient", "shape") => ["line", "ring"]
+        // In the order the GPU numbers them.
+        ("blend", "mode") => ["add", "screen", "lighten", "multiply", "darken", "overlay", "difference", "cover"]
+        ("3d shape", "shape") => ["cube", "ball", "ring", "pyramid", "gem", "card"]
+        (_, "arrange") => ["ring", "ball", "grid", "spiral", "cloud"]
+        (_, "look") => ["solid", "lines", "both"]
+        ("particles", "from") => ["centre", "ring", "bottom", "everywhere"]
+        ("blur", "kind") => ["soft", "zoom", "spin"]
+        ("mirror", "keep") => ["left", "right", "top", "bottom", "a quarter"]
+        ("rgb split", "way") => ["sideways", "outwards"]
+        ("warp", "way") => ["waves", "ripples", "swirl", "bulge", "melt"]
+        ("tiles", "row") => ["plain", "mirrored", "bricks"]
+        ("halftone", "print") => ["dots", "lines", "squares"]
+        ("pixelate", "cells") => ["squares", "hexagons"]
+        ("cut out", "take") => ["dark", "bright", "one colour"]
+        _ => []
+    }
+}
+
+// ── The built-in nodes that draw ──
+
+priv fn colour(k: [f32], at: u64) -> stage.Color { stage.oklch(k[at + 2], k[at + 1] * 0.32, k[at]) }
+
+/// A picture from a file. `k` is its width, x, y, turn and opacity, `fit` a place in the "fit"
+/// choices, `aspect` its height over its width and `quarter` how often to turn it upright.
+pub fn picture_shape(slot: u64, k: [f32], fit: u64, aspect: f32, quarter: f32) -> stage.Shape {
+    let wide = match fit {
+        1 => std.f32.max(stage.WIDTH, stage.HEIGHT / aspect)
+        2 => std.f32.min(stage.WIDTH, stage.HEIGHT / aspect)
+        _ => k[0]
+    }
+    let (w, h) = (wide * 0.5, wide * 0.5 * aspect)
+    let lying = quarter == 1.0 || quarter == 3.0
+    let picture = stage.Shape { w: if lying { h } else { w }, h: if lying { w } else { h }, turned: 0.0 - quarter * stage.TAU * 0.25, detail: slot.to_f32(), kind: .Picture }
+    picture.place(k[1], k[2], 1.0, k[3] * stage.TAU).fade(k[4])
+}
+
+/// Draws a built-in node that takes nothing in. `k` holds its knobs in the order declared above.
+pub fn draw_from_nothing(job: Job, k: [f32], words: str, choice: u64, sound: [f32], mut out: [stage.Shape]) -> u64 {
+    let n: u64 = 0
+    match job {
+        .Spectrum => return draw_spectrum(k, choice == 1, sound, mut out)
+        .Waveform => return draw_waveform(k, choice == 1, sound, mut out)
+        .Text => {
+            stage.text(mut out, mut n, words, 0.0, 0.0, k[0], stage.Shape { color: colour(k, 5) }.fade(k[4]))
+            for i in 0..n { out[i] = out[i].place(k[1], k[2], 1.0, k[3] * stage.TAU) }
+        }
+        .Shape => {
+            let sides = std.f32.floor(k[1])
+            let plain = if sides < 3.0 { stage.disc(k[5], k[6], k[0]) }
+                else if k[2] > 0.0 { stage.star(k[5], k[6], k[0], sides, 1.0 - k[2]) }
+                else { stage.polygon(k[5], k[6], k[0], sides) }
+            stage.put(mut out, mut n, plain.turn(k[7] * stage.TAU).outline(k[3]).glow(k[4]).paint(colour(k, 9)).fade(k[8]))
+        }
+        .Background => stage.put(mut out, mut n, stage.rect(0.0, 0.0, stage.WIDTH, stage.HEIGHT).paint(colour(k, 0)))
+        _ => ()
+    }
+    n
+}

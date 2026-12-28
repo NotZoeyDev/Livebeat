@@ -1,0 +1,108 @@
+namespace livebeat
+
+/// Everything a Shadertoy image shader expects to exist, as Vulkan GLSL. The `VizFrame` block is
+/// the std140 twin of the struct in `native/viz.h`.
+priv const SHADERTOY_PRELUDE: str = """
+#version 450
+#extension GL_EXT_shader_non_constant_global_initializers : enable
+layout(set = 0, binding = 4, std140) uniform VizFrame {
+    vec4 viz_resolution;
+    vec4 iMouse;
+    vec4 iDate;
+    float iTime;
+    float iTimeDelta;
+    int iFrame;
+    float iSampleRate;
+    vec4 viz_channel_resolution[4];
+    vec4 viz_channel_time;
+};
+#define iResolution (viz_resolution.xyz)
+#define iGlobalTime iTime
+#define iChannelResolution viz_channel_resolution
+#define iChannelTime viz_channel_time
+#define texture2D texture
+#define texture2DLod textureLod
+layout(set = 0, binding = 0) uniform sampler2D iChannel0;
+layout(set = 0, binding = 1) uniform sampler2D iChannel1;
+layout(set = 0, binding = 2) uniform sampler2D iChannel2;
+layout(set = 0, binding = 3) uniform sampler2D iChannel3;
+layout(location = 0) out vec4 viz_color;
+#line 1
+"""
+
+/// Metal's first row is the top of the image and Shadertoy's is the bottom. Alpha is dropped, as
+/// Shadertoy itself does, and the sRGB result becomes the linear light the scene is drawn in.
+priv const SHADERTOY_MAIN: str = """
+
+void main() {
+    vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
+    mainImage(color, vec2(gl_FragCoord.x, viz_resolution.y - gl_FragCoord.y));
+    vec3 c = clamp(color.rgb, 0.0, 1.0);
+    viz_color = vec4(mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThanEqual(c, vec3(0.04045))), 1.0);
+}
+"""
+
+/// The source has neither `mainImage` nor `main`, so it is no picture.
+@derive(Copy, Show, Eq)
+pub struct NotShadertoy {}
+
+/// Completes a Shadertoy image shader, or one with its own `main` as on GLSL Sandbox, into a Vulkan
+/// GLSL fragment shader. Compile errors keep the author's own line numbers.
+pub fn wrap_shadertoy(source: str) -> str fails { NotShadertoy } {
+    if !source.contains("mainImage") { return wrap_sandbox(source)? }
+    "${SHADERTOY_PRELUDE.trim()}\n$source$SHADERTOY_MAIN"
+}
+
+/// What GLSL Sandbox calls its inputs, and what they are here.
+priv const SANDBOX_INPUTS: [(str, str); 6] = [
+    ("time", "iTime"), ("resolution", "viz_resolution.xy"), ("mouse", "vec2(0.5)"), ("frame", "iFrame")
+    ("surfacePosition", "(vec2(viz_place.x, viz_place.y) / viz_resolution.xy - 0.5) * vec2(viz_resolution.x / viz_resolution.y, 1.0)"), ("surfaceSize", "vec2(1.7777, 1.0)")
+]
+
+/// Its inputs become plain globals that a new `main` fills in, and its `main` a function called from
+/// there. Old GLSL writes `gl_FragColor`, which no longer exists.
+priv fn wrap_sandbox(source: str) -> str fails { NotShadertoy } {
+    if !has_main(source) { fail NotShadertoy {} }
+    let body = source.replace("gl_FragColor", "viz_paint").replace("gl_FragCoord", "viz_place")
+    let given = ""
+    for (name, value) in SANDBOX_INPUTS {
+        let fitting = if name == "mouse" && body.contains("vec4 mouse") { "vec4(0.5)" } else { value.clone() }
+        if declares(body, name) { given.push("    $name = $fitting;\n") }
+    }
+    // `#version` may only come first, and a precision means nothing here.
+    let lines = [if l.trim().starts_with("#version") || l.trim().starts_with("#extension") { "" } else { drop_storage(l) } for l in body.lines()]
+    "${SHADERTOY_PRELUDE.trim().replace("#line 1", "vec4 viz_place;\nvec4 viz_paint;\n#define main viz_picture\n#define highp\n#define mediump\n#define lowp\n#line 1")}\n${std.text.join(lines, "\n")}\n#undef main\nvoid main() {\n    viz_paint = vec4(0.0);\n    viz_place = vec4(gl_FragCoord.x, viz_resolution.y - gl_FragCoord.y, gl_FragCoord.zw);\n$given    viz_picture();\n    vec3 c = clamp(viz_paint.rgb, 0.0, 1.0);\n    viz_color = vec4(mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThanEqual(c, vec3(0.04045))), 1.0);\n}\n"
+}
+
+priv fn has_main(source: str) -> bool {
+    for l in source.lines() {
+        let line = l.trim()
+        if line.starts_with("void") && line[4..line.len()].trim().starts_with("main") { return true }
+    }
+    false
+}
+
+/// The line without `uniform` or `varying` in front, so it declares a global. A picture it wants,
+/// usually its own last frame, is a black one. Precisions mean nothing on a desktop.
+priv fn drop_storage(line: str) -> str {
+    let l = line.trim()
+    if l.starts_with("precision ") { return "" }
+    if l.starts_with("uniform sampler2D ") {
+        let name = l[18..l.find(";") ?? l.len()].trim()
+        return "#define $name iChannel1"
+    }
+    for word in ["uniform ", "varying "] { if l.starts_with(word) { return l[word.len()..l.len()].clone() } }
+    line.clone()
+}
+
+/// Whether a `uniform` or `varying` line of the source names `name`.
+priv fn declares(source: str, name: str) -> bool {
+    for l in source.lines() {
+        let line = l.trim()
+        if !line.starts_with("uniform ") && !line.starts_with("varying ") { continue }
+        let end = line.find(";") ?? line.len()
+        let words = line[0..end].clone().replace(",", " ")
+        for part in words.split(" ") { if part.trim() == name { return true } }
+    }
+    false
+}

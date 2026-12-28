@@ -1,0 +1,205 @@
+namespace livebeat
+
+/// The parts of the native macOS layer (`native/viz.h`) that belong to the main thread.
+pub extern service Host {
+    fn open(name: [u8], width: u32, height: u32, max_shapes: u32) -> u64 = "viz_open"
+    fn close() = "viz_close"
+    fn pump(milliseconds: u32) = "viz_pump"
+    fn ask_file(what: u32, title: [u8], folder: [u8], mut out: [u8]) -> u64 = "viz_ask_file"
+    fn agent_open() -> u64 = "viz_agent_open"
+    fn agent_close() = "viz_agent_close"
+    fn agent_take(mut out: [u8]) -> u64 = "viz_agent_take"
+    fn agent_answer(text: [u8]) = "viz_agent_answer"
+    fn agent_ask(text: [u8], mut out: [u8]) -> u64 = "viz_agent_ask"
+    fn enter_folder(path: [u8]) -> u64 = "viz_enter_folder"
+    fn clipboard_write(text: [u8]) = "viz_clipboard_write"
+    fn clipboard_read(mut out: [u8]) -> u64 = "viz_clipboard_read"
+    fn screen_show(open: u32) = "viz_screen_show"
+    fn wear_icon() = "viz_wear_icon"
+    fn mind_title_bar() = "viz_mind_title_bar"
+    fn menu_make() = "viz_menu_make"
+    fn menu_recent(paths: [u8]) = "viz_menu_recent"
+    fn menu_take() -> u64 = "viz_menu_take"
+    fn screen_is_open() -> u32 = "viz_screen_is_open"
+    fn take_pinch(mut out: [f32]) -> u64 = "viz_take_pinch"
+    fn audio_inputs(mut out: [u8]) -> u64 = "viz_audio_inputs"
+    fn audio_start(name: [u8]) -> u64 = "viz_audio_start"
+    fn midi_start() -> u64 = "viz_midi_start"
+    fn midi_hold() = "viz_midi_hold"
+    fn midi_inputs(mut out: [u8]) -> u64 = "viz_midi_inputs"
+    fn osc_start(port: u32) -> u64 = "viz_osc_start"
+    fn audio_stop() = "viz_audio_stop"
+    fn probe(name: [u8], seconds: f64, png: [u8], mut out: [f64]) -> u64 = "viz_probe"
+}
+
+/// The thread-safe parts, valid between `Host.open` and `Host.close`. One task at a time may
+/// drive the clock, `audio_read` and `render`.
+pub shareable extern service Renderer {
+    fn image_load(path: [u8]) -> u64 = "viz_image_load"
+    fn video_open(owner: u64, path: [u8]) -> u64 = "viz_video_open"
+    fn folder_open(owner: u64, path: [u8]) -> u64 = "viz_folder_open"
+    fn video_want(slot: u64, place: f64) = "viz_video_want"
+    fn folder_want(slot: u64, now: u64, next: u64) = "viz_folder_want"
+    fn live_open(is_camera: u32, name: [u8]) -> u64 = "viz_live_open"
+    fn live_tend(slot: u64, mut out: [u8]) -> u64 = "viz_live_tend"
+    fn live_names(is_camera: u32, mut out: [u8]) -> u64 = "viz_live_names"
+    fn media_info(slot: u64, mut out: [f32]) = "viz_media_info"
+    fn media_keep(slots: u64) = "viz_media_keep"
+    fn shader_load(glsl: [u8]) -> u64 = "viz_shader_load"
+    fn shader_keep(places: u64) = "viz_shader_keep"
+    fn body_make(which: u32) -> u64 = "viz_body_make"
+    fn model_load(path: [u8]) -> u64 = "viz_model_load"
+    fn model_keep(places: u64) = "viz_model_keep"
+    fn image_keep(slots: u64) = "viz_image_keep"
+    fn image_aspect(slot: u64) -> f32 = "viz_image_aspect"
+    fn node_load(path: [u8]) -> u64 = "viz_node_load"
+    fn node_describe(handle: u64, mut out: [u8]) -> u64 = "viz_node_describe"
+    fn node_draw(handle: u64, music: stage.Music, values: [f32], mut arena: [stage.Shape], source: u64, source_count: u64, out: u64) -> u64 = "viz_node_draw"
+    fn node_numbers(handle: u64, music: stage.Music, values: [f32], mut out: [f32]) -> u64 = "viz_node_numbers"
+    fn node_failed(handle: u64, mut out: [u8]) -> u64 = "viz_node_failed"
+    fn control(key: [u8]) -> u64 = "viz_control"
+    fn controls_read(mut out: [f32]) -> u64 = "viz_controls_read"
+    fn control_touched(mut out: [u8]) -> u64 = "viz_control_touched"
+    fn osc_take(mut out: [u8], mut value: [f32]) -> u64 = "viz_osc_take"
+    fn audio_rate() -> f32 = "viz_audio_rate"
+    fn audio_read(mut out: [f32]) -> u64 = "viz_audio_read"
+    fn clock_start(fps: u32) = "viz_clock_start"
+    fn clock_wait() -> u64 = "viz_clock_wait"
+    fn render(shapes: [stage.Shape], passes: [Pass], sound: [f32]) -> u64 = "viz_render"
+    fn preview_texture(which: u32) -> u64 = "viz_preview_texture"
+    fn snapshot(path: [u8], width: u32) -> u64 = "viz_snapshot"
+    fn load(mut out: [f32]) = "viz_load"
+    fn take_gpu_ms(mut out: [f32]) -> u64 = "viz_take_gpu_ms"
+    fn cue_slow() -> u64 = "viz_cue_slow"
+    fn gpu_errors() -> u64 = "viz_gpu_errors"
+    fn has_clients() -> u64 = "viz_has_clients"
+    fn thermal_state() -> u64 = "viz_thermal_state"
+    fn program(mut out: [u8]) -> u64 = "viz_program"
+    fn request_stop() = "viz_request_stop"
+    fn stop_requested() -> u64 = "viz_stop_requested"
+    fn last_error(mut out: [u8]) -> u64 = "viz_last_error"
+}
+
+/// `viz_clock_wait` returns this once a stop was requested.
+pub const CLOCK_STOPPED: u64 = std.u64.MAX
+
+@derive(Show)
+pub struct NativeError { pub message: str }
+
+/// Turns a native status into a failure carrying the message the native layer left.
+pub fn check_native(status: u64) needs { Renderer } fails { NativeError } {
+    if status != 1 { fail NativeError { message: last_native_error() } }
+}
+
+pub fn last_native_error() -> str needs { Renderer } {
+    let buffer: Vec<u8> = Vec.filled(4096, 0u8)
+    let len = Renderer.last_error(mut buffer)
+    native_text(buffer, len)
+}
+
+/// Loads a node library and reads what it is. It is not in any graph yet.
+pub fn load_kind(name: str, library: str) -> Kind needs { Renderer } fails { NativeError } {
+    let handle = Renderer.node_load(library)
+    if handle == 0 { fail NativeError { message: last_native_error() } }
+    let buffer: Vec<u8> = Vec.filled(16_384, 0u8)
+    let len = Renderer.node_describe(handle, mut buffer)
+    if node_failure(handle) is .Some(why) { fail NativeError { message: why } }
+    Kind.custom(name, handle, native_text(buffer, len))?
+}
+
+/// The input devices there are to listen to.
+pub fn input_names() -> Vec<str> needs { Host } {
+    let buffer: Vec<u8> = Vec.filled(4096, 0u8)
+    let len = Host.audio_inputs(mut buffer)
+    native_text(buffer, len).lines()
+}
+
+/// What the system's own window should let the user pick, as numbered in `native/viz.h`.
+@derive(Copy, Eq)
+pub enum Pick { OpenProject, SaveProject, Image, Video, Folder, Shader, Model }
+
+priv fn what_number(p: Pick) -> u32 { match p { .OpenProject => 0, .SaveProject => 1, .Image => 2, .Video => 3, .Folder => 4, .Shader => 5, .Model => 6 } }
+
+/// The file picked, or none when it was cancelled. An empty `folder` starts where the last one was.
+pub fn ask_file(what: Pick, title: str, folder: str) -> Option<str> needs { Host } {
+    let buffer: Vec<u8> = Vec.filled(4096, 0u8)
+    let len = Host.ask_file(what_number(what), title, folder, mut buffer)
+    if len == 0 { .None } else { .Some(native_text(buffer, len)) }
+}
+
+/// The text on the clipboard, or nothing.
+pub fn clipboard_text() -> str needs { Host } {
+    let buffer: Vec<u8> = Vec.filled(65_536, 0u8)
+    let len = Host.clipboard_read(mut buffer)
+    if len > buffer.len() {
+        buffer = Vec.filled(len, 0u8)
+        len = Host.clipboard_read(mut buffer)
+        if len > buffer.len() { return "" }
+    }
+    std.text.from_utf8_slice(buffer.view_of()[0..len]) ?? ""
+}
+
+/// The whole path of this program, to run it again.
+pub fn program_path() -> str needs { Renderer } {
+    let buffer: Vec<u8> = Vec.filled(4096, 0u8)
+    let len = Renderer.program(mut buffer)
+    native_text(buffer, len)
+}
+
+/// The cameras there are, or the apps that send their picture through Syphon.
+pub fn live_names(is_camera: bool) -> Vec<str> needs { Renderer } {
+    let buffer: Vec<u8> = Vec.filled(8192, 0u8)
+    let len = Renderer.live_names(if is_camera { 1 } else { 0 }, mut buffer)
+    native_text(buffer, len).lines()
+}
+
+/// Looks after the live inputs a player shows; returns what is wrong with them now.
+pub fn tend_live(inputs: [(u64, u64)]) -> Vec<Trouble> needs { Renderer } {
+    let troubles: Vec<Trouble> = []
+    let buffer: Vec<u8> = Vec.filled(512, 0u8)
+    for (node, slot) in inputs {
+        let len = Renderer.live_tend(slot, mut buffer)
+        if len > 0 { troubles.push(Trouble { node, message: native_text(buffer, len) }) }
+    }
+    troubles
+}
+
+/// The MIDI devices there are.
+pub fn midi_names() -> Vec<str> needs { Host } {
+    let buffer: Vec<u8> = Vec.filled(4096, 0u8)
+    let len = Host.midi_inputs(mut buffer)
+    native_text(buffer, len).lines()
+}
+
+/// The MIDI or OSC control moved since the last call, if any.
+pub fn touched_control() -> Option<str> needs { Renderer } {
+    let buffer: Vec<u8> = Vec.filled(256, 0u8)
+    let len = Renderer.control_touched(mut buffer)
+    if len == 0 { .None } else { .Some(native_text(buffer, len)) }
+}
+
+/// Puts what arrived for `/livebeat/...` in the graph; true when that changed it.
+pub fn receive_osc(mut g: Graph, kinds: [Kind]) -> bool needs { Renderer } {
+    let buffer: Vec<u8> = Vec.filled(256, 0u8)
+    let value = [0.0f32; 1]
+    let changed = false
+    while true {
+        let len = Renderer.osc_take(mut buffer, mut value)
+        if len == 0 { return changed }
+        if g.receive(kinds, native_text(buffer, len), value[0]) { changed = true }
+    }
+    changed
+}
+
+/// Why a node was switched off, if it was.
+pub fn node_failure(handle: u64) -> Option<str> needs { Renderer } {
+    let buffer: Vec<u8> = Vec.filled(512, 0u8)
+    let len = Renderer.node_failed(handle, mut buffer)
+    if len == 0 { .None } else { .Some(native_text(buffer, len)) }
+}
+
+priv fn native_text(buffer: Vec<u8>, len: u64) -> str {
+    let shown = std.num.min<u64>(len, buffer.len())
+    let text = std.text.from_utf8_slice(buffer.view_of()[0..shown]) ?? "the native layer left an unreadable message"
+    text.trim()
+}

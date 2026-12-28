@@ -1,0 +1,306 @@
+/// `livebeat mcp`: lets agents such as Claude Code work on the show. It speaks MCP on stdin and
+/// stdout. The project belongs to the open app, which it asks; nodes it writes and builds itself,
+/// so a compiler at work never holds up the window.
+namespace livebeat
+
+/// Longest the offline pictures may take, a fresh build of the nodes included.
+priv const PREVIEW_NS: u64 = 100_000_000_000
+priv const PICTURE_WIDTH: u32 = 960
+
+priv const HELLO: str = "Livebeat draws live music visuals from a graph of nodes; the user may be performing with it right now. Start with look_at_project and list_nodes. Change the graph with edit_project: every call is one step the user can undo, so put changes that belong together in one call. Look at the result with picture. For something no node does, read node_guide, write a node with build_node, check it with preview, then add and connect it. A project has scenes, each with its own nodes and output; one is on screen. The safe way to make a new look: add_scene in edit_project, build it there off screen, check it with preview, and put it in the cue with cue_scene, where the user looks at it and takes it live. Only show_scene when they ask you to."
+
+/// A tool's refusal, for the agent to read.
+@derive(Show)
+priv struct ToolError { message: str }
+
+@derive(std.Json, Copy)
+@std.Json(deny_unknown_fields)
+priv struct NoArgs {}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct EditArgs { changes: Vec<Change>, about: str = "" }
+
+@derive(std.Json, Copy)
+@std.Json(deny_unknown_fields)
+priv struct PictureArgs { count: u64 = 1, apart: f64 = 0.25 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct KnobArg { knob: str, formula: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct PreviewArgs { node: str = "", scene: str = "", knobs: Vec<KnobArg> = [] }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct GuideArgs { topic: str = "" }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ReadArgs { name: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct BuildArgs { name: str, source: Option<str> = .None, replace: bool = false }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct OpenArgs { name: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct SceneArgs { scene: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct NewArgs { name: str, copy: bool = false }
+
+priv const NOTHING: str = r#"{"type":"object","properties":{},"additionalProperties":false}"#
+priv const EDIT: str = r#"{"type":"object","additionalProperties":false,"required":["changes"],"properties":{"about":{"type":"string","description":"A few words for the user on what this does, such as: added a tunnel behind the logo"},"changes":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["add","remove","move","knob","word","connect","disconnect","group","ungroup","show_on_group","hide_on_group","add_scene","scene","remove_scene","shared","remove_shared","rule","remove_rule","transition","auto"]},"node":{"type":["string","integer"],"description":"remove, move, knob, word: the node's id, or the label of one added earlier in this call. remove_rule: the rule's id"},"nodes":{"type":"array","items":{"type":["string","integer"]},"description":"group: the nodes to fold into one on the canvas, by id or label. This only tidies: cables, ids and the picture stay as they are, and every node in it still works by its own id"},"kind":{"type":"string","description":"add: what kind of node"},"scene":{"type":["string","integer"],"description":"add: the scene to put it in, by label or name; left out: the one on the user's canvas. scene, remove_scene: which one. add_scene: the scene to copy; left out: an empty one with only audio in and output. rule: the scene it holds in; left out: all of them"},"seconds":{"type":"number","exclusiveMinimum":0,"maximum":16,"description":"transition: how long it takes"},"label":{"type":"string","description":"add, add_scene: a name for the new node or scene in the rest of this call"},"x":{"type":"number","description":"add, move: place on the canvas. Columns are 176 apart, left to right. Left out when adding: a free place"},"y":{"type":"number","description":"add, move: down from the top"},"knob":{"type":"string","description":"knob: its name. show_on_group, hide_on_group: the knob, word or drawing of `node` that shows on its group"},"formula":{"type":"string","description":"knob: its new formula or number, such as 0.4 + kick * 0.3. Left out: back to how it starts. shared: the value of a name that every formula in the project can then read; use one when several knobs should move together. rule: the show changes scene when this rises over half, such as scene_beats >= 32 or drop > 0.5"},"word":{"type":"string","description":"word: the name of the text setting"},"text":{"type":"string","description":"word: its new text. add_scene, scene: the scene's name. group: the group's name. shared, remove_shared: the value's name, one word such as intensity. transition: how every scene of the project comes in: fade, cut, black, flash, wipe, slide, circle, zoom, blocks or glitch. auto: on or off, whether the rules may change scenes; the audience sees that, so only turn it on when the user asks for it"},"from":{"type":["string","integer"],"description":"connect: the node that gives"},"output":{"type":"string","description":"connect: which output, if there are several"},"to":{"type":["string","integer"],"description":"connect, disconnect: the node that takes. rule: next, any, back, or a scene; left out: next"},"input":{"type":"string","description":"connect, disconnect: a drawing input or a knob. Left out: its only drawing. A cable into a knob arrives in its formula as x"}}}}}}"#
+priv const PICTURE: str = r#"{"type":"object","additionalProperties":false,"properties":{"count":{"type":"integer","minimum":1,"maximum":4,"description":"How many pictures, to see movement (default 1)"},"apart":{"type":"number","minimum":0.02,"maximum":5,"description":"Seconds between them (default 0.25)"}}}"#
+priv const PREVIEW: str = r#"{"type":"object","additionalProperties":false,"properties":{"node":{"type":"string","description":"The kind of node to try. Left out: a scene of the open project"},"scene":{"type":"string","description":"The scene to render when no node is given. Left out: the one on screen"},"knobs":{"type":"array","description":"Formulas to try on that node","items":{"type":"object","additionalProperties":false,"required":["knob","formula"],"properties":{"knob":{"type":"string"},"formula":{"type":"string"}}}}}}"#
+priv const GUIDE: str = r#"{"type":"object","additionalProperties":false,"properties":{"topic":{"type":"string","description":"Left out: how to write a node. Or a topic of the Blood language guide: overview, language, std, ownership, style, traps, list"}}}"#
+priv const READ: str = r#"{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string","description":"A node from the group Yours"}}}"#
+priv const BUILD: str = r#"{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string","description":"Small letters, digits and _, such as neon_rings"},"source":{"type":"string","description":"The whole .blood file, starting with its namespace, which is the name. Left out: builds the files in nodes/<name> as they are"},"replace":{"type":"boolean","description":"Must be true to write over a node that exists"}}}"#
+priv const OPEN: str = r#"{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string","description":"As list_projects gives it, or the whole path of one the user keeps elsewhere"}}}"#
+priv const SCENE: str = r#"{"type":"object","additionalProperties":false,"required":["scene"],"properties":{"scene":{"type":"string","description":"Its name, or its place from 1"}}}"#
+priv const NEW: str = r#"{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string","description":"A few plain words, such as Friday techno"},"copy":{"type":"boolean","description":"true: starts as a copy of the open project. Otherwise it starts empty, with only audio in and output, and the screen goes black until something is connected"}}}"#
+
+priv fn tool(name: str, about: str, schema: str, changes: bool) -> mcp.Tool fails { mcp.Error } {
+    mcp.Tool.new(name.clone(), about.clone(), mcp.Schema.parse(schema)?).with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(!changes), destructive_hint: .Some(false) })
+}
+
+priv fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
+    [
+        tool("look_at_project", "The open project: its nodes, cables, settings and problems, how smoothly it runs and what it hears.", NOTHING, false)?
+        tool("list_nodes", "Every kind of node there is, with its inputs, outputs, knobs and text settings.", NOTHING, false)?
+        tool("edit_project", "Changes the open project, live. All changes together are one step to undo; if one cannot be made, none are. Tells which nodes have a problem afterwards.", EDIT, true)?
+        tool("undo", "Takes back the last step in the open project, whether an agent or the user made it.", NOTHING, true)?
+        tool("redo", "Makes the step that was undone last again.", NOTHING, true)?
+        tool("show_scene", "Fades the show over to another scene of the open project. The audience sees it at once, so only do this when the user asks for it; undo does not go back, showing the old scene does.", SCENE, true)?
+        tool("cue_scene", "Puts a scene in the cue: the user sees it move beside the show, on their canvas, and takes it live when they like it. The audience sees nothing of it. Do this once, when the scene is finished, as it changes what the user has on the canvas.", SCENE, true)?
+        tool("list_projects", "The user's projects, and which one is open.", NOTHING, false)?
+        tool("open_project", "Opens another project. The audience sees it at once, so only do this when the user asks for it. The one open before is saved first; undo does not go back to it, opening it again does.", OPEN, true)?
+        tool("new_project", "Makes a project and opens it, empty or as a copy of the open one. The audience sees it at once, so only do this when the user asks for it. Never writes over a project.", NEW, true)?
+        tool("picture", "What the audience sees right now, as one or more pictures.", PICTURE, false)?
+        tool("preview", "Renders a node, or a scene of the project whether it is on screen or not, away from the show with made-up music: a quiet, a groove, a kick, a build-up and a drop moment, and what each costs the GPU. A node is shown through Trails and Glow.", PREVIEW, false)?
+        tool("node_guide", "How to write a node, with everything it can use and an example.", GUIDE, false)?
+        tool("read_node", "The source of a node in nodes/.", READ, false)?
+        tool("build_node", "Writes a node in Blood, builds it and lets it draw in a process of its own. When that works, the open app can use it at once, and nodes of that kind in the project change over. When it does not, tells why and leaves things as they were.", BUILD, true)?
+    ]
+}
+
+/// Puts a question to the open app.
+priv fn ask_app(q: Question) -> str needs { Host, Renderer } fails { ToolError } {
+    // As long as the socket's longest line.
+    let buffer: Vec<u8> = Vec.filled(4_194_304, 0u8)
+    let len = Host.agent_ask(std.json.encode(q), mut buffer)
+    if len == 0 { fail ToolError { message: "${last_native_error()}. Ask the user to open Livebeat with its window, then try again." } }
+    let answer = std.json.decode_bytes<Answer>(buffer.view_of()[0..len]) catch { std.json.Bad { .. } => fail ToolError { message: "the open Livebeat gave an unreadable answer; restart it" } }
+    if !answer.ok { fail ToolError { message: answer.text.clone() } }
+    answer.text.clone()
+}
+
+/// A picture as an agent gets it. The file is gone afterwards.
+priv fn take_picture(path: str) -> mcp.Content needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    std.sys.Fs.remove(path)?
+    .Image { data_base64: std.enc.base64_str(bytes, .Standard), mime_type: "image/jpeg" }
+}
+
+/// Only a plain name may become part of a path.
+pub fn is_node_name(name: str) -> bool {
+    let b = std.bytes.of_str(name)
+    if b.len() == 0 || b.len() > 40 || b[0] < 'a' || b[0] > 'z' { return false }
+    for i in 0..b.len() { if !(b[i] >= 'a' && b[i] <= 'z' || b[i] >= '0' && b[i] <= '9' || b[i] == '_') { return false } }
+    true
+}
+
+priv fn check_name(name: str) fails { ToolError } {
+    if !is_node_name(name) { fail ToolError { message: "\"$name\" cannot be a node's name; use small letters, digits and _, starting with a letter" } }
+    let is_built_in = built_in_kinds().any { k => osc_name(k.name) == name }
+    let is_ours = ["stage", "livebeat", "std", "node", "main", "scene"].any { n => n == name }
+    if is_built_in || is_ours { fail ToolError { message: "\"$name\" is taken by the app itself; choose another name" } }
+}
+
+/// Writes a node's files. Returns the source that was there before.
+pub fn write_node(name: str, source: str, replace: bool) -> Option<str> needs { std.sys.Fs } fails { ToolError, std.sys.IoError } {
+    check_name(name)?
+    let file = "nodes/$name/$name.blood"
+    let old: Option<str> = if std.sys.Fs.exists("nodes/$name")? {
+        if !replace { fail ToolError { message: "nodes/$name exists already; read it first, then pass replace: true to write over it" } }
+        if std.sys.Fs.exists(file)? { .Some(std.sys.Fs.read_text(file) catch { std.Malformed { .. } => fail ToolError { message: "$file is not text" }, _ => ? }) } else { fail ToolError { message: "nodes/$name does not hold a $name.blood; leave it to the user" } }
+    } else { .None }
+    if old is .None {
+        std.sys.Fs.make_dir_all("nodes/$name")?
+        std.sys.write_text("nodes/$name/package.blood", "Package {\n    name: \"$name\"\n    caps: []\n    deps: [Dep { name: \"stage\" }]\n    ffi: Ffi { symbols: [\"node_*\"] }\n}\n")?
+    }
+    std.sys.write_text(file, source)?
+    old
+}
+
+/// Leaves things as they were before [[write_node]].
+pub fn unwrite_node(name: str, old: Option<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if old is .Some(source) { std.sys.write_text("nodes/$name/$name.blood", source)? } else { std.sys.Fs.remove_tree("nodes/$name")? }
+}
+
+priv fn build_tool(folder: str, a: BuildArgs) -> str
+    needs { Host, Renderer, std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { ToolError, std.sys.IoError }
+{
+    check_name(a.name)?
+    let old: Option<str> = if a.source is .Some(source) { write_node(a.name, source, a.replace)? } else { .None }
+    let library = try {
+        let library = build_node(compiler_path(), a.name)?
+        try_out(program_path(), library)?
+        library
+    } catch {
+        BuildError { message } => {
+            if a.source is .Some(_) { unwrite_node(a.name, old)? }
+            fail ToolError { message: "$message${if a.source is .Some(_) { "\n\nNothing was changed. Fix the source and send all of it again." } else { "" }}" }
+        },
+        _ => ?
+    }
+    let kept = if old is .Some(source) {
+        std.sys.Fs.make_dir_all("target/replaced")?
+        let place = "target/replaced/${a.name}-${std.perf.now_ns()}.txt"
+        std.sys.write_text(place, source)?
+        " The version before it is kept in $place."
+    } else { "" }
+    let _ = ask_app(Question { ask: .Adopt, text: a.name.clone(), path: "$folder/$library" }) catch {
+        ToolError { message } => return "It builds and draws.$kept The app could not take it yet: $message"
+    }
+    "It builds and draws, and the open app has it.$kept Look at it with preview before you connect it."
+}
+
+/// Everything about writing nodes, from the files a programmer would read.
+priv fn node_guide() -> str needs { std.sys.Fs } fails { ToolError, std.sys.IoError } {
+    let read = ["AGENTS.md", "stage/stage.blood", "stage/shapes.blood", "stage/motion.blood", "stage/knobs.blood", "nodes/neon_rings/neon_rings.blood"]
+    let out = "The language is Blood. If you do not know it, read the topics overview, language and traps of this tool first. With these tools, build_node writes package.blood for you and preview shows pictures.\n"
+    for path in read {
+        if !std.sys.Fs.exists(path)? { continue }
+        let text = std.sys.Fs.read_text(path) catch { std.Malformed { .. } => fail ToolError { message: "$path is not text" }, _ => ? }
+        if path == "AGENTS.md" { text = text[(text.find("## Writing a node") ?? 0)..text.len()].clone() }
+        out = "$out\n===== $path =====\n$text"
+    }
+    out
+}
+
+priv fn guide_tool(a: GuideArgs) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { ToolError, std.sys.IoError } {
+    if a.topic.is_empty() { return node_guide()? }
+    if !is_node_name(a.topic) { fail ToolError { message: "there is no topic \"${a.topic}\"; try list" } }
+    let command = std.sys.command(compiler_path())
+    for word in ["guide", a.topic.clone()] { std.sys.arg(mut command, word) }
+    command.timeout_ns = 20_000_000_000
+    let output = std.sys.Process.run(command) catch {
+        std.sys.Nonzero { .. } => fail ToolError { message: "there is no topic \"${a.topic}\"; try list" },
+        _ => ?
+    }
+    output.stdout.clone()
+}
+
+priv fn read_tool(a: ReadArgs) -> str needs { std.sys.Fs } fails { ToolError, std.sys.IoError } {
+    if !is_node_name(a.name) || !std.sys.Fs.exists("nodes/${a.name}")? { fail ToolError { message: "there is no node \"${a.name}\" in nodes/; there are ${std.text.join(node_folders()?, ", ")}" } }
+    let out = ""
+    for entry in std.sys.Fs.list("nodes/${a.name}")? {
+        if !entry.name.ends_with(".blood") || entry.name == "package.blood" { continue }
+        let text = std.sys.Fs.read_text("nodes/${a.name}/${entry.name}") catch { std.Malformed { .. } => continue, _ => ? }
+        out = "$out===== nodes/${a.name}/${entry.name} =====\n$text\n"
+    }
+    out
+}
+
+priv fn picture_tool(folder: str, a: PictureArgs) -> mcp.Tool.Result needs { Host, Renderer, std.sys.Fs, std.sys.Clock } fails { ToolError, std.sys.IoError } {
+    if a.count < 1 || a.count > 4 || !(a.apart >= 0.02 && a.apart <= 5.0) { fail ToolError { message: "count is 1 to 4, apart 0.02 to 5 seconds" } }
+    let content: Vec<mcp.Content> = []
+    for i in 0..a.count {
+        if i > 0 { std.sys.Clock.sleep(std.time.millis((a.apart * 1e3).to_i64())) }
+        let path = "$folder/target/agent-${std.perf.now_ns()}.jpg"
+        let _ = ask_app(Question { ask: .Picture, path: path.clone(), width: PICTURE_WIDTH })?
+        content.push(take_picture(path)?)
+    }
+    mcp.Tool.Result { content: move content }
+}
+
+priv fn preview_tool(a: PreviewArgs) -> mcp.Tool.Result needs { Host, Renderer, std.sys.Fs, std.sys.Process } fails { ToolError, std.sys.IoError } {
+    let what = if a.node.is_empty() { ask_app(Question { ask: .Project })? } else { a.node.clone() }
+    let is_built_in = built_in_kinds().any { k => k.name == a.node }
+    if !a.node.is_empty() && !is_node_name(a.node) && !is_built_in { fail ToolError { message: "there is no node \"${a.node}\"" } }
+    if a.node.is_empty() && !a.knobs.is_empty() { fail ToolError { message: "knobs go with a node; the project has its own" } }
+    if !a.node.is_empty() && !a.scene.is_empty() { fail ToolError { message: "give a node or a scene, not both" } }
+    let folder = "target/agent-${std.perf.now_ns()}"
+    std.sys.Fs.make_dir_all(folder)?
+    let command = std.sys.command(program_path())
+    for word in [PREVIEW_WORD, what, folder.clone(), "--small"] { std.sys.arg(mut command, word) }
+    if !a.scene.is_empty() { std.sys.arg(mut command, "scene=${a.scene}") }
+    for k in a.knobs { std.sys.arg(mut command, "${k.knob}=${k.formula}") }
+    command.timeout_ns = PREVIEW_NS
+    let output = std.sys.Process.run(command) catch {
+        std.sys.Nonzero { output } => {
+            std.sys.Fs.remove_tree(folder)?
+            fail ToolError { message: if output.stderr.trim().is_empty() { "the preview crashed" } else { output.stderr.trim() } }
+        },
+        std.sys.IoError { kind: .TimedOut, .. } => {
+            std.sys.Fs.remove_tree(folder)?
+            fail ToolError { message: "the preview took too long" }
+        },
+        _ => ?
+    }
+    let content: Vec<mcp.Content> = [.Text { text: output.stderr.replace("$folder/", "") }]
+    for moment in ["quiet", "groove", "kick", "build", "drop"] {
+        for entry in std.sys.Fs.list(folder)? { if entry.name.ends_with("-$moment.jpg") { content.push(take_picture("$folder/${entry.name}")?) } }
+    }
+    std.sys.Fs.remove_tree(folder)?
+    mcp.Tool.Result { content: move content }
+}
+
+priv fn use_tool(folder: str, call: mcp.Tool.Call) -> mcp.Tool.Result
+    needs { Host, Renderer, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock }
+{
+    let simple: Option<Ask.Agent> = match call.name { "look_at_project" => .Some(.Look), "list_nodes" => .Some(.Nodes), "undo" => .Some(.Undo), "redo" => .Some(.Redo), "list_projects" => .Some(.Projects), _ => .None }
+    try {
+        if simple is .Some(ask) { let _ = call.decode<NoArgs>()?; return mcp.Tool.Result.text(ask_app(Question { ask })?) }
+        match call.name {
+            "edit_project" => { let a = call.decode<EditArgs>()?; mcp.Tool.Result.text(ask_app(Question { ask: .Edit, changes: a.changes.clone(), text: a.about.clone() })?) }
+            "show_scene" => { let a = call.decode<SceneArgs>()?; mcp.Tool.Result.text(ask_app(Question { ask: .Show, text: a.scene.clone() })?) }
+            "cue_scene" => { let a = call.decode<SceneArgs>()?; mcp.Tool.Result.text(ask_app(Question { ask: .Cue, text: a.scene.clone() })?) }
+            "open_project" => { let a = call.decode<OpenArgs>()?; mcp.Tool.Result.text(ask_app(Question { ask: .Open, text: a.name.clone() })?) }
+            "new_project" => { let a = call.decode<NewArgs>()?; mcp.Tool.Result.text(ask_app(Question { ask: if a.copy { .Copy } else { .New }, text: a.name.clone() })?) }
+            "picture" => picture_tool(folder, call.decode<PictureArgs>()?)?
+            "preview" => preview_tool(call.decode<PreviewArgs>()?)?
+            "node_guide" => mcp.Tool.Result.text(guide_tool(call.decode<GuideArgs>()?)?)
+            "read_node" => mcp.Tool.Result.text(read_tool(call.decode<ReadArgs>()?)?)
+            "build_node" => mcp.Tool.Result.text(build_tool(folder, call.decode<BuildArgs>()?)?)
+            _ => mcp.Tool.Result.error("there is no tool ${call.name}")
+        }
+    } catch {
+        ToolError { message } => mcp.Tool.Result.error(message),
+        std.sys.IoError { path, kind } => mcp.Tool.Result.error("$path: $kind"),
+        bad => mcp.Tool.Result.error(bad.format()),
+    }
+}
+
+/// Serves one agent until it hangs up.
+pub fn serve_agents() -> u8
+    needs { Host, Renderer, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
+{
+    try {
+        // Clients start this from anywhere; the project folder is the one around target/.
+        let program = program_path()
+        let folder = program[0..(program.find("/target/") ?? 0)].clone()
+        if folder.is_empty() { fail NativeError { message: "run it as target/Livebeat in the project folder" } }
+        check_native(Host.enter_folder(folder))?
+        let config = mcp.Session.Config.new("livebeat", VERSION.clone())
+        config.instructions = .Some(HELLO)
+        let session = mcp.Session.new(move config, mcp.Catalog.new(tools: tools()?)?)?
+        let runner = mcp.stdio.Runner.new()
+        while runner.next(mut session)? is .Some(event) {
+            if event is .CallTool { call } { let result = use_tool(folder, call); let _ = session.reply_tool(call.id, move result) }
+        }
+        0
+    } catch {
+        NativeError { message } | mcp.Error { message, .. } | mcp.stdio.Error { message, .. } => { std.sys.Stdio.eprintln("livebeat mcp: $message"); 1 },
+    }
+}

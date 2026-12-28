@@ -1,0 +1,729 @@
+/// Edits graphs and works frames out, up to the passes the GPU would get.
+namespace livebeat
+
+priv fn wire(mut g: Graph, kinds: [Kind], from: u64, output: str, to: u64, input: str) fails { GraphError } {
+    g.connect(kinds, Cable { from, output: output.clone(), to, input: input.clone() })?
+}
+
+test "numbers flow through maths into a drawing" {
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    let (sound, sum, shape, output) = (g.add("audio in", 0.0, 0.0), g.add("maths", 0.0, 0.0), g.add("shape", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    wire(mut g, kinds, sound, "lows", sum, "x")?
+    wire(mut g, kinds, sound, "highs", sum, "y")?
+    g.set_word(sum, "formula", "x * 100 + y * 10")
+    wire(mut g, kinds, sum, "result", shape, "size")?
+    g.set_knob(shape, "size", .Some("x + 0.5"))
+    wire(mut g, kinds, shape, "drawing", output, "drawing")?
+    provide { std.sys.MemFs, Renderer } {
+        let (steps, troubles) = prepare(g, kinds)
+        assert troubles.is_empty()
+        let s = Player.new()
+        s.adopt(move steps)
+        work_out(mut s, stage.Music { lows: 0.5, highs: 0.2 }, 0.1)
+        let at = s.step_of(shape) ?? 99
+        assert (s.steps[at].values[0] - 52.5).abs() < 0.001
+        assert s.steps[at].drawn.count == 1 && (s.shapes_view(s.steps[at].drawn)[0].w - 52.5).abs() < 0.001
+        let passes = s.passes_view()
+        assert passes.len == 2 && passes[0].kind == .Draw && passes[1].kind == .Finish && passes[1].source == passes[0].target
+    }
+}
+
+test "layers keep their order, move and repeat work on any drawing" {
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    let (a, b, moved, ring, layers, output) = (g.add("shape", 0.0, 0.0), g.add("text", 0.0, 0.0), g.add("move", 0.0, 0.0), g.add("repeat", 0.0, 0.0), g.add("layers", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.set_word(b, "words", "HI")
+    g.set_knob(moved, "x", .Some("100"))
+    g.set_knob(moved, "scale", .Some("2"))
+    g.set_knob(ring, "copies", .Some("3"))
+    wire(mut g, kinds, a, "drawing", moved, "drawing")?
+    wire(mut g, kinds, moved, "drawing", ring, "drawing")?
+    wire(mut g, kinds, ring, "drawing", layers, "front")?
+    wire(mut g, kinds, b, "drawing", layers, "back")?
+    wire(mut g, kinds, layers, "drawing", output, "drawing")?
+    provide { std.sys.MemFs, Renderer } {
+        let (steps, _) = prepare(g, kinds)
+        let s = Player.new()
+        s.adopt(move steps)
+        work_out(mut s, stage.Music {}, 0.1)
+        let shifted = s.shapes_view(s.steps[s.step_of(moved) ?? 99].drawn)
+        assert shifted.len == 1 && shifted[0].x == 100.0 && shifted[0].w == 400.0
+        let stacked = s.shapes_view(s.steps[s.step_of(layers) ?? 99].drawn)
+        assert stacked.len == 5 && stacked[0].kind == .Glyph && stacked[1].kind == .Glyph && stacked[2].kind == .Polygon
+    }
+}
+
+test "effects chain without extra passes, and trails swap pictures and survive an edit" {
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    let (shape, trails, glow, output) = (g.add("shape", 0.0, 0.0), g.add("trails", 0.0, 0.0), g.add("glow", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    wire(mut g, kinds, shape, "drawing", trails, "drawing")?
+    wire(mut g, kinds, trails, "drawing", glow, "drawing")?
+    wire(mut g, kinds, glow, "drawing", output, "drawing")?
+    provide { std.sys.MemFs, Renderer } {
+        let (steps, _) = prepare(g, kinds)
+        let s = Player.new()
+        s.adopt(move steps)
+        work_out(mut s, stage.Music {}, 0.1)
+        let kinds_run = [p.kind for p in s.passes_view()]
+        assert kinds_run == [PassKind.Draw, .Trails, .Glow, .Finish]
+        assert s.passes_view()[1].a == 0.0
+        let (now, before) = (s.passes_view()[1].target, s.passes_view()[1].second)
+        s.frame += 1
+        let (again, _) = prepare(g, kinds)
+        s.adopt(move again)
+        work_out(mut s, stage.Music {}, 0.1)
+        assert s.passes_view()[1].target == before && s.passes_view()[1].second == now && s.passes_view()[1].a > 0.8
+    }
+}
+
+test "wrong connections are refused with a reason" {
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    let (sound, a, b) = (g.add("audio in", 0.0, 0.0), g.add("move", 0.0, 0.0), g.add("move", 0.0, 0.0))
+    wire(mut g, kinds, a, "drawing", b, "drawing")?
+    assert (try wire(mut g, kinds, b, "drawing", a, "drawing")) is .Err(e) && e.message.contains("loop")
+    assert (try wire(mut g, kinds, a, "drawing", a, "drawing")) is .Err(_)
+    assert (try wire(mut g, kinds, sound, "lows", a, "drawing")) is .Err(n) && n.message.contains("not a number")
+    assert (try wire(mut g, kinds, a, "drawing", b, "x")) is .Err(d) && d.message.contains("not a drawing")
+    assert (try wire(mut g, kinds, sound, "nope", b, "x")) is .Err(_)
+    assert g.cables.len() == 1
+}
+
+test "a cable gives the knob its full range, and unplugging or deleting gives it back" {
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    let (sound, shape) = (g.add("audio in", 0.0, 0.0), g.add("shape", 0.0, 0.0))
+    wire(mut g, kinds, sound, "kick", shape, "size")?
+    assert setting_in(g.nodes[1].knobs, "size") == .Some("x * 1200")
+    wire(mut g, kinds, sound, "lows", shape, "size")?
+    assert g.cables.len() == 1 && g.cables[0].output == "lows"
+    g.unplug(shape, "size")
+    assert g.cables.is_empty() && setting_in(g.nodes[1].knobs, "size") is .None
+    wire(mut g, kinds, sound, "kick", shape, "x")?
+    assert setting_in(g.nodes[1].knobs, "x") == .Some("x * 1920 - 960")
+    g.remove(sound)
+    assert g.nodes.len() == 1 && g.cables.is_empty() && g.nodes[0].knobs.is_empty()
+}
+
+test "graphs save and load, and broken or looping files do no harm" {
+    let kinds = built_in_kinds()
+    provide { std.sys.MemFs, Renderer } {
+        let g = Graph.load("graph.json")?
+        assert g.nodes.len() == 8
+        g.set_word(5, "file", "tab\t\"quote\".png")
+        g.save("graph.json")?
+        let back = Graph.load("graph.json")?
+        assert std.json.encode(back) == std.json.encode(g)
+        std.sys.write_text("graph.json", "{oops")?
+        let refused = try { let _ = Graph.load("graph.json")?; false } catch { GraphError { .. } => true, _ => ? }
+        assert refused
+
+        let loop_ = Graph { nodes: [Node { id: 1, kind: "move", x: 0.0, y: 0.0 }, Node { id: 2, kind: "output", x: 0.0, y: 0.0 }], cables: [Cable { from: 1, output: "drawing", to: 1, input: "drawing" }] }
+        let (steps, _) = prepare(loop_, kinds)
+        assert steps.len() == 1
+    }
+}
+
+test "a description becomes a kind, and a bad knob is refused" {
+    let text: Vec<u8> = Vec.filled(512, 0u8)
+    let n = stage.describe(stage.About { text: "Wobbles", takes: "drawing", gives: "" }, [stage.Knob { name: "speed", start: "lows", low: 0.0, high: 2.0, about: "faster" }], mut text)
+    let k = Kind.custom("wobble", 1, std.text.from_utf8_slice(text.view_of()[0..n])?)?
+    assert k.about == "Wobbles" && k.drawings == ["drawing"] && k.draws() && k.knobs[0].high == 2.0
+    assert (try Kind.custom("bad", 1, "knob\ta\tbas\t0\t1\tx\n")) is .Err(_)
+}
+
+/// Three shapes, told apart by their size, into a Switch with these settings.
+priv fn switch_graph(count: str, order: str, every: str, fade: str) -> Graph fails { GraphError } {
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    let (switch, output) = (g.add("switch", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.set_word(switch, "count", count)
+    g.set_word(switch, "order", order)
+    g.set_knob(switch, "every", .Some(every.clone()))
+    g.set_knob(switch, "fade", .Some(fade.clone()))
+    g.set_knob(switch, "trigger", .Some("highs"))
+    // Input 3 stays empty and must be passed over.
+    for (input, size) in [("1", "100"), ("2", "200"), ("4", "400")] {
+        let shape = g.add("shape", 0.0, 0.0)
+        g.set_knob(shape, "size", .Some(size.clone()))
+        wire(mut g, kinds, shape, "drawing", switch, input)?
+    }
+    wire(mut g, kinds, switch, "drawing", output, "drawing")?
+    g
+}
+
+/// The sizes the Switch shows at this moment.
+priv fn sizes_at(mut s: Player, music: stage.Music) -> Vec<f32> needs { Renderer } {
+    work_out(mut s, music, 0.1)
+    [shape.w for shape in s.shapes_view(s.steps[s.step_of(1) ?? 99].drawn)]
+}
+
+priv fn player_of(g: Graph) -> Player needs { Renderer, std.sys.Fs } {
+    let (steps, _) = prepare(g, built_in_kinds())
+    let s = Player.new()
+    s.adopt(move steps)
+    s
+}
+
+test "a switch moves on with the beat, on whole multiples, over the connected inputs only" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = switch_graph("beats", "in order", "4", "0")?
+        let s = player_of(g)
+        // Started in the middle of a bar, the first stay ends with that bar.
+        for (beat, size) in [(2.5f32, 100.0f32), (3.9, 100.0), (4.0, 200.0), (7.9, 200.0), (8.1, 400.0), (12.0, 100.0)] {
+            assert sizes_at(mut s, stage.Music { beat }) == [size]
+        }
+        // Only what shows is drawn, and an edit does not send it back.
+        assert s.used == 2
+        let (again, _) = prepare(g, built_in_kinds())
+        s.adopt(move again)
+        assert sizes_at(mut s, stage.Music { beat: 16.0 }) == [200.0]
+        s.ask_next(1)
+        assert sizes_at(mut s, stage.Music { beat: 17.0 }) == [400.0]
+        assert sizes_at(mut s, stage.Music { beat: 19.9 }) == [400.0] && sizes_at(mut s, stage.Music { beat: 20.0 }) == [100.0]
+        // A listener that starts over is no reason to jump.
+        assert sizes_at(mut s, stage.Music { beat: 0.0 }) == [100.0] && sizes_at(mut s, stage.Music { beat: 4.0 }) == [200.0]
+    }
+}
+
+test "a switch counts seconds, kicks, snares, drops and triggers" {
+    provide { std.sys.MemFs, Renderer } {
+        let quiet = stage.Music {}
+        let cases = [
+            ("seconds", stage.Music { time: 1.0 }, stage.Music { time: 2.0 }), ("kicks", stage.Music { kicks: 1 }, stage.Music { kicks: 2 })
+            ("snares", stage.Music { snares: 1 }, stage.Music { snares: 2 })
+        ]
+        for (count, one, two) in cases {
+            let s = player_of(switch_graph(count, "in order", "2", "0")?)
+            assert sizes_at(mut s, quiet) == [100.0] && sizes_at(mut s, one) == [100.0] && sizes_at(mut s, two) == [200.0]
+        }
+        for (count, hit) in [("drops", stage.Music { drop: 1.0 }), ("triggers", stage.Music { highs: 1.0 })] {
+            let s = player_of(switch_graph(count, "in order", "2", "0")?)
+            // A hit that lasts several frames is one hit.
+            for (music, size) in [(quiet, 100.0f32), (hit, 100.0), (hit, 100.0), (quiet, 100.0), (hit, 200.0), (hit, 200.0)] {
+                assert sizes_at(mut s, music) == [size]
+            }
+        }
+    }
+}
+
+test "a switch fades both ways at once, and shuffling never repeats or shows an empty input" {
+    provide { std.sys.MemFs, Renderer } {
+        let s = player_of(switch_graph("beats", "in order", "4", "2")?)
+        assert sizes_at(mut s, stage.Music {}) == [100.0]
+        assert sizes_at(mut s, stage.Music { beat: 4.0, time: 2.0 }) == [100.0, 200.0]
+        assert sizes_at(mut s, stage.Music { beat: 5.0, time: 2.5 }) == [100.0, 200.0]
+        let shown = s.shapes_view(s.steps[s.step_of(1) ?? 99].drawn)
+        assert (shown[0].color.a - 0.75).abs() < 0.001 && (shown[1].color.a - 0.25).abs() < 0.001
+        assert sizes_at(mut s, stage.Music { beat: 7.9, time: 4.0 }) == [200.0]
+
+        let r = player_of(switch_graph("beats", "shuffled", "1", "0")?)
+        let last: f32 = 0.0
+        let seen: Vec<f32> = []
+        for beat in 0u32..40 {
+            let sizes = sizes_at(mut r, stage.Music { beat: beat.to_f32() })
+            assert sizes.len() == 1 && sizes[0] != last
+            last = sizes[0]
+            if !seen.contains(last) { seen.push(last) }
+        }
+        assert seen.len() == 3
+    }
+}
+
+test "a switch with nothing or one thing connected stays calm" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = switch_graph("beats", "in order", "1", "1")?
+        g.unplug(1, "1")
+        g.unplug(1, "2")
+        let s = player_of(g)
+        for beat in 0u32..4 { assert sizes_at(mut s, stage.Music { beat: beat.to_f32(), time: beat.to_f32() }) == [400.0] }
+        g.unplug(1, "4")
+        let empty = player_of(g)
+        for beat in 0u32..4 { assert sizes_at(mut empty, stage.Music { beat: beat.to_f32() }).is_empty() }
+    }
+}
+
+/// Runs one number node alone and gives its first number for every moment.
+priv fn numbers_of(kind: str, knobs: [(str, str)], words: [(str, str)], moments: [stage.Music]) -> Vec<f32> needs { Renderer, std.sys.Fs } {
+    let g = Graph {}
+    let id = g.add(kind, 0.0, 0.0)
+    for (name, value) in knobs { g.set_knob(id, name, .Some(value.clone())) }
+    for (name, value) in words { g.set_word(id, name, value) }
+    let s = player_of(g)
+    let all: Vec<f32> = []
+    for music in moments {
+        work_out(mut s, music, 0.1)
+        all.push(s.steps[0].numbers[0])
+    }
+    all
+}
+
+test "number nodes swing, soften, rise and fall, count and surprise" {
+    provide { std.sys.MemFs, Renderer } {
+        let beats = [stage.Music { beat: 0.0 }, stage.Music { beat: 1.0 }, stage.Music { beat: 2.0 }, stage.Music { beat: 3.0 }]
+        assert numbers_of("lfo", [("beats", "4"), ("low", "10"), ("high", "20")], [("wave", "ramp")], beats) == [10.0, 12.5, 15.0, 17.5]
+        assert numbers_of("lfo", [("beats", "4")], [("wave", "square")], beats) == [0.0, 0.0, 1.0, 1.0]
+        assert numbers_of("lfo", [("beats", "4")], [("wave", "triangle")], beats) == [0.0, 0.5, 1.0, 0.5]
+
+        let (off, on) = (stage.Music {}, stage.Music { kick: 1.0 })
+        let soft = numbers_of("smooth", [("number", "kick"), ("rise", "0"), ("fall", "0.1")], [], [off, on, off, off])
+        assert soft[0] == 0.0 && soft[1] == 1.0 && (soft[2] - 0.3679).abs() < 0.001 && soft[3] < soft[2]
+
+        // Two frames up, one held, then a fall over four.
+        let shape = numbers_of("envelope", [("trigger", "kick"), ("attack", "0.2"), ("hold", "0.1"), ("release", "0.4")], [], [off, on, on, on, off, off, off, off, off])
+        assert (shape[1] - 0.5).abs() < 0.001 && shape[2] == 1.0 && shape[3] == 1.0 && shape[4] < 0.6 && shape[6] < shape[5] && shape[7] < 0.001 && shape[8] == 0.0
+
+        let hits = [stage.Music { kicks: 5 }, stage.Music { kicks: 6 }, stage.Music { kicks: 6 }, stage.Music { kicks: 7 }, stage.Music { kicks: 8 }]
+        assert numbers_of("counter", [("wrap", "3")], [], hits) == [0.0, 1.0, 1.0, 2.0, 0.0]
+        let wild = numbers_of("random", [("low", "5"), ("high", "6")], [("count", "kicks")], hits)
+        assert wild[0] != wild[1] && wild[1] == wild[2] && wild[2] != wild[3] && wild.all { w => w >= 5.0 && w <= 6.0 }
+    }
+}
+
+test "a skipped node passes its drawing or number on, and one that draws from nothing is gone" {
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    let (shape, moved, glow, layers, output) = (g.add("shape", 0.0, 0.0), g.add("move", 0.0, 0.0), g.add("glow", 0.0, 0.0), g.add("layers", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.set_knob(moved, "x", .Some("100"))
+    g.set_knob(moved, SKIP, .Some("1"))
+    g.set_knob(glow, SKIP, .Some("kick"))
+    wire(mut g, kinds, shape, "drawing", moved, "drawing")?
+    wire(mut g, kinds, moved, "drawing", glow, "drawing")?
+    wire(mut g, kinds, glow, "drawing", layers, "2")?
+    wire(mut g, kinds, layers, "drawing", output, "drawing")?
+    provide { std.sys.MemFs, Renderer } {
+        let s = player_of(g)
+        work_out(mut s, stage.Music { kick: 1.0 }, 0.1)
+        assert s.skipped() == [moved, glow]
+        assert [p.kind for p in s.passes_view()] == [PassKind.Draw, .Finish]
+        let shown = s.shapes_view(s.steps[s.step_of(layers) ?? 99].drawn)
+        assert shown.len == 1 && shown[0].x == 0.0 && shown[0].kind == .Polygon
+        work_out(mut s, stage.Music {}, 0.1)
+        assert s.skipped() == [moved] && s.passes_view().len == 3
+
+        g.set_knob(shape, SKIP, .Some("1"))
+        let gone = player_of(g)
+        work_out(mut gone, stage.Music { kick: 1.0 }, 0.1)
+        assert gone.shapes_view(gone.steps[gone.step_of(layers) ?? 99].drawn).len == 0
+
+        assert numbers_of("smooth", [("number", "3"), (SKIP, "1")], [], [stage.Music {}]) == [3.0]
+        assert numbers_of("lfo", [("low", "3"), (SKIP, "1")], [], [stage.Music {}]) == [0.0]
+    }
+}
+
+test "a control takes the place of a cable, and the other way round" {
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    let (sound, glow, osc) = (g.add("audio in", 0.0, 0.0), g.add("glow", 0.0, 0.0), g.add("osc in", 0.0, 0.0))
+    wire(mut g, kinds, sound, "kick", glow, "amount")?
+    g.learn(kinds, glow, "amount", "midi 1 cc 74")
+    assert g.cables.is_empty() && control_of(g.nodes[1], "amount") == .Some("midi 1 cc 74") && setting_in(g.nodes[1].knobs, "amount") == .Some("x * 3")
+    wire(mut g, kinds, sound, "kick", glow, "amount")?
+    assert g.nodes[1].controls.is_empty() && g.cables.len() == 1
+    g.learn(kinds, glow, SKIP, "midi 10 note 36")
+    assert setting_in(g.nodes[1].knobs, SKIP) == .Some("toggle(x)")
+    g.unplug(glow, SKIP)
+    assert g.nodes[1].controls.is_empty() && setting_in(g.nodes[1].knobs, SKIP) is .None
+    g.learn(kinds, osc, "value", "osc /1/fader1")
+    assert word_of(g.nodes[2], "address") == "/1/fader1" && control_of(g.nodes[2], "value") == .Some("osc /1/fader1")
+    g.set_word(osc, "address", "/other")
+    assert control_of(g.nodes[2], "value") == .Some("osc /other")
+}
+
+test "osc addresses reach every node of a kind or just one, and never a wired knob" {
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    let (a, b, sound) = (g.add("glow", 0.0, 0.0), g.add("glow", 0.0, 0.0), g.add("audio in", 0.0, 0.0))
+    assert g.receive(kinds, "/livebeat/glow/amount", 0.5) && setting_in(g.nodes[0].knobs, "amount") == .Some("1.5")
+    assert g.receive(kinds, "/livebeat/glow-$b/amount", 7.0)
+    assert setting_in(g.nodes[0].knobs, "amount") == .Some("1.5") && setting_in(g.nodes[1].knobs, "amount") == .Some("3")
+    assert !g.receive(kinds, "/livebeat/glow-$b/amount", 1.0) && !g.receive(kinds, "/livebeat/glow/nope", 1.0) && !g.receive(kinds, "/livebeat/glow", 1.0)
+    wire(mut g, kinds, sound, "kick", a, "amount")?
+    let before = setting_in(g.nodes[0].knobs, "amount")
+    assert !g.receive(kinds, "/livebeat/glow-$a/amount", 0.1) && setting_in(g.nodes[0].knobs, "amount") == before
+    assert g.receive(kinds, "/livebeat/glow/$SKIP", 1.0)
+}
+
+/// `long` glows in a row behind a shape, ending in `to`.
+priv fn glows(mut g: Graph, kinds: [Kind], long: u64, to: u64, input: str) fails { GraphError } {
+    let last = g.add("shape", 0.0, 0.0)
+    for _ in 0..long {
+        let next = g.add("glow", 0.0, 0.0)
+        wire(mut g, kinds, last, "drawing", next, "drawing")?
+        last = next
+    }
+    wire(mut g, kinds, last, "drawing", to, input)?
+}
+
+test "effects only hold a picture while they show, and too many at once pass through" {
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    let (switch, output) = (g.add("switch", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.set_knob(switch, "every", .Some("1"))
+    wire(mut g, kinds, switch, "drawing", output, "drawing")?
+    for scene in ["1", "2", "3", "4"] { glows(mut g, kinds, 40, switch, scene)? }
+    provide { std.sys.MemFs, Renderer } {
+        let s = player_of(g)
+        for beat in 0u32..9 {
+            work_out(mut s, stage.Music { beat: beat.to_f32() }, 0.1)
+            assert !s.crowded && s.passes_view().len == 42
+            assert [t for t in s.taken if t].len() == 40
+        }
+        let h = Graph {}
+        let end = h.add("output", 0.0, 0.0)
+        glows(mut h, kinds, 90, end, "drawing")?
+        let full = player_of(h)
+        work_out(mut full, stage.Music {}, 0.1)
+        assert full.crowded && full.passes_view()[full.passes_view().len - 1].kind == .Finish
+    }
+}
+
+test "shuffled pictures never come twice in a row, and all of them come" {
+    let seen: Vec<u64> = []
+    let last: u64 = 0
+    for n in 0u32..200 {
+        let now = picture_after(last, n.to_f32(), 5, true)
+        assert now < 5 && now != last
+        if !seen.contains(now) { seen.push(now) }
+        last = now
+    }
+    assert seen.len() == 5 && picture_after(0, 7.0, 1, true) == 0 && picture_after(4, 7.0, 5, false) == 0
+}
+
+test "pictures fit by width, fill the canvas or stay whole, also on their side" {
+    let k = [500.0f32, 0.0, 0.0, 0.0, 1.0]
+    let by_width = picture_shape(3, k, 0, 0.5, 0.0)
+    assert by_width.w == 250.0 && by_width.h == 125.0 && by_width.detail == 3.0
+    let (fill, all) = (picture_shape(3, k, 1, 1.0, 0.0), picture_shape(3, k, 2, 1.0, 0.0))
+    assert fill.w == 960.0 && fill.h == 960.0 && all.w == 540.0 && all.h == 540.0
+    // An upright film stored lying down: its own width runs along the canvas's height.
+    let phone = picture_shape(3, k, 2, 16.0 / 9.0, 1.0)
+    assert (phone.w - 540.0).abs() < 0.01 && (phone.h - 303.75).abs() < 0.01
+}
+
+/// Two scenes, each a glow over a shape, that take two seconds to change.
+priv fn two_scenes() -> (Graph, u64) fails { GraphError } {
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    let (sound, shape, glow, output) = (g.add("audio in", 0.0, 0.0), g.add("shape", 0.0, 0.0), g.add("glow", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    wire(mut g, kinds, sound, "kick", glow, "amount")?
+    wire(mut g, kinds, shape, "drawing", glow, "drawing")?
+    wire(mut g, kinds, glow, "drawing", output, "drawing")?
+    let two = g.copy_scene(0, "Drop")
+    g.transition.seconds = 2.0
+    (move g, two)
+}
+
+priv fn finishing(mut s: Player, time: f32) -> Pass needs { Renderer } {
+    work_out(mut s, stage.Music { time }, 0.1)
+    s.passes_view()[s.pass_count - 1]
+}
+
+test "a copied scene stands on its own, and scenes come and go with their nodes" {
+    let (g, two) = two_scenes()?
+    assert g.nodes.len() == 8 && g.cables.len() == 6 && g.scene == 0
+    let theirs = [n.id for n in g.nodes if n.scene == two]
+    for c in g.cables { assert theirs.contains(c.from) == theirs.contains(c.to) }
+    assert (try { g.connect(built_in_kinds(), Cable { from: 2, output: "drawing", to: theirs[2], input: "drawing" })?; "" } catch { GraphError { message } => message }).contains("different scenes")
+    let empty = g.add_scene("Drop")
+    // Last, under a name of its own.
+    assert g.scenes[2].id == empty && g.scenes[2].name == "Drop 2" && g.scenes[1].id == two
+    assert g.scene_called("drop_2") == .Some(empty) && g.scene_called("DROP") == .Some(two) && g.scene_called("1") == .Some(0) && g.scene_called("9") is .None
+    g.scene = two
+    g.remove_scene(two)
+    assert g.scene == empty && g.nodes.len() == 4 && g.cables.len() == 3
+    g.remove_scene(empty)
+    g.remove_scene(0)
+    assert g.scenes.len() == 1 && g.nodes.len() == 4
+}
+
+test "scenes save, and a project from before them opens as one" {
+    provide { std.sys.MemFs } {
+        let (g, two) = two_scenes()?
+        g.scene = two
+        g.save("a.json")?
+        let back = Graph.load("a.json")?
+        assert back.scene == two && back.scenes == g.scenes && std.json.encode(back) == std.json.encode(g)
+        std.sys.write_text("old.json", "{\"nodes\":[{\"id\":3,\"kind\":\"glow\",\"x\":0,\"y\":0}],\"cables\":[],\"next_id\":4}")?
+        let old = Graph.load("old.json")?
+        assert old.scenes.len() == 1 && old.scene == 0 && old.nodes[0].scene == 0 && old.next_id == 4
+        // Edited by hand: no scenes, or places that are not there.
+        std.sys.write_text("odd.json", "{\"nodes\":[{\"id\":3,\"kind\":\"glow\",\"x\":0,\"y\":0,\"scene\":77}],\"scenes\":[{\"id\":9,\"name\":\"A\"}],\"scene\":5}")?
+        let odd = Graph.load("odd.json")?
+        assert odd.scene == 9 && odd.nodes[0].scene == 9 && odd.next_id == 10
+    }
+}
+
+test "only the scene on screen costs passes, both do while they fade, and a fade can turn around" {
+    let (g, two) = two_scenes()?
+    provide { std.sys.MemFs, Renderer } {
+        let (steps, _) = prepare(g, built_in_kinds())
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        s.set_transition(g.transition)
+        s.adopt(move steps)
+        assert finishing(mut s, 1.0).c == 1.0 && s.pass_count == 3
+        s.show(two)
+        // The window must not fall back to the old scene while the next frame is not drawn yet.
+        assert s.scene == 0 && s.heading() == two
+        let first = finishing(mut s, 10.0)
+        assert first.c == 0.0 && first.source != first.second && s.pass_count == 5 && s.scene == two
+        assert finishing(mut s, 11.5).c == 0.75
+        // Back at three quarters: a quarter is left of the old one, at the same speed.
+        s.show(0)
+        assert (finishing(mut s, 11.5).c - 0.25).abs() < 0.001 && s.turned
+        assert finishing(mut s, 13.0).c == 1.0 && s.scene == 0
+        let _ = finishing(mut s, 13.1)
+        assert s.pass_count == 3
+        // Time starting over does not start the fade again.
+        assert finishing(mut s, 0.0).c == 1.0 && finishing(mut s, 11.6).c == 1.0
+        s.show(9999)
+        assert finishing(mut s, 13.0).c == 1.0 && s.scene == 0
+        // The one that fades out is removed halfway.
+        s.show(two)
+        let _ = finishing(mut s, 20.0)
+        g.scene = two
+        g.remove_scene(0)
+        s.set_cues(cues_of(g))
+        s.set_transition(g.transition)
+        let (rest, _) = prepare(g, built_in_kinds())
+        s.adopt(move rest)
+        assert finishing(mut s, 20.5).c == 1.0 && s.pass_count == 3
+    }
+}
+
+test "a pad shows its scene however softly it is hit, once a press, and a fader past half" {
+    provide { Renderer } {
+        let s = Player.new()
+        s.cues = [Cue { id: 0 }, Cue { id: 1, place: .Some(5), over: 0.0, down: false }, Cue { id: 2, place: .Some(6), down: false }]
+        s.controls[5] = 0.1
+        take_cue(mut s, Since { time: 1.0 })
+        assert s.scene == 1
+        s.show(0)
+        take_cue(mut s, Since { time: 2.0 })
+        take_cue(mut s, Since { time: 3.0 })
+        assert s.scene == 0
+        s.controls[6] = 0.4
+        take_cue(mut s, Since { time: 4.0 })
+        assert s.scene == 0
+        s.controls[6] = 0.6
+        take_cue(mut s, Since { time: 5.0 })
+        assert s.scene == 2
+    }
+}
+
+test "osc shows a scene by name or place" {
+    let (g, two) = two_scenes()?
+    assert g.receive([], "/livebeat/scene/drop", 1.0) && g.scene == two
+    assert !g.receive([], "/livebeat/scene/drop", 1.0) && !g.receive([], "/livebeat/scene/1", 0.0) && !g.receive([], "/livebeat/scene/9", 1.0)
+    assert g.receive([], "/livebeat/scene/1", 1.0) && g.scene == 0
+}
+
+priv fn passes_of(mut s: Player, time: f32) -> Vec<Pass> needs { Renderer } {
+    let _ = finishing(mut s, time)
+    [p for p in s.passes_view()]
+}
+
+test "the cue is drawn after the show, keeps its trails when it goes live, and gives up its pictures first" {
+    let (g, two) = two_scenes()?
+    provide { std.sys.MemFs, Renderer } {
+        let (steps, _) = prepare(g, built_in_kinds())
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        s.set_transition(g.transition)
+        s.adopt(move steps)
+        let alone = passes_of(mut s, 1.0)
+        s.cue_up(.Some(two))
+        let both = passes_of(mut s, 1.1)
+        assert both.len() == alone.len() * 2 && both[alone.len() - 1].kind == .Finish && both[alone.len() - 1].target == 0
+        assert both[both.len() - 1].kind == .Finish && both[both.len() - 1].target == 1 && s.scene == 0
+        // It is tried out with one frame before it goes on.
+        for _ in 1..TRIAL { assert passes_of(mut s, 1.2).len() == alone.len() }
+        assert passes_of(mut s, 1.3).len() == both.len()
+        // Going live, a trail goes on where it was in the cue.
+        let kept = [t.pictures[0] for t in s.steps if t.scene == two]
+        s.show(two)
+        s.cue_up(.None)
+        let _ = finishing(mut s, 10.0)
+        assert s.scene == two && [t.pictures[0] for t in s.steps if t.scene == two] == kept
+        assert [p for p in s.passes_view() if p.target == 1 && p.kind == .Finish].is_empty()
+        s.cut_to(0)
+        // The scene on screen itself is never drawn twice.
+        s.cue_up(.Some(0))
+        assert passes_of(mut s, 20.0).len() == alone.len()
+        // While it rests, only the show is drawn.
+        s.cue_up(.Some(two))
+        s.rest = 1
+        assert passes_of(mut s, 20.1).len() == alone.len() && passes_of(mut s, 20.2).len() == both.len()
+        s.trial = 0
+        // No picture is free any more: the show's effect gets one of the cue's.
+        for i in 0..SLOTS { s.taken[i] = true }
+        for i in 0..s.steps.len() { if s.is_live(i) { let_go(mut s, i) } }
+        for i in 0..SLOTS { s.taken[i] = true }
+        assert passes_of(mut s, 20.3)[alone.len() - 1].target == 0
+        assert s.steps.all { t => t.scene != 0 || !t.job.is_effect() || t.pictures[0] != NONE }
+    }
+}
+
+/// The passes of one kind in the next frame.
+priv fn passes_like(mut s: Player, kind: PassKind) -> Vec<Pass> needs { Renderer } {
+    let _ = finishing(mut s, 1.0)
+    [p for p in s.passes_view() if p.kind == kind]
+}
+
+test "particles start once, go on through edits, and start anew after they were hidden" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = Graph {}
+        for kind in ["particles", "output", "text"] { let _ = g.add(kind, 0.0, 0.0) }
+        g.connect(built_in_kinds(), Cable { from: 1, output: "drawing", to: 2, input: "drawing" })?
+        g.set_word(1, "from", "bottom")
+        g.set_knob(1, "amount", .Some("12"))
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        s.set_transition(g.transition)
+        let (steps, _) = prepare(g, built_in_kinds())
+        s.adopt(move steps)
+        let first = passes_like(mut s, .Stir)
+        assert first.len() == 1 && first[0].second == 1 && first[0].count == 2 && first[0].a == 12_000.0
+        assert passes_like(mut s, .Stir)[0].second == 0
+        // Fed by a drawing now: the same ones fly on, and new ones come from that.
+        g.connect(built_in_kinds(), Cable { from: 3, output: "drawing", to: 1, input: "drawing" })?
+        let (again, _) = prepare(g, built_in_kinds())
+        s.adopt(move again)
+        let fed = passes_like(mut s, .Stir)
+        assert fed[0].second == 0 && fed[0].count == FROM_DRAWING && fed[0].first == first[0].first && fed[0].source != 0
+        // One with an empty drawing makes none, rather than going back to the bottom.
+        g.set_word(3, "words", "")
+        let (empty, _) = prepare(g, built_in_kinds())
+        s.adopt(move empty)
+        assert passes_like(mut s, .Stir)[0].count == FROM_DRAWING
+        g.set_knob(1, SKIP, .Some("1"))
+        let (skipped, _) = prepare(g, built_in_kinds())
+        s.adopt(move skipped)
+        assert passes_like(mut s, .Stir).is_empty() && !s.clouds[0]
+        g.set_knob(1, SKIP, .None)
+        let (back, _) = prepare(g, built_in_kinds())
+        s.adopt(move back)
+        assert passes_like(mut s, .Stir)[0].second == 1
+    }
+}
+
+test "only so many nodes have particles at once, and the show takes them from the cue" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = Graph {}
+        let layers = g.add("layers", 0.0, 0.0)
+        let output = g.add("output", 0.0, 0.0)
+        g.connect(built_in_kinds(), Cable { from: layers, output: "drawing", to: output, input: "drawing" })?
+        for input in ["back", "2", "3", "4", "5"] {
+            let id = g.add("particles", 0.0, 0.0)
+            g.connect(built_in_kinds(), Cable { from: id, output: "drawing", to: layers, input: input.clone() })?
+        }
+        let two = g.copy_scene(0, "Two")
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        s.set_transition(g.transition)
+        let (steps, _) = prepare(g, built_in_kinds())
+        s.adopt(move steps)
+        s.cue_up(.Some(two))
+        s.trial = 0
+        // Five in the show, and three of the five in the cue.
+        let shown = passes_like(mut s, .Stir)
+        assert shown.len() == 8 && s.crowded
+        for i in 0..8 { for j in 0..i { assert shown[i].first != shown[j].first } }
+        // The cue had them all; the show gets its five back.
+        for i in 0..s.steps.len() { let_go(mut s, i) }
+        for c in 0..CLOUDS { s.clouds[c] = true }
+        let c: u64 = 0
+        for i in 0..s.steps.len() { if s.steps[i].scene == two && s.steps[i].job == .Particles { s.steps[i].cloud = c; c += 1 } }
+        let live = passes_like(mut s, .Stir)
+        assert live.len() >= 5 && s.steps.all { t => t.scene != 0 || t.job != .Particles || t.cloud != NONE }
+    }
+}
+
+test "3d nodes send their view first, take a drawing, and let go of bodies nothing shows" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = Graph {}
+        for kind in ["3d shape", "output", "text", "tunnel", "3d model"] { let _ = g.add(kind, 0.0, 0.0) }
+        let kinds = built_in_kinds()
+        g.connect(kinds, Cable { from: 1, output: "drawing", to: 2, input: "drawing" })?
+        g.set_word(1, "shape", "gem")
+        g.set_word(1, "arrange", "spiral")
+        g.set_word(1, "look", "lines")
+        g.set_knob(1, "copies", .Some("2.5"))
+        g.set_knob(1, "spin", .Some("7.25"))
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        s.set_transition(g.transition)
+        let (steps, troubles) = prepare(g, kinds)
+        // A model has no file yet.
+        assert troubles.any { t => t.node == 5 && t.message.contains("no model") }
+        // No GPU to make bodies on here.
+        for i in 0..steps.len() { if steps[i].job == .Solid { assert steps[i].picks[0] == 4; steps[i].slot = 4 } }
+        s.adopt(move steps)
+        let _ = finishing(mut s, 1.0)
+        let passes = [p for p in s.passes_view()]
+        let at = passes.find_index { p => p.kind == .Solid } ?? 0
+        assert at > 0 && passes[at - 1].kind == .More && passes[at - 1].h == 3.0 && passes[at - 1].d == 0.25
+        // The half copy is one that is growing.
+        assert passes[at].count == 3 && passes[at].g == 2.5 && passes[at].f == 1.0 && passes[at].first == 4 && passes[at].h == 1.0 && passes[at].second == 0
+        assert s.bodies() == 16
+        g.connect(kinds, Cable { from: 3, output: "drawing", to: 1, input: "drawing" })?
+        g.connect(kinds, Cable { from: 1, output: "drawing", to: 4, input: "drawing" })?
+        g.connect(kinds, Cable { from: 4, output: "drawing", to: 2, input: "drawing" })?
+        let (more, _) = prepare(g, kinds)
+        for i in 0..more.len() { if more[i].job == .Solid { more[i].slot = 4 } }
+        s.adopt(move more)
+        let fed = passes_like(mut s, .Solid)
+        assert fed[0].second == 1 && fed[0].source != 0
+        let way = passes_like(mut s, .Tunnel)
+        assert way.len() == 1 && way[0].e == 1.0 && way[0].source == fed[0].target
+        g.remove(1)
+        let (gone, _) = prepare(g, kinds)
+        s.adopt(move gone)
+        assert s.bodies() == 0
+    }
+}
+
+test "every setting with choices starts on one of them, and no two nodes or knobs of one share a name" {
+    let kinds = built_in_kinds()
+    for i in 0..kinds.len() {
+        for w in kinds[i].words {
+            let choices = word_choices(kinds[i].name, w)
+            assert choices.is_empty() || choices.contains(starting_words(kinds[i].name, w))
+        }
+        for j in 0..i { assert kinds[j].name != kinds[i].name && osc_name(kinds[j].name) != osc_name(kinds[i].name) }
+        let names = [k.name.clone() for k in kinds[i].knobs]
+        for d in kinds[i].drawings { names.push(d.clone()) }
+        names.sort()
+        for n in 1..names.len() { assert names[n] != names[n - 1] }
+        for k in kinds[i].knobs { let _ = Formula.parse(k.start)? }
+    }
+}
+
+test "displace reads its second drawing, and far moves stay exact" {
+    let g = Graph {}
+    let (a, b, bent, out) = (g.add("text", 0.0, 0.0), g.add("shape", 0.0, 0.0), g.add("displace", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    let tiles = g.add("tiles", 0.0, 0.0)
+    let kinds = built_in_kinds()
+    for (from, to, input) in [(a, bent, "drawing"), (b, bent, "glass"), (bent, tiles, "drawing"), (tiles, out, "drawing")] {
+        g.connect(kinds, Cable { from, output: "drawing", to, input: input.clone() })?
+    }
+    g.set_knob(tiles, "across", .Some("90000.25"))
+    provide { std.sys.MemFs, Renderer } {
+        let (steps, troubles) = prepare(g, kinds)
+        let s = Player.new()
+        s.adopt(move steps)
+        assert troubles.is_empty()
+        let passes = passes_of(mut s, 1.0)
+        let at = passes.find_index { p => p.kind == .Displace } ?? 99
+        assert passes[at].source != passes[at].second && passes[at - 1].kind == .Draw && passes[at - 2].kind == .Draw
+        assert passes[at + 1].kind == .Tiles && passes[at + 1].source == passes[at].target && passes[at + 1].c == 0.25 && passes[at + 1].h == 1.0
+    }
+}
+
+test "a syphon picture is turned the right way up, and flipping still flips" {
+    assert [live_turn(.Receive, c) for c in [0u64, 1, 2]] == [2.0f32, 3.0, 0.0]
+    assert [live_turn(.Camera, c) for c in [0u64, 1, 2]] == [0.0f32, 1.0, 2.0]
+}

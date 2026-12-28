@@ -1,0 +1,41 @@
+namespace stage
+
+test "put fills the buffer and then ignores the rest" {
+    let shapes = [Shape {}; 2]
+    let count: u64 = 0
+    for i in 0u64..5 { put(mut shapes, mut count, disc(i.to_f32(), 0.0, 1.0)) }
+    assert count == 2 && shapes[0].x == 0.0 && shapes[1].x == 1.0
+}
+
+test "random is steady, in range and spread out" {
+    let sum: f32 = 0.0
+    for i in 0u32..1000 {
+        let r = random(i, 3)
+        assert r >= 0.0 && r < 1.0 && r == random(i, 3)
+        sum += r
+    }
+    assert (sum / 1000.0 - 0.5).abs() < 0.05
+    assert random(1, 0) != random(0, 1)
+}
+
+test "oklch keeps white white and lands on the named hues" {
+    let white = oklch(1.0, 0.0, 0.0)
+    assert (white.r - 1.0).abs() < 0.001 && (white.g - 1.0).abs() < 0.001 && (white.b - 1.0).abs() < 0.001
+    let violet = oklch(0.6, 0.25, 0.82)
+    assert violet.b > violet.r && violet.r > violet.g
+    let green = oklch(0.7, 0.2, 0.4)
+    assert green.g > green.r && green.g > green.b
+}
+
+test "a line spans its two ends" {
+    let l = line(0.0, 0.0, 0.0, 100.0, 4.0)
+    assert (l.x).abs() < 0.001 && (l.y - 50.0).abs() < 0.001 && (l.w - 52.0).abs() < 0.001 && l.h == 2.0
+    assert (l.turned - TAU * 0.25).abs() < 0.001
+}
+
+test "text is centred and skips spaces" {
+    let shapes = [Shape {}; 8]
+    let count: u64 = 0
+    text(mut shapes, mut count, "A B", 10.0, 0.0, 100.0, Shape {})
+    assert count == 2 && (shapes[0].x + shapes[1].x - 20.0).abs() < 0.001
+}

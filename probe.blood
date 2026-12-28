@@ -1,0 +1,22 @@
+/// Receives the Syphon output the way OBS does and reports what arrived:
+/// `blood run livebeat.probe.main -- NAME SECONDS OUT.png`.
+namespace livebeat.probe
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, livebeat.Host, livebeat.Renderer } {
+        let args = std.os.args()
+        let seconds = if args.len() == 3 { std.num.parse_f64(args[1]) ?? 0.0 } else { 0.0 }
+        if seconds <= 0.0 {
+            std.sys.Stdio.eprintln("usage: probe NAME SECONDS OUT.png")
+            return 2
+        }
+        let got = [0.0f64; 5]
+        try {
+            livebeat.check_native(livebeat.Host.probe(args[0], seconds, args[2], mut got))?
+        } catch {
+            livebeat.NativeError { message } => { std.sys.Stdio.eprintln("probe: $message"); return 1 },
+        }
+        std.sys.Stdio.eprintln("${got[0].to_u64()} frames, ${livebeat.fixed(got[1], 2)} fps, longest gap ${livebeat.fixed(got[2], 1)} ms, ${got[3].to_u64()}x${got[4].to_u64()}")
+        0
+    }
+}

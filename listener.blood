@@ -1,0 +1,488 @@
+/// Live music analysis: raw mono samples in, `stage.Music` out. Pure and allocation-free once
+/// built, so tests feed it synthetic tracks and the render task runs it every frame.
+///
+/// Each hop takes a spectrum. Rises in its low, middle and high parts are hits. The history of
+/// rises gives the tempo (autocorrelation) and where the beat falls (a comb over past beats).
+/// `beat` then runs on its own clock and is only nudged, so a missed kick never makes it jump.
+namespace livebeat
+
+priv const WINDOW: u64 = 2048
+priv const HOP: u64 = 512
+/// Hops of rises kept for the tempo, about 11 seconds at 48 kHz.
+priv const HISTORY: u64 = 1024
+priv const MAX_LAG: u64 = 620
+priv const SLOWEST_BPM: f32 = 75.0
+priv const FASTEST_BPM: f32 = 212.0
+priv const TEMPO_EVERY: u64 = 32
+/// How far the best beat position must stand out from the average one to be believed.
+priv const CLEAR_BEAT: f32 = 1.8
+/// Slices of one beat in the record of where kicks land, and how many seconds it remembers.
+priv const SLICES: u64 = 32
+priv const MEMORY: f32 = 25.0
+/// Hops between a kick and its peak in the record, from the synthetic beat tests.
+priv const THUMP_DELAY: f32 = 1.85
+/// Quieter than this (about -56 dBFS) counts as silence, never as music to amplify.
+priv const SILENCE: f32 = 0.0015
+
+/// How a build-up shows, measured on dubstep, house and hardcore tracks: with the bass thin, the middle and
+/// treble keep growing. Seconds over which each side of that comparison is averaged.
+priv const THIN_OVER: f32 = 1.5
+priv const BRIGHT_NOW: f32 = 0.6
+priv const BRIGHT_BEFORE: f32 = 11.0
+/// The bass, against its recent peak, that counts as gone altogether and as fully there.
+priv const BASS_GONE: f32 = 0.2
+priv const BASS_THERE: f32 = 0.35
+/// How near its recent peak the bass must hit to rule a breakdown out, and for how many beats it does.
+priv const FULL_BASS: f32 = 0.9
+priv const FULL_LASTS: f32 = 2.2
+
+/// Follows a level: jumps up at once, falls back over `release` seconds, and divides by its own
+/// recent peak so quiet and loud mixes move the visuals alike.
+@derive(Copy)
+priv struct Band { now: f32, peak: f32, shown: f32 }
+
+priv fn Band.new() -> Band { Band { now: 0.0, peak: SILENCE, shown: 0.0 } }
+
+priv fn Band.hear(mut b: Band, level: f32, seconds: f32) {
+    b.now = level
+    b.peak = std.f32.max(std.f32.max(level, SILENCE), b.peak * std.f32.exp(0.0 - seconds / 45.0))
+}
+
+priv fn Band.show(mut b: Band, seconds: f32, release: f32) -> f32 {
+    let target = if b.now < SILENCE { 0.0 } else { b.now / b.peak }
+    b.shown = std.f32.max(target, b.shown * std.f32.exp(0.0 - seconds / release))
+    b.shown
+}
+
+/// Finds hits in one stream of rises: a value well above the recent average, on its way up.
+@derive(Copy)
+priv struct Hits { mean: f32, spread: f32, last: f32, wait: f32, count: u32, fade: f32 }
+
+priv fn Hits.new() -> Hits { Hits { mean: 0.0, spread: 0.0, last: 0.0, wait: 0.0, count: 0, fade: 0.0 } }
+
+/// `band` must be near its own peak too, or a hi-hat's rumble would count as a kick.
+priv fn Hits.hear(mut h: Hits, rise: f32, band: Band, seconds: f32, gap: f32) {
+    h.wait = std.f32.max(h.wait - seconds, 0.0)
+    if band.now > 0.3 * band.peak && rise > h.mean + 1.6 * h.spread + 0.12 && rise > h.last && h.wait == 0.0 {
+        h.count += 1
+        h.fade = 1.0
+        h.wait = gap
+    }
+    let blend = seconds / 1.2
+    h.mean += (rise - h.mean) * blend
+    h.spread += ((rise - h.mean).abs() - h.spread) * blend
+    h.last = rise
+}
+
+priv fn Hits.show(mut h: Hits, seconds: f32, release: f32) -> f32 {
+    let shown = h.fade
+    h.fade *= std.f32.exp(0.0 - seconds / release)
+    shown
+}
+
+pub struct Listener {
+    priv rate: f32
+    priv window: Vec<f32>
+    priv recent: Vec<f32>
+    priv pending: u64
+    priv re: Vec<f32>
+    priv im: Vec<f32>
+    priv before: Vec<f32>
+
+    priv level: Band
+    priv bass: Band
+    priv mid: Band
+    priv high: Band
+    priv kick: Hits
+    priv snare: Hits
+    priv hat: Hits
+
+    /// The recent average rise, so swells do not count as beats.
+    priv usual: f32
+    priv rises: Vec<f32>
+    /// The same for the kick range alone, which says where the beat falls.
+    priv thumps: Vec<f32>
+    priv lags: Vec<f32>
+    priv hops: u64
+    priv bpm: f32
+    priv rival: f32
+    priv rival_votes: u64
+    priv locked: bool
+
+    /// How much kick has landed in each slice of the running beat lately.
+    priv landed: Vec<f32>
+    /// The hop from which that record counts.
+    priv trust_from: u64
+
+    /// The loudness of rising pitches, in the last hop and as shown, and the loudest of them lately.
+    priv bars_now: Vec<f32>
+    priv bars: Vec<f32>
+    priv bars_peak: f32
+    /// The loudest sample lately.
+    priv wave_peak: f32
+
+    priv time: f64
+    priv beat: f64
+    priv drift: f64
+    priv energy: f32
+    priv bass_now: f32
+    priv quiet_for: f32
+    priv drop: f32
+    /// The bass over the last second or so, and how bright the rest is now and was before, in dB.
+    priv bass_slow: f32
+    priv bright: f32
+    priv bright_before: f32
+    priv build: f32
+    /// The highest build lately. The gap right before a drop can take the build with it.
+    priv built: f32
+    priv breakdown: f32
+    /// Beats since the bass was last at full strength.
+    priv since_full: f32
+}
+
+pub fn Listener.new(sample_rate: f32) -> Listener {
+    Listener {
+        rate: sample_rate
+        window: audio.hann_window(WINDOW)
+        recent: Vec.filled(WINDOW, 0.0f32), pending: 0
+        re: Vec.filled(WINDOW, 0.0f32), im: Vec.filled(WINDOW, 0.0f32), before: Vec.filled(WINDOW / 2, 0.0f32)
+        level: Band.new(), bass: Band.new(), mid: Band.new(), high: Band.new()
+        kick: Hits.new(), snare: Hits.new(), hat: Hits.new()
+        usual: 0.0, rises: Vec.filled(HISTORY, 0.0f32), thumps: Vec.filled(HISTORY, 0.0f32), lags: Vec.filled(MAX_LAG + 2, 0.0f32), hops: 0
+        bpm: 120.0, rival: 0.0, rival_votes: 0, locked: false
+        landed: Vec.filled(SLICES, 0.0f32), trust_from: HISTORY
+        bars_now: Vec.filled(BARS, 0.0f32), bars: Vec.filled(BARS, 0.0f32), bars_peak: SILENCE, wave_peak: SILENCE
+        time: 0.0, beat: 0.0, drift: 0.0
+        energy: 0.0, bass_now: 0.0, quiet_for: 0.0, drop: 0.0, bass_slow: BASS_THERE, bright: 0.0, bright_before: 0.0, build: 0.0, built: 0.0, breakdown: 0.0, since_full: 0.0
+    }
+}
+
+/// Takes new mono samples, in any amount.
+@budget(max_heap_allocs: 0)
+pub fn Listener.hear(mut l: Listener, samples: [f32]) {
+    for s in samples {
+        l.recent[WINDOW - HOP + l.pending] = if s.is_finite() { s } else { 0.0 }
+        l.pending += 1
+        if l.pending == HOP {
+            hear_hop(mut l)
+            for i in 0..WINDOW - HOP { l.recent[i] = l.recent[i + HOP] }
+            l.pending = 0
+        }
+    }
+}
+
+/// The music `seconds` after the last call.
+@budget(max_heap_allocs: 0)
+pub fn Listener.frame(mut l: Listener, seconds: f32) -> stage.Music {
+    // Catch up with the measured beat by running up to 30% faster or slower, never by jumping.
+    let step = seconds.to_f64() * l.bpm.to_f64() / 60.0
+    let nudge = std.f64.clamp(l.drift, 0.0 - step * 0.3, step * 0.3)
+    l.drift -= nudge
+    l.beat += step + nudge
+    l.time += seconds.to_f64()
+    l.drop *= std.f32.exp(0.0 - seconds * l.bpm / 60.0 / 3.0)
+    let fall = std.f32.exp(0.0 - seconds / 0.11)
+    for i in 0..BARS { l.bars[i] = std.f32.max(l.bars_now[i], l.bars[i] * fall) }
+    let volume = l.level.show(seconds, 0.18)
+    l.energy += (volume - l.energy) * std.f32.min(seconds / 2.5, 1.0)
+    stage.Music {
+        time: l.time.to_f32(), beat: l.beat.to_f32(), bpm: l.bpm, energy: l.energy
+        volume, lows: l.bass.show(seconds, 0.16), mids: l.mid.show(seconds, 0.14), highs: l.high.show(seconds, 0.10)
+        kick: l.kick.show(seconds, 0.13), snare: l.snare.show(seconds, 0.12), hat: l.hat.show(seconds, 0.06)
+        drop: l.drop, build: l.build, breakdown: l.breakdown, kicks: l.kick.count, snares: l.snare.count
+    }
+}
+
+/// Writes [[SOUND]] numbers: every pitch from 0 to 1, then a stretch of the wave from -1 to 1 that
+/// starts where it crosses zero upwards, so a steady note stands still.
+@budget(max_heap_allocs: 0)
+pub fn Listener.sound(l: Listener, mut out: [f32]) {
+    for i in 0..BARS { out[i] = l.bars[i] }
+    let step: u64 = 4
+    let last = WINDOW - HOP + l.pending - WAVE * step
+    let start = last
+    for back in 0..HOP - 1 {
+        let i = last - back
+        if l.recent[i - 1] < 0.0 && l.recent[i] >= 0.0 { start = i; break }
+    }
+    for i in 0..WAVE { out[BARS + i] = std.f32.clamp(l.recent[start + i * step] / l.wave_peak, -1.0, 1.0) }
+}
+
+/// The pitches of this hop, evenly spread from 40 Hz to 16 kHz.
+priv fn hear_bars(mut l: Listener, seconds: f32) {
+    let width = l.rate / WINDOW.to_f32()
+    let loudest: f32 = 0.0
+    for i in 0..BARS {
+        let low = 40.0 * std.f32.pow(400.0, i.to_f32() / BARS.to_f32()) / width
+        let high = low * std.f32.pow(400.0, 1.0 / BARS.to_f32())
+        let level: f32 = 0.0
+        if high - low < 1.0 {
+            // Low bars are narrower than the spectrum is fine, so read between its lines.
+            let k = std.num.min<u64>(low.to_u64(), WINDOW / 2 - 2)
+            level = l.re[k] + (l.re[k + 1] - l.re[k]) * (low - k.to_f32())
+        } else {
+            for k in low.to_u64()..std.num.min<u64>(high.to_u64() + 1, WINDOW / 2) { level = std.f32.max(level, l.re[k]) }
+        }
+        // Music gets quieter with pitch; lifting it by 3 dB an octave makes a mix look level.
+        l.bars_now[i] = level * std.f32.sqrt(low * width / 1000.0)
+        loudest = std.f32.max(loudest, l.bars_now[i])
+    }
+    l.bars_peak = std.f32.max(std.f32.max(loudest, SILENCE), l.bars_peak * std.f32.exp(0.0 - seconds / 20.0))
+    // The top 48 dB, which is about what one hears next to the loudest note.
+    for i in 0..BARS {
+        let db = 20.0 * std.f32.log10(std.f32.max(l.bars_now[i] / l.bars_peak, 0.00001))
+        l.bars_now[i] = std.f32.clamp(1.0 + db / 48.0, 0.0, 1.0)
+    }
+}
+
+/// Whether a steady tempo has been found.
+pub fn Listener.is_locked(l: Listener) -> bool { l.locked }
+
+/// The level and average rise of the bins between two frequencies, against the last spectrum.
+priv fn scan(l: Listener, from_hz: f32, to_hz: f32) -> (f32, f32) {
+    let width = l.rate / WINDOW.to_f32()
+    let first = std.num.max<u64>((from_hz / width).round().to_u64(), 1)
+    let end = std.num.min<u64>(std.num.max<u64>((to_hz / width).round().to_u64(), first + 1), WINDOW / 2)
+    if first >= end { return (0.0, 0.0) }
+    let (power, rise) = (0.0f32, 0.0f32)
+    // Compressed, so a rise from quiet counts like one from loud, and scaled by the recent peak,
+    // so a quiet mix is timed exactly like a loud one.
+    // The floor keeps the first sound after silence from counting as an enormous hit.
+    let gain = 120.0 / std.f32.max(l.level.peak, 0.01)
+    for k in first..end {
+        let magnitude = l.re[k]
+        power += magnitude * magnitude
+        let grown = std.f32.ln((1.0 + gain * magnitude) / (1.0 + gain * l.before[k]))
+        if grown > 0.0 { rise += grown }
+    }
+    (std.f32.sqrt(power), rise / (end - first).to_f32())
+}
+
+priv fn hear_hop(mut l: Listener) {
+    let seconds = HOP.to_f32() / l.rate
+    l.wave_peak = std.f32.max(l.wave_peak * std.f32.exp(0.0 - seconds / 8.0), SILENCE)
+    for i in WINDOW - HOP..WINDOW { l.wave_peak = std.f32.max(l.wave_peak, l.recent[i].abs()) }
+    for i in 0..WINDOW {
+        l.re[i] = l.recent[i] * l.window[i]
+        l.im[i] = 0.0
+    }
+    audio.fft_radix2_inplace(mut l.re, mut l.im, WINDOW)
+    // Magnitudes scaled so a full-scale sine reads 1 in its bin.
+    let scale = 4.0 / WINDOW.to_f32()
+    for k in 0..WINDOW / 2 { l.re[k] = std.f32.sqrt(l.re[k] * l.re[k] + l.im[k] * l.im[k]) * scale }
+
+    hear_bars(mut l, seconds)
+    let (bass, low_rise) = scan(l, 30.0, 150.0)
+    let (mid, mid_rise) = scan(l, 180.0, 4000.0)
+    let (high, high_rise) = scan(l, 6000.0, 16000.0)
+    for k in 0..WINDOW / 2 { l.before[k] = l.re[k] }
+
+    let level = std.f32.sqrt(bass * bass + mid * mid + high * high)
+    l.level.hear(level, seconds)
+    l.bass.hear(bass, seconds)
+    l.mid.hear(mid, seconds)
+    l.high.hear(high, seconds)
+    l.kick.hear(low_rise, l.bass, seconds, 0.16)
+    l.snare.hear(mid_rise, l.mid, seconds, 0.16)
+    l.hat.hear(high_rise, l.high, seconds, 0.06)
+
+    let rise = low_rise + 0.5 * mid_rise + 0.25 * high_rise
+    l.usual += (rise - l.usual) * std.f32.min(seconds / 0.5, 1.0)
+    l.rises[l.hops % HISTORY] = std.f32.max(rise - l.usual, 0.0)
+    // Weighted by how loud the bass is, so a hi-hat's rumble does not pass for a kick.
+    l.thumps[l.hops % HISTORY] = low_rise * bass / l.bass.peak + 0.1 * mid_rise
+    let keep = std.f32.exp(0.0 - seconds / MEMORY)
+    for i in 0..SLICES { l.landed[i] *= keep }
+    if l.drift.abs() < 0.1 {
+        let slice = (std.f64.fract(l.beat) * SLICES.to_f64()).to_u64()
+        l.landed[slice % SLICES] += l.thumps[l.hops % HISTORY]
+    }
+    l.hops += 1
+    watch_for_build(mut l, seconds)
+    watch_for_drop(mut l, seconds)
+    if l.hops % TEMPO_EVERY == 0 && l.hops >= HISTORY / 4 { find_tempo(mut l) }
+}
+
+/// Follows the tension: up while the bass is thin and the rest grows brighter than it was, held on a
+/// plateau, and down when the bass is simply back.
+priv fn watch_for_build(mut l: Listener, seconds: f32) {
+    let playing = l.level.now > SILENCE
+    l.bass_slow += (l.bass.now / l.bass.peak - l.bass_slow) * seconds / THIN_OVER
+    let decibels = 10.0 * std.f32.log10(std.f32.max(l.high.now / l.high.peak, 0.03)) + 10.0 * std.f32.log10(std.f32.max(l.mid.now / l.mid.peak, 0.03))
+    if l.hops == 1 { l.bright = decibels; l.bright_before = decibels }
+    l.bright += (decibels - l.bright) * seconds / BRIGHT_NOW
+    l.bright_before += (decibels - l.bright_before) * seconds / BRIGHT_BEFORE
+    // Short kicks without a bass line are thin on average, but at full strength they are no breakdown.
+    // The kicks of a build-up have lost their bass.
+    l.since_full = if l.bass.now > FULL_BASS * l.bass.peak { 0.0 } else { l.since_full + seconds * l.bpm / 60.0 }
+    let kicking = l.since_full < FULL_LASTS
+    let thin = if playing && !kicking { std.f32.clamp((BASS_THERE - l.bass_slow) / (BASS_THERE - BASS_GONE), 0.0, 1.0) } else { 0.0 }
+    let rising = std.f32.clamp((l.bright - l.bright_before - 0.4) / 1.3, 0.0, 1.0) * thin
+    l.build += rising * (1.0 - l.build) * seconds / 1.1
+    if rising < 0.1 { l.build -= l.build * seconds / (if thin > 0.3 { 20.0 } else { 0.2 }) }
+    l.built = std.f32.max(l.built * std.f32.exp(0.0 - seconds / 2.0), l.build)
+    l.breakdown += (thin - l.breakdown) * seconds / 0.5
+}
+
+/// A drop is the bass coming back after at least a bar and a half without it, or after two beats when a
+/// build-up led there.
+priv fn watch_for_drop(mut l: Listener, seconds: f32) {
+    let playing = l.level.now > SILENCE
+    l.bass_now += (l.bass.now / l.bass.peak - l.bass_now) * std.f32.min(seconds / 0.12, 1.0)
+    if l.bass_now < 0.22 && playing { l.quiet_for += seconds }
+    if l.bass_now > 0.38 {
+        let beats = l.quiet_for * l.bpm / 60.0
+        if beats > 6.0 || (beats > 2.0 && l.built > 0.4) {
+            l.drop = 1.0
+            l.build = 0.0
+            l.built = 0.0
+            l.breakdown = 0.0
+            l.bass_slow = BASS_THERE
+        }
+        l.quiet_for = 0.0
+    }
+}
+
+/// The kick `ago` hops back, between hops where needed.
+@inline
+priv fn thump_at(l: Listener, ago: f32) -> f32 {
+    let whole = ago.to_u64()
+    let part = ago - whole.to_f32()
+    let newest = l.hops - 1 + HISTORY
+    l.thumps[(newest - whole) % HISTORY] * (1.0 - part) + l.thumps[(newest - whole - 1) % HISTORY] * part
+}
+
+/// How well beats of `lag` hops explain the history: the match at one to four beats apart.
+priv fn tempo_score(l: Listener, lag: f32) -> f32 {
+    let (sum, weight) = (0.0f32, 0.0f32)
+    for k in [1u64, 2, 4, 8] {
+        let at = lag * k.to_f32()
+        let whole = at.to_u64()
+        if whole >= MAX_LAG { break }
+        let part = at - whole.to_f32()
+        sum += l.lags[whole] * (1.0 - part) + l.lags[whole + 1] * part
+        weight += 1.0
+    }
+    let bpm = 60.0 * l.rate / HOP.to_f32() / lag
+    // Half and double tempo match almost as well; lean towards the range people dance to.
+    let away = std.f32.log2(bpm / 145.0) / 0.7
+    sum / weight * std.f32.exp(0.0 - 0.5 * away * away)
+}
+
+/// The best tempo from `low` to `high` BPM and its score.
+priv fn best_tempo(l: Listener, low: f32, high: f32, step: f32) -> (f32, f32) {
+    let (best, best_score) = (low, 0.0f32)
+    let bpm = low
+    while bpm <= high {
+        let score = tempo_score(l, 60.0 * l.rate / HOP.to_f32() / bpm)
+        if score > best_score { best = bpm; best_score = score }
+        bpm += step
+    }
+    (best, best_score)
+}
+
+priv fn find_tempo(mut l: Listener) {
+    let count = std.num.min<u64>(l.hops, HISTORY)
+    let oldest = l.hops - count
+    let mean: f32 = 0.0
+    for i in 0..count { mean += l.rises[i] }
+    mean /= count.to_f32()
+    let last_lag = std.num.min<u64>(MAX_LAG + 1, count - 1)
+    for lag in 0..MAX_LAG + 2 {
+        let sum: f32 = 0.0
+        if lag <= last_lag {
+            for i in lag..count {
+                sum += (l.rises[(oldest + i) % HISTORY] - mean) * (l.rises[(oldest + i - lag) % HISTORY] - mean)
+            }
+            sum /= (count - lag).to_f32()
+        }
+        l.lags[lag] = sum
+    }
+    if l.level.now < SILENCE || l.lags[0] <= 0.000001 { return }
+
+    let per_minute = 60.0 * l.rate / HOP.to_f32()
+    let (coarse, _) = best_tempo(l, SLOWEST_BPM, FASTEST_BPM, 0.5)
+    let (best, best_score) = best_tempo(l, coarse - 0.5, coarse + 0.5, 0.05)
+    // Weak evidence may start a tempo but not move one, or breakdowns would knock it off.
+    if best_score < (if l.locked && l.hops >= HISTORY { 0.12 } else { 0.05 }) * l.lags[0] { return }
+
+    if !l.locked {
+        l.bpm = best
+        l.locked = true
+    } else if (best / l.bpm - 1.0).abs() < 0.02 {
+        l.bpm += (best - l.bpm) * 0.3
+        l.rival_votes = 0
+    } else {
+        // A different tempo has to win clearly, and keep winning for about three seconds.
+        if best_score < 1.15 * tempo_score(l, per_minute / l.bpm) { return find_beat(mut l, per_minute / l.bpm, count) }
+        l.rival_votes = if (best / std.f32.max(l.rival, 1.0) - 1.0).abs() < 0.02 { l.rival_votes + 1 } else { 1 }
+        l.rival = best
+        // Early on, before there is a full history, one second is enough.
+        if l.rival_votes < (if l.hops < HISTORY { 3 } else { 9 }) { return }
+        l.bpm = best
+        l.rival_votes = 0
+        l.trust_from = l.hops + HISTORY / 2
+    }
+    find_beat(mut l, per_minute / l.bpm, count)
+}
+
+/// Slides a comb of past beats over the history; where it catches the most rise is the beat.
+priv fn find_beat(mut l: Listener, lag: f32, count: u64) {
+    let (best, best_sum) = (0.0f32, 0.0f32)
+    // How far back the running beat says the last one was, to favour staying put.
+    let expected = std.f64.fract(l.beat).to_f32() * lag
+    let (total, tried) = (0.0f32, 0.0f32)
+    let offset: f32 = 0.0
+    while offset < lag {
+        let (sum, weight) = (0.0f32, 1.0f32)
+        let ago = offset
+        while ago < (count - 2).to_f32() && weight > 0.1 {
+            sum += thump_at(l, ago) * weight
+            weight *= 0.88
+            ago += lag
+        }
+        total += sum
+        tried += 1.0
+        let away = (offset - expected).abs() / lag
+        if std.f32.min(away, 1.0 - away) < 0.15 { sum *= 1.25 }
+        if sum > best_sum { best = offset; best_sum = sum }
+        offset += 0.25
+    }
+    // Without a clear kick, as in a breakdown, the running beat is the better guess.
+    if best_sum < CLEAR_BEAT * total / tried { return }
+    let since_beat = best + THUMP_DELAY + l.pending.to_f32() / HOP.to_f32()
+    let measured = (since_beat / lag).to_f64()
+    let raw = measured - std.f64.fract(l.beat)
+    let error = raw - std.f64.round(raw)
+    if error.abs() < 0.15 {
+        l.drift = error
+        return
+    }
+    // Until there is a full history to go by, follow the comb and start the record over.
+    if l.hops < l.trust_from {
+        l.drift = error
+        for i in 0..SLICES { l.landed[i] = 0.0 }
+        return
+    }
+    // Off-beat bass can pass for the beat for a whole section, so a big move needs the long record
+    // to agree: kicks must have been landing elsewhere clearly more than on the running beat.
+    let (place, most) = (0u64, 0.0f32)
+    for i in 0..SLICES {
+        let here = landed_near(l, i)
+        if here > most { place = i; most = here }
+    }
+    if place == 0 || most < 1.15 * landed_near(l, 0) { return }
+    let shift = place.to_f64() / SLICES.to_f64()
+    l.drift = std.f64.round(shift) - shift
+    // The record is kept in running-beat time, so it turns with the beat.
+    for _ in 0..place {
+        let first = l.landed[0]
+        for i in 1..SLICES { l.landed[i - 1] = l.landed[i] }
+        l.landed[SLICES - 1] = first
+    }
+}
+
+/// The kick recorded in slice `i` and the two beside it.
+priv fn landed_near(l: Listener, i: u64) -> f32 {
+    l.landed[(i + SLICES - 1) % SLICES] + l.landed[i] + l.landed[(i + 1) % SLICES]
+}

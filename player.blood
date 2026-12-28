@@ -1,0 +1,1105 @@
+/// The graph made ready to run: once a frame it works out every number, draws every drawing and
+/// writes the list of GPU passes. Drawings are shape lists in one shared arena; an effect turns
+/// its input into a picture, which travels on as a single shape showing it.
+namespace livebeat
+
+/// The twin of `VizPass` in `native/viz.h`.
+@repr(u32) @derive(Copy, Show, Eq)
+pub enum PassKind { Draw, Trails, Glow, Vignette, Mask, Shader, Finish, Blend, Colour, Kaleidoscope, Blur, Split, Mirror, Glitch, Gradient, Stir, Sparks, More, Solid, Tunnel, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut }
+
+@repr(C) @derive(Copy, Show)
+pub struct Pass {
+    pub kind: PassKind
+    pub target: u32 = 0
+    pub source: u32 = 0
+    pub second: u32 = 0
+    pub first: u32 = 0
+    pub count: u32 = 0
+    pub a: f32 = 0.0
+    pub b: f32 = 0.0
+    pub c: f32 = 0.0
+    pub d: f32 = 0.0
+    pub e: f32 = 0.0
+    pub f: f32 = 0.0
+    pub g: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+/// Slots: images, then videos and folders, then two pictures to gather an effect's inputs in, and
+/// the rest for results. An effect only holds one while it is visible, so any number can wait in
+/// scenes a Switch does not show.
+pub const IMAGES: u64 = 32
+priv const MEDIA: u64 = 16
+priv const GATHER: u64 = IMAGES + MEDIA
+priv const FIRST_RESULT: u64 = GATHER + 2
+priv const SLOTS: u64 = 120
+/// Nodes with particles visible at once.
+priv const CLOUDS: u64 = 8
+/// Where particles are born when a drawing comes in, after the choices of "from".
+priv const FROM_DRAWING: u32 = 4
+priv const NONE: u64 = std.u64.MAX
+priv const MAX_PASSES: u64 = 256
+/// Long enough for a frame that is far too heavy to hold up the ones after it.
+priv const TRIAL: u64 = 10
+/// How long the cue stands still after costing the show a frame, in frames: at first and at most.
+priv const REST: u64 = 240
+priv const LONGEST_REST: u64 = 3600
+
+/// Where a knob's `x` comes from: a number of an earlier step, or a MIDI or OSC control.
+@derive(Copy)
+priv enum Wire { Number { step: u64, number: u64 }, Control { place: u64 } }
+
+/// Room for the values of all controls, `MAX_CONTROLS` in `native/control.m`.
+priv const CONTROLS: u64 = 1024
+
+/// Shapes in the arena.
+@derive(Copy, Show, Eq)
+pub struct Range { pub first: u64, pub count: u64 }
+
+/// Where a Switch is in its round.
+@derive(Copy)
+priv struct Turn {
+    now: u64 = 0
+    /// The input shown before, for the fade.
+    before: u64 = 0
+    /// When the present input came, in the music's seconds.
+    came: f32 = 0.0
+    changes: u32 = 0
+    /// Someone asked for the next one.
+    asked: bool = false
+}
+
+/// What a node remembers from frame to frame, also across edits.
+priv struct Memory {
+    turn: Turn = Turn {}
+    tally: Tally = Tally {}
+    envelope: Envelope = Envelope {}
+    /// The level of a Smooth, the count of a Counter, the seed of a Random, the presses of a control.
+    number: f32 = 0.0
+    /// Whether `number` was set, or whether a control is held down.
+    set: bool = false
+    /// The second a video or shader is at.
+    place: f64 = 0.0
+    /// The picture of a folder that shows, the one that comes, and how many changes that took.
+    now: u64 = 0
+    next: u64 = 1
+    walked: f32 = 0.0
+}
+
+/// A scene, ready to be shown.
+@derive(Copy)
+pub struct Cue {
+    pub id: u64
+    /// The control that shows it, and how far that must go. A pad counts however softly it is hit.
+    priv place: Option<u64> = .None
+    priv over: f32 = 0.5
+    /// Whether the control is past that already. One just learned is still held.
+    priv down: bool = true
+}
+
+/// How long something lasts already: when it started, in the music's seconds and beats.
+@derive(Copy)
+priv struct Since { time: f32 = 0.0, beat: f32 = 0.0 }
+
+/// A shared value, ready to run.
+pub struct Common { priv id: u64, priv formula: Formula, priv place: Option<u64> }
+
+@derive(Copy, Eq)
+priv enum Goal { Next, Any, Back, Scene { id: u64 } }
+
+/// A rule, ready to run. `down` is whether its formula was over half already.
+pub struct Mover { priv id: u64, priv scene: Option<u64>, priv formula: Formula, priv goal: Goal, priv down: bool }
+
+/// Seconds after a rule was changed in which none does anything, so half a number typed never cuts the show.
+priv const GRACE: f32 = 2.0
+
+/// One node, ready to run.
+pub struct Step {
+    pub id: u64
+    priv scene: u64
+    priv job: Job
+    priv formulas: Vec<Formula>
+    priv lows: Vec<f32>
+    priv highs: Vec<f32>
+    priv wires: Vec<Option<Wire>>
+    /// The steps its drawings come from.
+    priv drawings: Vec<Option<u64>>
+    priv words: str
+    /// The formula of a Maths node.
+    priv maths: Formula
+    /// The slot of an image, video or folder, or the place of a shader.
+    priv slot: u64
+    priv aspect: f32
+    /// Places among the choices of its settings: how a picture fits, and whatever else it has.
+    priv fit: u64
+    priv choice: u64
+    /// The same for a node with several, in the order of its settings.
+    priv picks: [u64; 4]
+    /// Where an effect's result goes, while it is visible. Trails has two.
+    priv pictures: [u64; 2]
+    /// Where its particles are, while they are visible.
+    priv cloud: u64
+    priv count: Count
+    priv wave: Wave
+    priv shuffled: bool
+    priv memory: Memory
+    /// Whether its last knob is Skip, and what that says now.
+    priv can_skip: bool
+    pub skipped: bool
+    /// Whether its drawing reaches the output this frame; the rest only work out their numbers.
+    priv seen: bool
+    /// Whether a trail has a last frame of its own yet, or particles have started.
+    priv warm: bool
+
+    pub values: Vec<f32>
+    pub numbers: Vec<f32>
+    pub drawn: Range
+}
+
+pub struct Player {
+    pub steps: Vec<Step>
+    priv cues: Vec<Cue>
+    /// The scene on screen, and the one it fades from: the same one when nothing fades.
+    pub scene: u64
+    priv left: u64
+    /// When it came, in the music's seconds, and how long it takes.
+    priv came: f32
+    priv fade: f32
+    /// How it comes, as numbered by [[STYLES]], and whether it turned around halfway.
+    priv style: u64
+    priv turned: bool
+    /// The seconds and style of the next change.
+    priv next_fade: f32
+    priv next_style: u64
+    /// The scene to show next.
+    priv asked: Option<u64>
+    /// How long the scene on screen and the one that leaves have been there. Unset until the next frame.
+    priv since: Since
+    priv left_since: Since
+    priv is_new: bool
+    /// The scene shown before this one.
+    priv prior: u64
+    priv commons: Vec<Common>
+    /// The shared values of this frame.
+    pub shared: [f32; 32]
+    priv movers: Vec<Mover>
+    priv auto: bool
+    /// When the rules were last changed or switched on. Unset until the next frame.
+    priv ruled: Since
+    priv is_ruled: bool
+    /// How often a rule moved the show on.
+    priv moves: u32
+    /// The scene being prepared, drawn beside the show for the window only, and whether this frame does.
+    priv cue: Option<u64>
+    priv cue_drawn: bool
+    /// Frames the cue still stands still, after the GPU could not keep up with both, and how many it did last time.
+    pub rest: u64
+    priv rested: u64
+    /// Frames left of trying the cue out: one is drawn, then none until it is clear what that did.
+    priv trial: u64
+    priv arena: Vec<stage.Shape>
+    priv used: u64
+    priv passes: Vec<Pass>
+    priv pass_count: u64
+    priv frame: u64
+    /// Every MIDI and OSC control's value.
+    priv controls: Vec<f32>
+    /// The slots of results in use.
+    priv taken: Vec<bool>
+    priv clouds: [bool; 8]
+    /// Whether more effects are visible at once than there are slots.
+    pub crowded: bool
+    /// What [[Listener.sound]] wrote for this frame.
+    pub sound: Vec<f32>
+}
+
+/// Something wrong with one node, for the window to show on it.
+pub struct Trouble { pub node: u64, pub message: str }
+
+pub fn Player.new() -> Player {
+    Player {
+        steps: [], cues: [], scene: 0, left: 0, came: 0.0, fade: 0.0, style: 0, turned: false, next_fade: 0.0, next_style: 0, asked: .None, since: Since {}, left_since: Since {}, is_new: true, prior: 0, commons: [], shared: [0.0; 32], movers: [], auto: false, ruled: Since {}, is_ruled: false, moves: 0, cue: .None, cue_drawn: false, rest: 0, rested: 0, trial: TRIAL, arena: Vec.filled(stage.MAX_SHAPES, stage.Shape {}), used: 0
+        passes: Vec.filled(MAX_PASSES, Pass { kind: .Finish }), pass_count: 0, frame: 0, controls: Vec.filled(CONTROLS, 0.0f32), taken: Vec.filled(SLOTS, false), clouds: [false; 8], crowded: false, sound: Vec.filled(SOUND, 0.0f32)
+    }
+}
+
+/// Makes `g` ready. Nodes that cannot run are left out, each with a [[Trouble]]; the rest still do.
+pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Renderer, std.sys.Fs } {
+    let steps: Vec<Step> = []
+    let troubles: Vec<Trouble> = []
+    for id in g.order() {
+        let .Some(i) = g.at(id) else { continue }
+        let n = g.nodes[i]
+        let .Some(kind) = kind_named(kinds, n.kind) else {
+            troubles.push(Trouble { node: id, message: "there is no nodes/${n.kind}, or it is not built yet" })
+            continue
+        }
+        let s = Step {
+            id, scene: n.scene, job: kind.job, formulas: [], lows: [k.low for k in kind.knobs], highs: [k.high for k in kind.knobs], wires: [], drawings: []
+            words: "", maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false
+            values: Vec.filled(kind.knobs.len(), 0.0f32), numbers: Vec.filled(kind.numbers.len(), 0.0f32), drawn: Range { first: 0, count: 0 }
+        }
+        for k in kind.knobs {
+            // The window only saves formulas that parse; a file edited by hand may hold any.
+            let formula = g.parse(formula_of(n, k)) catch { FormulaError { message } => {
+                troubles.push(Trouble { node: id, message: "${k.name}: $message" })
+                Formula.zero()
+            } }
+            s.formulas.push(move formula)
+            s.wires.push(match control_of(n, k.name) {
+                .Some(key) => { let place = Renderer.control(key); if place < CONTROLS { .Some(Wire.Control { place }) } else { .None } }
+                .None => wire_into(g, kinds, steps, id, k.name)
+            })
+        }
+        for name in kind.drawings {
+            s.drawings.push(match g.cable_into(id, name) { .Some(c) => steps.find_index { t => t.id == c.from }, .None => .None })
+        }
+        for w in 0..kind.words.len() {
+            let word = kind.words[w]
+            let choices = word_choices(n.kind, word)
+            let picked = word_of(n, word)
+            let place = choices.find_index { c => c == picked } ?? 0
+            if w < 4 { s.picks[w] = place }
+            match word {
+                "count" => s.count = count_named(picked)
+                "wave" => s.wave = wave_named(picked)
+                "order" => s.shuffled = place == 1
+                "fit" => s.fit = place
+                _ => { if !choices.is_empty() { s.choice = place } }
+            }
+        }
+        if kind.job is .Image | .Folder | .Video | .Camera | .Receive | .Shader | .Solid | .Model {
+            s.slot = match kind.job {
+                .Image => Renderer.image_load(word_of(n, "file"))
+                .Folder => Renderer.folder_open(id, word_of(n, "folder"))
+                .Video => Renderer.video_open(id, word_of(n, "file"))
+                .Solid => Renderer.body_make(s.picks[0].to_u32())
+                .Model => Renderer.model_load(word_of(n, "file"))
+                .Camera => Renderer.live_open(1, word_of(n, CAMERA))
+                .Receive => Renderer.live_open(0, word_of(n, "source"))
+                _ => NONE
+            }
+            let problem = if kind.job == .Shader { load_shader(mut s, word_of(n, "file")) } else if s.slot == NONE { last_native_error() } else { "" }
+            if !problem.is_empty() { troubles.push(Trouble { node: id, message: problem }) }
+            if kind.job == .Image && s.slot != NONE { s.aspect = Renderer.image_aspect(s.slot) }
+        }
+        match kind.job {
+            .Text => s.words = word_of(n, "words")
+            .Maths => {
+                s.maths = try { g.parse(word_of(n, "formula"))? } catch { FormulaError { message } => {
+                    troubles.push(Trouble { node: id, message })
+                    Formula.zero()
+                } }
+            }
+            _ => ()
+        }
+        steps.push(move s)
+    }
+    (move steps, move troubles)
+}
+
+/// The scenes of `g`, with the controls that show them.
+pub fn cues_of(g: Graph) -> Vec<Cue> needs { Renderer } {
+    let cues: Vec<Cue> = []
+    for s in g.scenes {
+        let place = if s.control.is_empty() { NONE } else { Renderer.control(s.control) }
+        cues.push(Cue { id: s.id, place: if place < CONTROLS { .Some(place) } else { .None }, over: if s.control.contains(" note ") { 0.0 } else { 0.5 } })
+    }
+    cues
+}
+
+/// The shared values of `g`, with their controls. The window says what is wrong with one that does not parse.
+pub fn commons_of(g: Graph) -> Vec<Common> needs { Renderer } {
+    let all: Vec<Common> = []
+    for s in g.shared {
+        let place = if s.control.is_empty() { NONE } else { Renderer.control(s.control) }
+        all.push(Common { id: s.id, formula: g.parse(s.formula) ?? Formula.zero(), place: if place < CONTROLS { .Some(place) } else { .None } })
+    }
+    all
+}
+
+pub fn movers_of(g: Graph) -> Vec<Mover> {
+    let all: Vec<Mover> = []
+    for r in g.rules {
+        let goal: Goal = match r.to { "any" => .Any, "back" => .Back, _ => if scene_in(r.to) is .Some(id) { .Scene { id } } else { .Next } }
+        all.push(Mover { id: r.id, scene: r.scene, formula: g.parse(r.formula) ?? Formula.zero(), goal, down: false })
+    }
+    all
+}
+
+/// Reads, completes and compiles a shader; returns what went wrong, or nothing.
+priv fn load_shader(mut s: Step, file: str) -> str needs { Renderer, std.sys.Fs } {
+    if file.is_empty() { return "no shader chosen" }
+    let source = std.sys.Fs.read_text(file) catch {
+        std.sys.IoError { path, kind } => return "could not read $path: $kind",
+        std.Malformed { .. } => return "$file is not text",
+    }
+    let glsl = wrap_shadertoy(source) catch { NotShadertoy {} => return "$file has no main or mainImage, so it draws nothing" }
+    s.slot = Renderer.shader_load(glsl)
+    if s.slot == NONE { last_native_error() } else { "" }
+}
+
+priv fn wire_into(g: Graph, kinds: [Kind], steps: [Step], to: u64, input: str) -> Option<Wire> {
+    let .Some(cable) = g.cable_into(to, input) else { return .None }
+    let .Some(step) = steps.find_index { t => t.id == cable.from } else { return .None }
+    let .Some(from) = g.at(cable.from) else { return .None }
+    let .Some(kind) = kind_named(kinds, g.nodes[from].kind) else { return .None }
+    let .Some(number) = kind.numbers.find_index { n => n == cable.output } else { return .None }
+    .Some(.Number { step, number })
+}
+
+/// Whether a step belongs to the show itself, not to the cue or a scene that waits.
+pub fn Player.is_live(s: Player, i: u64) -> bool { s.steps[i].scene == s.scene || s.steps[i].scene == s.left }
+
+/// Marks the steps whose drawing the output or the cue shows this frame, so nothing is drawn for an input a
+/// Switch hides. Steps come after what they take from, so one walk backwards finds them all.
+priv fn mark_seen(mut s: Player, time: f32) {
+    for i in 0..s.steps.len() { s.steps[i].seen = s.steps[i].job == .Output && (s.is_live(i) || s.cue_drawn && s.cue == .Some(s.steps[i].scene)) }
+    for back in 0..s.steps.len() {
+        let i = s.steps.len() - 1 - back
+        if !s.steps[i].seen { continue }
+        let hides = s.steps[i].job == .Switch
+        let turn = s.steps[i].memory.turn
+        let fading = hides && blend(s.steps[i], time) < 1.0
+        for d in 0..s.steps[i].drawings.len() {
+            // A skipped node only passes its first drawing on, and a skipped Switch the one it has.
+            if s.steps[i].skipped && d != (if hides { turn.now } else { 0 }) { continue }
+            if hides && d != turn.now && !(fading && d == turn.before) { continue }
+            if s.steps[i].drawings[d] is .Some(from) { s.steps[from].seen = true }
+        }
+    }
+}
+
+/// How far a Switch has faded over to its present input, 0 to 1.
+priv fn blend(s: Step, time: f32) -> f32 {
+    let (fade, gone) = (s.values[1], time - s.memory.turn.came)
+    // Time only runs backwards when the listener starts over.
+    if s.memory.turn.before == s.memory.turn.now || fade <= 0.0 || gone < 0.0 { 1.0 } else { std.f32.min(gone / fade, 1.0) }
+}
+
+/// Counts for a Switch and moves it on when its time has come.
+priv fn take_turn(mut s: Step, music: stage.Music) {
+    let t = s.memory.turn
+    let due = s.memory.tally.due(s.count, s.values[0], s.values[2], music, t.asked)
+    t.asked = false
+    if due || s.drawings[t.now] is .None {
+        let next = next_input(s.drawings, t.now, if s.shuffled && due { .Some(t.changes) } else { .None })
+        if next != t.now {
+            // Nothing to fade from when the cable of the present input was pulled.
+            t.before = if due { t.now } else { next }
+            t.came = music.time
+            t.now = next
+            t.changes = t.changes.wrapping_add(1)
+        }
+    }
+    s.memory.turn = t
+}
+
+/// Works out the numbers of a node made for that, from its knobs.
+priv fn give_numbers(mut s: Step, music: stage.Music, seconds: f32) {
+    let k = s.values.view_of()
+    let m = s.memory.clone()
+    match s.job {
+        .Smooth => {
+            m.number = if m.set { approach(m.number, k[0], if k[0] > m.number { k[1] } else { k[2] }, seconds) } else { k[0] }
+            m.set = true
+            s.numbers[0] = m.number
+        }
+        .Lfo => s.numbers[0] = k[2] + (k[3] - k[2]) * s.wave.at(music.beat / k[0] + k[1])
+        .Envelope => s.numbers[0] = m.envelope.follow(k[0], k[1], k[2], k[3], seconds)
+        .Counter => {
+            let wrap = std.f32.floor(k[0])
+            if m.tally.due(s.count, 1.0, k[1], music, false) { m.number += 1.0 }
+            if m.number >= wrap { m.number = 0.0 }
+            s.numbers[0] = m.number
+            s.numbers[1] = m.number / wrap
+        }
+        .Folder => { if m.tally.due(s.count, k[0], k[1], music, false) { m.number += 1.0 } }
+        .Random => {
+            if m.tally.due(s.count, k[0], k[1], music, false) { m.number += 1.0 }
+            s.numbers[0] = k[2] + (k[3] - k[2]) * stage.random(m.number.to_u32(), 100 + s.id.to_u32())
+        }
+        .Control => {
+            let down = k[0] > 0.5
+            if down && !m.set { m.number += 1.0 }
+            m.set = down
+            s.numbers[0] = k[0]
+            s.numbers[1] = m.number
+        }
+        _ => ()
+    }
+    s.memory = move m
+}
+
+/// The connected input after `now`, or with a `seed` any other connected one; `now` without one.
+priv fn next_input(drawings: Vec<Option<u64>>, now: u64, seed: Option<u32>) -> u64 {
+    let others: u64 = 0
+    for d in 0..drawings.len() { if d != now && drawings[d] is .Some(_) { others += 1 } }
+    if others == 0 { return now }
+    let left = if seed is .Some(n) { std.num.min<u64>((stage.random(n, 77) * others.to_f32()).to_u64(), others - 1) } else { 0 }
+    for ahead in 1..drawings.len() {
+        let d = (now + ahead) % drawings.len()
+        if drawings[d] is .None { continue }
+        if left == 0 { return d }
+        left -= 1
+    }
+    now
+}
+
+/// Replaces the running graph, keeping what its trails and switches remember. A file that cannot be
+/// read, as while its path is being typed, leaves the one before in place.
+pub fn Player.adopt(mut s: Player, move steps: Vec<Step>) {
+    for i in 0..steps.len() {
+        for old in s.steps {
+            if old.id == steps[i].id && old.job == steps[i].job {
+                steps[i].memory = old.memory.clone()
+                steps[i].warm = old.warm
+                // Until the next frame works them out, or the window would show a knob at 0 in between.
+                if old.values.len() == steps[i].values.len() { steps[i].values = old.values.clone() }
+                if old.numbers.len() == steps[i].numbers.len() { steps[i].numbers = old.numbers.clone() }
+                steps[i].drawn = old.drawn
+                steps[i].pictures = old.pictures
+                steps[i].cloud = old.cloud
+                // Another count starts from its own beginning.
+                if old.count != steps[i].count { steps[i].memory.tally = Tally {} }
+                for k in 0..std.num.min<u64>(steps[i].formulas.len(), old.formulas.len()) { steps[i].formulas[k].resume(old.formulas[k]) }
+                steps[i].maths.resume(old.maths)
+            }
+            if old.id == steps[i].id && old.job == steps[i].job && old.job is .Image | .Folder | .Video | .Shader | .Model && steps[i].slot == NONE {
+                steps[i].slot = old.slot
+                steps[i].aspect = old.aspect
+            }
+        }
+    }
+    for t in 0..SLOTS { s.taken[t] = false }
+    for c in 0..CLOUDS { s.clouds[c] = false }
+    for i in 0..steps.len() {
+        for p in steps[i].pictures { if p != NONE { s.taken[p] = true } }
+        if steps[i].cloud != NONE { s.clouds[steps[i].cloud] = true }
+    }
+    s.steps = move steps
+}
+
+/// How the show changes scenes from now on. A change on its way ends as it began.
+pub fn Player.set_transition(mut s: Player, t: Transition) {
+    s.next_fade = t.length()
+    s.next_style = t.number()
+}
+
+/// Replaces the scenes. One that is gone no longer fades out.
+pub fn Player.set_cues(mut s: Player, move cues: Vec<Cue>) {
+    for i in 0..cues.len() { for old in s.cues { if old.id == cues[i].id && old.place == cues[i].place { cues[i].down = old.down } } }
+    s.cues = move cues
+    if s.cue_of(s.left) is .None { s.left = s.scene }
+}
+
+/// Replaces the shared values, keeping what their formulas remember. Goes together with the steps, which
+/// read them by their place.
+pub fn Player.set_shared(mut s: Player, move commons: Vec<Common>) {
+    let values = [0.0f32; 32]
+    for i in 0..commons.len() {
+        for o in 0..s.commons.len() {
+            if s.commons[o].id != commons[i].id { continue }
+            values[i] = s.shared[o]
+            commons[i].formula.resume(s.commons[o].formula)
+        }
+    }
+    s.shared = values
+    s.commons = move commons
+}
+
+/// Replaces the rules, and says whether they may do anything.
+pub fn Player.set_rules(mut s: Player, move movers: Vec<Mover>, auto: bool) {
+    let same = movers.len() == s.movers.len() && auto == s.auto
+    for i in 0..movers.len() {
+        let known = false
+        for old in s.movers {
+            if old.id != movers[i].id || old.formula.text != movers[i].formula.text || old.scene != movers[i].scene { continue }
+            movers[i].formula.resume(old.formula)
+            movers[i].down = old.down
+            known = true
+        }
+        if !known { same = false }
+    }
+    if !same { s.is_ruled = false }
+    s.movers = move movers
+    s.auto = auto
+}
+
+priv fn Player.cue_of(s: Player, id: u64) -> Option<u64> { s.cues.find_index { c => c.id == id } }
+
+/// Fades over to a scene, from the next frame on.
+pub fn Player.show(mut s: Player, id: u64) { s.asked = .Some(id) }
+
+/// Prepares a scene beside the show, or none.
+pub fn Player.cue_up(mut s: Player, scene: Option<u64>) {
+    if s.cue == scene { return }
+    s.cue = scene
+    s.rest = 0
+    s.rested = 0
+    s.trial = TRIAL
+}
+
+/// The scene on screen, or the one asked for that comes with the next frame.
+pub fn Player.heading(s: Player) -> u64 { s.asked ?? s.scene }
+
+/// Shows a scene at once, as when a project opens.
+pub fn Player.cut_to(mut s: Player, id: u64) {
+    s.asked = .None
+    s.scene = id
+    s.left = id
+    s.prior = id
+    s.is_new = true
+}
+
+/// Moves on to the scene asked for, by a control or by [[Player.show]].
+priv fn take_cue(mut s: Player, now: Since) {
+    let time = now.time
+    // Beats only run backwards when the listener starts over.
+    if s.is_new || now.beat < s.since.beat || time < s.since.time { s.since = now; s.is_new = false }
+    if !s.is_ruled || now.beat < s.ruled.beat || time < s.ruled.time { s.ruled = now; s.is_ruled = true }
+    for i in 0..s.cues.len() {
+        let c = s.cues[i]
+        let .Some(place) = c.place else { continue }
+        let down = s.controls[place] > c.over
+        if down && !c.down { s.asked = .Some(c.id) }
+        s.cues[i].down = down
+    }
+    let done = s.faded(time)
+    if done >= 1.0 { s.left = s.scene }
+    let .Some(to) = s.asked else { return }
+    s.asked = .None
+    if to == s.scene || s.cue_of(to) is .None { return }
+    if to == s.left && done < 1.0 {
+        // Back to where it came from: the same change the other way.
+        s.turned = !s.turned
+        s.left = s.scene
+        s.left_since = s.since
+        s.came = time - s.fade * (1.0 - done)
+    } else {
+        // Of two half-gone scenes, the one seen best fades on.
+        if done >= 0.5 { s.left = s.scene; s.left_since = s.since }
+        s.fade = s.next_fade
+        s.style = s.next_style
+        s.turned = false
+        s.came = time
+    }
+    s.prior = s.scene
+    s.scene = to
+    s.since = now
+    if s.cue_of(s.left) is .None || s.fade <= 0.0 { s.left = to }
+}
+
+/// How far the scene on screen has come, 0 to 1.
+priv fn Player.faded(s: Player, time: f32) -> f32 {
+    let gone = time - s.came
+    // Time only runs backwards when the listener starts over.
+    if s.left == s.scene || s.fade <= 0.0 || gone < 0.0 { 1.0 } else { std.f32.min(gone / s.fade, 1.0) }
+}
+
+/// Whether a rule may show a scene by itself: never the one being prepared.
+priv fn Player.may_show(s: Player, id: u64) -> bool { id != s.scene && s.cue != .Some(id) && s.cue_of(id) is .Some(_) }
+
+/// The same for one it was not told by name, which should also have something to show.
+priv fn Player.may_come(s: Player, id: u64) -> bool {
+    if !s.may_show(id) { return false }
+    for t in s.steps { if t.scene == id && t.job == .Output && t.drawings[0] is .Some(_) { return true } }
+    false
+}
+
+/// The scene a rule leads to now.
+priv fn Player.goal(s: Player, goal: Goal) -> Option<u64> {
+    let here = s.cue_of(s.scene) ?? 0
+    let left: u64 = 0
+    match goal {
+        .Scene { id } => return if s.may_show(id) { .Some(id) } else { .None }
+        .Back => return if s.may_show(s.prior) { .Some(s.prior) } else { .None }
+        .Next => ()
+        .Any => {
+            let others: u64 = 0
+            for c in s.cues { if s.may_come(c.id) { others += 1 } }
+            if others > 0 { left = std.num.min<u64>((stage.random(s.moves, 63) * others.to_f32()).to_u64(), others - 1) }
+        }
+    }
+    for ahead in 1..s.cues.len() {
+        let id = s.cues[(here + ahead) % s.cues.len()].id
+        if !s.may_come(id) { continue }
+        if left == 0 { return .Some(id) }
+        left -= 1
+    }
+    .None
+}
+
+/// Asks for another scene when a rule says so.
+priv fn follow_rules(mut s: Player, signals: [f32; 50], now: Since, seconds: f32) {
+    let heard = signals
+    // Switching the rules on counts as arriving, or a scene that is there for long would leave at once.
+    heard[SCENE_BEATS] = std.f32.min(heard[SCENE_BEATS], now.beat - s.ruled.beat)
+    heard[SCENE_TIME] = std.f32.min(heard[SCENE_TIME], now.time - s.ruled.time)
+    let quiet = !s.auto || now.time - s.ruled.time < GRACE
+    for i in 0..s.movers.len() {
+        let holds = s.movers[i].scene is .None || s.movers[i].scene == .Some(s.scene)
+        let on = s.movers[i].formula.value(heard, seconds) > 0.5
+        let due = on && holds && !s.movers[i].down && !quiet
+        s.movers[i].down = !holds || on && !quiet
+        if !due || s.asked is .Some(_) { continue }
+        // With nowhere to go it stays due, for when the scene being prepared is free again.
+        if s.goal(s.movers[i].goal) is .Some(id) { s.asked = .Some(id); s.moves = s.moves.wrapping_add(1) } else { s.movers[i].down = false }
+    }
+}
+
+/// Works out the shared values and puts them where formulas read them.
+priv fn share(mut s: Player, mut signals: [f32; 50], seconds: f32) {
+    for i in 0..s.commons.len() { signals[SHARED + i] = s.shared[i] }
+    for i in 0..s.commons.len() {
+        signals[X] = if s.commons[i].place is .Some(place) { s.controls[place] } else { 0.0 }
+        let value = s.commons[i].formula.value(signals, seconds)
+        s.shared[i] = if value.is_finite() { value } else { 0.0 }
+        signals[SHARED + i] = s.shared[i]
+    }
+    signals[X] = 0.0
+}
+
+/// Works one frame out and draws it; false when the GPU was too busy.
+@budget(max_heap_allocs: 0)
+pub fn Player.run(mut s: Player, music: stage.Music, seconds: f32) -> bool needs { Renderer } {
+    work_out(mut s, music, seconds)
+    let drawn = Renderer.render(s.arena.view_of()[0..s.used], s.passes_view(), s.sound) == 1
+    if drawn { s.frame += 1 }
+    // The show comes first: the cue waits, longer each time, before the frames pile up if possible.
+    if s.rest == 0 && s.cue is .Some(_) && (!drawn && (s.cue_drawn || s.trial > 0) || Renderer.cue_slow() > 1) {
+        s.rested = std.num.min<u64>(std.num.max<u64>(s.rested * 2, REST), LONGEST_REST)
+        s.rest = s.rested
+        s.trial = TRIAL
+    }
+    drawn
+}
+
+/// Fills in this frame's numbers, shapes and passes.
+priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Renderer } {
+    s.used = 0
+    s.pass_count = 0
+    let _ = Renderer.controls_read(mut s.controls)
+    let now = Since { time: music.time, beat: music.beat }
+    take_cue(mut s, now)
+    s.cue_drawn = s.rest == 0 && (s.trial == 0 || s.trial == TRIAL) && s.cue is .Some(id) && id != s.scene
+    if s.rest > 0 { s.rest -= 1 } else if s.trial > 0 && s.cue is .Some(_) { s.trial -= 1 }
+    s.crowded = false
+    let signals = signals_of(music)
+    signals[SCENE_BEATS] = now.beat - s.since.beat
+    signals[SCENE_TIME] = now.time - s.since.time
+    share(mut s, mut signals, seconds)
+    follow_rules(mut s, signals, now, seconds)
+    let leaving = signals
+    leaving[SCENE_BEATS] = std.f32.max(now.beat - s.left_since.beat, 0.0)
+    leaving[SCENE_TIME] = std.f32.max(now.time - s.left_since.time, 0.0)
+    for i in 0..s.steps.len() { run_numbers(mut s, i, music, if s.steps[i].scene == s.left && s.left != s.scene { leaving } else { signals }, seconds) }
+    mark_seen(mut s, music.time)
+    // What is hidden now lets go first, so a scene that comes can have its places.
+    for i in 0..s.steps.len() { if !s.steps[i].seen || s.steps[i].skipped { let_go(mut s, i) } }
+    draw_steps(mut s, true, music, seconds)
+    finish(mut s, music.time)
+    // After the show, so it only takes the room and the pictures that are left.
+    draw_steps(mut s, false, music, seconds)
+    if s.cue_drawn && s.cue is .Some(id) {
+        let (shapes, brightness) = outgoing(s, id)
+        let source = as_picture(mut s, shapes, GATHER)
+        add_pass(mut s, Pass { kind: .Finish, target: 1, source, a: brightness, c: 1.0 })
+    }
+}
+
+/// Draws the steps of the show, or all the others.
+priv fn draw_steps(mut s: Player, live: bool, music: stage.Music, seconds: f32) needs { Renderer } {
+    for i in 0..s.steps.len() {
+        if s.is_live(i) != live { continue }
+        let job = s.steps[i].job
+        if s.steps[i].seen && !s.steps[i].skipped {
+            draw_step(mut s, i, job, music, seconds)
+            continue
+        }
+        let passed = if job == .Switch { s.steps[i].memory.turn.now } else { 0 }
+        s.steps[i].drawn = if s.steps[i].seen && !s.steps[i].drawings.is_empty() { incoming(s, i, passed) } else { Range { first: 0, count: 0 } }
+    }
+}
+
+/// Gives back the pictures and particles of an effect. A trail then starts afresh rather than with an old one.
+priv fn let_go(mut s: Player, i: u64) {
+    for p in s.steps[i].pictures { if p != NONE { s.taken[p] = false } }
+    s.steps[i].pictures = [NONE; 2]
+    if s.steps[i].cloud != NONE { s.clouds[s.steps[i].cloud] = false }
+    s.steps[i].cloud = NONE
+    s.steps[i].warm = false
+}
+
+/// Finds places for the results of a visible effect. False when all are in use. The show takes them
+/// from the cue if it must.
+priv fn claim_pictures(mut s: Player, i: u64, wanted: u64) -> bool {
+    if take_free(mut s, i, wanted) { return true }
+    if !s.is_live(i) || !s.cue_drawn { return false }
+    for j in 0..s.steps.len() { if !s.is_live(j) { let_go(mut s, j) } }
+    take_free(mut s, i, wanted)
+}
+
+priv fn take_free(mut s: Player, i: u64, wanted: u64) -> bool {
+    if s.steps[i].job == .Particles && s.steps[i].cloud == NONE {
+        for c in 0..CLOUDS {
+            if s.clouds[c] { continue }
+            s.clouds[c] = true
+            s.steps[i].cloud = c
+            break
+        }
+        if s.steps[i].cloud == NONE { return false }
+    }
+    for w in 0..wanted {
+        if s.steps[i].pictures[w] != NONE { continue }
+        for slot in FIRST_RESULT..SLOTS {
+            if s.taken[slot] { continue }
+            s.taken[slot] = true
+            s.steps[i].pictures[w] = slot
+            break
+        }
+        if s.steps[i].pictures[w] == NONE { return false }
+    }
+    true
+}
+
+priv fn add_pass(mut s: Player, pass: Pass) {
+    if s.pass_count < MAX_PASSES {
+        s.passes[s.pass_count] = pass
+        s.pass_count += 1
+    }
+}
+
+/// Works out a step's knobs and the numbers it gives.
+priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 50], seconds: f32) needs { Renderer } {
+    let heard = signals
+    for k in 0..s.steps[i].values.len() {
+        heard[X] = match s.steps[i].wires[k] {
+            .Some(.Number { step, number }) => s.steps[step].numbers[number]
+            .Some(.Control { place }) => s.controls[place]
+            .None => 0.0
+        }
+        let value = s.steps[i].formulas[k].value(heard, seconds)
+        let (low, high) = (s.steps[i].lows[k], s.steps[i].highs[k])
+        s.steps[i].values[k] = if value.is_finite() { std.f32.max(low, std.f32.min(value, high)) } else { low }
+    }
+    let job = s.steps[i].job
+    let last = s.steps[i].values.len()
+    s.steps[i].skipped = s.steps[i].can_skip && s.steps[i].values[last - 1] > 0.5
+    if s.steps[i].skipped {
+        // A number passes through too, where there is one to pass.
+        for n in 0..s.steps[i].numbers.len() { s.steps[i].numbers[n] = 0.0 }
+        if job == .Maths || job == .Smooth { s.steps[i].numbers[0] = s.steps[i].values[0] }
+        return
+    }
+    match job {
+        .AudioIn => { for n in 0..SOUNDS { s.steps[i].numbers[n] = signals[n] } }
+        .Maths => {
+            heard[X] = s.steps[i].values[0]
+            heard[Y] = s.steps[i].values[1]
+            let result = s.steps[i].maths.value(heard, seconds)
+            s.steps[i].numbers[0] = if result.is_finite() { result } else { 0.0 }
+        }
+        .Custom { handle } if s.steps[i].numbers.len() > 0 => {
+            let _ = Renderer.node_numbers(handle, music, s.steps[i].values.view_of()[0..last - 1], mut s.steps[i].numbers)
+        }
+        .Switch => take_turn(mut s.steps[i], music)
+        _ => give_numbers(mut s.steps[i], music, seconds)
+    }
+}
+
+/// The shapes arriving at one of a step's drawing inputs.
+priv fn incoming(s: Player, i: u64, input: u64) -> Range {
+    if s.steps[i].drawings[input] is .Some(from) { s.steps[from].drawn } else { Range { first: 0, count: 0 } }
+}
+
+priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: f32) needs { Renderer } {
+    let first = s.used
+    match job {
+        .Custom { handle } => {
+            let source = if s.steps[i].drawings.is_empty() { Range { first: 0, count: 0 } } else { incoming(s, i, 0) }
+            s.used += Renderer.node_draw(handle, music, s.steps[i].values.view_of()[0..s.steps[i].values.len() - 1], mut s.arena, source.first, source.count, first)
+        }
+        .Move => {
+            let source = incoming(s, i, 0)
+            let (scale, x, y, turn, opacity) = (s.steps[i].values[0], s.steps[i].values[1], s.steps[i].values[2], s.steps[i].values[3], s.steps[i].values[4])
+            for j in 0..source.count {
+                let moved = s.arena[source.first + j].place(x, y, scale, turn * stage.TAU).fade(opacity)
+                put(mut s, moved)
+            }
+        }
+        .Repeat => {
+            let source = incoming(s, i, 0)
+            let (radius, turn, scale) = (s.steps[i].values[1], s.steps[i].values[2], s.steps[i].values[3])
+            let copies = s.steps[i].values[0].to_u64()
+            for c in 0..copies {
+                let angle = (c.to_f32() / copies.to_f32() + std.f32.fract(turn)) * stage.TAU
+                let (sn, cs) = std.f32.sin_cos(angle)
+                for j in 0..source.count {
+                    let copy = s.arena[source.first + j].place(radius * cs, radius * sn, scale, angle - stage.TAU * 0.25)
+                    put(mut s, copy)
+                }
+            }
+        }
+        .Layers => {
+            for input in 0..s.steps[i].drawings.len() {
+                pass_on(mut s, incoming(s, i, input), 1.0)
+            }
+        }
+        .Switch => {
+            let (turn, t) = (s.steps[i].memory.turn, blend(s.steps[i], music.time))
+            if t < 1.0 { pass_on(mut s, incoming(s, i, turn.before), 1.0 - t) }
+            pass_on(mut s, incoming(s, i, turn.now), t)
+        }
+        .Image => {
+            let t = s.steps[i]
+            if t.slot != NONE { let shape = picture_shape(t.slot, t.values, t.fit, t.aspect, 0.0); put(mut s, shape) }
+        }
+        .Video | .Folder | .Camera | .Receive => draw_media(mut s, i, job, music, seconds)
+        .Output | .AudioIn | .Maths | .Smooth | .Lfo | .Envelope | .Counter | .Random | .Control => ()
+        _ if job.is_effect() => run_effect(mut s, i, job, music, seconds)
+        _ => {
+            let room = s.arena.len()
+            s.used += draw_from_nothing(job, s.steps[i].values, s.steps[i].words, s.steps[i].choice, s.sound, mut s.arena.items.slice_mut(first, room))
+        }
+    }
+    s.steps[i].drawn = Range { first, count: s.used - first }
+}
+
+/// Draws the shapes of `source` again, `opacity` as solid.
+priv fn pass_on(mut s: Player, source: Range, opacity: f32) {
+    for j in 0..source.count { let same = s.arena[source.first + j].fade(opacity); put(mut s, same) }
+}
+
+priv fn put(mut s: Player, shape: stage.Shape) {
+    if s.used < s.arena.len() { s.arena[s.used] = shape; s.used += 1 }
+}
+
+/// A shape showing the whole of a picture, unchanged.
+priv fn whole(slot: u64) -> stage.Shape {
+    stage.Shape { w: stage.WIDTH * 0.5, h: stage.HEIGHT * 0.5, detail: slot.to_f32(), kind: .Picture }
+}
+
+/// The slot of a picture with exactly these shapes on it. One that shows a whole picture already
+/// needs no pass.
+priv fn as_picture(mut s: Player, shapes: Range, gather: u64) -> u32 {
+    if shapes.count == 1 {
+        let only = s.arena[shapes.first]
+        let same = whole(only.detail.to_u64())
+        if only.kind == .Picture && only.detail >= FIRST_RESULT.to_f32() && only.x == 0.0 && only.y == 0.0 && only.w == same.w && only.h == same.h
+            && only.turned == 0.0 && only.color == same.color && only.light == 0.0 { return only.detail.to_u32() }
+    }
+    add_pass(mut s, Pass { kind: .Draw, target: gather.to_u32(), first: shapes.first.to_u32(), count: shapes.count.to_u32() })
+    gather.to_u32()
+}
+
+/// Tells a video or folder what to show now, and draws what it has.
+priv fn draw_media(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: f32) needs { Renderer } {
+    let slot = s.steps[i].slot
+    if slot == NONE { return }
+    let info = [0.0f32; 4]
+    Renderer.media_info(slot, mut info)
+    let is_live = job is .Camera | .Receive
+    if is_live { () } else if job == .Video {
+        let (speed, beats) = (s.steps[i].values[0], s.steps[i].values[1])
+        if s.steps[i].choice == 1 { s.steps[i].memory.place = (music.beat / beats).to_f64() * info[2].to_f64() }
+        else { s.steps[i].memory.place += (seconds * speed).to_f64() }
+        Renderer.video_want(slot, s.steps[i].memory.place)
+    } else {
+        let count = std.num.max<u64>(info[3].to_u64(), 1)
+        let m = s.steps[i].memory.clone()
+        while m.walked < m.number {
+            m.walked += 1.0
+            m.now = m.next
+            m.next = picture_after(m.now, m.walked, count, s.steps[i].shuffled)
+        }
+        Renderer.folder_want(slot, m.now, m.next)
+        s.steps[i].memory = move m
+    }
+    Renderer.media_info(slot, mut info)
+    // Nothing is decoded yet right after opening it.
+    if info[0] <= 0.0 { return }
+    let first: u64 = if is_live { 0 } else { 2 }
+    let shape = picture_shape(slot, s.steps[i].values.view_of()[first..first + 5], s.steps[i].fit, info[0], info[1])
+    if is_live { shape.inner = live_turn(job, s.steps[i].choice) }
+    put(mut s, shape)
+}
+
+/// How a live picture is turned, for a "flip" choice: 1 mirrors it and 2 puts it upside down. What comes over
+/// Syphon starts with its bottom row, so that is upside down already.
+pub fn live_turn(job: Job, choice: u64) -> f32 { if job == .Receive { [2.0f32, 3.0, 0.0][choice % 3] } else { choice.to_f32() } }
+
+/// The picture that follows `now` at the `n`th change: the next in line, or any other one.
+priv fn picture_after(now: u64, n: f32, count: u64, shuffled: bool) -> u64 {
+    let ahead = if shuffled && count > 2 { (stage.random(n.to_u32(), 55) * (count - 1).to_f32()).to_u64() } else { 0 }
+    (now + 1 + ahead) % count
+}
+
+/// Adds the passes of an effect and puts its result down as one picture.
+priv fn run_effect(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: f32) {
+    let shapes = if s.steps[i].drawings.is_empty() { Range { first: 0, count: 0 } } else { incoming(s, i, 0) }
+    // One shape fades as well by itself.
+    let k = [0.0f32; 8]
+    for n in 0..std.num.min<u64>(s.steps[i].values.len(), 8) { k[n] = s.steps[i].values[n] }
+    if job == .Opacity && shapes.count <= 1 { return pass_on(mut s, shapes, k[0]) }
+    if !claim_pictures(mut s, i, if job == .Trails { 2 } else { 1 }) {
+        s.crowded = true
+        return pass_on(mut s, shapes, 1.0)
+    }
+    let target = s.steps[i].pictures[0]
+    let choice = s.steps[i].choice.to_f32()
+    if job == .Opacity {
+        add_pass(mut s, Pass { kind: .Draw, target: target.to_u32(), first: shapes.first.to_u32(), count: shapes.count.to_u32() })
+        return put(mut s, whole(target).fade(k[0]))
+    }
+    if job == .Shader {
+        s.steps[i].memory.place += (seconds * k[0]).to_f64()
+        if s.steps[i].slot == NONE { return }
+    }
+    if job == .Particles { return run_particles(mut s, i, shapes, target, seconds) }
+    if job is .Solid | .Model | .Tunnel { return run_solid(mut s, i, job, shapes, target) }
+    let has_input = shapes.count > 0
+    let source = if job == .Gradient || (job == .Shader && !has_input) { 0u32 } else { as_picture(mut s, shapes, GATHER) }
+    let pass = Pass { kind: .Glow, target: target.to_u32(), source, a: k[0], b: k[1], c: k[2], d: k[3], e: k[4], f: k[5], g: k[6] }
+    match job {
+        .Trails => {
+            // Two pictures swap roles: last frame's result is read while this one is drawn.
+            let (now, before) = (s.steps[i].pictures[s.frame % 2], s.steps[i].pictures[(s.frame + 1) % 2])
+            pass = Pass { kind: .Trails, target: now.to_u32(), second: before.to_u32(), a: if s.steps[i].warm { k[0] } else { 0.0 }, ..pass }
+            s.steps[i].warm = true
+            target = now
+        }
+        .Mask => pass = Pass { kind: .Mask, second: as_picture(mut s, incoming(s, i, 1), GATHER + 1), ..pass }
+        .Blend => pass = Pass { kind: .Blend, second: as_picture(mut s, incoming(s, i, 1), GATHER + 1), a: choice, b: k[0], ..pass }
+        .Colour => pass = Pass { kind: .Colour, ..pass }
+        .Blur => pass = Pass { kind: .Blur, b: choice, ..pass }
+        .Kaleidoscope => pass = Pass { kind: .Kaleidoscope, b: std.f32.fract(k[1]) * stage.TAU, d: std.f32.fract(k[3]) * stage.TAU, ..pass }
+        .Mirror => pass = Pass { kind: .Mirror, a: choice, ..pass }
+        .Split => pass = Pass { kind: .Split, b: k[1] * stage.TAU, c: choice, ..pass }
+        .Glitch => pass = Pass { kind: .Glitch, c: std.f32.floor(music.time * k[2]), ..pass }
+        .Vignette => pass = Pass { kind: .Vignette, ..pass }
+        .Pixelate => pass = Pass { kind: .Pixelate, h: choice, ..pass }
+        .Halftone => pass = Pass { kind: .Halftone, b: k[1] * stage.TAU, h: choice, ..pass }
+        .Ascii => pass = Pass { kind: .Ascii, ..pass }
+        .Edges => pass = Pass { kind: .Edges, ..pass }
+        .Posterize => pass = Pass { kind: .Posterize, ..pass }
+        // These two go there and back again, so they repeat after 2.
+        .Recolour => pass = Pass { kind: .Recolour, e: std.f32.fract(k[4] * 0.5) * 2.0, ..pass }
+        .Tiles => pass = Pass { kind: .Tiles, b: k[1] * stage.TAU, c: std.f32.fract(k[2] * 0.5) * 2.0, d: std.f32.fract(k[3] * 0.5) * 2.0, h: choice, ..pass }
+        .Warp => pass = Pass { kind: .Warp, c: std.f32.fract(k[2]) * stage.TAU, h: choice, ..pass }
+        .Displace => pass = Pass { kind: .Displace, second: as_picture(mut s, incoming(s, i, 1), GATHER + 1), ..pass }
+        .Tv => pass = Pass { kind: .Tv, ..pass }
+        .Rays => pass = Pass { kind: .Rays, ..pass }
+        .Cut => pass = Pass { kind: .Cut, h: choice, ..pass }
+        .Gradient => pass = Pass { kind: .Gradient, c: k[2] * 0.32, f: k[5] * stage.TAU, g: std.f32.fract(k[6] * 0.5) * 2.0, h: choice, ..pass }
+        .Shader => pass = Pass { kind: .Shader, first: s.steps[i].slot.to_u32(), count: if has_input { 1 } else { 0 }, a: s.steps[i].memory.place.to_f32(), b: seconds, c: k[1], ..pass }
+        _ => ()
+    }
+    add_pass(mut s, pass)
+    put(mut s, whole(target))
+}
+
+/// Moves the particles of a node on and draws them.
+priv fn run_particles(mut s: Player, i: u64, shapes: Range, target: u64, seconds: f32) {
+    let k = [0.0f32; 11]
+    for n in 0..11 { k[n] = s.steps[i].values[n] }
+    let fed = s.steps[i].drawings[0] is .Some(_)
+    let source = if fed { as_picture(mut s, shapes, GATHER) } else { 0u32 }
+    let first = s.steps[i].cloud.to_u32()
+    add_pass(mut s, Pass {
+        kind: .Stir, source, first, count: if fed { FROM_DRAWING } else { s.steps[i].choice.to_u32() }, second: if s.steps[i].warm { 0 } else { 1 }
+        a: k[0] * 1000.0, b: k[2], c: k[3], d: k[4], e: k[5], f: k[6], g: k[7], h: seconds
+    })
+    s.steps[i].warm = true
+    add_pass(mut s, Pass { kind: .Sparks, target: target.to_u32(), first, a: k[1], b: k[8], c: k[9], d: k[10], e: if fed { 1.0 } else { 0.0 } })
+    put(mut s, whole(target))
+}
+
+/// Draws the bodies or the tunnel of a 3D node.
+priv fn run_solid(mut s: Player, i: u64, job: Job, shapes: Range, target: u64) {
+    let k = [0.0f32; 14]
+    for n in 0..std.num.min<u64>(s.steps[i].values.len(), 14) { k[n] = s.steps[i].values[n] }
+    let taken: f32 = if s.steps[i].drawings[0] is .Some(_) { 1.0 } else { 0.0 }
+    let source = if taken > 0.0 { as_picture(mut s, shapes, GATHER) } else { 0u32 }
+    if job == .Tunnel {
+        add_pass(mut s, Pass { kind: .More, a: k[0], b: std.f32.fract(k[1]), c: k[2], d: k[3], e: k[4], f: k[5], g: k[6], h: k[7] })
+        add_pass(mut s, Pass { kind: .Tunnel, target: target.to_u32(), source, a: k[8], b: k[9], c: k[10], d: k[11], e: taken })
+    } else {
+        if s.steps[i].slot == NONE { return }
+        let (arrange, look) = (s.steps[i].picks[1].to_f32(), s.steps[i].picks[2].to_f32())
+        add_pass(mut s, Pass { kind: .More, a: k[8], b: std.f32.fract(k[6]), c: k[7], d: std.f32.fract(k[3]), e: std.f32.fract(k[4]), f: k[0], g: k[2], h: arrange })
+        add_pass(mut s, Pass {
+            kind: .Solid, target: target.to_u32(), source, second: if taken > 0.0 { 1 } else { 0 }, first: s.steps[i].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32()
+            a: k[10], b: k[11], c: k[12], d: k[13], e: k[9], f: look, g: k[1], h: k[5]
+        })
+    }
+    put(mut s, whole(target))
+}
+
+/// Without an output, or with nothing on it, the picture is black.
+priv fn finish(mut s: Player, time: f32) {
+    let (now, brightness) = outgoing(s, s.scene)
+    let source = as_picture(mut s, now, GATHER)
+    if s.left == s.scene { return add_pass(mut s, Pass { kind: .Finish, source, a: brightness, c: 1.0 }) }
+    let (before, its_brightness) = outgoing(s, s.left)
+    let second = as_picture(mut s, before, GATHER + 1)
+    add_pass(mut s, Pass { kind: .Finish, source, second, a: brightness, b: its_brightness, c: s.faded(time), d: s.style.to_f32(), e: if s.turned { 1.0 } else { 0.0 } })
+}
+
+/// What a scene's output shows, and how bright.
+priv fn outgoing(s: Player, scene: u64) -> (Range, f32) {
+    let found: (Range, f32) = (Range { first: 0, count: 0 }, 1.0f32)
+    for i in 0..s.steps.len() { if s.steps[i].job == .Output && s.steps[i].scene == scene { found = (incoming(s, i, 0), s.steps[i].values[0]) } }
+    found
+}
+
+/// This frame's GPU passes.
+pub fn Player.passes_view(s: Player) -> [Pass] { s.passes.view_of()[0..s.pass_count] }
+/// The shapes in `r`, as long as no other frame was worked out since.
+pub fn Player.shapes_view(s: Player, r: Range) -> [stage.Shape] { s.arena.view_of()[r.first..r.first + r.count] }
+/// The step that runs node `id`.
+pub fn Player.step_of(s: Player, id: u64) -> Option<u64> { s.steps.find_index { t => t.id == id } }
+
+/// A bit for every slot of an image, video or folder in use.
+pub fn Player.files(s: Player) -> u64 { places_of(s.steps, false) }
+/// A bit for every shader in use.
+pub fn Player.shaders(s: Player) -> u64 { places_of(s.steps, true) }
+
+/// A bit for every 3D body in use.
+pub fn Player.bodies(s: Player) -> u64 {
+    let places: u64 = 0
+    for t in s.steps { if t.job is .Solid | .Model && t.slot != NONE { places |= 1u64 << t.slot } }
+    places
+}
+
+priv fn places_of(steps: [Step], shaders: bool) -> u64 {
+    let places: u64 = 0
+    for t in steps { if t.job is .Image | .Folder | .Video | .Camera | .Receive | .Shader && (t.job == .Shader) == shaders && t.slot != NONE { places |= 1u64 << t.slot } }
+    places
+}
+
+/// The nodes with a live input, and its slot.
+pub fn Player.live_inputs(s: Player) -> Vec<(u64, u64)> { [(t.id, t.slot) for t in s.steps if t.job is .Camera | .Receive && t.slot != NONE] }
+
+/// Moves the Switch `id` on at the next frame.
+pub fn Player.ask_next(mut s: Player, id: u64) { if s.step_of(id) is .Some(i) { s.steps[i].memory.turn.asked = true } }
+
+/// The nodes left out right now.
+pub fn Player.skipped(s: Player) -> Vec<u64> { [t.id for t in s.steps if t.skipped] }
+
+/// The input every Switch shows, as node id and place.
+pub fn Player.showing(s: Player) -> Vec<(u64, u64)> { [(t.id, t.memory.turn.now) for t in s.steps if t.job == .Switch] }
+
+/// How many screens of pixels the shapes in `r` cost, counted as `plan_runs` in
+/// `native/engine.m` does: a thin ring only costs its band.
+pub fn Player.screens(s: Player, r: Range) -> f32 {
+    let area: f32 = 0.0
+    for shape in s.shapes_view(r) { area += shape_area(shape) }
+    area / (stage.WIDTH * stage.HEIGHT)
+}
+
+priv fn shape_area(s: stage.Shape) -> f32 {
+    let reach = s.stroke * 0.5 + s.glowing + 1.0
+    let round = s.kind is .Disc | .Polygon | .Star | .Arc
+    if round && s.stroke > 0.0 && s.w > 3.0 * reach && s.w > 40.0 { 12.6 * s.w * reach } else { 4.0 * (s.w + reach) * (s.h + reach) }
+}

@@ -1,0 +1,81 @@
+namespace livebeat
+
+/// The formula's value with lows 0.4, highs 0.8, kick 1 and 0.5 through the cable.
+priv fn worth(text: str) -> f32 fails { FormulaError } {
+    let signals = signals_of(stage.Music { volume: 0.5, lows: 0.4, mids: 0.2, highs: 0.8, kick: 1.0 })
+    signals[X] = 0.5
+    let f = Formula.parse(text)?
+    f.value(signals, 0.0)
+}
+
+priv fn close(a: f32, b: f32) -> bool { (a - b).abs() < 0.0001 }
+
+test "formulas read the cable and the sound and follow the usual order" {
+    assert close(worth("x + 0.1")?, 0.6)
+    assert close(worth("lows + 0.1")?, 0.5) && close(worth("Lows + Max(X, 0.1)")?, 0.9)
+    assert close(worth("1 - highs * 0.5 + volume")?, 1.1)
+    assert close(worth("(1 - highs) * 0.5")?, 0.1)
+    assert close(worth("8 / 2 / 2 - 1 - 1")?, 0.0)
+    assert close(worth("-lows * -2")?, 0.8)
+    assert close(worth("mix(0.2, 1, kick) + max(mids, 0.3) + clamp(5, 0, 1)")?, 2.3)
+    assert Formula.parse("max(x, 1)")?.reads(X) && !Formula.parse("max(1, 2)")?.reads(X)
+}
+
+test "a wrong formula says what is wrong" {
+    let cases = [
+        ("bas + 1", "nothing is called \"bas\""), ("lows +", "stops too early"), ("lows + 0.1)", "did not expect \")\"")
+        ("(lows", "never closed"), ("min(lows)", "takes 2 inputs"), ("1.2.3", "not a number"), ("", "stops too early")
+    ]
+    for (text, wanted) in cases {
+        let answer = try Formula.parse(text)
+        assert answer is .Err(e) && e.message.contains(wanted)
+    }
+    let deep = ""
+    for _ in 0u64..40 { deep.push("(1+") }
+    assert (try Formula.parse(deep)) is .Err(_)
+}
+
+test "formulas decide, compare and name their steps" {
+    let cases = [
+        ("if(kick > 0.5, 2, 3)", 2.0f32), ("if(lows >= 0.5, 2, 3)", 3.0), ("lows <= 0.4 and highs > 0.1", 1.0), ("not kick or mids > 0.5", 0.0)
+        ("not not kick", 1.0), ("0.2 + 0.2 == 0.4", 1.0), ("1 != 1", 0.0), ("a = lows * 2; b2 = a + 1; b2 * a", 1.44), ("a = 1; a = a + 1; a", 2.0)
+        ("a = 3\n a * 2", 6.0), ("round(2.6) + floor(2.6)", 5.0), ("2 * (1 > 0) + 1", 3.0), ("If(Kick > 0.5, Lows, 0)", 0.4)
+    ]
+    for (text, wanted) in cases { assert close(worth(text)?, wanted) }
+    assert worth("random(4)")? == worth("random(4.9)")? && worth("random(4)")? != worth("random(5)")?
+    for (text, wanted) in [("lows = 2; lows", "already means"), ("a = 2", "comes a"), ("a = 2; b", "nothing is called"), ("if(1, 2)", "takes 3"), ("and 2", "nothing is called"), ("1 < ", "too early")] {
+        assert (try Formula.parse(text)) is .Err(e) && e.message.contains(wanted)
+    }
+}
+
+test "smooth and toggle remember, and every pulses on the beat" {
+    let signals = signals_of(stage.Music { beat: 0.0, bpm: 120.0 })
+    let f = Formula.parse("smooth(x, 1)")?
+    signals[X] = 1.0
+    assert f.value(signals, 0.1) == 1.0
+    signals[X] = 0.0
+    for _ in 0u64..10 { let _ = f.value(signals, 0.1) }
+    assert close(f.value(signals, 0.0), 0.36788)
+    let again = Formula.parse("smooth(x, 1)")?
+    again.resume(f)
+    assert close(again.value(signals, 0.0), 0.36788)
+
+    let t = Formula.parse("toggle(x)")?
+    let seen = [{ signals[X] = v; t.value(signals, 0.0) } for v in [0.0f32, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0]]
+    assert seen == [0.0f32, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0]
+
+    let e = Formula.parse("every(4)")?
+    assert e.value(signals_of(stage.Music { beat: 8.0, bpm: 120.0 }), 0.0) == 1.0
+    assert e.value(signals_of(stage.Music { beat: 9.0, bpm: 120.0 }), 0.0) < 0.03
+}
+
+test "every signal is read under its own name" {
+    let signals = signals_of(stage.Music { time: 1.0, beat: 2.0, bpm: 3.0, energy: 4.0, volume: 5.0, lows: 6.0, mids: 7.0, highs: 8.0, kick: 9.0, snare: 10.0, hat: 11.0, drop: 12.0, build: 13.0, breakdown: 14.0 })
+    signals[X] = 15.0
+    signals[Y] = 16.0
+    let names = ["time", "beat", "bpm", "energy", "volume", "lows", "mids", "highs", "kick", "snare", "hat", "drop", "build", "breakdown", "x", "y"]
+    for i in 0..names.len {
+        let f = Formula.parse(names[i])?
+        assert f.value(signals, 0.0) == (i + 1).to_f32()
+    }
+}
