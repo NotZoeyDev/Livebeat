@@ -46,6 +46,8 @@ On Windows, videos play in the formats it knows, so no ProRes, and 3D models are
 
 Put on a song, add a few blocks, and change things until it looks good.
 
+New to it? [Using Livebeat](docs/guide.md) takes you from an empty window to a whole show, and the [node reference](docs/nodes.md) tells what every block does.
+
 Want to build it yourself? See [Building Livebeat](docs/building.md).
 
 <p align="center">

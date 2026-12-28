@@ -1,0 +1,195 @@
+# Node reference
+
+What every built-in node does, and what formulas can use. New to Livebeat? Start with [the guide](guide.md).
+
+- [Sound](#sound)
+- [Numbers](#numbers)
+- [Media](#media)
+- [Draw](#draw)
+- [3D](#3d)
+- [Arrange](#arrange)
+- [Effects](#effects)
+- [Output](#output)
+- [Formulas](#formulas)
+
+Click a node in the app to see all its knobs, each with a line on what it does. Many react to the music from the start: Glow, for example, shines brighter on the kick.
+
+Every node except Audio in and Output also has **Skip**, the dot on its header. Over half, it leaves the node out, so music can switch a node on and off.
+
+![What the nodes that draw make](guide/sources.jpg)
+
+## Sound
+
+| Node | What it does |
+|---|---|
+| **Audio in** | What Livebeat hears, as numbers to cable to knobs. See the list below |
+| **Spectrum** | Bars from low to high notes, as a line or a ring |
+| **Waveform** | The sound itself as a line, straight or as a ring |
+
+**Audio in** gives these:
+
+| Name | What it is |
+|---|---|
+| `volume`, `lows`, `mids`, `highs` | How loud everything, the bass, the middle and the treble are, 0 to 1 |
+| `kick`, `snare`, `hat` | 1 on the hit, then a quick fade. They are guesses from the sound, so other hard hits can set them off too |
+| `build` | Climbs to 1 as the tension rises before a drop |
+| `breakdown` | 1 while the bass is away |
+| `drop` | 1 when the bass comes back, then fades over about 8 beats |
+| `energy` | How loud the last few seconds were: low in quiet parts, high in loud ones |
+| `beat` | Counts the beats, and also runs in between them |
+| `bpm`, `time` | The tempo, and the seconds since the start |
+
+## Numbers
+
+These make or change numbers between Audio in and a knob.
+
+| Node | What it does |
+|---|---|
+| **Maths** | Works out one number from two, `x` and `y`, with a formula |
+| **Smooth** | Makes a jumpy number soft, with its own speed up and down |
+| **LFO** | Swings back and forth in time with the beat: sine, ramp, triangle or square |
+| **Envelope** | A trigger sends it up, it stays a moment, then falls. Good for making a short hit last longer |
+| **Counter** | Counts kicks, beats, drops and more, and starts over at the wrap |
+| **Random** | A new random number every so often |
+| **MIDI in** | One control of your MIDI controller, for as many cables as you like |
+| **OSC in** | The same for an OSC message |
+
+## Media
+
+| Node | What it does |
+|---|---|
+| **Image** | A picture from a file. See-through PNGs stay see-through |
+| **Image folder** | The pictures of a folder one after another, by beats, seconds or hits |
+| **Video** | A video that repeats, without its sound. It can run at its own speed or be locked to a number of beats |
+| **Camera** | What a camera sees. It stays on as long as the project has this node |
+| **Spout in** (Windows), **Syphon in** (Mac) | The live picture of another app |
+| **Shader** | A GLSL picture from Shadertoy or GLSL Sandbox, from a file. Lower **Resolution** when it is too heavy |
+
+Shaders can hear the music: `iChannel0` holds the spectrum and the waveform, as on Shadertoy. Cable a drawing in, and it holds that instead.
+
+On Windows, videos play in the formats Windows knows, so no ProRes.
+
+## Draw
+
+| Node | What it does |
+|---|---|
+| **Text** | One line of words |
+| **Shape** | A circle, polygon or star, filled or as an outline. Under 3 sides it is a circle |
+| **Background** | One colour over everything |
+| **Gradient** | Colours that run into each other, as a line or a ring |
+| **Particles** | Thousands of sparks that fly with the music. Cable a drawing in, and they fly from its bright parts in its colours |
+
+## 3D
+
+| Node | What it does |
+|---|---|
+| **3D shape** | Cubes, balls, rings, pyramids, gems or cards, one or up to 300, in a ring, ball, grid, spiral or cloud |
+| **3D model** | A model from a file: OBJ, STL or PLY, on a Mac also USDZ and Alembic |
+| **Tunnel** | A flight without end |
+
+Cable a drawing into one of these and it goes on the faces, the model or the walls. Try a video on a ring of cubes.
+
+## Arrange
+
+| Node | What it does |
+|---|---|
+| **Layers** | Puts up to six drawings on top of each other |
+| **Blend** | Mixes two drawings by their light: add, screen, multiply, difference and more |
+| **Mask** | Shows a drawing only where another one is bright |
+| **Switch** | Shows one of up to eight drawings and moves on by beats, seconds or hits |
+| **Move** | Shifts, grows and turns a drawing |
+| **Repeat** | Copies a drawing around a ring |
+| **Opacity** | Fades a whole drawing |
+
+## Effects
+
+Effects take a drawing in and give a changed one out. Put several behind each other.
+
+![The same picture with each effect](guide/effects.jpg)
+
+**Light**
+
+| Node | What it does |
+|---|---|
+| **Glow** | Bright parts shine |
+| **Trails** | Moving light lingers, and can fly outwards or swirl. A full background covers it, so put Trails before the background joins |
+| **Rays** | Beams of light out of the bright parts |
+| **Vignette** | Darker edges |
+
+**Colour**
+
+| Node | What it does |
+|---|---|
+| **Colour** | Hue, saturation, brightness and contrast, or the negative |
+| **Recolour** | New colours by how bright each part is |
+| **Posterize** | Only a few flat colours |
+
+**Shape and space**
+
+| Node | What it does |
+|---|---|
+| **Kaleidoscope** | Mirrored slices around the centre |
+| **Mirror** | One side twice, or a quarter four times |
+| **Tiles** | The picture many times, side by side |
+| **Warp** | Bends the picture: waves, ripples, swirl, bulge or melt |
+| **Displace** | A second drawing bends the first, like glass lying on it |
+| **Blur** | Softens, zooms or spins |
+
+**Style**
+
+| Node | What it does |
+|---|---|
+| **Edges** | Turns outlines into neon lines |
+| **Glitch** | Tears the picture into shifted slices, on the snare at first |
+| **RGB split** | Pulls red and blue apart |
+| **Pixelate** | Large squares or hexagons |
+| **Halftone** | Printed dots, lines or squares |
+| **ASCII** | Made of letters |
+| **Old TV** | A round screen with lines, bleeding colours and snow |
+| **Cut out** | Takes away the dark, the bright or one colour, such as a green screen |
+
+## Output
+
+**Output** sends the picture to the preview, its own window, and Spout or Syphon. Every scene has one. Its **Brightness** is handy for fading to black by hand.
+
+## Formulas
+
+Every knob takes a formula instead of a number.
+
+**What it can read**
+
+- Everything [Audio in](#sound) gives, by name: `kick`, `lows`, `beat` and so on.
+- `x`, which is what comes in through the cable, or from a MIDI or OSC control.
+- `scene_beats` and `scene_time`: the beats and seconds since the scene came.
+- The names of your shared values.
+
+**Maths:** `+ - * /` and brackets. To compare: `<`, `>`, `<=`, `>=`, `==` and `!=`, joined by `and`, `or` and `not`. A comparison gives 1 or 0.
+
+| Function | What it gives |
+|---|---|
+| `if(a > 0.5, b, c)` | `b` when it is true, or else `c` |
+| `smooth(a, 0.3)` | `a`, softened over about 0.3 seconds |
+| `mix(a, b, t)` | `a` when `t` is 0, `b` when it is 1, and in between |
+| `clamp(a, 0, 1)` | `a`, but never under 0 or over 1 |
+| `min(a, b)`, `max(a, b)` | The smaller, the larger |
+| `every(4)` | A hit every 4 beats that fades like a kick |
+| `toggle(a)` | Switches on and off each time `a` goes over half |
+| `random(a)` | A number from 0 to 1 that stays the same for the same whole `a` |
+| `floor(a)`, `round(a)`, `fract(a)`, `abs(a)` | Rounded down, rounded, only what is behind the point, without its minus |
+| `sin(a)`, `cos(a)`, `sqrt(a)`, `pow(a, 2)` | As on a calculator, with angles in radians |
+
+Long formulas can have steps with names, each ending with `;`:
+
+```
+hit = max(kick, snare); 0.2 + hit * 0.8
+```
+
+**Some to try**
+
+| Formula | For |
+|---|---|
+| `random(beat)` | Hue: a new colour on every beat |
+| `beat / 32` | Turn or Orbit: slow and in time |
+| `if(breakdown > 0.5, 0, 1)` | Skip: an effect that only runs in breakdowns |
+| `smooth(lows, 0.2) * 0.6 + 0.4` | Light or Opacity: breathes with the bass |
+| `scene_beats / 16` | Opacity: fades in over the scene's first 16 beats |

@@ -1,0 +1,201 @@
+# Using Livebeat
+
+Livebeat listens to music and turns it into a moving picture. You decide what that picture is by placing **nodes** and joining them with **cables**. No code needed.
+
+- [Your first show](#your-first-show)
+- [The window](#the-window)
+- [Nodes and cables](#nodes-and-cables)
+- [Making things move](#making-things-move)
+- [Scenes](#scenes)
+- [Groups and reusable nodes](#groups-and-reusable-nodes)
+- [Showing it to people](#showing-it-to-people)
+- [MIDI and OSC](#midi-and-osc)
+- [Projects and files](#projects-and-files)
+- [Keys](#keys)
+- [When something is wrong](#when-something-is-wrong)
+
+What every node does is in the [node reference](nodes.md).
+
+On a Mac, press Command where this guide says Ctrl.
+
+## Your first show
+
+1. **Play some music.** On Windows, Livebeat hears what your PC plays. On a Mac, it needs a virtual cable such as [BlackHole](https://existential.audio/blackhole/) that your music plays into. Pick it under **Listening to**, top left. The meters on the right should move.
+2. **Start fresh** with **File > New Project** and give it a name. You get two nodes: **Audio in**, which is the music, and **Output**, which is the picture.
+3. **Add a shape:** scroll the list on the left to **Draw** and click **Shape**. Drag it by its name to where you want it.
+4. **Connect it:** drag from the purple **Drawing** dot of the Shape to the **Drawing** dot of the Output. The shape shows up in the picture.
+5. **Let the kick move it:** drag from **Kick** on Audio in to **Size** on the Shape.
+6. The shape now vanishes between kicks, because its size follows the kick all the way down to 0. Click the Shape, and in the box under **Size** type `200 + x * 150`. Now it is always 200 large, and jumps on every kick.
+7. **Make it pretty:** add **Trails** and **Glow** from the Effects in the list. Cable the Shape into Trails, Trails into Glow, and Glow into the Output.
+
+![A shape that jumps on the kick, through trails and glow to the output](guide/first-show.png)
+
+That is all there is to it: something that draws, effects behind each other, and music on the knobs you like.
+
+## The window
+
+![The Livebeat window, with numbers on its parts](guide/window.png)
+
+1. **Sound and output.** What Livebeat listens to, and how large and smooth the picture is. Below are your MIDI devices and the OSC port.
+2. **The node list.** Click one to add it. **Yours** are nodes written in code, and **Reusable** are groups you saved.
+3. **Scenes.** Each has its own nodes. Click one to show it.
+4. **The canvas,** where you place and connect nodes.
+5. **The picture,** just as the audience sees it. Click it to open it in its own window. Below it is how many frames a second you get, and how many were missed.
+6. **The meters.** How loud the music is, how fast, and what is happening in it. If these do not move, Livebeat hears nothing.
+7. **The settings** of what you selected. With nothing selected, they are about the scene and the project.
+
+### Finding your way on the canvas
+
+| To | Do this |
+|---|---|
+| Move around | Drag with the right mouse button, or scroll |
+| Zoom | Ctrl and scroll, or the buttons at the bottom right |
+| See everything | Click **Fit** |
+| Select several nodes | Drag a box around them, or click with Shift |
+
+## Nodes and cables
+
+There are two kinds of dots:
+
+- **Purple dots are pictures.** They go from node to node until they reach the Output.
+- **Cyan dots are numbers.** They move the knobs: how large, which colour, how much.
+
+Drawings go in on the left of a node and come out on the right. One output can feed as many nodes as you like, but an input takes one cable.
+
+- **Take a cable off** by dragging its end away from the dot and letting go.
+- **Put things on top of each other** with **Layers**: Back is behind everything, Front is on top. **Blend** mixes two pictures by their light instead.
+- **Try without a node** by selecting it and clicking **Skip**. What comes in goes straight through.
+- **Order matters.** Trails before Glow is not the same as Glow before Trails. Try both.
+
+## Making things move
+
+Click a node to see its knobs. Each has a slider and a box:
+
+![The Size knob of a shape, with the kick on its cable](guide/knob.png)
+
+- **Drag the slider** for a fixed value.
+- **Type a formula** into the box, and the knob moves by itself.
+- **Reset** brings back what it had at first.
+
+In a formula, `x` is what comes in through the cable. You do not even need a cable, because formulas can hear the music by name:
+
+| Formula | What it does |
+|---|---|
+| `200 + kick * 150` | 200, with a jump on every kick |
+| `lows` | Follows the bass |
+| `beat / 16` | One full turn every 16 beats, for a knob that turns |
+| `smooth(volume, 0.5)` | Follows the volume, but softly |
+| `if(drop > 0.5, 1, 0)` | On at a drop, off again after it |
+| `mix(0.2, 0.9, breakdown)` | One value normally, another in a breakdown |
+| `every(4)` | A flash every 4 beats |
+
+All the names and functions are in the [node reference](nodes.md#formulas).
+
+> **Tip:** take movement from `beat` rather than `time`. Then it stays in step with the music, whatever its tempo.
+
+### Shared values
+
+Want one colour in the whole show? Click an empty spot on the canvas, then **Shared**, then **+ Add**. Give the value a name, such as `main_hue`, and type that name in any knob of any scene. Change it once, and everything follows.
+
+## Scenes
+
+A scene is one look, with its own nodes. Make one for every song, or for the quiet and the loud parts.
+
+- **+ Copy** makes another one like this, and **+ Empty** a new one.
+- Click its tab to show it, or press Ctrl and its number, 1 to 9.
+
+With nothing selected, the tabs on the right set how scenes change:
+
+![The panels for transitions, automatic scenes and shared values](guide/panels.png)
+
+- **Transition:** how one scene turns into the next, and how long that takes.
+- **Auto:** changes scenes by itself. Start from **Every 32 beats**, **On a drop** or **In a breakdown**, choose which scene comes, and switch it on.
+- **Shared:** values for all scenes, as above.
+
+### Preparing a scene while another one plays
+
+Turn on **Cue** next to the scenes. Now a scene you click opens only for you. The audience keeps seeing the one with the green frame, which also stays in the small picture. When yours is ready, click **Go live** or press Ctrl+Enter.
+
+![One scene is live while another is prepared in the cue](guide/cue.png)
+
+## Groups and reusable nodes
+
+When the canvas gets full, select some nodes and press **Ctrl+G**. They become one node.
+
+![Inside a group, and the panel of that group](guide/group.png)
+
+- **Double-click** a group to look inside, and press Esc to get out.
+- Under **Show on this group** in its panel, pick the knobs you want to reach from outside.
+- To add an effect at its end, open the group, connect the effect, and click **Make it the group's output** in the effect's panel.
+
+**Make reusable** puts the group in the node list of every project. All its copies stay linked: change one, click **Save for all**, and the others get the new version. Other projects get it when you open them. The knobs a group shows are not touched, so every copy keeps its own values. **Unlink** a copy that must stay as it is.
+
+## Showing it to people
+
+**On a projector or second screen:** click the picture on the top right. It opens in its own window. Drag that to the other screen and double-click it to fill the screen. Esc makes it small again.
+
+**In OBS or other visuals software:** Livebeat always sends its picture as **Visuals**, through Spout on Windows and Syphon on a Mac. OBS needs a plugin for Spout; on a Mac, it can receive Syphon by itself. Livebeat can receive as well, with the **Spout in** or **Syphon in** node.
+
+**Size and speed:** pick them under **Output** on the left. 1920 x 1080 at 60 FPS suits most screens. If frames are missed, choose a smaller size, or lower **Resolution** on Shader nodes.
+
+## MIDI and OSC
+
+**MIDI:** plug in your controller and it shows up under **Controls**. Click **Learn** on any knob, then move a knob or fader on the controller. **Learn** in the Scene panel does the same for a pad that shows that scene.
+
+**OSC:** messages arrive on port 8000. Every knob has an address. The bottom of a node's settings shows the one of its first knob, and the others work the same way:
+
+| Address | What it does |
+|---|---|
+| `/livebeat/glow/amount` | Sets that knob on all Glow nodes, 0 to 1 over its range |
+| `/livebeat/glow-7/amount` | Only on the Glow with that number |
+| `/livebeat/scene/crystal_tunnel` | Shows that scene |
+| `/livebeat/shared/main_hue` | Sets a shared value |
+| `/livebeat/auto` | Turns automatic scenes on with 1 and off with 0 |
+
+A knob that follows a cable or a MIDI control does not listen to OSC until you unplug it.
+
+## Projects and files
+
+Everything you change is saved right away, and Undo goes back step by step. **File > Save As** goes on in a copy, for when you want to keep how it was.
+
+Projects only remember where your pictures, videos, shaders and models are. If you move a project to another computer, take those files along.
+
+| | Where Livebeat keeps your projects |
+|---|---|
+| **Windows** | `projects`, in the folder Livebeat is in. Installed, that is `%LOCALAPPDATA%\Programs\Livebeat` |
+| **Mac** | `~/Library/Application Support/Livebeat/projects` |
+
+Reusable nodes are in `groups`, right beside it.
+
+## Keys
+
+| Key | |
+|---|---|
+| Ctrl+1 to Ctrl+9 | Show that scene |
+| Ctrl+Enter | Take the cue live |
+| Ctrl+T, Ctrl+W | New scene, delete scene |
+| Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
+| Ctrl+X, Ctrl+C, Ctrl+V | Cut, copy, paste nodes, also into another project |
+| Ctrl+D | Duplicate |
+| Ctrl+A | Select everything |
+| Delete | Delete what is selected |
+| Ctrl+B | Skip, or take in again |
+| Ctrl+G, Ctrl+Shift+G | Group, ungroup |
+| Ctrl+=, Ctrl+-, Ctrl+0 | Zoom in, zoom out, show everything |
+| Ctrl+N, Ctrl+O | New project, open a project |
+| Ctrl+S, Ctrl+Shift+S | Save, save as |
+| F11 (Windows) | Full screen |
+
+## When something is wrong
+
+**The meters do not move.** Livebeat hears nothing. Check **Listening to**. On a Mac, also allow it under System Settings, Privacy & Security, Microphone.
+
+**It says "No beat yet".** It needs a few seconds of music with a clear beat.
+
+**The picture is black.** Follow the purple cables: they have to reach the Output of this scene. Also check whether a node is skipped.
+
+**A node has a red frame.** Click it, and its panel says why. Most often a file is missing.
+
+**Frames are missed.** The number turns yellow when it happens. Lower the size or the FPS on the left, or take out effects: each one works on the whole picture. Blurs, shaders and lots of particles cost the most.
+
+**A formula turns red.** It has a mistake, and the text below says what. Until you fix it, the last good one keeps running.
