@@ -1,7 +1,7 @@
 # Builds Livebeat for other PCs: an installer for one user, which goes into AppData, and a zip to unpack anywhere.
 # Both come out in target/dist and hold the same files. Projects and settings are kept beside the program.
 #   powershell -ExecutionPolicy Bypass -File scripts/package.ps1
-# Needs what building needs (see README.md). NSIS, which makes the installer, is fetched once into target/tools.
+# Needs what building needs (see docs/building.md). NSIS, which makes the installer, is fetched once into target/tools.
 $ErrorActionPreference = 'Stop'
 # PowerShell runs on a Mac too.
 if ($IsMacOS) { & "$PSScriptRoot/package.sh"; exit $LASTEXITCODE }
@@ -32,7 +32,7 @@ function Find-Blood {
     if (Test-Path $usual) { return $usual }
     $found = Get-Command blood -ErrorAction SilentlyContinue
     if ($found) { return $found.Source }
-    throw 'Blood is missing; see README.md'
+    throw 'Blood is missing; see docs/building.md'
 }
 # The C++ libraries of Visual Studio that Windows does not have by itself, which programs may bring along.
 function Find-Runtime {

@@ -27,33 +27,23 @@ Livebeat is an app for Mac and Windows I made to play visuals along with music. 
 
 ## Try it
 
-**On a Mac** with Apple silicon you need CMake and the [Blood toolchain](https://github.com/anomalyco/blood).
+Get it from the **[latest release](https://github.com/NotZoeyDev/Livebeat/releases/latest)**:
 
-```sh
-scripts/vendor.sh   # only the first time
-blood build livebeat.main -o target/Livebeat
-./target/Livebeat
-```
+| | Download | |
+|---|---|---|
+| **Windows** | `Livebeat-…-setup.exe` | Installs just for you, no administrator needed |
+| **Windows, portable** | `Livebeat-…-portable.zip` | Unpack it anywhere, such as on a USB stick |
+| **Mac** | `Livebeat-…-arm64.dmg` | For Apple silicon and macOS 15 or newer. Open it and drag Livebeat into Applications |
 
-**On Windows 11** you need CMake, Git, [LLVM](https://github.com/llvm/llvm-project/releases), the Visual Studio Build Tools with C++, and the [Blood toolchain](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md).
+The app is not signed, so your computer will ask the first time. On Windows, click More info, then Run anyway. On a Mac, click Open Anyway in System Settings under Privacy & Security.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/vendor.ps1   # only the first time
-blood build livebeat.main -o target/Livebeat.exe
-.\target\Livebeat.exe
-```
+Your projects and settings stay when you update or uninstall. On Windows they are in the same folder as the app, on a Mac in `~/Library/Application Support/Livebeat`.
 
-Videos play in the formats Windows knows, so no ProRes, and 3D models are OBJ, STL or PLY files.
-
-### For other computers
-
-`scripts/package.sh` packs Livebeat for the system you run it on, into `target/dist`.
-
-**On a Mac** it makes a `.dmg` for Apple silicon and macOS 15 or newer. Open it and drag Livebeat into Applications. Your projects and settings are kept in `~/Library/Application Support/Livebeat` and stay when you update or delete the app. The app is not notarized by Apple, so a Mac that downloaded it refuses it the first time; allow it with Open Anyway in System Settings under Privacy & Security.
-
-**On Windows** run it in Git Bash, or run `powershell -ExecutionPolicy Bypass -File scripts/package.ps1`. It makes an installer that needs no administrator, and a zip to unpack anywhere, such as on a USB stick. Neither PC nor stick needs anything else. Your projects and settings are kept in the same folder as the app and stay when you update or uninstall.
+On Windows, videos play in the formats it knows, so no ProRes, and 3D models are OBJ, STL or PLY files.
 
 Put on a song, add a few blocks, and change things until it looks good.
+
+Want to build it yourself? See [Building Livebeat](docs/building.md).
 
 <p align="center">
   <br>

@@ -2,7 +2,7 @@
 # Builds Livebeat for other computers, for the system it runs on, into target/dist:
 #   macOS    Livebeat.app for Apple silicon, in a .dmg whose window asks to drag it into Applications
 #   Windows  the installer and the zip of scripts/package.ps1
-# Needs what building needs (see README.md). dmgbuild, which lays out the .dmg, is fetched once into target/tools.
+# Needs what building needs (see docs/building.md). dmgbuild, which lays out the .dmg, is fetched once into target/tools.
 set -eu
 IDENTIFIER=moe.panties.livebeat
 OLDEST_MACOS=15.0 # as in scripts/vendor.sh
@@ -37,7 +37,7 @@ place() { # from to
 find_blood() {
   if [ -n "${BLOOD:-}" ]; then echo "$BLOOD"
   elif [ -x "$HOME/.blood/bin/blood" ]; then echo "$HOME/.blood/bin/blood"
-  else command -v blood || fail 'Blood is missing; see README.md'
+  else command -v blood || fail 'Blood is missing; see docs/building.md'
   fi
 }
 fetch_dmgbuild() {
