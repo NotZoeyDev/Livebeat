@@ -45,6 +45,8 @@ blood build livebeat.main -o target/Livebeat.exe
 
 Videos play in the formats Windows knows, so no ProRes, and 3D models are OBJ, STL or PLY files.
 
+To make Livebeat for other PCs, run `powershell -ExecutionPolicy Bypass -File scripts/package.ps1`. It puts two files in `target/dist`: an installer that needs no administrator, and a zip to unpack anywhere, such as on a USB stick. Neither PC nor stick needs anything else. Your projects and settings are kept in the same folder as the app and stay when you update or uninstall.
+
 Put on a song, add a few blocks, and change things until it looks good.
 
 <p align="center">

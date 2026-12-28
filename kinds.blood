@@ -403,8 +403,8 @@ priv fn plain_kinds() -> Vec<Kind> {
 pub fn starting_words(kind: str, word: str) -> str {
     match (kind, word) {
         ("maths", "formula") => "x + y"
-        ("image", "file") => "~/Documents/Visuals/Logos/zoey-logo_color-outline.png"
-        ("text", "words") => "ZOEY"
+        ("image", "file") => "images/livebeat.png"
+        ("text", "words") => "LIVEBEAT"
         ("switch" | "random", "count") => "beats"
         ("counter", "count") => "kicks"
         ("lfo", "wave") => "sine"

@@ -289,7 +289,8 @@ pub fn serve_agents() -> u8
     try {
         // Clients start this from anywhere; the project folder is the one around target/.
         let program = program_path()
-        let folder = program[0..(program.find("/target/") ?? 0)].clone()
+        let packed = packed_folder()
+        let folder = if packed.is_empty() { program[0..(program.find("/target/") ?? 0)].clone() } else { packed }
         if folder.is_empty() { fail NativeError { message: "run it as target/Livebeat in the project folder" } }
         check_native(Host.enter_folder(folder))?
         let config = mcp.Session.Config.new("livebeat", VERSION.clone())

@@ -10,6 +10,7 @@ The app runs on macOS and Windows, where the program is `target/Livebeat.exe` an
 - The output's size and frame rate are the user's choice (`HEIGHTS` and `RATES` in `settings.blood`) and change while the show runs. The canvas is 1920 by 1080 points in all of them, so shaders and effects count points and seconds, never pixels or frames.
 - Projects are the same on both: the node for other apps' pictures is `syphon in` in every file and only its label says Spout.
 - On Windows the picture reaches the window through memory (`viz_preview_pixels`), because `ui` can only bind outside textures on macOS. The menu bar needs `CreateWindowExW` to go through `win/app.c`, because `ui` asks for a window that Windows cannot paint one on.
+- `scripts/package.ps1` makes an installer and a portable zip in `target/dist`; `scripts/installer.nsi` is the installer. A packed app has `stage/` beside it and works in its own folder (`packed_folder`). Its nodes come with a `ready-*.dll` for exactly the sources in Git, so only a changed or new node needs the compiler. The version is the one in `package.blood`, and `VERSION` in `main.blood` must say the same.
 - `blood pkg fetch` fails with Git 2.56.0 for Windows (`unable to access 'NUL'`); an older Git works.
 
 A project is one graph whose nodes each belong to a scene. All scenes stay loaded; the player shows one and fades between two, so a pad can change scenes without the window. With the cue on, the canvas holds another scene than the show (`Desk.live`), and the player draws that one too, after the show and only for the window.

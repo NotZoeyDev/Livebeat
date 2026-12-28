@@ -78,18 +78,47 @@ priv fn show_graph(e: Engine, g: Graph) -> Vec<Kind> needs { Renderer, std.sys.E
     kinds
 }
 
+/// Goes to the folder of a packed app, wherever it was started, and returns the one before for files named
+/// from there. Empty when there is nothing to go to.
+priv fn go_home() -> str needs { Host, Renderer, std.sys.Fs, std.sys.FsSys } fails { NativeError } {
+    let folder = packed_folder()
+    if folder.is_empty() { return "" }
+    let before = slashed(std.sys.cwd() ?? "")
+    check_native(Host.enter_folder(folder))?
+    before
+}
+
+priv fn from_there(there: str, path: str) -> str { if there.is_empty() || is_whole_path(path) || path.starts_with("~") { path.clone() } else { "$there/$path" } }
+
+/// Does one of the jobs for the command line, in the folder of the app.
+priv fn job(word: str, args: [str]) -> u8 needs { Host, Renderer, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Stdio } {
+    try {
+        let there = go_home()?
+        if word == READY_WORD { make_ready()?; return 0 }
+        let named = [a.clone() for a in args]
+        // The first can be the name of a node as well as a file.
+        if named.len() > 0 && (std.sys.Fs.exists(from_there(there, slashed(named[0])))?) { named[0] = from_there(there, slashed(named[0])) }
+        if named.len() > 1 { named[1] = from_there(there, slashed(named[1])) }
+        preview(named)
+    } catch {
+        BuildError { message } | NativeError { message } => { std.sys.Stdio.eprintln("livebeat: $message"); 1 },
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("livebeat: $path: $kind"); 1 },
+    }
+}
+
 priv fn run(c: Cli)
     needs { Host, Renderer, ui.WindowHost, ui.MacUnsafeHost, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
     fails { GraphError, NativeError, WindowError, std.sys.IoError }
 {
+    let there = go_home()?
     let name = c.name.clone() ?? "Visuals"
     let settings = Settings.load()
     // The last project may have been moved or deleted since.
     let last = if std.sys.Fs.exists(settings.project)? { settings.project.clone() } else { DEFAULT_PROJECT.clone() }
-    let graph_file = slashed(c.graph ?? last)
+    let graph_file = if c.graph is .Some(file) { from_there(there, slashed(file)) } else { slashed(last) }
     if c.input is .Some(i) { settings.input = i.clone() }
     if c.osc is .Some(port) { settings.osc_port = port.to_u32() }
-    let graph = if c.glsl is .Some(file) { Graph.of_shader(file) } else { load_linked(graph_file)? }
+    let graph = if c.glsl is .Some(file) { Graph.of_shader(from_there(there, slashed(file))) } else { load_linked(graph_file)? }
     check_native(Host.open(name, width_of(settings.height), settings.height, stage.MAX_SHAPES.to_u32()))?
     defer Host.close()
     defer Host.audio_stop()
@@ -118,7 +147,7 @@ pub fn main() -> u8 {
             if args[0] == "mcp" { return serve_agents() }
             if args[0] == "hold-midi" { Host.midi_hold(); return 0 }
             if args[0] == TRY_NODE && args.len() == 2 { return try_node(args[1]) }
-            if args[0] == PREVIEW_WORD { return preview(args.view_of()[1..args.len()]) }
+            if args[0] == PREVIEW_WORD || args[0] == READY_WORD { return job(args[0], args.view_of()[1..args.len()]) }
         }
         let c: Cli = try { cli.parse_versioned<Cli>("livebeat", VERSION, args)? } catch {
             u => return match u.kind {

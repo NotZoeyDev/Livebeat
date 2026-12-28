@@ -673,7 +673,10 @@ pub fn Desk.turn_to(mut d: Desk, ask: Ask, path: str) needs { std.sys.Fs } {
 /// Lists the open project as the last one. A file has one name there, however it was opened.
 pub fn Desk.remember_project(mut d: Desk) {
     let inside = "${d.home}/"
-    d.settings.remember(if d.home.is_empty() || !d.project.starts_with(inside) { d.project.clone() } else { d.project[inside.len()..d.project.len()].clone() })
+    let name = if d.home.is_empty() || !d.project.starts_with(inside) { d.project.clone() } else { d.project[inside.len()..d.project.len()].clone() }
+    // Named from the app's folder it is still found when that moves, as on a USB stick.
+    d.settings.project = name.clone()
+    d.settings.remember(name)
     d.errands.menu = true
 }
 

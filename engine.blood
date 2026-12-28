@@ -130,6 +130,7 @@ pub fn build_loop(e: Engine, compiler: str) needs { Renderer, std.sys.Fs, std.sy
 
 pub fn build_kind(compiler: str, name: str) -> Outcome needs { Renderer, std.sys.Fs, std.sys.Process } {
     try {
+        if ready_library(name) is .Some(ready) { return Outcome { name: name.clone(), kind: .Some(load_kind(name, ready)?), problem: "" } }
         let library = build_node(compiler, name)?
         try_out(program_path(), library)?
         Outcome { name: name.clone(), kind: .Some(load_kind(name, library)?), problem: "" }

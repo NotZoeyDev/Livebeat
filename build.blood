@@ -20,6 +20,43 @@ pub fn node_folders() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError }
     names
 }
 
+/// The folder of a packed app, which has everything beside the program: nodes, projects and settings. Empty for
+/// one built in the project folder, which `target/` tells.
+pub fn packed_folder() -> str needs { Renderer, std.sys.Fs } {
+    let program = program_path()
+    let folder = program[0..(program.rfind("/") ?? 0)].clone()
+    if !folder.is_empty() && (std.sys.Fs.exists("$folder/stage/stage.blood") ?? false) { folder } else { "" }
+}
+
+/// Where a packed app keeps the library of a node, built from exactly the sources it has now. Without one, or
+/// once someone changed the node, it takes the compiler.
+priv fn ready_path(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<str> = []
+    for folder in ["stage", "nodes/$name"] {
+        for entry in std.sys.Fs.list(folder)? {
+            if entry.name.ends_with(".blood") { all.push("$folder/${entry.name}\n${std.sys.Fs.read_text("$folder/${entry.name}") ?? ""}") }
+        }
+    }
+    all.sort()
+    "nodes/$name/ready-${fingerprint(std.text.join(all, "\n"))}$LIBRARY_END"
+}
+
+pub fn ready_library(name: str) -> Option<str> needs { std.sys.Fs } {
+    let path = ready_path(name) ?? ""
+    if !path.is_empty() && (std.sys.Fs.exists(path) ?? false) { .Some(path) } else { .None }
+}
+
+/// The word that makes a packed app build all its nodes, for `scripts/package.ps1`.
+pub const READY_WORD: str = "ready-nodes"
+
+pub fn make_ready() needs { Renderer, std.sys.Env, std.sys.Fs, std.sys.Process } fails { BuildError, std.sys.IoError } {
+    for name in node_folders()? {
+        let library = build_node(compiler_path(), name)?
+        try_out(program_path(), library)?
+        std.sys.Fs.rename(library, ready_path(name)?)?
+    }
+}
+
 /// Lets a new node draw once in a process of its own, where one that never finishes or takes the
 /// program down with it does no harm to the show.
 pub fn try_out(program: str, library: str) needs { std.sys.Process } fails { BuildError } {
