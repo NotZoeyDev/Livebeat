@@ -586,7 +586,7 @@ static NSString *tend_camera(VizMedia *m) {
         asked = true;
         return @"macOS is asking whether the camera may be used";
     }
-    if (allowed != AVAuthorizationStatusAuthorized) return @"macOS does not allow the camera; change that in System Settings under Privacy & Security, Camera, for the app you start Livebeat from, and start it again";
+    if (allowed != AVAuthorizationStatusAuthorized) return @"macOS does not allow the camera; change that in System Settings under Privacy & Security, Camera, for Livebeat or the app you start it from, and start it again";
     if (!m->session) return start_camera(m, device);
     pthread_mutex_lock(&m->lock);
     bool silent = !m->shown;

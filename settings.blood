@@ -5,6 +5,10 @@ namespace livebeat
 pub const DEFAULT_PROJECT: str = "graph.json"
 priv const SETTINGS_FILE: str = "settings.json"
 
+/// Where the folder `name` is, `projects` or `groups`: `.name` if there is one, else `name`. The hidden one can be
+/// a link to a folder elsewhere; Blood refuses to build a package with links anyone can see.
+pub fn kept_in(name: str) -> str needs { std.sys.Fs } { if std.sys.Fs.exists(".$name") ?? false { ".$name" } else { name.clone() } }
+
 /// The sizes the output can have, by their height; all are 16 to 9. The canvas has the same points in each.
 pub const HEIGHTS: [u32; 4] = [720, 1080, 1440, 2160]
 pub const RATES: [u32; 6] = [24, 25, 30, 50, 60, 120]

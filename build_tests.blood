@@ -1,0 +1,35 @@
+namespace livebeat
+
+test "a hidden folder for projects and groups stands in for the usual one" {
+    provide { std.sys.MemFs } {
+        assert project_file("Friday")? == "projects/Friday.json" && kept_in("groups") == "groups"
+        for folder in [".projects", ".groups"] { std.sys.Fs.make_dir_all(folder)? }
+        assert project_file("Friday")? == ".projects/Friday.json" && kept_in("groups") == ".groups"
+    }
+}
+
+test "an update of the Mac app brings new files and keeps what is the user's" {
+    provide { std.sys.MemFs } {
+        for folder in ["app/nodes/rings", "app/stage"] { std.sys.Fs.make_dir_all(folder)? }
+        std.sys.write_text("app/stage/stage.blood", "one")?
+        std.sys.write_text("app/nodes/rings/ready-1.dylib", "one")?
+        unpack("app", "home/Livebeat", "first")?
+        assert std.sys.Fs.read_text("home/Livebeat/nodes/rings/ready-1.dylib")? == "one"
+
+        std.sys.Fs.make_dir_all("home/Livebeat/nodes/mine")?
+        std.sys.write_text("home/Livebeat/nodes/mine/ready-9.dylib", "mine")?
+        std.sys.write_text("home/Livebeat/graph.json", "my show")?
+        std.sys.write_text("home/Livebeat/stage/stage.blood", "changed")?
+        // The same app again touches nothing.
+        unpack("app", "home/Livebeat", "first")?
+        assert std.sys.Fs.read_text("home/Livebeat/stage/stage.blood")? == "changed"
+
+        std.sys.Fs.remove("app/nodes/rings/ready-1.dylib")?
+        std.sys.write_text("app/nodes/rings/ready-2.dylib", "two")?
+        std.sys.write_text("app/stage/stage.blood", "two")?
+        unpack("app", "home/Livebeat", "second")?
+        assert std.sys.Fs.read_text("home/Livebeat/stage/stage.blood")? == "two"
+        assert std.sys.Fs.read_text("home/Livebeat/nodes/rings/ready-2.dylib")? == "two" && !std.sys.Fs.exists("home/Livebeat/nodes/rings/ready-1.dylib")?
+        assert std.sys.Fs.read_text("home/Livebeat/nodes/mine/ready-9.dylib")? == "mine" && std.sys.Fs.read_text("home/Livebeat/graph.json")? == "my show"
+    }
+}

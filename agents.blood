@@ -358,7 +358,7 @@ pub fn Desk.describe_kinds(d: Desk) -> str {
     out
 }
 
-priv const PROJECTS: str = "projects"
+pub const PROJECTS: str = "projects"
 
 /// The file of the project an agent calls `name`. Plain names stay inside `projects/`; only a
 /// project the user keeps elsewhere goes by its whole path.
@@ -370,7 +370,7 @@ pub fn project_file(name: str) -> str needs { std.sys.Fs } fails { GraphError, s
     if plain.is_empty() || plain.len() > 100 || plain.starts_with(".") || leads_out {
         fail GraphError { message: "\"$name\" cannot be a project's name; use plain words" }
     }
-    let file = "$PROJECTS/$plain.json"
+    let file = "${kept_in(PROJECTS)}/$plain.json"
     if "$plain.json" == DEFAULT_PROJECT && !std.sys.Fs.exists(file)? { DEFAULT_PROJECT.clone() } else { file }
 }
 
@@ -378,8 +378,9 @@ pub fn project_file(name: str) -> str needs { std.sys.Fs } fails { GraphError, s
 pub fn Desk.list_projects(d: Desk) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let names: Vec<str> = []
     if std.sys.Fs.exists(DEFAULT_PROJECT)? { names.push(DEFAULT_PROJECT.replace(".json", "")) }
-    if std.sys.Fs.exists(PROJECTS)? {
-        for entry in std.sys.Fs.list(PROJECTS)? { if !entry.hidden && entry.name.ends_with(".json") { names.push(entry.name.replace(".json", "")) } }
+    let folder = kept_in(PROJECTS)
+    if std.sys.Fs.exists(folder)? {
+        for entry in std.sys.Fs.list(folder)? { if !entry.hidden && entry.name.ends_with(".json") { names.push(entry.name.replace(".json", "")) } }
     }
     // A new one may not be in its file yet.
     if !names.contains(d.project_name()) { names.push(d.project_name()) }
@@ -399,7 +400,7 @@ pub fn Desk.change_project(mut d: Desk, ask: Ask, name: str) -> str needs { std.
     // Nothing the user made may be lost by leaving it.
     d.save()
     if d.errands.save || !d.project_problem.is_empty() { refuse("the open project is not saved: ${d.project_problem}")? }
-    if ask != .Open { std.sys.Fs.make_dir_all(PROJECTS)? }
+    if ask != .Open { std.sys.Fs.make_dir_all(kept_in(PROJECTS))? }
     let before = d.project_name()
     d.turn_to(ask, file)
     if !d.project_problem.is_empty() {

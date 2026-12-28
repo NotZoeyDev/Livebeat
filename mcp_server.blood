@@ -289,7 +289,7 @@ pub fn serve_agents() -> u8
     try {
         // Clients start this from anywhere; the project folder is the one around target/.
         let program = program_path()
-        let packed = packed_folder()
+        let packed = packed_folder()?
         let folder = if packed.is_empty() { program[0..(program.find("/target/") ?? 0)].clone() } else { packed }
         if folder.is_empty() { fail NativeError { message: "run it as target/Livebeat in the project folder" } }
         check_native(Host.enter_folder(folder))?
@@ -303,5 +303,6 @@ pub fn serve_agents() -> u8
         0
     } catch {
         NativeError { message } | mcp.Error { message, .. } | mcp.stdio.Error { message, .. } => { std.sys.Stdio.eprintln("livebeat mcp: $message"); 1 },
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("livebeat mcp: $path: $kind"); 1 },
     }
 }

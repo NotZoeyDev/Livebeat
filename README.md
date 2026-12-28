@@ -45,7 +45,13 @@ blood build livebeat.main -o target/Livebeat.exe
 
 Videos play in the formats Windows knows, so no ProRes, and 3D models are OBJ, STL or PLY files.
 
-To make Livebeat for other PCs, run `powershell -ExecutionPolicy Bypass -File scripts/package.ps1`. It puts two files in `target/dist`: an installer that needs no administrator, and a zip to unpack anywhere, such as on a USB stick. Neither PC nor stick needs anything else. Your projects and settings are kept in the same folder as the app and stay when you update or uninstall.
+### For other computers
+
+`scripts/package.sh` packs Livebeat for the system you run it on, into `target/dist`.
+
+**On a Mac** it makes a `.dmg` for Apple silicon and macOS 15 or newer. Open it and drag Livebeat into Applications. Your projects and settings are kept in `~/Library/Application Support/Livebeat` and stay when you update or delete the app. The app is not notarized by Apple, so a Mac that downloaded it refuses it the first time; allow it with Open Anyway in System Settings under Privacy & Security.
+
+**On Windows** run it in Git Bash, or run `powershell -ExecutionPolicy Bypass -File scripts/package.ps1`. It makes an installer that needs no administrator, and a zip to unpack anywhere, such as on a USB stick. Neither PC nor stick needs anything else. Your projects and settings are kept in the same folder as the app and stay when you update or uninstall.
 
 Put on a song, add a few blocks, and change things until it looks good.
 

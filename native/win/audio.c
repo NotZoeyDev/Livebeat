@@ -26,7 +26,7 @@ static const char AN_OUTPUT[] = " (what it plays)";
 static float ring[RING];
 static atomic_ullong written; // by the audio thread
 static uint64_t consumed;     // by the one reader
-static _Atomic float sample_rate;
+static _Atomic float sample_rate = 48000.0f; // until an input starts, which may never happen
 
 typedef struct { char name[NAME]; wchar_t *id; bool is_output; } Input; // no id: the output in use now
 

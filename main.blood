@@ -80,8 +80,8 @@ priv fn show_graph(e: Engine, g: Graph) -> Vec<Kind> needs { Renderer, std.sys.E
 
 /// Goes to the folder of a packed app, wherever it was started, and returns the one before for files named
 /// from there. Empty when there is nothing to go to.
-priv fn go_home() -> str needs { Host, Renderer, std.sys.Fs, std.sys.FsSys } fails { NativeError } {
-    let folder = packed_folder()
+priv fn go_home() -> str needs { Host, Renderer, std.sys.Env, std.sys.Fs, std.sys.FsSys } fails { NativeError, std.sys.IoError } {
+    let folder = packed_folder()?
     if folder.is_empty() { return "" }
     let before = slashed(std.sys.cwd() ?? "")
     check_native(Host.enter_folder(folder))?

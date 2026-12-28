@@ -3,6 +3,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 # Needs what building needs (see README.md). NSIS, which makes the installer, is fetched once into target/tools.
 $ErrorActionPreference = 'Stop'
+# PowerShell runs on a Mac too.
+if ($IsMacOS) { & "$PSScriptRoot/package.sh"; exit $LASTEXITCODE }
 $NsisVersion = '3.11'
 $NsisHash = 'c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1'
 

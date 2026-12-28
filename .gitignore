@@ -18,9 +18,11 @@
 /settings.json
 /graph.json
 
-# Projects and saved groups live outside the repo; these may be links to them
+# Projects and saved groups. The hidden ones may be links to folders elsewhere
 /projects
 /groups
+/.projects
+/.groups
 
 # Nodes someone made for themselves. The app opens with this one
 /nodes/*

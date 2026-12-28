@@ -695,9 +695,10 @@ pub fn Desk.reopen(mut d: Desk, path: str) needs { std.sys.Fs } {
 priv fn Desk.ask_for(mut d: Desk, ask: Ask) -> bool needs { Host, std.sys.Fs } {
     // What is open now is safe before anything replaces it.
     d.save()
-    std.sys.Fs.make_dir_all("projects") catch { std.sys.IoError { path, kind } => { d.project_problem = "could not make $path: $kind"; return false } }
+    let folder = kept_in(PROJECTS)
+    std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { path, kind } => { d.project_problem = "could not make $path: $kind"; return false } }
     let title = match ask { .New => "Name the new project", .SaveAs => "Save a copy under another name and go on in that", _ => "Open a project" }
-    let .Some(path) = ask_file(if ask == .Open { .OpenProject } else { .SaveProject }, title, "projects") else { return false }
+    let .Some(path) = ask_file(if ask == .Open { .OpenProject } else { .SaveProject }, title, folder) else { return false }
     d.turn_to(ask, path)
     d.project_problem.is_empty()
 }

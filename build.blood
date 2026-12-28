@@ -20,12 +20,44 @@ pub fn node_folders() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError }
     names
 }
 
-/// The folder of a packed app, which has everything beside the program: nodes, projects and settings. Empty for
-/// one built in the project folder, which `target/` tells.
-pub fn packed_folder() -> str needs { Renderer, std.sys.Fs } {
+/// The folder a packed app works in, with its nodes, projects and settings: the one the program is in or, for
+/// `Livebeat.app`, one in Application Support, because an update replaces the whole app. Empty for one built in
+/// the project folder.
+pub fn packed_folder() -> str needs { Renderer, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let program = program_path()
     let folder = program[0..(program.rfind("/") ?? 0)].clone()
-    if !folder.is_empty() && (std.sys.Fs.exists("$folder/stage/stage.blood") ?? false) { folder } else { "" }
+    if folder.is_empty() { return "" }
+    if std.sys.Fs.exists("$folder/stage/stage.blood")? { return folder }
+    if !folder.ends_with(".app/Contents/MacOS") { return "" }
+    let resources = "${folder[0..folder.rfind("/") ?? 0]}/Resources"
+    let home = "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Livebeat"
+    unpack("$resources/folder", home, std.sys.Fs.read_text("$resources/build-id") ?? "")?
+    home
+}
+
+/// Copies what an app brings along to where it works, once for every `build`. Whatever else is there stays.
+pub fn unpack(from: str, to: str, build: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if (std.sys.Fs.read_text("$to/build-id") ?? "") == build { return }
+    // Libraries of the build before.
+    for node in std.sys.Fs.list("$from/nodes")? {
+        let folder = "$to/nodes/${node.name}"
+        if !std.sys.Fs.exists(folder)? { continue }
+        for entry in std.sys.Fs.list(folder)? {
+            if entry.name.starts_with("ready-") { std.sys.Fs.remove("$folder/${entry.name}")? }
+        }
+    }
+    copy_folder(from, to)?
+    // Last, so that one cut short starts over.
+    std.sys.write_text("$to/build-id", build)?
+}
+
+priv fn copy_folder(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(to)?
+    for entry in std.sys.Fs.list(from)? {
+        let (old, new) = ("$from/${entry.name}", "$to/${entry.name}")
+        // A new file each time: an app still running may have the old one mapped.
+        if entry.kind == .Dir { copy_folder(old, new)? } else { std.sys.Fs.write_atomic(new, std.sys.Fs.read(old)?)? }
+    }
 }
 
 /// Where a packed app keeps the library of a node, built from exactly the sources it has now. Without one, or
@@ -46,7 +78,7 @@ pub fn ready_library(name: str) -> Option<str> needs { std.sys.Fs } {
     if !path.is_empty() && (std.sys.Fs.exists(path) ?? false) { .Some(path) } else { .None }
 }
 
-/// The word that makes a packed app build all its nodes, for `scripts/package.ps1`.
+/// The word that makes a packed app build all its nodes, for `scripts/package.sh` and `scripts/package.ps1`.
 pub const READY_WORD: str = "ready-nodes"
 
 pub fn make_ready() needs { Renderer, std.sys.Env, std.sys.Fs, std.sys.Process } fails { BuildError, std.sys.IoError } {

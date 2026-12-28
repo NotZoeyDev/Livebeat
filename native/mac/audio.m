@@ -12,7 +12,7 @@ static atomic_ullong written; // by the audio thread
 static uint64_t consumed;     // by the one reader
 static AudioObjectID device = kAudioObjectUnknown;
 static AudioDeviceIOProcID io_proc;
-static _Atomic float sample_rate;
+static _Atomic float sample_rate = 48000.0f; // until an input starts, which can wait for permission or never happen
 
 static AudioObjectPropertyAddress address(AudioObjectPropertySelector selector, AudioObjectPropertyScope scope) {
     return (AudioObjectPropertyAddress){selector, scope, kAudioObjectPropertyElementMain};
@@ -85,7 +85,7 @@ uint64_t viz_audio_start(const uint8_t *name, size_t name_len) {
     @autoreleasepool {
         AVAuthorizationStatus allowed = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
         if (allowed == AVAuthorizationStatusDenied || allowed == AVAuthorizationStatusRestricted) {
-            viz_fail("macOS blocks audio input for this terminal; allow it in System Settings > Privacy & Security > Microphone");
+            viz_fail("macOS does not allow audio input; change that in System Settings under Privacy & Security, Microphone, for Livebeat or the app you start it from, and start it again");
             return 0;
         }
         NSString *wanted = viz_string(name, name_len);
