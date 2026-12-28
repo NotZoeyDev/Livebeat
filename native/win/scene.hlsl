@@ -889,9 +889,10 @@ float3 arranged(int how, uint i, float count) {
         return float3(sin(a) * sqrt(1.0 - y * y), y, cos(a) * sqrt(1.0 - y * y));
     }
     if (how == IN_GRID) {
-        float side = ceil(pow(whole, 1.0 / 3.0) - 0.001);
-        float3 cell = float3(fmod(at, side), fmod(floor(at / side), side), floor(at / (side * side)));
-        return cell - (side - 1.0) * 0.5;
+        // In whole numbers: some GPUs make 3.0 / 3.0 a little less than 1, which is another cell.
+        uint side = uint(ceil(pow(whole, 1.0 / 3.0) - 0.001));
+        float3 cell = float3(i % side, i / side % side, i / (side * side));
+        return cell - (float(side) - 1.0) * 0.5;
     }
     if (how == IN_SPIRAL) {
         float t = (at + 0.5) / whole, a = t * 6.0 * PI;

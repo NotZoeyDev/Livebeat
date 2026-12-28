@@ -194,6 +194,18 @@ test "projects are made, saved, copied and opened, and other files are left alon
     }
 }
 
+test "opening a project builds the nodes it uses that are not there yet" {
+    provide { std.sys.MemFs } {
+        desk_with(["shape"]).graph.save("plain.json")?
+        desk_with(["wobble"]).graph.save("mine.json")?
+        let d = desk_with(["shape"])
+        d.turn_to(.Open, "plain.json")
+        assert !d.errands.rebuild
+        d.turn_to(.Open, "mine.json")
+        assert d.errands.rescan && d.errands.rebuild
+    }
+}
+
 test "a wrong formula is shown but the last good one keeps running" {
     let d = desk_with(["shape"])
     d.act(.Press { x: 100.0, y: 30.0 })

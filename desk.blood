@@ -630,6 +630,11 @@ pub fn Desk.turn_to(mut d: Desk, ask: Ask, path: str) needs { std.sys.Fs } {
         d.live = d.graph.scene
         d.errands.fresh = true
         d.errands.show = false
+        // It may use nodes that came into `nodes/` after the last build.
+        if (d.graph.nodes.any { n => kind_named(d.kinds, n.kind) is .None }) {
+            d.errands.rescan = true
+            d.errands.rebuild = true
+        }
         d.inside = 0
         d.views.clear()
         d.zoom = 1.0
