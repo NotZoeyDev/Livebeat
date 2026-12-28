@@ -29,11 +29,13 @@ Livebeat is an app for Mac and Windows I made to play visuals along with music. 
 
 Get it from the **[latest release](https://github.com/NotZoeyDev/Livebeat/releases/latest)**:
 
-| | Download | |
-|---|---|---|
-| **Windows** | `Livebeat-…-setup.exe` | Installs just for you, no administrator needed |
-| **Windows, portable** | `Livebeat-…-portable.zip` | Unpack it anywhere, such as on a USB stick |
-| **Mac** | `Livebeat-…-arm64.dmg` | For Apple silicon and macOS 15 or newer. Open it and drag Livebeat into Applications |
+| | Download |
+|---|---|
+| **Windows** | `Livebeat-x.x.x-setup.exe` |
+| **Windows, portable** | `Livebeat-x.x.x-portable.zip` |
+| **Mac** | `Livebeat-x.x.x-arm64.dmg` |
+
+The Mac version needs Apple silicon and macOS 15 or newer.
 
 The app is not signed, so your computer will ask the first time. On Windows, click More info, then Run anyway. On a Mac, click Open Anyway in System Settings under Privacy & Security.
 
