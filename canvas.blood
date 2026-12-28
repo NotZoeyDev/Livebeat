@@ -217,6 +217,10 @@ priv fn Desk.carries_drawing(d: Desk, from: u64) -> bool { if d.graph.at(from) i
 /// moved and cut, so the cables must already be there.
 priv const ANY_WINDOW: ui.Size = ui.Size { w: 8192.0, h: 8192.0 }
 
+/// How far a wheel moves the canvas and the row of scenes for each point it reports. A trackpad moves them just
+/// as far as the fingers; a notch of a mouse wheel is only 24 points on Windows, so it counts for more.
+priv fn wheel_reach(precise: bool) -> f32 { if precise { 1.0 } else { 3.0 } }
+
 /// A scene's tab gets no narrower than this; then the row scrolls.
 priv const TAB_LEAST: f32 = 110.0
 priv const TAB_MOST: f32 = 150.0
@@ -274,7 +278,7 @@ priv fn draw_scenes(d: Desk, mut v: ui.View<Msg>, wide: f32) {
             }
         }
         v.on_input { move ev => match ev.kind {
-            .Wheel { dx, dy, precise } if most > 0.0 => .Send(.ScrollTabs { x: std.f32.clamp(at + (dx + dy) * (if precise { 1.0f32 } else { 16.0 }), 0.0, most) })
+            .Wheel { dx, dy, precise } if most > 0.0 => .Send(.ScrollTabs { x: std.f32.clamp(at + (dx + dy) * wheel_reach(precise), 0.0, most) })
             _ => .Pass
         } }
         let small = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, disabled: d.graph.scenes.len() >= MOST_SCENES }
@@ -370,7 +374,7 @@ priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
         .Up { .. } => .Send(.Release { x: ev.x, y: ev.y })
         .Cancel => .Send(.LetGo)
         .Wheel { dx, dy, precise } => {
-            let far: f32 = if precise { 1.0 } else { 16.0 }
+            let far = wheel_reach(precise)
             // In points from any device: a notch of a mouse wheel is 24 on Windows, which zooms by 15%.
             if ev.mods.cmd { .Send(.Zoom { by: std.f32.exp(0.0 - dy * 0.006), x: ev.x, y: ev.y }) }
             else { .Send(.Scroll { dx: dx * far, dy: dy * far }) }

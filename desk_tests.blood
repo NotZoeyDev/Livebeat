@@ -268,8 +268,9 @@ test "real mouse, wheel and key events reach the canvas" {
     scene.input_with(mut d, .Key { key: .Char { ch: 45 }, mods: ui.Mods { cmd: true } }, draw_desk, on_message)
     assert d.zoom == 1.0 && d.selected == [2]
     let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
-    scene.input_with(mut d, .Wheel { x: left + 500.0, y: top + 500.0, dy: 40.0 }, draw_desk, on_message)
-    assert d.pan_y != 0.0
+    // One notch of a mouse wheel.
+    scene.input_with(mut d, .Wheel { x: left + 500.0, y: top + 500.0, dy: 24.0 }, draw_desk, on_message)
+    assert d.pan_y == -72.0
     let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
     scene.input_with(mut d, .Key { key: .Backspace, mods: ui.Mods {} }, draw_desk, on_message)
     assert d.graph.at(2) is .None && d.graph.cables.is_empty()
