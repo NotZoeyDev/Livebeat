@@ -89,7 +89,7 @@ priv fn run(c: Cli)
     let graph_file = slashed(c.graph ?? last)
     if c.input is .Some(i) { settings.input = i.clone() }
     if c.osc is .Some(port) { settings.osc_port = port.to_u32() }
-    let graph = if c.glsl is .Some(file) { Graph.of_shader(file) } else { Graph.load(graph_file)? }
+    let graph = if c.glsl is .Some(file) { Graph.of_shader(file) } else { load_linked(graph_file)? }
     check_native(Host.open(name, width_of(settings.height), settings.height, stage.MAX_SHAPES.to_u32()))?
     defer Host.close()
     defer Host.audio_stop()

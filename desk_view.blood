@@ -165,7 +165,7 @@ priv fn draw_library(d: Desk, mut v: ui.View<Msg>) {
         if d.folders.is_empty() { note(mut v, "none", "Nothing in nodes/ yet", t.muted) }
         if !d.saved.is_empty() {
             v.spacer("before groups", .Fill, .Fixed { pt: 9.0 })
-            ui.kit.section_heading(mut v, "head groups", "Groups", .Dark)
+            ui.kit.section_heading(mut v, "head groups", "Reusable", .Dark)
             for s in d.saved { draw_saved(mut v, s.name) }
         }
         let group = ""
@@ -189,7 +189,7 @@ priv fn entry_style(mut v: ui.View<Msg>, wrong: bool) -> ui.StyleId {
     })
 }
 
-/// A group of the library in the list; a click adds a copy.
+/// A reusable node in the list; a click adds one.
 priv fn draw_saved(mut v: ui.View<Msg>, name: str) {
     let row = entry_style(mut v, false)
     v.button_box("saved $name", name, .Fill, .Fixed { pt: 25.0 }, row, .AddSaved { name: name.clone() })
@@ -421,6 +421,11 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         note(mut v, "about", sentence(kind.about), t.muted)
         if kind.job.is_effect() { note(mut v, "cost", "Costs one pass over the whole picture", t.muted) }
         else if d.reading.shapes > 0 { note(mut v, "cost", "${d.reading.shapes} shapes covering ${fixed(d.reading.screens.to_f64(), 1)} screens", t.muted) }
+        if n.group != 0 && kind.draws() {
+            let leaves = d.graph.group_at(n.group) is .Some(q) && d.graph.groups[q].outputs.contains(Port { node: n.id, name: DRAWING.clone() })
+            if leaves { note(mut v, "leaves", "The group's drawing leaves from here", t.muted) }
+            else { ui.kit.button(mut v, "leave", "Make it the group's output", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .GiveOut { node: n.id }) }
+        }
         if kind.job == .Switch { ui.kit.button(mut v, "next", "Show the next one now", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Next) }
         for word in kind.words { draw_word(d, n, word, label(word), mut v) }
         for k in 0..kind.knobs.len() { draw_knob(d, n, kind.knobs[k], label(kind.knobs[k].name), if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v) }
@@ -485,12 +490,7 @@ priv fn draw_group(d: Desk, g: Group, mut v: ui.View<Msg>) {
     v.scroll("group settings", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
         let look = field_style(mut v, false)
         v.field("group ${g.id}", "Name of the group", g.name, .{ style: look }) { move text => .NameGroup { text: move text } }
-        v.row("library", ui.Box { align: .Center }) { mut v =>
-            let kept = d.saved.any { s => s.name == plain_name(g.name) }
-            note(mut v, "what", if kept { "The library has a group of this name" } else { "Keep it for other projects" }, t.muted)
-            v.space()
-            ui.kit.button(mut v, "save", if kept { "Replace it" } else { "Save to library" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .SaveGroup)
-        }
+        draw_link(d, g, mut v)
         for m in members {
             let why = d.trouble_with(m)
             if why.is_empty() { continue }
@@ -522,6 +522,38 @@ priv fn draw_group(d: Desk, g: Group, mut v: ui.View<Msg>) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// How the selected group stands to the library, and what can be done about it.
+priv fn draw_link(d: Desk, g: Group, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
+    let solid = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }
+    let link = d.graph.link_of(d.saved, g.id)
+    let name = if source_of(d.saved, g) is .Some(s) { d.saved[s].name.clone() } else { "" }
+    v.col("library", ui.Box { gap: 5.0 }) { mut v =>
+        note(mut v, "what", match link {
+            .Loose => "Make it a node for every project, under this name"
+            .Same => "Reusable: a new version reaches every copy"
+            .Older => "The library has another version of it"
+            .Changed => "Changed inside, so new versions pass it by"
+        }, if link == .Changed { t.text } else { t.muted })
+        v.row("do", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            match link {
+                .Loose => ui.kit.button(mut v, "save", "Make reusable", solid, .Dark, .SaveGroup)
+                .Same => { if plain_name(g.name) != name { ui.kit.button(mut v, "rename", "Rename for all", solid, .Dark, .RenameSaved) } }
+                .Older => ui.kit.button(mut v, "take", "Update", solid, .Dark, .TakeLibrary)
+                .Changed => {
+                    ui.kit.button(mut v, "save", "Save for all", solid, .Dark, .SaveGroup)
+                    ui.kit.button(mut v, "take", "Go back", ghost, .Dark, .TakeLibrary)
+                }
+            }
+            if link != .Loose {
+                ui.kit.button(mut v, "unlink", "Unlink", ghost, .Dark, .Unlink)
+                ui.kit.button(mut v, "forget", "Delete for all", ghost, .Dark, .ForgetSaved)
             }
         }
     }

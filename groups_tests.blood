@@ -172,8 +172,9 @@ test "a group from the library works in another project, and no name leads out o
         let d = folded()?
         let id = d.selected[0]
         for (name, file) in [("Logo sparks", "Logo sparks"), ("../../x/y", "-..-..-x-y"), ("", "Group")] {
+            d.act(.Unlink)
             d.act(.NameGroup { text: name.clone() })
-            save_group(d.graph, id)?
+            d.keep_group(id)
             assert std.sys.Fs.exists("groups/$file.json")?
         }
         std.sys.write_text("groups/broken.json", "{}")?

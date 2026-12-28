@@ -1,0 +1,371 @@
+/// Reusable nodes: groups kept in `groups/`, there for every project. One put into a project stays linked to
+/// its file, so saving a better version changes it everywhere: at once in the open project, and in the others
+/// when they open. What a group shows on its face belongs to each copy: its values, cables and controls stay.
+///
+/// `Node.twin` says which node of the file a node came from, so both sides find each other again after nodes
+/// came and went. A copy that was changed inside and not saved is left alone, or that work would be lost.
+namespace livebeat
+
+/// A group of the library.
+pub struct Saved { pub name: str, pub part: Part }
+
+/// How a group stands to the library.
+@derive(Copy, Eq, Show)
+pub enum Link { Loose, Same, Older, Changed }
+
+priv const LIBRARY: str = "groups"
+
+/// A name that is safe as a file's.
+priv fn plain_name(name: str) -> str {
+    let out = name.trim()
+    for c in ["/", ":", "\\", "\n", "\0", "*", "?", "\"", "<", ">", "|"] { out = out.replace(c, "-") }
+    if out.starts_with(".") { out = "-$out" }
+    if out.is_empty() { "Group" } else { out }
+}
+
+@overflow(wrap)
+priv fn fingerprint(text: str) -> str {
+    let h: u64 = 14_695_981_039_346_656_037
+    for i in 0..text.len() { h = (h ^ text.byte(i).to_u64()) * 1_099_511_628_211 }
+    "$h"
+}
+
+/// Tells one version of a reusable node from another. What each copy has for itself does not count, nor do
+/// places on the canvas.
+priv fn Part.print(p: Part) -> str {
+    let q = p.groups[0]
+    let lines: Vec<str> = []
+    for n in p.nodes {
+        lines.push("node ${n.id} ${n.kind}")
+        for k in n.knobs {
+            // Skipping a whole group is for that copy alone.
+            if q.inputs.contains(Port { node: n.id, name: k.name.clone() }) || k.name == SKIP && k.value == "1" { continue }
+            lines.push("knob ${n.id} ${k.name} ${k.value}")
+        }
+        for k in n.controls { if !q.inputs.contains(Port { node: n.id, name: k.name.clone() }) { lines.push("control ${n.id} ${k.name} ${k.value}") } }
+        for w in n.words { if !q.words.contains(Port { node: n.id, name: w.name.clone() }) { lines.push("word ${n.id} ${w.name} ${w.value}") } }
+    }
+    for c in p.cables { if (p.nodes.any { n => n.id == c.from }) { lines.push("cable ${c.from} ${c.output} ${c.to} ${c.input}") } }
+    for o in q.inputs { lines.push("input ${o.node} ${o.name}") }
+    for o in q.outputs { lines.push("output ${o.node} ${o.name}") }
+    for o in q.words { lines.push("shown ${o.node} ${o.name}") }
+    lines.sort()
+    fingerprint(std.text.join(lines, "\n"))
+}
+
+/// A group as its file has it. Nodes it does not know yet get ids from `next` on.
+priv fn Graph.library_part(g: Graph, group: u64, next: u64) -> Part {
+    let part = g.part_of(g.members(group), "")
+    let free = next
+    let ids: Vec<(u64, u64)> = []
+    for n in part.nodes {
+        if n.twin != 0 { ids.push((n.id, n.twin)) } else { ids.push((n.id, free)); free += 1 }
+    }
+    for e in part.ears { if place_in(ids, e) is .None { ids.push((e, free)); free += 1 } }
+    for i in 0..part.nodes.len() {
+        let id = place_in(ids, part.nodes[i].id) ?? 0
+        part.nodes[i].id = id
+        part.nodes[i].twin = id
+    }
+    // 0 is nobody, so a cable from the rest of a project never lands on a stranger.
+    part.cables = [Cable { from: place_in(ids, c.from) ?? 0, output: c.output.clone(), to: place_in(ids, c.to) ?? 0, input: c.input.clone() } for c in part.cables]
+    part.ears = [place_in(ids, e) ?? 0 for e in part.ears]
+    for q in 0..part.groups.len() {
+        part.groups[q].inputs = moved(part.groups[q].inputs, ids)
+        part.groups[q].outputs = moved(part.groups[q].outputs, ids)
+        part.groups[q].words = moved(part.groups[q].words, ids)
+    }
+    part.next = free
+    part
+}
+
+/// Gives a file from before there were links what it lacks.
+priv fn Part.settle(mut p: Part, name: str) {
+    if !p.made.is_empty() { return }
+    p.made = "$name-${p.print()}"
+    p.next = 1
+    let inside = [n.id for n in p.nodes]
+    for i in 0..p.nodes.len() {
+        p.nodes[i].twin = p.nodes[i].id
+        p.next = std.num.max<u64>(p.next, p.nodes[i].id + 1)
+    }
+    for e in p.ears { p.next = std.num.max<u64>(p.next, e + 1) }
+    for i in 0..p.cables.len() { if !inside.contains(p.cables[i].from) && !p.ears.contains(p.cables[i].from) { p.cables[i].from = 0 } }
+    p.groups[0].from = p.made.clone()
+    p.groups[0].print = p.print()
+}
+
+/// The library by name. What is not a group is left out.
+pub fn saved_groups() -> Vec<Saved> needs { std.sys.Fs } {
+    let all: Vec<Saved> = []
+    let entries = std.sys.Fs.list(LIBRARY) catch { std.sys.IoError { .. } => return all }
+    for e in entries {
+        if e.hidden || !e.name.ends_with(".json") { continue }
+        let text = std.sys.Fs.read_text("$LIBRARY/${e.name}") ?? ""
+        if Part.read(text) is .Some(read) && read.groups.len() == 1 {
+            let name = e.name.replace(".json", "")
+            let part = read.clone()
+            part.settle(name)
+            all.push(Saved { name, part: move part })
+        }
+    }
+    all.sort_by { a, b => a.name.cmp(b.name) }
+    all
+}
+
+/// The place in the library of what a group is linked to.
+pub fn source_of(saved: [Saved], g: Group) -> Option<u64> { if g.from.is_empty() { .None } else { saved.find_index { s => s.part.made == g.from } } }
+
+pub fn Graph.link_of(g: Graph, saved: [Saved], group: u64) -> Link {
+    let .Some(q) = g.group_at(group) else { return .Loose }
+    let .Some(s) = source_of(saved, g.groups[q]) else { return .Loose }
+    if g.library_part(group, saved[s].part.next).print() != g.groups[q].print { .Changed }
+    else if saved[s].part.groups[0].print != g.groups[q].print { .Older }
+    else { .Same }
+}
+
+/// Saves a group for every project: as the new version of what it is linked to, or else as a new one.
+pub fn Graph.keep(mut g: Graph, kinds: [Kind], saved: [Saved], group: u64) needs { std.sys.Fs } fails { GraphError, std.sys.IoError } {
+    let .Some(q) = g.group_at(group) else { return }
+    let known = source_of(saved, g.groups[q])
+    let name = if known is .Some(s) { saved[s].name.clone() } else { plain_name(g.groups[q].name) }
+    let next: u64 = 1
+    if known is .Some(s) { next = saved[s].part.next } else {
+        refuse_taken(saved, name)?
+        for i in 0..g.nodes.len() { if g.nodes[i].group == group { g.nodes[i].twin = 0 } }
+    }
+    let part = g.library_part(group, next)
+    part.made = if known is .Some(s) { saved[s].part.made.clone() } else { "$name-${part.print()}" }
+    // Saved, renamed and saved again under the first name, it is still another one.
+    while known is .None && (saved.any { s => s.part.made == part.made }) { part.made.push("+") }
+    part.groups[0].name = name.clone()
+    part.groups[0].from = part.made.clone()
+    part.groups[0].print = part.print()
+    for p in part.groups[0].inputs {
+        let .Some(i) = part.nodes.find_index { n => n.id == p.node } else { continue }
+        if kind_named(kinds, part.nodes[i].kind) is .Some(k) && k.drawings.contains(p.name) { part.drawings.push(p.clone()) }
+    }
+    write_saved(name, part)?
+    // The nodes come out in the order they went in.
+    let at: u64 = 0
+    for i in 0..g.nodes.len() { if g.nodes[i].group == group { g.nodes[i].twin = part.nodes[at].id; at += 1 } }
+    g.groups[q].from = part.made.clone()
+    g.groups[q].print = part.groups[0].print.clone()
+}
+
+priv fn write_saved(name: str, part: Part) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(LIBRARY)?
+    let file = "$LIBRARY/$name.json"
+    std.sys.write_text("$file.new", std.json.encode(part))?
+    std.sys.Fs.rename("$file.new", file)?
+}
+
+/// Windows and most Macs take `Glow` and `glow` for one file.
+priv fn refuse_taken(saved: [Saved], name: str) fails { GraphError } {
+    if (saved.any { s => s.name.lower() == name.lower() }) { fail GraphError { message: "there is another reusable node called \"$name\"; give this one its own name first" } }
+}
+
+/// Another name in the library. Links go by something else and stay.
+pub fn rename_saved(saved: [Saved], at: u64, to: str) needs { std.sys.Fs } fails { GraphError, std.sys.IoError } {
+    let (old, name) = (saved[at].name.clone(), plain_name(to))
+    if old == name { return }
+    if old.lower() != name.lower() { refuse_taken(saved, name)? }
+    let part = saved[at].part.clone()
+    part.groups[0].name = name.clone()
+    write_saved(old, part)?
+    std.sys.Fs.rename("$LIBRARY/$old.json", "$LIBRARY/$name.json")?
+}
+
+pub fn remove_saved(name: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.remove("$LIBRARY/$name.json")? }
+
+/// Brings every linked group up to what the library has, in all scenes, and returns the names of what changed.
+pub fn Graph.follow(mut g: Graph, saved: [Saved]) -> Vec<str> {
+    let names: Vec<str> = []
+    for id in [q.id for q in g.groups if !q.from.is_empty()] {
+        if g.link_of(saved, id) != .Older { continue }
+        let .Some(q) = g.group_at(id) else { continue }
+        let .Some(s) = source_of(saved, g.groups[q]) else { continue }
+        g.renew(id, saved[s].part)
+        if !names.contains(saved[s].name) { names.push(saved[s].name.clone()) }
+    }
+    names
+}
+
+/// Loads a project as the library is now.
+pub fn load_linked(path: str) -> Graph needs { std.sys.Fs } fails { GraphError, std.sys.IoError } {
+    let g = Graph.load(path)?
+    let _ = g.follow(saved_groups())
+    g
+}
+
+/// Makes a group what `part` is, in its place. Nodes that are in both stay the same ones, so their trails and
+/// sparks go on; what the group showed before keeps its own values, cables and controls.
+pub fn Graph.renew(mut g: Graph, group: u64, part: Part) {
+    let .Some(q) = g.group_at(group) else { return }
+    let scene = g.groups[q].scene
+    let was = g.groups[q].clone()
+    let members = g.members(group)
+    let old: Vec<Node> = [n.clone() for n in g.nodes if n.group == group]
+    let skipped = old.all { n => setting_in(n.knobs, SKIP) == .Some("1") }
+    let into = [c.clone() for c in g.cables if members.contains(c.to) && !members.contains(c.from)]
+    let out = [c.clone() for c in g.cables if members.contains(c.from) && !members.contains(c.to)]
+    g.cables.retain { c => !members.contains(c.to) && !members.contains(c.from) }
+
+    let ids: Vec<(u64, u64)> = []
+    let stay: Vec<u64> = []
+    for n in part.nodes {
+        let same = old.find_index { o => o.twin == n.id && o.kind == n.kind }
+        let id = if same is .Some(o) { old[o].id } else { g.next_id }
+        if same is .None { g.next_id += 1 }
+        ids.push((n.id, id))
+        stay.push(id)
+        let made = Node { id, scene, group, twin: n.id, ..n.clone() }
+        if same is .Some(o) {
+            for p in part.groups[0].inputs {
+                if p.node != n.id || !was.inputs.contains(Port { node: id, name: p.name.clone() }) { continue }
+                put_setting(mut made.knobs, p.name, setting_in(old[o].knobs, p.name))
+                put_setting(mut made.controls, p.name, setting_in(old[o].controls, p.name))
+            }
+            for p in part.groups[0].words {
+                if p.node == n.id && was.words.contains(Port { node: id, name: p.name.clone() }) { put_setting(mut made.words, p.name, setting_in(old[o].words, p.name)) }
+            }
+        }
+        if skipped { put_setting(mut made.knobs, SKIP, .Some("1")) }
+        if g.at(id) is .Some(i) { g.nodes[i] = move made } else { g.nodes.push(move made) }
+    }
+    g.nodes.retain { n => n.group != group || stay.contains(n.id) }
+
+    let (inputs, outputs) = (moved(part.groups[0].inputs, ids), moved(part.groups[0].outputs, ids))
+    let ear = g.nodes.find_index { n => n.scene == scene && n.kind == AUDIO_IN }
+    for c in part.cables {
+        let .Some(to) = place_in(ids, c.to) else { continue }
+        if place_in(ids, c.from) is .Some(from) { g.cables.push(Cable { from, output: c.output.clone(), to, input: c.input.clone() }); continue }
+        // What this copy showed already is plugged in as its own project wants it.
+        if was.inputs.contains(Port { node: to, name: c.input.clone() }) { continue }
+        if part.ears.contains(c.from) && ear is .Some(e) { g.cables.push(Cable { from: g.nodes[e].id, output: c.output.clone(), to, input: c.input.clone() }) }
+        else { g.unplug(to, c.input) }
+    }
+    // A drawing whose way in is gone takes the first new one: something was put before it.
+    let fresh = [p.clone() for p in moved(part.drawings, ids) if !was.inputs.contains(p)]
+    for c in into {
+        let to = Port { node: c.to, name: c.input.clone() }
+        if !inputs.contains(to) || g.cable_into(to.node, to.name) is .Some(_) {
+            let .Some(other) = fresh.find_index { p => c.output == DRAWING && g.cable_into(p.node, p.name) is .None } else { continue }
+            to = fresh[other].clone()
+        }
+        g.cables.push(Cable { from: c.from, output: c.output.clone(), to: to.node, input: move to.name })
+    }
+    for c in out {
+        let from = Port { node: c.from, name: c.output.clone() }
+        if !outputs.contains(from) {
+            // Or after it: then it leaves where that one does now.
+            let place = was.outputs.find_index { p => p == from } ?? 0
+            if outputs.is_empty() { g.unplug(c.to, c.input); continue }
+            from = outputs[std.num.min<u64>(place, outputs.len() - 1)].clone()
+            if (from.name == DRAWING) != (c.output == DRAWING) { g.unplug(c.to, c.input); continue }
+        }
+        g.cables.push(Cable { from: from.node, output: move from.name, to: c.to, input: c.input.clone() })
+    }
+    let words = moved(part.groups[0].words, ids)
+    if g.group_at(group) is .Some(i) {
+        g.groups[i] = Group { inputs: move inputs, outputs: move outputs, words: move words, from: part.made.clone(), print: part.groups[0].print.clone(), ..was.clone() }
+    }
+    g.take_shared(part.shared)
+    g.mend()
+}
+
+/// Makes a node inside a group the one its drawing leaves from; cables that took the drawing before follow.
+pub fn Graph.give_out(mut g: Graph, node: u64) {
+    let .Some(q) = g.group_at(g.group_of(node)) else { return }
+    let new = Port { node, name: DRAWING.clone() }
+    if g.groups[q].outputs.contains(new) { return }
+    let .Some(i) = g.groups[q].outputs.find_index { p => p.name == DRAWING } else { g.groups[q].outputs.push(move new); return }
+    let old = g.groups[q].outputs[i].node
+    g.groups[q].outputs[i] = move new
+    let group = g.groups[q].id
+    let members = g.members(group)
+    for c in 0..g.cables.len() { if g.cables[c].from == old && g.cables[c].output == DRAWING && !members.contains(g.cables[c].to) { g.cables[c].from = node } }
+}
+
+// ── In the window ──
+
+/// Keeps the graph in step with the library, as one step to undo.
+pub fn Desk.follow_library(mut d: Desk) {
+    let before = d.graph.clone()
+    let names = d.graph.follow(d.saved)
+    if names.is_empty() { return }
+    d.after_library(move before)
+    d.notice = "Updated from the library: ${std.text.join(names, ", ")}"
+}
+
+priv fn Desk.after_library(mut d: Desk, move before: Graph) {
+    let still = [id for id in d.selected if d.exists(id)]
+    d.selected = move still
+    d.grab = .Nothing
+    d.draft = .None
+    d.changed("")
+    d.edited = .None
+    d.remember(move before, "")
+}
+
+/// Saves a group for every project, and gives all copies of it here the new version.
+pub fn Desk.keep_group(mut d: Desk, id: u64) needs { std.sys.Fs } {
+    // Another Livebeat may have saved since.
+    d.saved = saved_groups()
+    d.graph.keep(d.kinds, d.saved, id) catch {
+        GraphError { message } => { d.notice = sentence(message); return },
+        std.sys.IoError { path, kind } => { d.notice = "Could not save $path: $kind"; return },
+    }
+    d.errands.save = true
+    d.saved = saved_groups()
+    d.notice = "Saved. Every project has it now"
+    d.follow_library()
+}
+
+/// Puts a changed or older copy back to what the library has.
+pub fn Desk.take_library(mut d: Desk, id: u64) {
+    let .Some(q) = d.graph.group_at(id) else { return }
+    let .Some(s) = source_of(d.saved, d.graph.groups[q]) else { return }
+    let part = d.saved[s].part.clone()
+    d.graph.renew(id, part)
+    d.changed("")
+}
+
+pub fn Desk.name_saved(mut d: Desk, id: u64) needs { std.sys.Fs } {
+    let .Some(q) = d.graph.group_at(id) else { return }
+    d.saved = saved_groups()
+    let .Some(s) = source_of(d.saved, d.graph.groups[q]) else { return }
+    rename_saved(d.saved, s, d.graph.groups[q].name) catch {
+        GraphError { message } => { d.notice = sentence(message) },
+        std.sys.IoError { path, kind } => { d.notice = "Could not rename $path: $kind" },
+    }
+    d.saved = saved_groups()
+}
+
+/// Takes a reusable node out of the library. Those in projects stay, as plain groups.
+pub fn Desk.forget_saved(mut d: Desk, name: str) needs { std.sys.Fs } {
+    remove_saved(name) catch { std.sys.IoError { path, kind } => { d.notice = "Could not delete $path: $kind" } }
+    d.saved = saved_groups()
+}
+
+/// Puts a reusable node on the canvas; into an open group go its nodes.
+pub fn Desk.add_saved(mut d: Desk, name: str) {
+    let .Some(s) = d.saved.find_index { s => s.name == name } else { return }
+    let part = d.saved[s].part.clone()
+    if d.inside != 0 { part.loosen() }
+    // From no project here, so only its own cables and those from Audio in come along.
+    let ids = d.graph.put_down(part, LIBRARY, d.graph.scene, 0.0, 0.0)
+    if d.inside == 0 {
+        let q = d.graph.groups.len() - 1
+        let (x, y) = d.free_place(d.group_face(q).height(), d.graph.groups[q].id)
+        d.graph.groups[q].x = x
+        d.graph.groups[q].y = y
+        let id = d.graph.groups[q].id
+        d.select([id])
+    } else {
+        for id in ids { if d.graph.at(id) is .Some(i) { d.graph.nodes[i].group = d.inside } }
+        for id in ids { if d.graph.at(id) is .Some(i) { d.settle_in(i) } }
+        d.select(move ids)
+    }
+    d.changed("")
+}

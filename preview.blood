@@ -82,7 +82,7 @@ priv fn render(what: str, folder: str, small: bool, settings: [str])
     let parts = what.split("/")
     let name = parts[parts.len() - 1].replace(".json", "").replace(".txt", "")
     if is_file && !std.sys.Fs.exists(what)? { fail GraphError { message: "there is no $what" } }
-    let g = if is_shader { Graph.of_shader(what) } else if is_file { Graph.load(what)? } else { graph_around(what, settings) }
+    let g = if is_shader { Graph.of_shader(what) } else if is_file { load_linked(what)? } else { graph_around(what, settings) }
     for s in settings {
         if !is_file || !s.starts_with("scene=") { continue }
         let .Some(scene) = g.scene_called(s[6..s.len()]) else { fail GraphError { message: "there is no scene \"${s[6..s.len()]}\"" } }

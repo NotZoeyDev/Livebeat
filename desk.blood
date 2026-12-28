@@ -60,9 +60,16 @@ pub enum Msg {
     NameGroup { text: str }
     /// Shows something of a node on its group, or hides it.
     ShowPort { node: u64, name: str, is_word: bool, on: bool }
-    /// Keeps the selected group in the library.
+    /// Lets the drawing of a group leave from this node in it.
+    GiveOut { node: u64 }
+    /// Makes the selected group a reusable node, or a new version of the one it is.
     SaveGroup
     AddSaved { name: str }
+    /// These are about the reusable node the selected group is linked to.
+    TakeLibrary
+    Unlink
+    RenameSaved
+    ForgetSaved
     /// Puts a scene on the canvas, and on screen too unless the cue is on.
     Show { scene: u64 }
     ShowPlace { place: u64 }
@@ -248,7 +255,7 @@ pub struct Desk {
     priv counted_at: u64 = 0
 }
 
-pub struct Errands { pub open: Option<str> = .None, pub menu: bool = false, pub close_scene: bool = false, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
+pub struct Errands { pub open: Option<str> = .None, pub menu: bool = false, pub close_scene: bool = false, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
 
 pub fn Desk.new(move settings: Settings, move graph: Graph, project: str) -> Desk {
     let live = graph.scene
@@ -303,6 +310,7 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         d.inputs = input_names()
         d.folders = node_folders() ?? d.folders.clone()
         d.saved = saved_groups()
+        d.follow_library()
     }
     if d.errands.rebuild {
         d.errands.rebuild = false
@@ -325,8 +333,16 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
     }
     if d.errands.keep is .Some(id) {
         d.errands.keep = .None
-        save_group(d.graph, id) catch { std.sys.IoError { path, kind } => { d.notice = "Could not save $path: $kind" } }
-        d.saved = saved_groups()
+        d.keep_group(id)
+    }
+    if d.errands.rename is .Some(id) {
+        d.errands.rename = .None
+        d.name_saved(id)
+    }
+    if d.errands.forget is .Some(wanted) {
+        let name = wanted.clone()
+        d.errands.forget = .None
+        if Host.ask("Delete the reusable node \"$name\"?", "It goes from the list for every project. The ones already placed stay, as plain groups. This cannot be undone.", "Delete", "") == 1 { d.forget_saved(name) }
     }
     if d.errands.pick is .Some((node, asked)) {
         let word = asked.clone()
@@ -618,7 +634,7 @@ pub fn Desk.turn_to(mut d: Desk, ask: Ask, path: str) needs { std.sys.Fs } {
     d.project_problem = ""
     if ask != .SaveAs {
         let graph = if ask == .New { Graph.blank() } else {
-            try { Graph.load(path)? } catch {
+            try { load_linked(path)? } catch {
                 GraphError { message } => { d.project_problem = message; return },
                 std.sys.IoError { kind, .. } => { d.project_problem = "could not open $path: $kind"; return },
             }
@@ -840,7 +856,21 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             if !on && d.graph.shows(node, name, is_word) { d.notice = "Unplug its cable first" }
             d.changed("")
         }
+        .GiveOut { node } => {
+            d.graph.give_out(node)
+            d.changed("")
+        }
         .SaveGroup => { if d.selected_group() is .Some(_) { d.errands.keep = d.only() } }
+        .TakeLibrary => { if d.only() is .Some(id) { d.take_library(id) } }
+        .Unlink => {
+            if d.selected_group() is .Some(q) {
+                d.graph.groups[q].from = ""
+                d.graph.groups[q].print = ""
+                d.changed("")
+            }
+        }
+        .RenameSaved => { if d.selected_group() is .Some(_) { d.errands.rename = d.only() } }
+        .ForgetSaved => { if d.selected_group() is .Some(q) && source_of(d.saved, d.graph.groups[q]) is .Some(s) { d.errands.forget = .Some(d.saved[s].name.clone()) } }
         .AddSaved { name } => d.add_saved(name)
         .Show { scene } => { d.open(scene); d.select([]) }
         .ShowPlace { place } => { if place < d.graph.scenes.len() { d.open(d.graph.scenes[place].id) } }

@@ -323,7 +323,7 @@ pub fn Desk.describe(d: Desk) -> str {
 priv fn Desk.describe_scene(d: Desk, scene: u64) -> str {
     let out = ""
     for q in d.graph.groups {
-        if q.scene == scene { out = "$out\n#${q.id} GROUP \"${q.name}\" at ${short(q.x, 0)}, ${short(q.y, 0)}, holds ${std.text.join(["#$m" for m in d.graph.members(q.id)], ", ")}${if q.inputs.is_empty() { "" } else { "; shows ${std.text.join(["#${p.node} ${p.name}" for p in q.inputs], ", ")}" }}\n" }
+        if q.scene == scene { out = "$out\n#${q.id} GROUP \"${q.name}\"${if source_of(d.saved, q) is .Some(s) { " (a copy of the reusable node \"${d.saved[s].name}\")" } else { "" }} at ${short(q.x, 0)}, ${short(q.y, 0)}, holds ${std.text.join(["#$m" for m in d.graph.members(q.id)], ", ")}${if q.inputs.is_empty() { "" } else { "; shows ${std.text.join(["#${p.node} ${p.name}" for p in q.inputs], ", ")}" }}\n" }
     }
     for n in d.graph.nodes {
         if n.scene != scene { continue }

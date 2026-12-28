@@ -14,7 +14,9 @@ The app runs on macOS and Windows, where the program is `target/Livebeat.exe` an
 
 A project is one graph whose nodes each belong to a scene. All scenes stay loaded; the player shows one and fades between two, so a pad can change scenes without the window. With the cue on, the canvas holds another scene than the show (`Desk.live`), and the player draws that one too, after the show and only for the window.
 
-A group (`groups.blood`) folds nodes into one on the canvas and nothing more: `Node.group` says which one, the cables stay between the real nodes, and the player never hears of it. Saved ones are copies in `groups/`.
+A group (`groups.blood`) folds nodes into one on the canvas and nothing more: `Node.group` says which one, the cables stay between the real nodes, and the player never hears of it.
+
+A reusable node (`library.blood`) is a group kept in `groups/` for every project. Copies stay linked: opening a project, Reload and saving a new version bring them up to the file, by `Node.twin`. What a group shows on its face is each copy's own and never overwritten, and a copy changed inside is passed by until it is saved or put back.
 
 ## Writing a node
 

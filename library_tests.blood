@@ -1,0 +1,200 @@
+/// Reusable nodes, across copies and projects.
+namespace livebeat
+
+/// A project with shape 2 through glow 3 to the output 4, the two folded, the kick of audio in 1 on the glow
+/// and the shape's size shown.
+priv fn neon() -> Desk fails { GraphError } {
+    let g = Graph {}
+    for kind in ["audio in", "shape", "glow", "output"] { let _ = g.add(kind, 20.0 + 200.0 * g.nodes.len().to_f32(), 20.0) }
+    let kinds = built_in_kinds()
+    for (from, output, to, input) in [(2u64, "drawing", 3u64, "drawing"), (3, "drawing", 4, "drawing"), (1, "kick", 3, "amount")] {
+        g.connect(kinds, Cable { from, output: output.clone(), to, input: input.clone() })?
+    }
+    let id = g.fold(kinds, [2, 3], "Neon")?
+    g.show_port(2, "size", false)
+    let d = Desk.new(Settings {}, move g, "one.json")
+    d.select([id])
+    d
+}
+
+priv fn knob_of(g: Graph, group: u64, kind: str, name: str) -> Option<str> {
+    for n in g.nodes { if n.group == group && n.kind == kind { return setting_in(n.knobs, name) } }
+    .None
+}
+
+priv fn node_in(g: Graph, group: u64, kind: str) -> u64 {
+    for n in g.nodes { if n.group == group && n.kind == kind { return n.id } }
+    0
+}
+
+test "a new version reaches every copy here and in other projects, and each keeps its own values and cables" {
+    provide { std.sys.MemFs } {
+        let d = neon()?
+        let first = d.selected[0]
+        d.keep_group(first)
+        assert d.saved.len() == 1 && d.graph.link_of(d.saved, first) == .Same
+
+        // Another project, with a value and a cable of its own.
+        let other = Desk.new(Settings {}, Graph.blank(), "two.json")
+        other.saved = saved_groups()
+        other.act(.AddSaved { name: "Neon" })
+        let there = other.selected[0]
+        let glow = node_in(other.graph, there, "glow")
+        assert other.graph.link_of(other.saved, there) == .Same
+        other.act(.Slide { knob: "size", value: 77.0, node: node_in(other.graph, there, "shape") })
+        other.graph.connect(other.kinds, Cable { from: 1, output: "snare", to: glow, input: "amount" })?
+        other.graph.connect(other.kinds, Cable { from: glow, output: "drawing", to: 2, input: "drawing" })?
+        assert other.graph.link_of(other.saved, there) == .Same
+        other.graph.save("two.json")?
+
+        // A second copy here, and then a better version: another colour, and a blur after the glow.
+        d.act(.AddSaved { name: "Neon" })
+        let second = d.selected[0]
+        d.act(.Slide { knob: "size", value: 55.0, node: node_in(d.graph, second, "shape") })
+        d.act(.OpenGroup { id: first })
+        d.act(.Slide { knob: "hue", value: 0.25, node: node_in(d.graph, first, "shape") })
+        d.act(.Add { kind: "blur" })
+        let blur = node_in(d.graph, first, "blur")
+        d.graph.connect(d.kinds, Cable { from: 3, output: "drawing", to: blur, input: "drawing" })?
+        d.act(.GiveOut { node: blur })
+        assert d.graph.cable_into(4, "drawing") is .Some(c) && c.from == blur
+        d.act(.CloseGroup)
+        assert d.graph.link_of(d.saved, first) == .Changed && d.graph.link_of(d.saved, second) == .Same
+        d.keep_group(first)
+        assert d.graph.link_of(d.saved, first) == .Same && d.graph.link_of(d.saved, second) == .Same
+        assert knob_of(d.graph, second, "shape", "hue") == .Some("0.25") && knob_of(d.graph, second, "shape", "size") == .Some("55")
+        assert d.graph.members(second).len() == 3
+        d.act(.Undo)
+        assert d.graph.members(second).len() == 2 && d.graph.link_of(d.saved, second) == .Older
+        d.select([second])
+        d.act(.TakeLibrary)
+        assert d.graph.members(second).len() == 3 && d.graph.link_of(d.saved, second) == .Same
+
+        d.turn_to(.Open, "two.json")
+        assert d.graph.members(there).len() == 3 && d.graph.link_of(d.saved, there) == .Same
+        assert knob_of(d.graph, there, "shape", "size") == .Some("77") && knob_of(d.graph, there, "shape", "hue") == .Some("0.25")
+        // The same glow, still on the snare, and the output now behind the blur.
+        assert node_in(d.graph, there, "glow") == glow && d.graph.cable_into(glow, "amount") is .Some(c) && c.output == "snare"
+        assert d.graph.cable_into(2, "drawing") is .Some(e) && e.from == node_in(d.graph, there, "blur")
+        // Nothing more to do the next time.
+        assert load_linked("two.json")?.next_id == d.graph.next_id
+    }
+}
+
+test "a copy changed inside is passed by, until it goes back" {
+    provide { std.sys.MemFs } {
+        let d = neon()?
+        let first = d.selected[0]
+        d.keep_group(first)
+        d.act(.AddSaved { name: "Neon" })
+        let second = d.selected[0]
+        d.act(.Slide { knob: "hue", value: 0.9, node: node_in(d.graph, second, "shape") })
+        d.act(.Slide { knob: "hue", value: 0.1, node: 2 })
+        d.keep_group(first)
+        assert knob_of(d.graph, second, "shape", "hue") == .Some("0.9") && d.graph.link_of(d.saved, second) == .Changed
+        d.select([second])
+        d.act(.TakeLibrary)
+        assert knob_of(d.graph, second, "shape", "hue") == .Some("0.1") && d.graph.link_of(d.saved, second) == .Same
+        // Skipped, moved about inside or copied it is still the same.
+        d.act(.Skip)
+        d.act(.Duplicate)
+        assert d.graph.link_of(d.saved, second) == .Same && d.graph.link_of(d.saved, d.selected[0]) == .Same
+        d.act(.Slide { knob: "hue", value: 0.6, node: 2 })
+        d.keep_group(first)
+        assert knob_of(d.graph, second, "glow", SKIP) == .Some("1") && knob_of(d.graph, second, "shape", "hue") == .Some("0.6")
+    }
+}
+
+test "nodes that go or come before leave the cables right" {
+    provide { std.sys.MemFs } {
+        let kinds = built_in_kinds()
+        let g = Graph {}
+        for kind in ["shape", "blur", "glow", "output"] { let _ = g.add(kind, 0.0, 0.0) }
+        for (from, to) in [(1u64, 2u64), (2, 3), (3, 4)] { g.connect(kinds, Cable { from, output: "drawing", to, input: "drawing" })? }
+        let id = g.fold(kinds, [2, 3], "Soft")?
+        let d = Desk.new(Settings {}, move g, "one.json")
+        d.keep_group(id)
+        d.act(.AddScene { copy: true })
+        let copy = d.graph.groups[1].id
+        let (shape, output) = (d.graph.nodes[d.graph.nodes.find_index { n => n.scene != 0 && n.kind == "shape" } ?? 0].id, d.graph.nodes[d.graph.nodes.find_index { n => n.scene != 0 && n.kind == "output" } ?? 0].id)
+        // The blur makes way for a mirror.
+        d.graph.remove(2)
+        let mirror = d.graph.add("mirror", 0.0, 0.0)
+        d.graph.nodes[d.graph.at(mirror) ?? 0].scene = 0
+        d.graph.nodes[d.graph.at(mirror) ?? 0].group = id
+        d.graph.connect(kinds, Cable { from: mirror, output: "drawing", to: 3, input: "drawing" })?
+        d.graph.show_port(mirror, "drawing", false)
+        d.keep_group(id)
+        assert d.graph.link_of(d.saved, copy) == .Same && d.graph.members(copy).len() == 2 && node_in(d.graph, copy, "blur") == 0
+        assert d.graph.cable_into(node_in(d.graph, copy, "mirror"), "drawing") is .Some(c) && c.from == shape
+        assert d.graph.cable_into(output, "drawing") is .Some(e) && e.from == node_in(d.graph, copy, "glow")
+    }
+}
+
+test "names are one of a kind, can change without breaking links, and a deleted one leaves plain groups" {
+    provide { std.sys.MemFs } {
+        let d = neon()?
+        let id = d.selected[0]
+        d.keep_group(id)
+        let strange = neon()?
+        strange.act(.NameGroup { text: "neon" })
+        strange.act(.Slide { knob: "hue", value: 0.5, node: 2 })
+        strange.keep_group(id)
+        assert strange.notice.contains("its own name") && saved_groups().len() == 1 && strange.graph.link_of(strange.saved, id) == .Loose
+
+        d.act(.NameGroup { text: "Bright neon" })
+        d.act(.RenameSaved)
+        assert d.errands.rename == .Some(id)
+        d.name_saved(id)
+        assert [s.name.clone() for s in d.saved] == ["Bright neon"] && d.graph.link_of(d.saved, id) == .Same
+        strange.keep_group(id)
+        assert saved_groups().len() == 2 && strange.graph.groups[0].from != d.graph.groups[0].from
+
+        d.act(.ForgetSaved)
+        assert d.errands.forget == .Some("Bright neon")
+        d.forget_saved("Bright neon")
+        assert d.graph.link_of(d.saved, id) == .Loose && d.graph.members(id).len() == 2
+        assert d.graph.follow(d.saved).is_empty()
+    }
+}
+
+test "a file from before there were links works and links, and a stranger's cable stays out" {
+    provide { std.sys.MemFs } {
+        let d = neon()?
+        // Its size hangs on an LFO that is not in it, with an id another project uses for something else.
+        let lfo = d.graph.add("lfo", 0.0, 0.0)
+        d.graph.connect(d.kinds, Cable { from: lfo, output: "result", to: 2, input: "size" })?
+        std.sys.Fs.make_dir_all("groups")?
+        std.sys.write_text("groups/Old.json", std.json.encode(d.graph.part_of(d.graph.members(d.selected[0]), "")))?
+        let other = Desk.new(Settings {}, Graph.blank(), "two.json")
+        while other.graph.next_id <= lfo { let _ = other.graph.add("lfo", 0.0, 0.0) }
+        other.saved = saved_groups()
+        other.act(.AddSaved { name: "Old" })
+        let id = other.selected[0]
+        assert other.graph.link_of(other.saved, id) == .Same && other.graph.cable_into(node_in(other.graph, id, "shape"), "size") is .None
+        other.act(.Slide { knob: "hue", value: 0.3, node: node_in(other.graph, id, "shape") })
+        other.keep_group(id)
+        assert saved_groups().len() == 1 && other.graph.link_of(other.saved, id) == .Same
+    }
+}
+
+test "the panel of a reusable node lays out without faults however it stands" {
+    provide { std.sys.MemFs } {
+        let d = neon()?
+        let id = d.selected[0]
+        let scene = ui.Scene.open<Msg>(1024, 1080.0, 700.0)
+        let shell = ui.FakeShell {}
+        for step in 0u64..6 {
+            if step == 1 { d.keep_group(id) }
+            if step == 2 { d.act(.NameGroup { text: "Another name" }) }
+            if step == 3 { d.act(.Slide { knob: "hue", value: 0.2, node: 2 }) }
+            if step == 4 { d.graph.groups[0].print = "older"; d.saved[0].part.next = 9; d.graph.nodes[1].knobs.clear(); }
+            if step == 5 { d.act(.OpenGroup { id }); d.select([2]) }
+            scene.invalidate()
+            let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+            let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+            if findings.len() > 0 { provide { std.sys.SystemStdio } { for f in findings { std.sys.Stdio.eprintln("$step: ${f.detail} ${f.rect.x} ${f.rect.y} ${f.rect.w} ${f.rect.h} ${f.measured}") } } }
+            assert findings.is_empty()
+        }
+    }
+}

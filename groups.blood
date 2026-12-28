@@ -19,12 +19,10 @@ pub struct Group {
     pub outputs: Vec<Port> = []
     /// The text settings it shows, such as a file.
     pub words: Vec<Port> = []
+    /// The reusable node it is a copy of, and which version; see `library.blood`.
+    pub from: str = ""
+    pub print: str = ""
 }
-
-/// A group of the library, kept in `groups/`.
-pub struct Saved { pub name: str, pub part: Part }
-
-priv const LIBRARY: str = "groups"
 
 pub fn Graph.group_at(g: Graph, id: u64) -> Option<u64> { g.groups.find_index { q => q.id == id } }
 
@@ -50,6 +48,14 @@ pub fn Graph.mend(mut g: Graph) {
     }
     let used = [n.group for n in g.nodes]
     g.groups.retain { q => used.contains(q.id) }
+    // Only the first of two copies in a group is the one its file means.
+    let twins: Vec<(u64, u64)> = []
+    for i in 0..g.nodes.len() {
+        if g.nodes[i].twin == 0 { continue }
+        let mark = (g.nodes[i].group, g.nodes[i].twin)
+        let linked = g.group_at(mark.0) is .Some(q) && !g.groups[q].from.is_empty()
+        if !linked || twins.contains(mark) { g.nodes[i].twin = 0 } else { twins.push(mark) }
+    }
     for q in 0..g.groups.len() {
         let inside = g.members(g.groups[q].id)
         g.groups[q].inputs.retain { p => inside.contains(p.node) }
@@ -142,45 +148,13 @@ pub fn Graph.shows(g: Graph, node: u64, name: str, is_word: bool) -> bool {
 /// Makes plain nodes of the groups in a part, to put down inside another group.
 pub fn Part.loosen(mut p: Part) {
     p.groups.clear()
-    for i in 0..p.nodes.len() { p.nodes[i].group = 0 }
+    for i in 0..p.nodes.len() { p.nodes[i].group = 0; p.nodes[i].twin = 0 }
 }
 
 /// Where the nodes and folded groups of a part are.
 pub fn Part.places(p: Part) -> Vec<(f32, f32)> {
     let all = [(n.x, n.y) for n in p.nodes if n.group == 0]
     for q in p.groups { all.push((q.x, q.y)) }
-    all
-}
-
-/// A name that is safe as a file's.
-priv fn plain_name(name: str) -> str {
-    let out = name.trim()
-    for c in ["/", ":", "\\", "\n", "\0"] { out = out.replace(c, "-") }
-    if out.starts_with(".") { out = "-$out" }
-    if out.is_empty() { "Group" } else { out }
-}
-
-/// Keeps a group for other projects. One of the same name is replaced.
-pub fn save_group(g: Graph, id: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let .Some(q) = g.group_at(id) else { return }
-    // From no project, so its cables from outside never land on a stranger with the same id.
-    let part = g.part_of(g.members(id), "")
-    std.sys.Fs.make_dir_all(LIBRARY)?
-    let file = "$LIBRARY/${plain_name(g.groups[q].name)}.json"
-    std.sys.write_text("$file.new", std.json.encode(part))?
-    std.sys.Fs.rename("$file.new", file)?
-}
-
-/// The groups of the library by name. What is not one is left out.
-pub fn saved_groups() -> Vec<Saved> needs { std.sys.Fs } {
-    let all: Vec<Saved> = []
-    let entries = std.sys.Fs.list(LIBRARY) catch { std.sys.IoError { .. } => return all }
-    for e in entries {
-        if e.hidden || !e.name.ends_with(".json") { continue }
-        let text = std.sys.Fs.read_text("$LIBRARY/${e.name}") ?? ""
-        if Part.read(text) is .Some(part) && part.groups.len() == 1 { all.push(Saved { name: e.name.replace(".json", ""), part: part.clone() }) }
-    }
-    all.sort_by { a, b => a.name.cmp(b.name) }
     all
 }
 
@@ -228,24 +202,4 @@ pub fn Desk.close_group(mut d: Desk) {
     let id = d.inside
     d.look_at(d.graph.scene, 0)
     if d.graph.group_at(id) is .Some(_) { d.select([id]) }
-}
-
-/// Puts a group of the library on the canvas; into an open group go its nodes.
-pub fn Desk.add_saved(mut d: Desk, name: str) {
-    let .Some(s) = d.saved.find_index { s => s.name == name } else { return }
-    let part = d.saved[s].part.clone()
-    let ids = d.graph.put_down(part, "", d.graph.scene, 0.0, 0.0)
-    if d.inside == 0 {
-        let q = d.graph.groups.len() - 1
-        let (x, y) = d.free_place(d.group_face(q).height(), d.graph.groups[q].id)
-        d.graph.groups[q].x = x
-        d.graph.groups[q].y = y
-        let id = d.graph.groups[q].id
-        d.select([id])
-    } else {
-        for id in ids { if d.graph.at(id) is .Some(i) { d.graph.nodes[i].group = d.inside } }
-        for id in ids { if d.graph.at(id) is .Some(i) { d.settle_in(i) } }
-        d.select(move ids)
-    }
-    d.changed("")
 }
