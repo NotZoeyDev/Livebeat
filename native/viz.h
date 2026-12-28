@@ -194,7 +194,7 @@ uint32_t viz_screen_is_open(void);
 void viz_wear_icon(void);
 // Main thread, once the app has a window: a double click on its title bar zooms it, or what the user chose.
 void viz_mind_title_bar(void);
-// Main thread, Windows only: the pointer in the app's window is an open hand (1), a closed one (2) or `ui`'s own (0).
+// Main thread, macOS only: the pointer in the app's window is an open hand (1), a closed one (2) or `ui`'s own (0).
 void viz_show_hand(uint32_t which);
 // Main thread. The File menu, and the projects its Open Recent lists, as paths on lines of their own.
 enum { VIZ_MENU_NEW = 1, VIZ_MENU_OPEN, VIZ_MENU_SAVE, VIZ_MENU_SAVE_AS, VIZ_MENU_CLEAR, VIZ_MENU_RECENT = 100 };

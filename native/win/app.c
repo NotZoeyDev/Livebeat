@@ -2,7 +2,6 @@
 // a program needs to know to run itself. The twin of ../menu.m and of the ends of ../engine.m and ../agent.m.
 #include "win.h"
 
-#include <math.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -84,76 +83,6 @@ void viz_wear_icon(void) {
 
 // Windows zooms a window by its title bar itself.
 void viz_mind_title_bar(void) {}
-
-// --- Hands --------------------------------------------------------------------------------
-
-static HCURSOR hand; // over the window now, or NULL for the one `ui` chose
-
-typedef struct { float x0, y0, x1, y1, r; } Finger;
-
-// How far a point is from a stroke, below 0 inside it.
-static float outside(const Finger *f, float x, float y) {
-    const float dx = f->x1 - f->x0, dy = f->y1 - f->y0;
-    const float along = fminf(fmaxf(((x - f->x0) * dx + (y - f->y0) * dy) / (dx * dx + dy * dy), 0.0f), 1.0f);
-    return hypotf(x - f->x0 - along * dx, y - f->y0 - along * dy) - f->r;
-}
-
-// Windows has no such cursors, so they are drawn: white strokes with a dark rim, on a field of 32 by 32. The rim fills
-// the gaps between the fingers.
-static HCURSOR draw_hand(bool closed, int size) {
-    static const Finger hands[2][7] = {
-        {{10.2f, 8.5f, 12.0f, 17.0f, 1.6f}, {14.6f, 6.2f, 15.0f, 17.0f, 1.6f}, {19.0f, 6.8f, 18.6f, 17.0f, 1.6f}, {23.2f, 10.0f, 22.0f, 18.0f, 1.5f},
-         {6.6f, 16.6f, 11.6f, 22.0f, 1.7f}, {13.8f, 19.6f, 20.2f, 19.6f, 3.2f}, {15.0f, 22.6f, 19.2f, 22.6f, 3.4f}},
-        {{10.8f, 13.2f, 11.6f, 17.0f, 1.6f}, {14.8f, 12.0f, 15.0f, 17.0f, 1.6f}, {18.9f, 12.2f, 18.7f, 17.0f, 1.6f}, {22.6f, 13.6f, 22.0f, 18.0f, 1.5f},
-         {8.8f, 18.0f, 11.8f, 21.4f, 1.7f}, {13.8f, 19.6f, 20.2f, 19.6f, 3.2f}, {15.0f, 22.6f, 19.2f, 22.6f, 3.4f}},
-    };
-    uint8_t *pixels = calloc((size_t)size * size, 4), *mask = calloc((size_t)size * size, 1);
-    HCURSOR cursor = NULL;
-    if (pixels && mask) {
-        const float scale = (float)size / 32.0f;
-        for (int i = 0; i < size * size; i++) {
-            const float x = ((float)(i % size) + 0.5f) / scale, y = ((float)(i / size) + 0.5f) / scale;
-            float away = 99.0f;
-            for (size_t f = 0; f < COUNT(hands[0]); f++) away = fminf(away, outside(&hands[closed][f], x, y));
-            const float white = fminf(fmaxf(0.5f - away * scale, 0.0f), 1.0f), all = fminf(fmaxf(0.5f - (away - 1.2f) * scale, 0.0f), 1.0f);
-            const uint8_t light = (uint8_t)(all > 0.0f ? white / all * 255.0f : 0.0f);
-            memcpy(pixels + i * 4, (uint8_t[4]){light, light, light, (uint8_t)(all * 255.0f)}, 4);
-        }
-        ICONINFO about = {.fIcon = FALSE, .xHotspot = (DWORD)size / 2, .yHotspot = (DWORD)size / 2};
-        about.hbmColor = CreateBitmap(size, size, 1, 32, pixels);
-        about.hbmMask = CreateBitmap(size, size, 1, 1, mask);
-        cursor = CreateIconIndirect(&about);
-        DeleteObject(about.hbmColor);
-        DeleteObject(about.hbmMask);
-    }
-    free(pixels);
-    free(mask);
-    return cursor;
-}
-
-void viz_show_hand(uint32_t which) {
-    static HCURSOR drawn[2];
-    static int drawn_size;
-    static uint32_t shown;
-    HWND window = app_window();
-    if (!window) return;
-    const int size = GetSystemMetricsForDpi(SM_CXCURSOR, GetDpiForWindow(window));
-    if (which == shown && (which == 0 || size == drawn_size)) return;
-    shown = which;
-    HCURSOR old[2] = {0};
-    if (which != 0 && size != drawn_size) {
-        for (int i = 0; i < 2; i++) {
-            old[i] = drawn[i];
-            drawn[i] = draw_hand(i == 1, size);
-        }
-        drawn_size = size;
-    }
-    hand = which ? drawn[which - 1] : NULL;
-    // Windows only asks for the pointer again when the mouse moves.
-    POINT at;
-    if (GetCursorPos(&at) && (GetCapture() == window || WindowFromPoint(at) == window)) SendMessageW(window, WM_SETCURSOR, (WPARAM)window, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
-    for (int i = 0; i < 2; i++) if (old[i]) DestroyCursor(old[i]);
-}
 
 // --- Menu ---------------------------------------------------------------------------------
 
@@ -244,10 +173,6 @@ static LRESULT CALLBACK with_menu(HWND window, UINT message, WPARAM w, LPARAM l)
         }
     }
     switch (message) {
-    case WM_SETCURSOR:
-        if (!hand || LOWORD(l) != HTCLIENT) break;
-        SetCursor(hand);
-        return TRUE;
     case DRAW_BAR: draw_bar(window, ((const BarDrawing *)l)->dc); return 0;
     case DRAW_BAR_ITEM: draw_bar_item((const BarItemDrawing *)l); return 0;
     // Full screen, the window has no title, and no menu bar either.

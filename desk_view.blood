@@ -90,10 +90,11 @@ pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
     if scene.slab.v.fields.any({ f => f.id == on }) { .Beam } else { .Hand }
 }
 
-/// Shows it. `ui` has no open and closed hand: Windows gets ours, a Mac points.
+/// Shows it. `ui` has no open and closed hand, so a Mac's own come from the native layer. Windows has none and keeps
+/// its arrow there.
 priv fn show_look(mut window: ui.Window, look: Look) needs { Host, ui.WindowHost } {
-    let _ = window.set_cursor(match look { .Arrow => .Default, .Beam => .Text, .Hand => .Pointer, .Open | .Closed => .Pointer })
-    if std.os.target() is .Windows { Host.show_hand(match look { .Open => 1, .Closed => 2, _ => 0 }) }
+    if std.os.target() is .MacOs { Host.show_hand(match look { .Open => 1, .Closed => 2, _ => 0 }) }
+    let _ = window.set_cursor(match look { .Beam => .Text, .Hand => .Pointer, _ => .Default })
 }
 
 priv fn note(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {

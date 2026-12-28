@@ -17,7 +17,7 @@ pub extern service Host {
     fn screen_show(open: u32) = "viz_screen_show"
     fn wear_icon() = "viz_wear_icon"
     fn mind_title_bar() = "viz_mind_title_bar"
-    /// Windows only.
+    /// macOS only.
     fn show_hand(which: u32) = "viz_show_hand"
     fn menu_make() = "viz_menu_make"
     fn menu_recent(paths: [u8]) = "viz_menu_recent"
