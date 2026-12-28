@@ -1,4 +1,4 @@
-// The Direct3D twin of ../scene.metal.inc and ../solid.metal.inc: the same functions under the same names, in the
+// The Direct3D twin of ../mac/scene.metal.inc and ../mac/solid.metal.inc: the same functions under the same names, in the
 // same order. Change both together; `livebeat preview` on both systems shows whether they still agree.
 //
 // Metal reads `half` where this has `float`, and samples without mips unless a sampler asks for them, which is

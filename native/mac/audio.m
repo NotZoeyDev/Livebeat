@@ -1,5 +1,5 @@
 // Live input: one CoreAudio device mixed down to mono into a lock-free ring.
-#import "viz.h"
+#import "../viz.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <CoreAudio/CoreAudio.h>

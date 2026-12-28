@@ -1,6 +1,6 @@
 // The output in a window of its own, or full screen on a projector. It shows copies of finished frames and
 // draws on its own thread, so nothing that happens to it can hold up the show.
-#import "viz.h"
+#import "../viz.h"
 
 #import <Cocoa/Cocoa.h>
 #import <Metal/Metal.h>
@@ -161,7 +161,7 @@ static void open_screen(NSScreen *on) {
 
 void viz_wear_icon(void) {
     static const uint8_t picture[] = {
-#embed "icon.png"
+#embed "../icon.png"
     };
     @autoreleasepool {
         NSApp.applicationIconImage = [[NSImage alloc] initWithData:[NSData dataWithBytesNoCopy:(void *)picture length:sizeof picture freeWhenDone:NO]];

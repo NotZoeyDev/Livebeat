@@ -1,5 +1,5 @@
 // What the app needs from Windows around its window: the File menu, its icon, file windows, the clipboard, and what
-// a program needs to know to run itself. The twin of ../menu.m and of the ends of ../engine.m and ../agent.m.
+// a program needs to know to run itself. The twin of ../mac/menu.m and of the ends of ../mac/engine.m and ../mac/agent.m.
 #include "win.h"
 
 #include <shellapi.h>

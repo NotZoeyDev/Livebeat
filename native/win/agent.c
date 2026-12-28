@@ -1,5 +1,5 @@
 // The door between the open app and `livebeat mcp`: one line of JSON in, one line back, over a pipe that only this
-// user can open. The twin of ../agent.m.
+// user can open. The twin of ../mac/agent.m.
 #include "win.h"
 
 #include <process.h>

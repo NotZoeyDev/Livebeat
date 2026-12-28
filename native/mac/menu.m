@@ -1,5 +1,5 @@
 // The File menu. What is picked in it waits for the window's loop, which has the project.
-#import "viz.h"
+#import "../viz.h"
 
 #import <Cocoa/Cocoa.h>
 

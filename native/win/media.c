@@ -1,5 +1,5 @@
 // Pictures from elsewhere: folders of images, videos and cameras through Media Foundation, and other apps through
-// Spout. The twin of ../media.m.
+// Spout. The twin of ../mac/media.m.
 #include "win.h"
 
 #include <math.h>

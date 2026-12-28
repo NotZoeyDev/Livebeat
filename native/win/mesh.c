@@ -1,4 +1,4 @@
-// The bodies 3D nodes show: a few made here, and models read from obj, stl and ply files. The twin of ../mesh.m,
+// The bodies 3D nodes show: a few made here, and models read from obj, stl and ply files. The twin of ../mac/mesh.m,
 // which leaves reading files to Model I/O.
 #include "win.h"
 

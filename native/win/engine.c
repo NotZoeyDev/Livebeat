@@ -1,4 +1,4 @@
-// Direct3D 11 renderer, frame clock and Spout output: the twin of ../engine.m.
+// Direct3D 11 renderer, frame clock and Spout output: the twin of ../mac/engine.m.
 #include "win.h"
 
 #include <avrt.h>

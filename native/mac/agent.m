@@ -1,6 +1,6 @@
 // The door between the open app and `livebeat mcp`: one line of JSON in, one line back, over a socket
 // that only this user can open. Also what a program needs to know to find and run itself.
-#import "viz.h"
+#import "../viz.h"
 
 #import <Foundation/Foundation.h>
 #import <errno.h>

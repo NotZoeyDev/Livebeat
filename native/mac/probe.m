@@ -1,5 +1,5 @@
 // A Syphon client that measures what a receiver such as OBS actually gets.
-#import "viz.h"
+#import "../viz.h"
 
 #import <Cocoa/Cocoa.h>
 #import <Metal/Metal.h>

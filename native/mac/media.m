@@ -1,6 +1,6 @@
 // Pictures from elsewhere: still images, folders of them, videos decoded by the media engine, cameras,
 // and other apps through Syphon.
-#import "viz.h"
+#import "../viz.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <CoreVideo/CoreVideo.h>

@@ -1,5 +1,5 @@
 // Metal renderer, frame clock and Syphon output.
-#import "viz.h"
+#import "../viz.h"
 
 #import <Cocoa/Cocoa.h>
 #import <CoreText/CoreText.h>

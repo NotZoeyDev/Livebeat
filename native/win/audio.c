@@ -1,5 +1,5 @@
 // Live input: one device mixed down to mono into a lock-free ring. Besides microphones and line inputs, Windows
-// can listen to what an output plays, so no virtual cable is needed. The twin of ../audio.m.
+// can listen to what an output plays, so no virtual cable is needed. The twin of ../mac/audio.m.
 #include "win.h"
 
 #include <audioclient.h>

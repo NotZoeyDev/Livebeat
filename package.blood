@@ -14,7 +14,7 @@ Package {
     ffi: Ffi {
         symbols: ["viz_*"]
         macos: Link {
-            c_sources: ["native/agent.m", "native/audio.m", "native/control.m", "native/media.m", "native/engine.m", "native/screen.m", "native/mesh.m", "native/menu.m", "native/probe.m", "native/syphon_unity.m", "native/vendor/syphon/Syphon/SyphonDispatch.c", "native/translate.c", "native/node.c"]
+            c_sources: ["native/mac/agent.m", "native/mac/audio.m", "native/mac/control.m", "native/mac/media.m", "native/mac/engine.m", "native/mac/screen.m", "native/mac/mesh.m", "native/mac/menu.m", "native/mac/probe.m", "native/mac/syphon_unity.m", "native/vendor/syphon/Syphon/SyphonDispatch.c", "native/translate.c", "native/node.c"]
             include_dirs: ["native/vendor/syphon", "native/vendor/include"]
             c_flags: ["-std=gnu23", "-fobjc-arc"]
             libs: ["glslang", "glslang-default-resource-limits", "spirv-cross-c", "spirv-cross-msl", "spirv-cross-glsl", "spirv-cross-core", "c++"]

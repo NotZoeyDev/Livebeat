@@ -1,5 +1,5 @@
 // The bodies 3D nodes show: a few made here, and models read from files by Model I/O.
-#import "viz.h"
+#import "../viz.h"
 
 #import <ModelIO/ModelIO.h>
 #import <os/lock.h>

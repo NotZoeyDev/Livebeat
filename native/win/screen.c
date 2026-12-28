@@ -1,5 +1,5 @@
 // The output in a window of its own, or full screen on a projector. It shows copies of finished frames and draws on
-// its own thread with its own device, so nothing that happens to it can hold up the show. The twin of ../screen.m.
+// its own thread with its own device, so nothing that happens to it can hold up the show. The twin of ../mac/screen.m.
 #include "win.h"
 
 #include <dwmapi.h>

@@ -1,6 +1,6 @@
 // MIDI and OSC input. Every knob, pad or address that was ever moved is a control with a key, such
 // as "midi 1 cc 74" or "osc /1/fader1", and a value from 0 to 1.
-#import "viz.h"
+#import "../viz.h"
 
 #import <CoreMIDI/CoreMIDI.h>
 #import <Foundation/Foundation.h>

@@ -49,7 +49,7 @@ priv const LONGEST_REST: u64 = 3600
 @derive(Copy)
 priv enum Wire { Number { step: u64, number: u64 }, Control { place: u64 } }
 
-/// Room for the values of all controls, `MAX_CONTROLS` in `native/control.m`.
+/// Room for the values of all controls, `MAX_CONTROLS` in `native/mac/control.m`.
 priv const CONTROLS: u64 = 1024
 
 /// Shapes in the arena.
@@ -1091,7 +1091,7 @@ pub fn Player.skipped(s: Player) -> Vec<u64> { [t.id for t in s.steps if t.skipp
 pub fn Player.showing(s: Player) -> Vec<(u64, u64)> { [(t.id, t.memory.turn.now) for t in s.steps if t.job == .Switch] }
 
 /// How many screens of pixels the shapes in `r` cost, counted as `plan_runs` in
-/// `native/engine.m` does: a thin ring only costs its band.
+/// `native/mac/engine.m` does: a thin ring only costs its band.
 pub fn Player.screens(s: Player, r: Range) -> f32 {
     let area: f32 = 0.0
     for shape in s.shapes_view(r) { area += shape_area(shape) }

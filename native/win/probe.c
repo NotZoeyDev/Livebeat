@@ -1,4 +1,4 @@
-// A Spout receiver that measures what another program such as OBS actually gets. The twin of ../probe.m.
+// A Spout receiver that measures what another program such as OBS actually gets. The twin of ../mac/probe.m.
 #include "win.h"
 
 #include <stdio.h>

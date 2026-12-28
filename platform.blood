@@ -9,7 +9,7 @@ pub const COMPUTER: str = if ON_WINDOWS { "PC" } else { "Mac" }
 /// The input of someone who never chose one. Windows can hear what it plays itself (`ALL_IT_PLAYS` in
 /// `native/win/audio.c`); a Mac needs a virtual cable for that.
 pub const FIRST_INPUT: str = if ON_WINDOWS { "What this PC plays" } else { "BlackHole 2ch" }
-/// The models `native/mesh.m` and `native/win/mesh.c` read.
+/// The models `native/mac/mesh.m` and `native/win/mesh.c` read.
 pub const MODEL_FILES: str = if ON_WINDOWS { "obj, stl or ply" } else { "obj, stl, ply, usdz or abc" }
 /// How the libraries of nodes end.
 pub const LIBRARY_END: str = if ON_WINDOWS { ".dll" } else { ".dylib" }
