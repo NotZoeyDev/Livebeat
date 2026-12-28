@@ -10,6 +10,7 @@ Package {
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.tokens", source: .Blood }
     ]
+    windows: Windows { icon: "native/win/icon.ico", product: "Livebeat", description: "Livebeat" }
     ffi: Ffi {
         symbols: ["viz_*"]
         macos: Link {
@@ -19,6 +20,18 @@ Package {
             libs: ["glslang", "glslang-default-resource-limits", "spirv-cross-c", "spirv-cross-msl", "spirv-cross-glsl", "spirv-cross-core", "c++"]
             ld_flags: ["-Lnative/vendor/lib"]
             frameworks: ["AVFoundation", "Cocoa", "CoreAudio", "CoreMedia", "CoreMIDI", "CoreVideo", "CoreText", "IOSurface", "ImageIO", "Metal", "ModelIO", "QuartzCore", "UniformTypeIdentifiers", "VideoToolbox"]
+        }
+        windows: Link {
+            c_sources: ["native/win/agent.c", "native/win/app.c", "native/win/audio.c", "native/win/control.c", "native/win/engine.c", "native/win/files.c", "native/win/media.c", "native/win/mesh.c", "native/win/probe.c", "native/win/screen.c", "native/translate.c", "native/node.c"]
+            include_dirs: ["native/vendor/include"]
+            c_flags: ["-std=gnu23", "-O2"]
+            libs: [
+                "spout", "glslang", "glslang-default-resource-limits", "spirv-cross-c", "spirv-cross-hlsl", "spirv-cross-glsl", "spirv-cross-core"
+                "d3d11", "dxgi", "d3dcompiler", "dxguid", "dwmapi", "mf", "mfplat", "mfreadwrite", "mfuuid", "windowscodecs"
+                "avrt", "winmm", "ws2_32", "ole32", "shell32", "shlwapi", "user32", "gdi32", "advapi32", "uuid", "propsys", "psapi", "uxtheme", "version", "comctl32"
+            ]
+            // Spout can show dialogs that need a newer version of this than programs get unasked. It never does here.
+            ld_flags: ["-Lnative/vendor/lib", "-Wl,/DELAYLOAD:comctl32.dll"]
         }
     }
 }

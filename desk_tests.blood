@@ -593,6 +593,45 @@ test "the live picture says what a click does while the pointer is on it, and do
     }
 }
 
+test "the pointer is a hand over buttons and nodes, a beam over text fields and an arrow over the rest" {
+    let d = desk_with(["shape"])
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    let root = ui.key("root")
+    let canvas = scene.rect_of(root.child("middle").child("canvas")) ?? ui.Rect.zero()
+    let picture = scene.rect_of(root.child("right").child("picture")) ?? ui.Rect.zero()
+    let dot = d.dot(1, "size", true) ?? (0.0, 0.0)
+    // The first scene's tab, the empty canvas, a node, its dot, the picture, the gap between the columns.
+    for (x, y, look) in [
+        (canvas.x + 30.0, TOP + 12.0, Look.Hand), (canvas.x + canvas.w * 0.5, canvas.y + canvas.h * 0.5, .Arrow)
+        (canvas.x + 60.0, canvas.y + 30.0, .Open), (canvas.x + dot.0, canvas.y + dot.1, .Open)
+        (picture.x + 40.0, picture.y + 40.0, .Hand), (GAP + LEFT + 6.0, 400.0, .Arrow)
+    ] {
+        scene.input_with(mut d, .Move { x, y }, draw_desk, on_message)
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        assert pointer_look(d, scene) == look
+    }
+    // It stays closed around what it drags, wherever that goes, and is an arrow while it draws a box.
+    for (from, held, after) in [((60.0f32, 30.0f32), Look.Closed, Look.Open), ((400.0, 400.0), .Arrow, .Arrow)] {
+        let (x, y) = (canvas.x + from.0, canvas.y + from.1)
+        scene.input_with(mut d, .Move { x, y }, draw_desk, on_message)
+        scene.input_with(mut d, .Down { x, y }, draw_desk, on_message)
+        scene.input_with(mut d, .Move { x: x + 50.0, y: y + 50.0 }, draw_desk, on_message)
+        assert pointer_look(d, scene) == held
+        scene.input_with(mut d, .Up { x: x + 50.0, y: y + 50.0 }, draw_desk, on_message)
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        assert pointer_look(d, scene) == after
+    }
+    // The name of the scene is the only field there is, somewhere under the picture.
+    let beams: u64 = 0
+    for i in 0u64..80 {
+        scene.input_with(mut d, .Move { x: picture.x + 60.0, y: picture.y + picture.h + i.to_f32() * 6.0 }, draw_desk, on_message)
+        if pointer_look(d, scene) is .Beam { beams += 1 }
+    }
+    assert beams > 2 && beams < 10
+}
+
 test "the menu lists recent projects once each, opens them, and drops one that is gone" {
     provide { std.sys.MemFs } {
         let d = desk_with(["shape"])

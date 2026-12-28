@@ -1,4 +1,5 @@
-// C ABI between Blood and the native macOS layer. One output per process.
+// C ABI between Blood and the native layer: the files beside this one on macOS, those in win/ on Windows.
+// One output per process. Where this says Syphon, Windows has Spout.
 //
 // Threads: `viz_pump` belongs to the main thread (Syphon discovery arrives on its run loop).
 // `viz_clock_start`, `viz_clock_wait` and `viz_render` belong to one render thread.
@@ -180,6 +181,10 @@ uint64_t viz_snapshot(const uint8_t *path, size_t path_len, uint32_t width);
 // The first call turns it on. Read it again for every window frame: it alternates between textures, so the one
 // being shown is never the one being drawn.
 uint64_t viz_preview_texture(uint32_t which);
+// Windows only, where the app's window cannot show a texture of ours: the same copy as BGRA pixels, VIZ_PANE_WIDTH by
+// VIZ_PANE_HEIGHT, top row first. Returns 0 and leaves `out` alone when there is no new one since the last call.
+enum { VIZ_PANE_WIDTH = 960, VIZ_PANE_HEIGHT = 540 };
+uint64_t viz_preview_pixels(uint32_t which, uint8_t *out, size_t cap);
 
 // Main thread. Opens the output in a window of its own, or closes it. The user can close it too, and takes it
 // to full screen and back with a double click.
@@ -189,6 +194,8 @@ uint32_t viz_screen_is_open(void);
 void viz_wear_icon(void);
 // Main thread, once the app has a window: a double click on its title bar zooms it, or what the user chose.
 void viz_mind_title_bar(void);
+// Main thread, Windows only: the pointer in the app's window is an open hand (1), a closed one (2) or `ui`'s own (0).
+void viz_show_hand(uint32_t which);
 // Main thread. The File menu, and the projects its Open Recent lists, as paths on lines of their own.
 enum { VIZ_MENU_NEW = 1, VIZ_MENU_OPEN, VIZ_MENU_SAVE, VIZ_MENU_SAVE_AS, VIZ_MENU_CLEAR, VIZ_MENU_RECENT = 100 };
 void viz_menu_make(void);
@@ -204,7 +211,7 @@ void viz_load(float *out, size_t cap);
 // Drains GPU milliseconds per finished frame, up to `cap`; returns how many were written.
 uint64_t viz_take_gpu_ms(float *out, size_t cap);
 uint64_t viz_gpu_errors(void);
-uint64_t viz_has_clients(void);
+uint64_t viz_has_clients(void); // 1 or 0, and 2 where nobody can tell: Spout does not say who receives
 uint64_t viz_thermal_state(void); // 0 nominal, 1 fair, 2 serious, 3 critical
 
 // --- Agents ---
@@ -273,5 +280,5 @@ id<MTLTexture> viz_media_texture(int index, NSMutableArray *held);
 bool viz_write_picture(id<MTLTexture> bgra, NSString *path, uint32_t width, bool bottom_first);
 #endif
 void viz_fail(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-// Returns a malloc'd MSL string whose fragment function is `viz_fragment`, or NULL.
+// Returns a malloc'd MSL, on Windows HLSL, string whose fragment function is `viz_fragment`, or NULL.
 char *viz_translate(const char *glsl);

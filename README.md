@@ -2,7 +2,7 @@
   <img src="docs/banner.jpg" alt="Livebeat: live visuals that dance to your music" width="100%">
 </p>
 
-Livebeat is a Mac app I made to play visuals along with music. It listens to what's playing, finds the beat, and makes everything on screen move with it: kicks flash, build-ups tighten, drops explode.
+Livebeat is an app for Mac and Windows I made to play visuals along with music. It listens to what's playing, finds the beat, and makes everything on screen move with it: kicks flash, build-ups tighten, drops explode.
 
 <table>
   <tr>
@@ -23,17 +23,27 @@ Livebeat is a Mac app I made to play visuals along with music. It listens to wha
 - 🧩 **Connects like toys:** drop blocks on a canvas and join them with cables, no code needed
 - ✨ **Mixes anything:** shapes, text, photos, videos, cameras, 3D and shaders, with glow, trails, glitch and more on top
 - 🎬 **Plays a whole set:** make a scene for each song and fade between them
-- 🎛️ **Goes on stage:** play it from a MIDI controller, put it on a projector, or send it to other apps through Syphon
+- 🎛️ **Goes on stage:** play it from a MIDI controller, put it on a projector, or send it to other apps through Syphon (Mac) or Spout (Windows)
 
 ## Try it
 
-You need a Mac with Apple silicon, CMake and the Blood toolchain.
+**On a Mac** with Apple silicon you need CMake and the [Blood toolchain](https://github.com/anomalyco/blood).
 
 ```sh
 scripts/vendor.sh   # only the first time
 blood build livebeat.main -o target/Livebeat
 ./target/Livebeat
 ```
+
+**On Windows 11** you need CMake, Git, [LLVM](https://github.com/llvm/llvm-project/releases), the Visual Studio Build Tools with C++, and the [Blood toolchain](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/vendor.ps1   # only the first time
+blood build livebeat.main -o target/Livebeat.exe
+.\target\Livebeat.exe
+```
+
+Videos play in the formats Windows knows, so no ProRes, and 3D models are OBJ, STL or PLY files.
 
 Put on a song, add a few blocks, and change things until it looks good.
 

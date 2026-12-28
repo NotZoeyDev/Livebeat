@@ -1,0 +1,23 @@
+/// What differs between macOS and Windows outside the native layer.
+namespace livebeat
+
+pub const ON_WINDOWS: bool = std.os.windows()
+/// What other apps get the picture through.
+pub const SHARING: str = if ON_WINDOWS { "Spout" } else { "Syphon" }
+/// What the user sits at.
+pub const COMPUTER: str = if ON_WINDOWS { "PC" } else { "Mac" }
+/// The input of someone who never chose one. Windows can hear what it plays itself (`ALL_IT_PLAYS` in
+/// `native/win/audio.c`); a Mac needs a virtual cable for that.
+pub const FIRST_INPUT: str = if ON_WINDOWS { "What this PC plays" } else { "BlackHole 2ch" }
+/// The models `native/mesh.m` and `native/win/mesh.c` read.
+pub const MODEL_FILES: str = if ON_WINDOWS { "obj, stl or ply" } else { "obj, stl, ply, usdz or abc" }
+/// How the libraries of nodes end.
+pub const LIBRARY_END: str = if ON_WINDOWS { ".dll" } else { ".dylib" }
+
+/// `path` with `/` between its parts, as the rest of the app expects. Windows takes those as well.
+pub fn slashed(path: str) -> str { if ON_WINDOWS { path.replace("\\", "/") } else { path.clone() } }
+
+/// Whether a path names its place by itself rather than from the project folder.
+pub fn is_whole_path(path: str) -> bool {
+    path.starts_with("/") || ON_WINDOWS && (path.starts_with("\\") || path.len() > 2 && path[1..3] is ":/" | ":\\")
+}

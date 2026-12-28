@@ -5,8 +5,9 @@ namespace livebeat
 priv const LEFT: f32 = 184.0
 priv const RIGHT: f32 = 360.0
 priv const GAP: f32 = 12.0
-/// Room for the window buttons. The system also takes clicks up there to move the window.
-priv const TOP: f32 = 36.0
+/// Room for the window buttons of a Mac. The system also takes clicks up there to move the window. On Windows they
+/// have a bar of their own.
+priv const TOP: f32 = if ON_WINDOWS { GAP } else { 36.0 }
 
 /// The row of scenes over the canvas, with its scrollbar or empty room under it.
 priv const STRIP: f32 = 42.0
@@ -63,6 +64,36 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
             draw_inspector(d, mut v)
         }
     }
+}
+
+/// How the pointer looks. The hand points at what a click does something to; it is open over what can be dragged and
+/// closed while it drags.
+@derive(Copy, Eq)
+pub enum Look { Arrow, Beam, Hand, Open, Closed }
+
+/// How the pointer looks over what it is on, or with what it holds.
+pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
+    match d.grab {
+        .Nothing => ()
+        .Box { .. } => return .Arrow
+        _ => return .Closed
+    }
+    let on = scene.hovered()
+    let middle = ui.key("root").child("middle")
+    // The canvas and the row of scenes take the mouse as well, but as a floor under their buttons.
+    if on.is_none() || on == middle.child("scenes").child("tabs") { return .Arrow }
+    let canvas = middle.child("canvas")
+    if on == canvas {
+        let .Some(at) = scene.rect_of(canvas) else { return .Arrow }
+        return if d.hit(scene.eph.pointer_x - at.x, scene.eph.pointer_y - at.y) is .Nothing { .Arrow } else { .Open }
+    }
+    if scene.slab.v.fields.any({ f => f.id == on }) { .Beam } else { .Hand }
+}
+
+/// Shows it. `ui` has no open and closed hand: Windows gets ours, a Mac points.
+priv fn show_look(mut window: ui.Window, look: Look) needs { Host, ui.WindowHost } {
+    let _ = window.set_cursor(match look { .Arrow => .Default, .Beam => .Text, .Hand => .Pointer, .Open | .Closed => .Pointer })
+    if std.os.target() is .Windows { Host.show_hand(match look { .Open => 1, .Closed => 2, _ => 0 }) }
 }
 
 priv fn note(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
@@ -162,10 +193,11 @@ priv fn draw_entry(mut v: ui.View<Msg>, name: str, state: str) {
     v.button_box("add $name", if state.is_empty() { label(name) } else { "${label(name)}  ($state)" }, .Fill, .Fixed { pt: 25.0 }, row, .Add { kind: name.clone() })
 }
 
-/// A name from the code as people read it: `neon_rings` is `Neon rings`.
+/// A name from the code as people read it: `neon_rings` is `Neon rings`. Projects keep one name for `syphon in` on
+/// both systems.
 pub fn label(name: str) -> str {
     if name.starts_with("3d ") { return "3D ${name[3..name.len()]}" }
-    match name { "bpm" => "BPM", "lfo" => "LFO", "midi in" => "MIDI in", "osc in" => "OSC in", "rgb split" => "RGB split", "ascii" => "ASCII", "old tv" => "Old TV", _ => sentence(name.replace("_", " ")) }
+    match name { "bpm" => "BPM", "lfo" => "LFO", "midi in" => "MIDI in", "osc in" => "OSC in", "rgb split" => "RGB split", "ascii" => "ASCII", "old tv" => "Old TV", "syphon in" => "$SHARING in", _ => sentence(name.replace("_", " ")) }
 }
 
 /// `midi 1 cc 74` as people read it.
@@ -269,7 +301,7 @@ priv fn draw_picture(d: Desk, mut v: ui.View<Msg>, width: f32) {
         note(mut v, "missed", "${d.missed} missed", if d.missed == 0 { t.muted } else { amber() })
         // Only when something is wrong.
         if d.crowded { note(mut v, "crowded", "Too many effects", red()) }
-        if d.thermal >= 2 { note(mut v, "heat", "Mac too hot", red()) }
+        if d.thermal >= 2 { note(mut v, "heat", "$COMPUTER too hot", red()) }
     }
 }
 
@@ -405,7 +437,7 @@ priv fn draw_live_choices(d: Desk, n: Node, word: str, mut v: ui.View<Msg>) {
     let all = if word == CAMERA { d.cameras.clone() } else { d.sources.clone() }
     if !picked.is_empty() && !all.contains(picked) { all.push(picked.clone()) }
     for name in all { chip(mut v, name, name, name == picked, RIGHT, .Word { word: word.clone(), text: name.clone(), node: n.id }) }
-    if all.is_empty() { note(mut v, "none", if word == CAMERA { "No camera found yet" } else { "No other app is sending Syphon" }, ui.Theme.dark().muted) }
+    if all.is_empty() { note(mut v, "none", if word == CAMERA { "No camera found yet" } else { "No other app is sending $SHARING" }, ui.Theme.dark().muted) }
 }
 
 /// Puts a knob or setting of a node on the face of its group, or takes it off.
@@ -505,7 +537,7 @@ priv fn draw_scene(d: Desk, mut v: ui.View<Msg>) {
             }
             note(mut v, "what", if s.control.is_empty() { "Learn a MIDI pad or OSC button that shows this scene" } else { control_label(s.control) }, if s.control.is_empty() { t.muted } else { cyan() })
             note(mut v, "osc", "OSC: /livebeat/scene/${osc_name(s.name).lower()}", t.muted)
-            if i < 9 { note(mut v, "key", "Key: Command ${i + 1}", t.muted) }
+            if i < 9 { note(mut v, "key", "Key: ${if ON_WINDOWS { "Ctrl" } else { "Command" }} ${i + 1}", t.muted) }
         }
         note(mut v, "none", "Click a node to change it. Drag from dot to dot to connect.", t.muted)
     }

@@ -5,7 +5,9 @@ pub struct BuildError { pub message: str }
 
 /// Where the Blood compiler is: `$BLOOD`, or the usual install.
 pub fn compiler_path() -> str needs { std.sys.Env } {
-    std.sys.Env.var("BLOOD") ?? "${std.sys.Env.var("HOME") ?? ""}/.blood/bin/blood"
+    if std.sys.Env.var("BLOOD") is .Some(path) { return path }
+    if ON_WINDOWS { "${slashed(std.sys.Env.var("LOCALAPPDATA") ?? "")}/Programs/Blood/bin/blood.exe" }
+    else { "${std.sys.Env.var("HOME") ?? ""}/.blood/bin/blood" }
 }
 
 /// The folders in `nodes/`, by name.
@@ -39,8 +41,8 @@ pub fn try_out(program: str, library: str) needs { std.sys.Process } fails { Bui
 priv fn is_old(library: str) -> bool {
     let dash = library.find("-") ?? 0
     let now = std.perf.now_ns()
-    // The clock starts over with the Mac, so a time to come is old too.
-    let built = std.num.parse_u64(library[dash + 1..library.len()].clone().replace(".dylib", "")) ?? 0
+    // The clock starts over with the machine, so a time to come is old too.
+    let built = std.num.parse_u64(library[dash + 1..library.find(".") ?? library.len()]) ?? 0
     built > now || now - built > 60_000_000_000
 }
 
@@ -56,10 +58,13 @@ pub fn build_node(compiler: str, name: str) -> str
     let folder = "target/nodes"
     std.sys.Fs.make_dir_all(folder)?
     for entry in std.sys.Fs.list(folder)? {
-        // A running app keeps its mapped copy, so old builds can go.
-        if entry.name.starts_with("$name-") && is_old(entry.name) { std.sys.Fs.remove("$folder/${entry.name}")? }
+        // A running app keeps its mapped copy, so old builds can go. Windows holds on to the file as well, and
+        // it goes with a build after the app was closed.
+        if entry.name.starts_with("$name-") && is_old(entry.name) {
+            std.sys.Fs.remove("$folder/${entry.name}") catch { std.sys.IoError { path, kind } => if !ON_WINDOWS { fail std.sys.IoError { path, kind } } }
+        }
     }
-    let library = "$folder/$name-${std.perf.now_ns()}.dylib"
+    let library = "$folder/$name-${std.perf.now_ns()}$LIBRARY_END"
     let command = std.sys.command(compiler)
     for word in ["build", name.clone(), "--release", "--emit", "cdylib", "-o", library.clone()] { std.sys.arg(mut command, word) }
     command.timeout_ns = 120_000_000_000

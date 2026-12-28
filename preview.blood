@@ -1,4 +1,4 @@
-/// Renders a graph file or a single node without audio or Syphon at five musical moments, for
+/// Renders a graph file or a single node without audio or an output at five musical moments, for
 /// looking before going live: `livebeat preview NODE|GRAPH.json|SHADER FOLDER [--small] [KNOB=FORMULA ...]`. A node
 /// is shown through Trails and Glow, of a project the scene last open or the one given as `scene=NAME`. Also reports what each moment costs.
 namespace livebeat
@@ -136,7 +136,7 @@ pub fn preview(args: [str]) -> u8 needs { Host, Renderer, std.sys.Env, std.sys.F
     }
     try {
         std.sys.Fs.make_dir_all(args[1])?
-        render(args[0], args[1], args.len > 2 && args[2] == "--small", args[2..args.len])?
+        render(slashed(args[0]), slashed(args[1]), args.len > 2 && args[2] == "--small", args[2..args.len])?
         0
     } catch {
         GraphError { message } | NativeError { message } => { std.sys.Stdio.eprintln("preview: $message"); 1 },

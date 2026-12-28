@@ -7,7 +7,7 @@ priv const SETTINGS_FILE: str = "settings.json"
 
 @derive(std.Json)
 pub struct Settings {
-    pub input: str = "BlackHole 2ch"
+    pub input: str = FIRST_INPUT
     /// Where OSC messages arrive.
     pub osc_port: u32 = 8000
     /// The project last open.

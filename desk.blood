@@ -213,10 +213,10 @@ pub struct Desk {
     pub midi: Vec<str> = []
     /// Whether the output's own window is open.
     pub screen: bool = false
-    /// The cameras there are and the apps sending Syphon, to pick from.
+    /// The cameras there are and the apps sending Syphon or Spout, to pick from.
     pub cameras: Vec<str> = []
     pub sources: Vec<str> = []
-    /// What is wrong with cameras and Syphon sources, which come and go while the graph stays the same.
+    /// What is wrong with cameras and those apps, which come and go while the graph stays the same.
     pub live_troubles: Vec<Trouble> = []
     /// Why MIDI or OSC does not work yet, and why agents cannot come in.
     pub control_problem: str = ""
@@ -1142,6 +1142,19 @@ pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
     }
 }
 
+/// The size of what `viz_preview_pixels` gives, as in `native/viz.h`.
+priv const PANE_WIDTH: u64 = 960
+priv const PANE_HEIGHT: u64 = 540
+
+/// Puts the newest copy of the output, or of the cue for `which` 1, in the window. A Mac window shows the texture
+/// itself. On Windows `ui` cannot yet, so there the pixels go through `pane`.
+priv fn show_pane(mut window: ui.Window, which: u32, slot: ui.ExternalSlot, mut pane: Vec<u8>) needs { Renderer, ui.WindowHost, ui.MacUnsafeHost } {
+    if std.os.target() is .Windows {
+        if pane.is_empty() { pane = Vec.filled(PANE_WIDTH * PANE_HEIGHT * 4, 0u8) }
+        if Renderer.preview_pixels(which, mut pane) == 1 { let _ = window.upload_external(slot, pane, PANE_WIDTH, PANE_HEIGHT, .Bgra8) }
+    } else { let _ = window.bind_external(slot, .MetalTexture, Renderer.preview_texture(which), true) }
+}
+
 /// Opens the window and runs the show until it closes.
 pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_file: str)
     needs { Host, Renderer, ui.WindowHost, ui.MacUnsafeHost, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.tasks.Tasks }
@@ -1158,13 +1171,14 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
     Host.wear_icon()
     Host.mind_title_bar()
     Host.menu_make()
-    desk.home = std.sys.cwd() ?? ""
+    desk.home = slashed(std.sys.cwd() ?? "")
     desk.remember_project()
     desk.project_problem = try { desk.settings.save()?; "" } catch { std.sys.IoError { path, kind } => "could not save $path: $kind" }
     let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
     let events: Vec<ui.engine.HostEvent> = Vec.filled(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
 
     let pinch = [0.0f32; 3]
+    let pane: Vec<u8> = []
     let compiler = compiler_path()
     let question: Vec<u8> = Vec.filled(65_536, 0u8)
     scope {
@@ -1175,8 +1189,8 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
             desk.answer_agent(e, mut question)
             desk.settle(e)
             desk.refresh(e)
-            let _ = window.bind_external(PREVIEW_SLOT, .MetalTexture, Renderer.preview_texture(0), true)
-            if desk.cue() is .Some(_) { let _ = window.bind_external(CUE_SLOT, .MetalTexture, Renderer.preview_texture(1), true) }
+            show_pane(mut window, 0, PREVIEW_SLOT, mut pane)
+            if desk.cue() is .Some(_) { show_pane(mut window, 1, CUE_SLOT, mut pane) }
             scene.invalidate()
             let kind = scene.step_host_with(desk, mut window, draw_desk)
             let active = scene.wants_frame()
@@ -1185,6 +1199,7 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
                 d.act(move msg)
                 move cmds
             }
+            show_look(mut window, pointer_look(desk, scene))
             if desk.menu_message(Host.menu_take()) is .Some(msg) { desk.act(msg) }
             if Host.take_pinch(mut pinch) == 1 {
                 let (x, y) = (pinch[1] - LEFT - 2.0 * GAP, pinch[2] - TOP - STRIP)

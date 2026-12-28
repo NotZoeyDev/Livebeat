@@ -1,6 +1,6 @@
 namespace livebeat
 
-/// The parts of the native macOS layer (`native/viz.h`) that belong to the main thread.
+/// The parts of the native layer (`native/viz.h`) that belong to the main thread.
 pub extern service Host {
     fn open(name: [u8], width: u32, height: u32, max_shapes: u32) -> u64 = "viz_open"
     fn close() = "viz_close"
@@ -17,6 +17,8 @@ pub extern service Host {
     fn screen_show(open: u32) = "viz_screen_show"
     fn wear_icon() = "viz_wear_icon"
     fn mind_title_bar() = "viz_mind_title_bar"
+    /// Windows only.
+    fn show_hand(which: u32) = "viz_show_hand"
     fn menu_make() = "viz_menu_make"
     fn menu_recent(paths: [u8]) = "viz_menu_recent"
     fn menu_take() -> u64 = "viz_menu_take"
@@ -66,7 +68,9 @@ pub shareable extern service Renderer {
     fn clock_start(fps: u32) = "viz_clock_start"
     fn clock_wait() -> u64 = "viz_clock_wait"
     fn render(shapes: [stage.Shape], passes: [Pass], sound: [f32]) -> u64 = "viz_render"
+    /// macOS only, and `preview_pixels` Windows only.
     fn preview_texture(which: u32) -> u64 = "viz_preview_texture"
+    fn preview_pixels(which: u32, mut out: [u8]) -> u64 = "viz_preview_pixels"
     fn snapshot(path: [u8], width: u32) -> u64 = "viz_snapshot"
     fn load(mut out: [f32]) = "viz_load"
     fn take_gpu_ms(mut out: [f32]) -> u64 = "viz_take_gpu_ms"
@@ -146,7 +150,7 @@ pub fn program_path() -> str needs { Renderer } {
     native_text(buffer, len)
 }
 
-/// The cameras there are, or the apps that send their picture through Syphon.
+/// The cameras there are, or the apps that send their picture through Syphon or Spout.
 pub fn live_names(is_camera: bool) -> Vec<str> needs { Renderer } {
     let buffer: Vec<u8> = Vec.filled(8192, 0u8)
     let len = Renderer.live_names(if is_camera { 1 } else { 0 }, mut buffer)

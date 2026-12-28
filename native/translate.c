@@ -1,15 +1,36 @@
-// GLSL -> SPIR-V (glslang) -> MSL (SPIRV-Cross).
+// GLSL -> SPIR-V (glslang) -> MSL or, on Windows, HLSL (SPIRV-Cross).
 #include "viz.h"
 
 #include <glslang/Include/glslang_c_interface.h>
 #include <glslang/Public/resource_limits_c.h>
-#include <pthread.h>
 #include <spirv_cross/spirv_cross_c.h>
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define strdup _strdup
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+static INIT_ONCE glslang_once = INIT_ONCE_STATIC_INIT;
+static BOOL CALLBACK glslang_first(INIT_ONCE *once, void *given, void **made) { return glslang_initialize_process(); }
+#define glslang_ready() InitOnceExecuteOnce(&glslang_once, glslang_first, NULL, NULL)
+enum { BACKEND = SPVC_BACKEND_HLSL };
+#else
+#include <pthread.h>
 static pthread_once_t glslang_once = PTHREAD_ONCE_INIT;
 static void glslang_start(void) { glslang_initialize_process(); }
+#define glslang_ready() pthread_once(&glslang_once, glslang_start)
+enum { BACKEND = SPVC_BACKEND_MSL };
+#endif
+
+static bool set_options(spvc_compiler_options options) {
+#ifdef _WIN32
+    return spvc_compiler_options_set_uint(options, SPVC_COMPILER_OPTION_HLSL_SHADER_MODEL, 50) == SPVC_SUCCESS;
+#else
+    return spvc_compiler_options_set_uint(options, SPVC_COMPILER_OPTION_MSL_VERSION, SPVC_MAKE_MSL_VERSION(3, 0, 0)) == SPVC_SUCCESS
+        && spvc_compiler_options_set_bool(options, SPVC_COMPILER_OPTION_MSL_ENABLE_DECORATION_BINDING, SPVC_TRUE) == SPVC_SUCCESS;
+#endif
+}
 
 // GLSL names such as `char` or `plus` are keywords or library functions in Metal. Without debug
 // names SPIRV-Cross invents its own, so nothing can collide. Returns the new word count.
@@ -30,7 +51,7 @@ static size_t strip_names(uint32_t *words, size_t count) {
 }
 
 static uint32_t *to_spirv(const char *glsl, size_t *count) {
-    pthread_once(&glslang_once, glslang_start);
+    glslang_ready();
     const glslang_input_t input = {
         .language = GLSLANG_SOURCE_GLSL,
         .stage = GLSLANG_STAGE_FRAGMENT,
@@ -87,7 +108,7 @@ char *viz_translate(const char *glsl) {
     if (!words) return NULL;
 
     char *result = NULL;
-    const char *msl = NULL;
+    const char *text = NULL;
     spvc_context context = NULL;
     spvc_parsed_ir ir = NULL;
     spvc_compiler compiler = NULL;
@@ -98,14 +119,13 @@ char *viz_translate(const char *glsl) {
         return NULL;
     }
     if (spvc_context_parse_spirv(context, words, count, &ir) == SPVC_SUCCESS
-        && spvc_context_create_compiler(context, SPVC_BACKEND_MSL, ir, SPVC_CAPTURE_MODE_TAKE_OWNERSHIP, &compiler) == SPVC_SUCCESS
+        && spvc_context_create_compiler(context, BACKEND, ir, SPVC_CAPTURE_MODE_TAKE_OWNERSHIP, &compiler) == SPVC_SUCCESS
         && spvc_compiler_create_compiler_options(compiler, &options) == SPVC_SUCCESS
-        && spvc_compiler_options_set_uint(options, SPVC_COMPILER_OPTION_MSL_VERSION, SPVC_MAKE_MSL_VERSION(3, 0, 0)) == SPVC_SUCCESS
-        && spvc_compiler_options_set_bool(options, SPVC_COMPILER_OPTION_MSL_ENABLE_DECORATION_BINDING, SPVC_TRUE) == SPVC_SUCCESS
+        && set_options(options)
         && spvc_compiler_install_compiler_options(compiler, options) == SPVC_SUCCESS
         && spvc_compiler_rename_entry_point(compiler, "main", "viz_fragment", SpvExecutionModelFragment) == SPVC_SUCCESS
-        && spvc_compiler_compile(compiler, &msl) == SPVC_SUCCESS) {
-        result = strdup(msl);
+        && spvc_compiler_compile(compiler, &text) == SPVC_SUCCESS) {
+        result = strdup(text);
         if (!result) viz_fail("out of memory");
     } else {
         viz_fail("SPIRV-Cross: %s", spvc_context_get_last_error_string(context));

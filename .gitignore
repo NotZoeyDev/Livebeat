@@ -5,12 +5,16 @@
 *.a
 *.dylib
 *.dSYM/
+*.lib
+*.dll
+*.exe
+*.pdb
 
-# Built by scripts/vendor.sh
+# Built by scripts/vendor.sh or scripts/vendor.ps1
 /native/vendor/include/
 /native/vendor/lib/
 
-# What the app remembers on this Mac
+# What the app remembers on this computer
 /settings.json
 /graph.json
 

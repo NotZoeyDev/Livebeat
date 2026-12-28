@@ -1,4 +1,4 @@
-/// Receives the Syphon output the way OBS does and reports what arrived:
+/// Receives the Syphon or Spout output the way OBS does and reports what arrived:
 /// `blood run livebeat.probe.main -- NAME SECONDS OUT.png`.
 namespace livebeat.probe
 

@@ -1,9 +1,15 @@
 This is a Blood package (`package.blood` + `.blood` files).
 Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics.
 Run `blood check` and `blood test` after edits (both auto-sync disk).
-Run `scripts/vendor.sh` once after cloning: it builds the pinned GLSL translator the package links.
+Run `scripts/vendor.sh` (on Windows `scripts/vendor.ps1`) once after cloning: it builds the pinned GLSL translator the package links, and Spout on Windows.
 Build with `blood build livebeat.main -o target/Livebeat`; `blood run livebeat.probe.main -- Visuals 10 out.png` measures what a Syphon receiver gets. `./target/Livebeat` opens the window on the last project (`graph.json` at first); `--graph FILE` picks one and `--headless` runs it without the window. Start it with the capital L: macOS shows the name as typed.
 `./target/Livebeat mcp` is the MCP server through which agents work on the open show (`claude mcp add livebeat -- "$PWD/target/Livebeat" mcp`): `mcp_server.blood` holds its tools, `agents.blood` what the app does with them.
+
+The app runs on macOS and Windows, where the program is `target/Livebeat.exe` and Spout stands in for Syphon. `native/viz.h` is what both systems give the Blood code: `native/*.m` and `*.metal.inc` do it with Metal, `native/win/` with Direct3D 11, Media Foundation and WASAPI; `node.c` and `translate.c` are shared. `platform.blood` holds the few differences Blood code sees.
+- Change something in a `.metal.inc` file and its twin in `native/win/scene.hlsl` must change too, and the other way round. The same goes for OSC and MIDI in `control.m` and `win/control.c`. `preview` pictures of both systems should look the same.
+- Projects are the same on both: the node for other apps' pictures is `syphon in` in every file and only its label says Spout.
+- On Windows the picture reaches the window through memory (`viz_preview_pixels`), because `ui` can only bind outside textures on macOS. The menu bar needs `CreateWindowExW` to go through `win/app.c`, because `ui` asks for a window that Windows cannot paint one on.
+- `blood pkg fetch` fails with Git 2.56.0 for Windows (`unable to access 'NUL'`); an older Git works.
 
 A project is one graph whose nodes each belong to a scene. All scenes stay loaded; the player shows one and fades between two, so a pad can change scenes without the window. With the cue on, the canvas holds another scene than the show (`Desk.live`), and the player draws that one too, after the show and only for the window.
 

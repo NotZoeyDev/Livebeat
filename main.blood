@@ -3,12 +3,12 @@ namespace livebeat
 priv const VERSION: str = "0.1.0"
 priv const REPORT_NS: u64 = 5_000_000_000
 
-/// Live music visuals at 1080p60 into a Syphon server. Opens the window; with --headless it runs
+/// Live music visuals at 1080p60 into Syphon or Spout. Opens the window; with --headless it runs
 /// the project in the terminal instead. `livebeat mcp` lets agents work on the open show, and
 /// `livebeat preview` renders pictures away from it.
 @derive(cli.Command)
 priv struct Cli {
-    @cli.Command(value_name: "NAME", help: "Syphon server name (default: Visuals)")
+    @cli.Command(value_name: "NAME", help: "What other apps see the output as, through Syphon or Spout (default: Visuals)")
     priv name: Option<str>
     @cli.Command(value_name: "FILE", complete: "files", help: "Project to open and save (default: the last one open)")
     priv graph: Option<str>
@@ -60,7 +60,7 @@ priv fn supervise(e: Engine, mut graph: Graph, kinds: [Kind], limit_ns: Option<u
         Renderer.load(mut load)
         let music = e.music.with { m => m }
         let tempo = if e.locked.load(.Relaxed) == 0 { "no beat yet" } else { "${fixed(music.bpm.to_f64(), 1)} bpm" }
-        std.sys.Stdio.eprintln("${(now - start) / 1_000_000_000}s  ${fixed(fps, 1)} fps  missed ${e.missed.load(.Relaxed)}  gpu p50/p95/max $gpu  $tempo  kicks ${music.kicks}  shapes ${load[0].to_u64()} over ${fixed(load[1].to_f64(), 1)} screens in ${load[2].to_u64()} passes  thermal ${thermal_name(Renderer.thermal_state())}  receiver ${if Renderer.has_clients() == 1 { "yes" } else { "no" }}  gpu errors ${Renderer.gpu_errors()}")
+        std.sys.Stdio.eprintln("${(now - start) / 1_000_000_000}s  ${fixed(fps, 1)} fps  missed ${e.missed.load(.Relaxed)}  gpu p50/p95/max $gpu  $tempo  kicks ${music.kicks}  shapes ${load[0].to_u64()} over ${fixed(load[1].to_f64(), 1)} screens in ${load[2].to_u64()} passes  thermal ${thermal_name(Renderer.thermal_state())}  receiver ${match Renderer.has_clients() { 0 => "no", 1 => "yes", _ => "unknown" }}  gpu errors ${Renderer.gpu_errors()}")
         for k in kinds {
             if k.job is .Custom { handle } && node_failure(handle) is .Some(why) { std.sys.Stdio.eprintln("${k.name} is switched off: $why") }
         }
@@ -86,7 +86,7 @@ priv fn run(c: Cli)
     let settings = Settings.load()
     // The last project may have been moved or deleted since.
     let last = if std.sys.Fs.exists(settings.project)? { settings.project.clone() } else { DEFAULT_PROJECT.clone() }
-    let graph_file = c.graph.clone() ?? last
+    let graph_file = slashed(c.graph ?? last)
     if c.input is .Some(i) { settings.input = i.clone() }
     if c.osc is .Some(port) { settings.osc_port = port.to_u32() }
     let graph = if c.glsl is .Some(file) { Graph.of_shader(file) } else { Graph.load(graph_file)? }
@@ -102,7 +102,7 @@ priv fn run(c: Cli)
     check_native(Host.audio_start(settings.input))?
     check_native(Host.midi_start())?
     check_native(Host.osc_start(settings.osc_port))?
-    std.sys.Stdio.eprintln("${c.glsl ?? graph_file} on Syphon server \"$name\", ${WIDTH}x$HEIGHT at $FPS fps, listening to ${settings.input}. Ctrl-C stops.")
+    std.sys.Stdio.eprintln("${c.glsl ?? graph_file} on $SHARING as \"$name\", ${WIDTH}x$HEIGHT at $FPS fps, listening to ${settings.input}. Ctrl-C stops.")
     let limit_ns: Option<u64> = match c.seconds { .Some(s) => .Some(s * 1_000_000_000), .None => .None }
     scope {
         let renderer = fork { render_loop(e) }

@@ -307,7 +307,7 @@ pub fn Desk.describe(d: Desk) -> str {
     let out = "Project ${d.project_name()}: ${fixed(d.fps.to_f64(), 0)} FPS, ${d.missed} frames missed since the start. Hears ${d.settings.input}, $tempo.\nSound now: volume ${fixed(m.volume.to_f64(), 2)}, lows ${fixed(m.lows.to_f64(), 2)}, mids ${fixed(m.mids.to_f64(), 2)}, highs ${fixed(m.highs.to_f64(), 2)}, energy ${fixed(m.energy.to_f64(), 2)}, build ${fixed(m.build.to_f64(), 2)}, breakdown ${fixed(m.breakdown.to_f64(), 2)}, beat ${fixed(m.beat.to_f64(), 1)}.\n"
     for (what, why) in [("Sound", d.input_problem.clone()), ("Project file", d.project_problem.clone()), ("Controls", d.control_problem.clone()), ("Agents", d.agent_problem.clone())] { if !why.is_empty() { out = "${out}PROBLEM: $what: $why\n" } }
     if d.crowded { out = "${out}PROBLEM: more effects are visible at once than fit\n" }
-    if d.thermal >= 2 { out = "${out}PROBLEM: the Mac is too hot\n" }
+    if d.thermal >= 2 { out = "${out}PROBLEM: the $COMPUTER is too hot\n" }
     if !d.building.is_empty() { out = "${out}Still building: ${std.text.join(d.building, ", ")}\n" }
     for i in 0..d.graph.shared.len() { let s = d.graph.shared[i]; out = "${out}Shared value ${s.name} = ${s.formula}${if s.control.is_empty() { "" } else { " with x from ${s.control}" }}, now ${fixed(d.shared[i].to_f64(), 2)}\n" }
     out = "${out}Scenes change with the transition ${d.graph.transition.style}${if d.graph.transition.style == "cut" { "" } else { " over ${short(d.graph.transition.seconds, 1)} s" }}\n"
@@ -353,7 +353,7 @@ pub fn Desk.describe_kinds(d: Desk) -> str {
             out = "$out  word $w: ${starting_words(k.name, w)}${if choices.is_empty() { "" } else { "  [${std.text.join(choices, " | ")}]" }}\n"
         }
     }
-    out = "$out\nSyphon sources to receive now: ${if d.sources.is_empty() { "none" } else { std.text.join(d.sources, " | ") }}\n"
+    out = "$out\n$SHARING sources to receive now: ${if d.sources.is_empty() { "none" } else { std.text.join(d.sources, " | ") }}\n"
     for f in d.failures { out = "$out\n${f.name} DOES NOT WORK: ${f.value}\n" }
     out
 }
@@ -364,7 +364,7 @@ priv const PROJECTS: str = "projects"
 /// project the user keeps elsewhere goes by its whole path.
 pub fn project_file(name: str) -> str needs { std.sys.Fs } fails { GraphError, std.sys.IoError } {
     let plain = name.trim()
-    if plain.starts_with("/") && plain.ends_with(".json") { return plain }
+    if is_whole_path(plain) && plain.ends_with(".json") { return slashed(plain) }
     if plain.ends_with(".json") { plain = plain[0..plain.len() - 5].clone() }
     let leads_out = ["/", ":", "\\", "\n", "\t"].any { c => plain.contains(c) }
     if plain.is_empty() || plain.len() > 100 || plain.starts_with(".") || leads_out {
@@ -391,7 +391,7 @@ pub fn Desk.list_projects(d: Desk) -> str needs { std.sys.Fs } fails { std.sys.I
 
 /// Puts another project on screen: one that exists, a new one, or a copy of this one.
 pub fn Desk.change_project(mut d: Desk, ask: Ask, name: str) -> str needs { std.sys.Fs } fails { GraphError, std.sys.IoError } {
-    if ask != .Open && name.trim().starts_with("/") { refuse("give a new project a plain name")? }
+    if ask != .Open && is_whole_path(name.trim()) { refuse("give a new project a plain name")? }
     let file = project_file(name)?
     let exists = std.sys.Fs.exists(file)?
     if ask == .Open && !exists { refuse("there is no project \"$name\"; list_projects shows them")? }

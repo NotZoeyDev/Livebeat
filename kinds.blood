@@ -218,7 +218,7 @@ priv fn plain_kinds() -> Vec<Kind> {
         }
         Kind {
             name: "shader", group: "Media", about: "A GLSL picture, from Shadertoy or GLSL Sandbox", job: .Shader, words: ["file"], drawings: ["picture"]
-            knobs: [knob("speed", "1", 0.0, 4.0, "how fast its time runs"), knob("resolution", "1", 0.1, 1.0, "less is lighter on the Mac, but softer")]
+            knobs: [knob("speed", "1", 0.0, 4.0, "how fast its time runs"), knob("resolution", "1", 0.1, 1.0, "less is lighter on the $COMPUTER, but softer")]
         }
         Kind {
             name: "text", group: "Draw", about: "One line of words", job: .Text, words: ["words"]
@@ -255,7 +255,7 @@ priv fn plain_kinds() -> Vec<Kind> {
             drawings: [DRAWING.clone()], words: ["shape", "arrange", "look"], knobs: in_space("beat / 12")
         }
         Kind {
-            name: "3d model", group: "3D", about: "A model from a file: obj, stl, ply, usdz or abc. A drawing goes on it", job: .Model
+            name: "3d model", group: "3D", about: "A model from a file: $MODEL_FILES. A drawing goes on it", job: .Model
             drawings: [DRAWING.clone()], words: ["file", "arrange", "look"], knobs: in_space("0")
         }
         Kind {
@@ -395,7 +395,7 @@ priv fn plain_kinds() -> Vec<Kind> {
             name: "cut out", group: "Effects", about: "Takes the dark, the bright or one colour away, such as a green screen", job: .Cut, drawings: ["drawing"], words: ["take"]
             knobs: [knob("amount", "0.3", 0.0, 1.0, "how much goes"), knob("soft", "0.15", 0.0, 1.0, "how soft the edge is"), knob("hue", "0.4", 0.0, 1.0, "of the colour that goes")]
         }
-        Kind { name: "output", group: "Output", about: "Sends the picture to Syphon", job: .Output, drawings: ["drawing"], knobs: [knob("brightness", "1", 0.0, 2.0, "overall light")] }
+        Kind { name: "output", group: "Output", about: "Sends the picture to $SHARING", job: .Output, drawings: ["drawing"], knobs: [knob("brightness", "1", 0.0, 2.0, "overall light")] }
     ]
 }
 
@@ -403,7 +403,7 @@ priv fn plain_kinds() -> Vec<Kind> {
 pub fn starting_words(kind: str, word: str) -> str {
     match (kind, word) {
         ("maths", "formula") => "x + y"
-        ("image", "file") => "/Users/zoey/Documents/Visuals/Logos/zoey-logo_color-outline.png"
+        ("image", "file") => "~/Documents/Visuals/Logos/zoey-logo_color-outline.png"
         ("text", "words") => "ZOEY"
         ("switch" | "random", "count") => "beats"
         ("counter", "count") => "kicks"
