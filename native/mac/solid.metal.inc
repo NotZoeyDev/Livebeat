@@ -8,7 +8,7 @@ struct Corner {
     uint edges;
 };
 struct ViewSettings { float distance, orbit, tilt, spin, tumble, size, spread, arrange; };
-struct SolidSettings { float hue, rainbow, colour, light, lines, look, copies, stagger, taken; };
+struct SolidSettings { float hue, rainbow, colour, light, lines, look, copies, stagger, taken, pixel; }; // `pixel` in points
 enum Arrange : int { IN_RING, IN_BALL, IN_GRID, IN_SPIRAL, IN_CLOUD };
 enum Look : int { SOLID_LOOK, LINES_LOOK, BOTH_LOOK };
 
@@ -104,8 +104,8 @@ fragment half4 solid_fragment(SolidVertex in [[stage_in]], bool front [[front_fa
     float shine = pow(saturate(dot(normal, normalize(lamp + eye))), 48.0) * (set.taken > 0.5 ? 0.2 : 0.6), rim = pow(1.0 - saturate(dot(normal, eye)), 3.0);
     float3 color = base * max(lit, 0.05) + own + shine + paint(0.7, in.hue + 0.12, set.colour) * rim * 0.45;
 
-    // How far the nearest edge is, in pixels.
-    float3 high = 1.0 / max(fwidth(in.across), 1e-5), far = in.across * high; // `high` is its triangle
+    // How far the nearest edge is, in points.
+    float3 high = set.pixel / max(fwidth(in.across), 1e-5), far = in.across * high; // `high` is its triangle
     far = mix(float3(1e4), far, in.shows);
     float d = min(far.x, min(far.y, far.z)), width = max(set.lines, 0.0) * clamp(4.0 / max(in.depth, 0.5), 0.35, 2.0);
     float line = width <= 0.0 ? 0.0 : saturate(width * 0.5 + 0.5 - d) + 0.3 * exp(-d / (width * 1.6));

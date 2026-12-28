@@ -51,6 +51,7 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
         v.col("left", ui.Box { w: .Fixed { pt: LEFT }, h: .Fill, gap: 18.0 }) { mut v =>
             draw_project(d, mut v)
             draw_input(d, mut v)
+            draw_format(d, mut v)
             draw_controls(d, mut v)
             draw_library(d, mut v)
         }
@@ -247,6 +248,19 @@ priv fn draw_input(d: Desk, mut v: ui.View<Msg>) {
     }
 }
 
+/// How large the output is and how often it changes.
+priv fn draw_format(d: Desk, mut v: ui.View<Msg>) {
+    let heights = ["${width_of(h)} x $h${if h == 2160 { " (4K)" } else { "" }}" for h in HEIGHTS]
+    let rates = ["$r FPS" for r in RATES]
+    let (height, rate) = (HEIGHTS.find_index { h => h == d.settings.height }, RATES.find_index { r => r == d.settings.fps })
+    v.col("format", ui.Box { gap: 6.0 }) { mut v =>
+        ui.kit.section_heading(mut v, "title", "Output", .Dark)
+        ui.kit.select(mut v, "height", "", heights, height, d.heights_open, .Dark, .ToggleHeights) { i => .PickHeight { place: i } }
+        ui.kit.select(mut v, "rate", "", rates, rate, d.rates_open, .Dark, .ToggleRates) { i => .PickRate { place: i } }
+        if d.too_large { note(mut v, "problem", "Not enough GPU memory for this size", red()) }
+    }
+}
+
 /// Where MIDI and OSC come in.
 priv fn draw_controls(d: Desk, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
@@ -304,7 +318,7 @@ priv fn draw_picture(d: Desk, mut v: ui.View<Msg>, width: f32) {
         if d.cueing { note(mut v, "both", "This scene is live. Pick or add another one to prepare it.", amber()) }
     }
     v.row("status", ui.Box { gap: 14.0, align: .Center }) { mut v =>
-        note(mut v, "fps", "${fixed(d.fps.to_f64(), 0)} FPS", if d.fps > 59.0 { green() } else { amber() })
+        note(mut v, "fps", "${fixed(d.fps.to_f64(), 0)} FPS", if d.fps > d.settings.fps.to_f32() - 1.0 { green() } else { amber() })
         note(mut v, "missed", "${d.missed} missed", if d.missed == 0 { t.muted } else { amber() })
         // Only when something is wrong.
         if d.crowded { note(mut v, "crowded", "Too many effects", red()) }

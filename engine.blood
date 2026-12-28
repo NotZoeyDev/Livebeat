@@ -1,9 +1,6 @@
 /// The running show: what the render task, the node builder and the window share.
 namespace livebeat
 
-pub const WIDTH: u32 = 1920
-pub const HEIGHT: u32 = 1080
-pub const FPS: u32 = 60
 /// More samples than any one frame brings, so a short stall is caught up in one read.
 priv const AUDIO_CHUNK: u64 = 16_384
 /// Frames without a single sample before the input counts as silent.
@@ -12,7 +9,14 @@ priv const DEAF_AFTER: u64 = 15
 /// How building a node went: `kind` when it is ready, or else `problem`.
 pub struct Outcome { pub name: str, pub kind: Option<Kind>, pub problem: str }
 
+/// The output's height and frames a second in one number, so both change at once.
+pub fn format_of(height: u32, fps: u32) -> u64 { height.to_u64() * 1000 + fps.to_u64() }
+
 pub struct Engine {
+    /// The [[format_of]] the output should have. The render task turns to it between two frames.
+    pub wanted: std.sync.Atomic<u64>
+    /// 1 while the GPU has no memory for the size wanted, and the one before stays.
+    pub refused: std.sync.Atomic<u64>
     pub rendered: std.sync.Atomic<u64>
     /// Frames that never appeared: skipped by the clock, or refused by a busy GPU.
     pub missed: std.sync.Atomic<u64>
@@ -26,8 +30,9 @@ pub struct Engine {
     pub outcomes: std.sync.Channel<Outcome>
 }
 
-pub fn Engine.new() -> Engine {
+pub fn Engine.new(height: u32, fps: u32) -> Engine {
     Engine {
+        wanted: std.sync.Atomic.new<u64>(format_of(height, fps)), refused: std.sync.Atomic.new<u64>(0)
         rendered: std.sync.Atomic.new<u64>(0), missed: std.sync.Atomic.new<u64>(0), locked: std.sync.Atomic.new<u64>(0)
         music: std.sync.Mutex.new(stage.Music {}), player: std.sync.Mutex.new(Player.new())
         orders: std.sync.Channel.unbounded<str>(), outcomes: std.sync.Channel.unbounded<Outcome>()
@@ -35,7 +40,7 @@ pub fn Engine.new() -> Engine {
 }
 
 pub fn Engine.release(move e: Engine) {
-    let Engine { rendered: _, missed: _, locked: _, music, player, orders, outcomes } = move e
+    let Engine { wanted: _, refused: _, rendered: _, missed: _, locked: _, music, player, orders, outcomes } = move e
     let _ = std.sync.Mutex.into_inner(move music)
     let _ = std.sync.Mutex.into_inner(move player)
     std.sync.Channel.release(move orders)
@@ -47,14 +52,28 @@ pub fn render_loop(e: Engine) needs { Renderer } {
     let rate = Renderer.audio_rate()
     let listener = Listener.new(rate)
     let samples: Vec<f32> = Vec.filled(AUDIO_CHUNK, 0.0f32)
-    let silence = [0.0f32; 800]
+    // As much as a frame lasts at the slowest rate.
+    let silence = [0.0f32; 2000]
     let quiet: u64 = 0
-    Renderer.clock_start(FPS)
+    let format = e.wanted.load(.Relaxed)
+    let (height, fps) = ((format / 1000).to_u32(), (format % 1000).to_u32())
+    Renderer.clock_start(fps)
     loop (last: u64 = 0) {
+        let wanted = e.wanted.load(.Relaxed)
+        if wanted != format {
+            format = wanted
+            let next = (wanted / 1000).to_u32()
+            let fits = next == height || Renderer.resize(width_of(next), next) == 1
+            if fits { height = next }
+            e.refused.store(if fits { 0 } else { 1 }, .Relaxed)
+            fps = (wanted % 1000).to_u32()
+            Renderer.clock_start(fps)
+            continue(0)
+        }
         let tick = Renderer.clock_wait()
         if tick == CLOCK_STOPPED { break }
         let elapsed = tick - last
-        let seconds = elapsed.to_f32() / FPS.to_f32()
+        let seconds = elapsed.to_f32() / fps.to_f32()
         if Renderer.audio_rate() != rate {
             rate = Renderer.audio_rate()
             listener = Listener.new(rate)
@@ -63,7 +82,7 @@ pub fn render_loop(e: Engine) needs { Renderer } {
         listener.hear(samples.view_of()[0..count])
         // Without input the levels would hang where they were, so an absent device is silence.
         quiet = if count == 0 { quiet + elapsed } else { 0 }
-        if quiet > DEAF_AFTER { listener.hear(silence) }
+        if quiet > DEAF_AFTER { listener.hear(silence[0..(48_000 / fps).to_u64()]) }
 
         let music = listener.frame(seconds)
         let drawn = e.player.with { mut p =>

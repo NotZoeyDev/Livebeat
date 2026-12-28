@@ -73,8 +73,14 @@ test "effects chain without extra passes, and trails swap pictures and survive a
         s.frame += 1
         let (again, _) = prepare(g, kinds)
         s.adopt(move again)
-        work_out(mut s, stage.Music {}, 0.1)
-        assert s.passes_view()[1].target == before && s.passes_view()[1].second == now && s.passes_view()[1].a > 0.8
+        // As much is left after a sixtieth of a second at any frame rate.
+        let kept: Vec<f32> = []
+        for (seconds, power) in [(1.0f32 / 60.0, 1.0f32), (1.0 / 120.0, 2.0), (1.0 / 30.0, 0.5)] {
+            work_out(mut s, stage.Music {}, seconds)
+            kept.push(std.f32.pow(s.passes_view()[1].a, power))
+        }
+        assert s.passes_view()[1].target == before && s.passes_view()[1].second == now && kept[0] > 0.8
+        assert (kept[1] - kept[0]).abs() < 0.001 && (kept[2] - kept[0]).abs() < 0.001
     }
 }
 

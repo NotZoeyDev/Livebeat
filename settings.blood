@@ -5,8 +5,19 @@ namespace livebeat
 pub const DEFAULT_PROJECT: str = "graph.json"
 priv const SETTINGS_FILE: str = "settings.json"
 
+/// The sizes the output can have, by their height; all are 16 to 9. The canvas has the same points in each.
+pub const HEIGHTS: [u32; 4] = [720, 1080, 1440, 2160]
+pub const RATES: [u32; 6] = [24, 25, 30, 50, 60, 120]
+priv const USUAL_HEIGHT: u32 = 1080
+priv const USUAL_RATE: u32 = 60
+
+pub fn width_of(height: u32) -> u32 { height / 9 * 16 }
+
 @derive(std.Json)
 pub struct Settings {
+    /// The output's height and its frames a second, one each of [[HEIGHTS]] and [[RATES]].
+    pub height: u32 = USUAL_HEIGHT
+    pub fps: u32 = USUAL_RATE
     pub input: str = FIRST_INPUT
     /// Where OSC messages arrive.
     pub osc_port: u32 = 8000
@@ -28,7 +39,11 @@ pub fn Settings.remember(mut s: Settings, path: str) {
 /// The saved settings, or fresh ones when there are none or they cannot be read.
 pub fn Settings.load() -> Settings needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(SETTINGS_FILE) ?? "{}"
-    std.json.decode<Settings>(text) ?? Settings {}
+    let s = std.json.decode<Settings>(text) ?? Settings {}
+    // The file can be written by hand.
+    if HEIGHTS.find_index({ h => h == s.height }) is .None { s.height = USUAL_HEIGHT }
+    if RATES.find_index({ r => r == s.fps }) is .None { s.fps = USUAL_RATE }
+    s
 }
 
 pub fn Settings.save(s: Settings) needs { std.sys.Fs } fails { std.sys.IoError } {

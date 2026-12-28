@@ -38,7 +38,8 @@ uint64_t viz_last_error(uint8_t *out, size_t cap) {
 // Syphon's own Metal server loads a compiled metallib from its framework bundle; this subclass keeps the
 // app a single binary. Syphon pictures start with their bottom row, as in OpenGL, and ours with the top one.
 @interface VizSyphonServer : SyphonServerBase
-- (instancetype)initWithName:(NSString *)name texture:(MTLTextureDescriptor *)descriptor device:(id<MTLDevice>)device;
+- (instancetype)initWithName:(NSString *)name width:(NSUInteger)width height:(NSUInteger)height device:(id<MTLDevice>)device;
+- (BOOL)resizeToWidth:(NSUInteger)width height:(NSUInteger)height device:(id<MTLDevice>)device;
 - (void)publishTexture:(id<MTLTexture>)texture turnedBy:(id<MTLRenderPipelineState>)turn onCommandBuffer:(id<MTLCommandBuffer>)commands;
 @end
 
@@ -46,16 +47,22 @@ uint64_t viz_last_error(uint8_t *out, size_t cap) {
     id<MTLTexture> _shared;
 }
 
-- (instancetype)initWithName:(NSString *)name texture:(MTLTextureDescriptor *)descriptor device:(id<MTLDevice>)device {
+- (instancetype)initWithName:(NSString *)name width:(NSUInteger)width height:(NSUInteger)height device:(id<MTLDevice>)device {
     self = [super initWithName:name options:nil];
-    if (!self) return nil;
-    IOSurfaceRef surface = [self newSurfaceForWidth:descriptor.width height:descriptor.height options:nil];
-    if (!surface) return nil;
-    MTLTextureDescriptor *shared = [descriptor copy];
-    shared.storageMode = MTLStorageModeShared;
-    _shared = [device newTextureWithDescriptor:shared iosurface:surface plane:0];
+    return self && [self resizeToWidth:width height:height device:device] ? self : nil;
+}
+
+// Those who receive it hear of the new surface with the next picture.
+- (BOOL)resizeToWidth:(NSUInteger)width height:(NSUInteger)height device:(id<MTLDevice>)device {
+    IOSurfaceRef surface = [self newSurfaceForWidth:width height:height options:nil];
+    if (!surface) return NO;
+    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:width height:height mipmapped:NO];
+    descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    descriptor.storageMode = MTLStorageModeShared;
+    id<MTLTexture> shared = [device newTextureWithDescriptor:descriptor iosurface:surface plane:0];
     CFRelease(surface);
-    return _shared ? self : nil;
+    if (shared) _shared = shared;
+    return shared != nil;
 }
 
 - (void)publishTexture:(id<MTLTexture>)texture turnedBy:(id<MTLRenderPipelineState>)turn onCommandBuffer:(id<MTLCommandBuffer>)commands {
@@ -80,7 +87,7 @@ enum { OF_OUTPUT, OF_CUE, FOR_SCREEN, COPIES }; // the last one in full size
 enum { PREVIEWS = 4, PREVIEW_WIDTH = 1280, PREVIEW_HEIGHT = 720 };
 enum { FRAMES_IN_FLIGHT = 3, GPU_SAMPLES = 4096, SOUND_WIDTH = 512, BLOOM_LEVELS = 6, GLOW_LEVELS = 4, PICTURE_LIFE = 1800, MAX_RUNS = 512, BAND_SEGMENTS = 48 };
 
-static const float FRAME_BUDGET_MS = 15.5f; // of the 16.7 a frame lasts
+static const float FRAME_BUDGET = 0.93f; // of the time a frame lasts
 
 static const MTLPixelFormat SCENE_FORMAT = MTLPixelFormatRGBA16Float;
 
@@ -97,7 +104,7 @@ static struct {
     id<MTLDepthStencilState> nearest, all; // which of the bodies in a pixel show
     id<MTLTexture> low; // shaders at less than full size draw here first
     id<MTLTexture> sound[FRAMES_IN_FLIGHT];
-    id<MTLTexture> target;
+    id<MTLTexture> target; // made anew when the size changes; other threads read it under `lock`
     id<MTLTexture> cue; // the scene being prepared, made when there first is one
     id<MTLTexture> black, clear, letters;
     id<MTLSamplerState> sampler;
@@ -270,8 +277,9 @@ static bool make_resources(NSString *name, uint32_t width, uint32_t height) {
     }
 
     bool ok = true;
+    // These go by the canvas and not by the output's size, so light spreads as far in any.
     for (int i = 0; i < BLOOM_LEVELS; i++) {
-        ok &= (viz.bloom[i] = viz_make_texture(SCENE_FORMAT, MAX(width >> (i + 1), 1), MAX(height >> (i + 1), 1), MTLStorageModePrivate, false)) != nil;
+        ok &= (viz.bloom[i] = viz_make_texture(SCENE_FORMAT, CANVAS_WIDTH >> (i + 1), CANVAS_HEIGHT >> (i + 1), MTLStorageModePrivate, false)) != nil;
     }
     for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
         ok &= (viz.shapes[i] = [viz.device newBufferWithLength:viz.max_shapes * sizeof(VizShape) options:MTLResourceStorageModeShared]) != nil;
@@ -295,9 +303,7 @@ static bool make_resources(NSString *name, uint32_t width, uint32_t height) {
     viz.sampler = [viz.device newSamplerStateWithDescriptor:sampler];
 
     if (name.length > 0) {
-        MTLTextureDescriptor *frame = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:width height:height mipmapped:NO];
-        frame.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-        viz.server = [[VizSyphonServer alloc] initWithName:name texture:frame device:viz.device];
+        viz.server = [[VizSyphonServer alloc] initWithName:name width:width height:height device:viz.device];
         if (!viz.server) {
             viz_fail("could not start the Syphon server \"%s\"", name.UTF8String);
             return false;
@@ -335,6 +341,28 @@ uint64_t viz_open(const uint8_t *name, size_t name_len, uint32_t width, uint32_t
         }
         return 1;
     }
+}
+
+uint64_t viz_resize(uint32_t width, uint32_t height) {
+    @autoreleasepool {
+        id<MTLTexture> target = viz_make_texture(MTLPixelFormatBGRA8Unorm, width, height, MTLStorageModePrivate, false);
+        if (!target || (viz.server && ![viz.server resizeToWidth:width height:height device:viz.device])) return 0;
+        os_unfair_lock_lock(&viz.lock);
+        viz.target = target;
+        os_unfair_lock_unlock(&viz.lock);
+        // Frames on the GPU keep what they use, and the rest is made again when a frame needs it.
+        for (int i = 0; i < VIZ_PICTURES; i++) viz.pictures[i] = nil;
+        viz.low = viz.cue = nil;
+        return 1;
+    }
+}
+
+// The output's picture, for other threads than the one that draws.
+static id<MTLTexture> output_picture(void) {
+    os_unfair_lock_lock(&viz.lock);
+    id<MTLTexture> target = viz.target;
+    os_unfair_lock_unlock(&viz.lock);
+    return target;
 }
 
 void viz_close(void) {
@@ -484,7 +512,7 @@ static struct {
     uint64_t start;
     uint64_t tick;
     uint32_t fps;
-} frame_clock;
+} frame_clock = {.fps = 60}; // for pictures drawn without it
 
 static uint64_t to_mach(uint64_t nanoseconds) {
     return (uint64_t)((__uint128_t)nanoseconds * frame_clock.base.denom / frame_clock.base.numer);
@@ -522,6 +550,9 @@ uint64_t viz_clock_wait(void) {
 
 // --- Frame --------------------------------------------------------------------------------
 
+// Shaders count frames of a sixtieth of a second, so what flickers and flows does so as fast at any rate.
+static uint32_t frame_of_60(void) { return (uint32_t)((uint64_t)viz.frame * 60 / frame_clock.fps); }
+
 static void frame_finished(id<MTLCommandBuffer> done, bool has_cue) {
     if (done.status == MTLCommandBufferStatusCompleted) {
         os_unfair_lock_lock(&viz.lock);
@@ -530,7 +561,7 @@ static void frame_finished(id<MTLCommandBuffer> done, bool has_cue) {
         viz.gpu_end = done.GPUEndTime;
         float took = (float)((done.GPUEndTime - start) * 1000.0);
         if (viz.gpu_count < GPU_SAMPLES) viz.gpu_ms[viz.gpu_count++] = took;
-        viz.cue_slow = has_cue && took > FRAME_BUDGET_MS ? viz.cue_slow + 1 : 0;
+        viz.cue_slow = has_cue && took > FRAME_BUDGET * 1000.0f / (float)frame_clock.fps ? viz.cue_slow + 1 : 0;
         os_unfair_lock_unlock(&viz.lock);
     } else {
         atomic_fetch_add(&gpu_errors, 1);
@@ -559,7 +590,7 @@ static uint32_t plan_runs(VizShape *shapes, uint32_t count, Run *runs, float *sc
         if (made == 0 || runs[made - 1].band != band) runs[made++] = (Run){i, 0, band};
         runs[made - 1].count++;
     }
-    *screens = area / (1920.0f * 1080.0f);
+    *screens = area / ((float)CANVAS_WIDTH * CANVAS_HEIGHT);
     return made;
 }
 
@@ -683,7 +714,7 @@ static void stir(Frame *frame, const VizPass *pass) {
         anew = true;
     }
     if (!viz.clouds[pass->first]) return;
-    const uint32_t plan[3] = {pass->count, anew, viz.frame};
+    const uint32_t plan[3] = {pass->count, anew, frame_of_60()};
     id<MTLComputeCommandEncoder> encoder = [frame->commands computeCommandEncoder];
     [encoder setComputePipelineState:viz.stir];
     [encoder setBuffer:viz.clouds[pass->first] offset:0 atIndex:0];
@@ -710,9 +741,10 @@ static void draw_sparks(Frame *frame, const VizPass *pass, id<MTLTexture> target
 // colour, light, width of the lines, look, how many, stagger.
 static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target) {
     id<MTLBuffer> body = viz_body(pass->first);
-    float set[9];
+    float set[10];
     memcpy(set, pass->set, sizeof pass->set);
     set[8] = (float)pass->second;
+    set[9] = (float)CANVAS_HEIGHT / (float)target.height;
     bool lines_only = pass->set[5] == 1.0f;
     // These only live in the GPU's own tile memory.
     MTLTextureDescriptor *many = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:SCENE_FORMAT width:target.width height:target.height mipmapped:NO];
@@ -775,7 +807,10 @@ static void run_pass(Frame *frame, const VizPass *pass) {
     if (pass->kind == VIZ_TUNNEL) {
         [encoder setFragmentBytes:frame->more length:sizeof frame->more atIndex:1];
         [encoder setFragmentBytes:pass->set length:sizeof pass->set atIndex:2];
-    } else [encoder setFragmentBytes:&viz.frame length:sizeof viz.frame atIndex:1];
+    } else {
+        const uint32_t frame_number = frame_of_60();
+        [encoder setFragmentBytes:&frame_number length:sizeof frame_number atIndex:1];
+    }
     [encoder setFragmentTexture:source atIndex:0];
     if (soft) {
         for (int i = 0; i < BLOOM_LEVELS; i++) [encoder setFragmentTexture:viz.bloom[i] atIndex:(NSUInteger)i + 1];
@@ -807,13 +842,15 @@ static void copy_preview(id<MTLCommandBuffer> commands, id<MTLTexture> from, uin
     id<MTLTexture> target = viz.previews[which][place];
     os_unfair_lock_unlock(&viz.lock);
     if (!target) return;
+    // From before the output changed its size: its window asks for new ones by itself.
+    if (which == FOR_SCREEN && target.height != from.height) return viz_screen_stop_copies();
     id<MTLRenderCommandEncoder> encoder = begin_pass(commands, target, MTLLoadActionDontCare);
     [encoder setFragmentTexture:from atIndex:0];
     draw_screen(encoder, which == FOR_SCREEN ? viz.show : viz.copy);
     [encoder endEncoding];
     [commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
         os_unfair_lock_lock(&viz.lock);
-        viz.preview_shown[which] = place;
+        if (viz.previews[which][place] == target) viz.preview_shown[which] = place;
         os_unfair_lock_unlock(&viz.lock);
     }];
 }
@@ -922,7 +959,8 @@ uint64_t viz_preview_texture(uint32_t which) {
 }
 
 id<MTLTexture> viz_screen_texture(void) {
-    if (!make_copies(FOR_SCREEN, viz.target.width, viz.target.height)) return nil;
+    id<MTLTexture> target = output_picture();
+    if (!target || !make_copies(FOR_SCREEN, target.width, target.height)) return nil;
     os_unfair_lock_lock(&viz.lock);
     uint32_t shown = viz.preview_shown[FOR_SCREEN];
     id<MTLTexture> frame = shown < PREVIEWS ? viz.previews[FOR_SCREEN][shown] : nil; // none is finished yet
@@ -980,10 +1018,11 @@ bool viz_write_picture(id<MTLTexture> texture, NSString *path, uint32_t width, b
 uint64_t viz_snapshot(const uint8_t *path, size_t path_len, uint32_t width) {
     @autoreleasepool {
         NSString *file = viz_string(path, path_len);
-        id<MTLTexture> copy = viz_make_texture(MTLPixelFormatBGRA8Unorm, viz.target.width, viz.target.height, MTLStorageModeShared, false);
+        id<MTLTexture> target = output_picture();
+        id<MTLTexture> copy = viz_make_texture(MTLPixelFormatBGRA8Unorm, target.width, target.height, MTLStorageModeShared, false);
         id<MTLCommandBuffer> commands = [viz.queue commandBuffer];
         id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
-        [blit copyFromTexture:viz.target toTexture:copy];
+        [blit copyFromTexture:target toTexture:copy];
         [blit endEncoding];
         [commands commit];
         [commands waitUntilCompleted];

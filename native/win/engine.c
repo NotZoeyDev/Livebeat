@@ -38,7 +38,7 @@ enum { SCENE_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT, SCREEN_FORMAT = DXGI_FORMA
 enum { AT_SHAPES = 8, AT_LETTERS, AT_SHOWN, VIEWS };
 enum { SET_PLACE, MORE_PLACE, DRAW_PLACE, PLACES };
 
-static const float FRAME_BUDGET_MS = 15.5f; // of the 16.7 a frame lasts
+static const float FRAME_BUDGET = 0.93f; // of the time a frame lasts
 
 typedef enum { SHAPE_VERTEX, BAND_VERTEX, SCREEN_VERTEX, SPARK_VERTEX, SOLID_VERTEX, VERTICES } Vertex;
 static const char *const vertex_names[VERTICES] = {"shape_vertex", "band_vertex", "screen_vertex", "spark_vertex", "solid_vertex"};
@@ -65,7 +65,7 @@ typedef struct {
 
 // One frame on its way through the GPU.
 typedef struct {
-    ID3D11Query *whole, *begin, *end;
+    ID3D11Query *whole, *begin, *end, *done;
     bool busy, has_cue, copied[COPIES];
     uint32_t place; // of its copies
 } Flight;
@@ -447,6 +447,7 @@ static bool make_states(void) {
         hr |= ID3D11Device_CreateQuery(win.device, &(D3D11_QUERY_DESC){D3D11_QUERY_TIMESTAMP_DISJOINT}, &viz.flights[i].whole);
         hr |= ID3D11Device_CreateQuery(win.device, &(D3D11_QUERY_DESC){D3D11_QUERY_TIMESTAMP}, &viz.flights[i].begin);
         hr |= ID3D11Device_CreateQuery(win.device, &(D3D11_QUERY_DESC){D3D11_QUERY_TIMESTAMP}, &viz.flights[i].end);
+        hr |= ID3D11Device_CreateQuery(win.device, &(D3D11_QUERY_DESC){D3D11_QUERY_EVENT}, &viz.flights[i].done);
     }
     return SUCCEEDED(hr);
 }
@@ -463,7 +464,8 @@ static bool make_resources(const char *name, uint32_t width, uint32_t height) {
         return false;
     }
     bool ok = true;
-    for (int i = 0; i < BLOOM_LEVELS; i++) ok = ok && picture_make(&viz.bloom[i], SCENE_FORMAT, MAX(width >> (i + 1), 1), MAX(height >> (i + 1), 1), FOR_DRAWING, NULL, 0);
+    // These go by the canvas and not by the output's size, so light spreads as far in any.
+    for (int i = 0; i < BLOOM_LEVELS; i++) ok = ok && picture_make(&viz.bloom[i], SCENE_FORMAT, CANVAS_WIDTH >> (i + 1), CANVAS_HEIGHT >> (i + 1), FOR_DRAWING, NULL, 0);
     for (int i = 0; i < PLACES; i++) ok = ok && (viz.settings[i] = make_buffer(48, 0, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC));
     ok = ok && (viz.uniforms = make_buffer(sizeof(VizFrame), 0, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC));
     ok = ok && (viz.shapes = make_buffer(viz.max_shapes * sizeof(VizShape), sizeof(VizShape), D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DYNAMIC));
@@ -528,6 +530,26 @@ uint64_t viz_open(const uint8_t *name, size_t name_len, uint32_t width, uint32_t
     return 1;
 }
 
+uint64_t viz_resize(uint32_t width, uint32_t height) {
+    EnterCriticalSection(&win.context_lock);
+    Picture target;
+    const bool ok = picture_make(&target, SCREEN_FORMAT, width, height, FOR_DRAWING, NULL, 0);
+    if (ok) {
+        picture_free(&viz.target);
+        viz.target = target;
+        viz.width = width;
+        viz.height = height;
+        // The rest is made again when a frame needs it.
+        for (int i = 0; i < VIZ_PICTURES; i++) picture_free(&viz.pictures[i]);
+        picture_free(&viz.many);
+        RELEASE(viz.many_depth);
+        picture_free(&viz.low);
+        picture_free(&viz.cue);
+    }
+    LeaveCriticalSection(&win.context_lock);
+    return ok;
+}
+
 static bool collect(void);
 
 void viz_close(void) {
@@ -590,6 +612,7 @@ void viz_close(void) {
         RELEASE(viz.flights[i].whole);
         RELEASE(viz.flights[i].begin);
         RELEASE(viz.flights[i].end);
+        RELEASE(viz.flights[i].done);
         viz.flights[i] = (Flight){0};
     }
     ID3D11DeviceContext_ClearState(win.context);
@@ -659,7 +682,7 @@ static struct {
     LARGE_INTEGER rate, start;
     uint64_t tick;
     uint32_t fps;
-} frame_clock;
+} frame_clock = {.fps = 60}; // for pictures drawn without it
 
 void viz_clock_start(uint32_t fps) {
     if (!frame_clock.timer) frame_clock.timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -703,12 +726,15 @@ static bool collect(void) {
         if (!f->busy) continue;
         D3D11_QUERY_DATA_TIMESTAMP_DISJOINT whole = {0};
         uint64_t begin = 0, end = 0;
-        // It ends last, so the others are there when it is.
-        HRESULT hr = ID3D11DeviceContext_GetData(win.context, (ID3D11Asynchronous *)f->whole, &whole, sizeof whole, D3D11_ASYNC_GETDATA_DONOTFLUSH);
+        // Only this one tells when a frame is done. Under load some drivers answer the clock's questions long before,
+        // and frames would pile up behind the music.
+        BOOL done = FALSE;
+        HRESULT hr = ID3D11DeviceContext_GetData(win.context, (ID3D11Asynchronous *)f->done, &done, sizeof done, D3D11_ASYNC_GETDATA_DONOTFLUSH);
         if (hr == S_FALSE) {
             all_done = false;
             break;
         }
+        if (hr == S_OK) hr = ID3D11DeviceContext_GetData(win.context, (ID3D11Asynchronous *)f->whole, &whole, sizeof whole, 0);
         if (hr == S_OK) hr = ID3D11DeviceContext_GetData(win.context, (ID3D11Asynchronous *)f->begin, &begin, sizeof begin, 0);
         if (hr == S_OK) hr = ID3D11DeviceContext_GetData(win.context, (ID3D11Asynchronous *)f->end, &end, sizeof end, 0);
         f->busy = false;
@@ -728,7 +754,7 @@ static bool collect(void) {
             const float took = end > start ? (float)((double)(end - start) * 1000.0 / (double)whole.Frequency) : 0.0f;
             viz.gpu_end = end;
             if (viz.gpu_count < GPU_SAMPLES) viz.gpu_ms[viz.gpu_count++] = took;
-            viz.cue_slow = f->has_cue && took > FRAME_BUDGET_MS ? viz.cue_slow + 1 : 0;
+            viz.cue_slow = f->has_cue && took > FRAME_BUDGET * 1000.0f / (float)frame_clock.fps ? viz.cue_slow + 1 : 0;
         } else viz.gpu_end = 0; // the clock may have started over
         ReleaseSRWLockExclusive(&viz.lock);
     }
@@ -752,7 +778,10 @@ static void set_constants(ID3D11Buffer *buffer, const void *data, size_t size) {
     ID3D11DeviceContext_Unmap(DC, (ID3D11Resource *)buffer, 0);
 }
 
-static void set_draw(uint32_t first, uint32_t from, uint32_t anew) { set_constants(viz.settings[DRAW_PLACE], (uint32_t[4]){viz.frame, first, from, anew}, 16); }
+// Shaders count frames of a sixtieth of a second, so what flickers and flows does so as fast at any rate.
+static uint32_t frame_of_60(void) { return (uint32_t)((uint64_t)viz.frame * 60 / frame_clock.fps); }
+
+static void set_draw(uint32_t first, uint32_t from, uint32_t anew) { set_constants(viz.settings[DRAW_PLACE], (uint32_t[4]){frame_of_60(), first, from, anew}, 16); }
 
 static const float nothing[4];
 
@@ -846,7 +875,7 @@ static void draw_shapes(Frame *frame, const VizPass *pass, const Picture *target
         band = is_band;
         picture = wanted;
     }
-    frame->screens += area / (1920.0f * 1080.0f);
+    frame->screens += area / ((float)CANVAS_WIDTH * CANVAS_HEIGHT);
 }
 
 static void shrink(const Picture *from, int levels) {
@@ -963,9 +992,10 @@ static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target
         RELEASE(body);
         return;
     }
-    float set[9];
+    float set[10];
     memcpy(set, pass->set, sizeof pass->set);
     set[8] = (float)pass->second;
+    set[9] = (float)CANVAS_HEIGHT / (float)viz.height;
     const bool lines_only = pass->set[5] == 1.0f;
     begin_pass(viz.many.target, viz.many_depth, viz.width, viz.height, true);
     ID3D11DeviceContext_ClearDepthStencilView(DC, viz.many_depth, D3D11_CLEAR_DEPTH, 1.0f, 0);
@@ -1038,6 +1068,12 @@ static void copy_preview(Flight *flight, const Picture *from, uint32_t which) {
     ID3D11Texture2D *readable = viz.readable[which][place];
     if (readable) ID3D11Texture2D_AddRef(readable);
     ReleaseSRWLockShared(&viz.lock);
+    if (which == FOR_SCREEN && target.target && target.height != from->height) {
+        // From before the output changed its size: its window asks for new ones by itself.
+        picture_free(&target);
+        screen_stop_copies();
+        for (int i = 0; i < FRAMES_IN_FLIGHT; i++) viz.flights[i].copied[FOR_SCREEN] = false;
+    }
     flight->copied[which] = target.target;
     flight->place = place;
     if (target.target) {
@@ -1109,6 +1145,7 @@ static bool draw_frame(const VizShape *shapes, size_t shape_count, const VizPass
     ID3D11DeviceContext_End(DC, (ID3D11Asynchronous *)flight->end);
     ID3D11DeviceContext_End(DC, (ID3D11Asynchronous *)flight->whole);
     if (viz.sender) spout_send(viz.sender, viz.target.texture);
+    ID3D11DeviceContext_End(DC, (ID3D11Asynchronous *)flight->done);
     ID3D11DeviceContext_Flush(DC);
     flight->busy = true;
     flight->has_cue = has_cue;
@@ -1223,15 +1260,16 @@ void screen_stop_copies(void) {
 uint64_t viz_snapshot(const uint8_t *path, size_t path_len, uint32_t width) {
     wchar_t *file = whole_path(path, path_len);
     if (!file) return 0;
-    D3D11_TEXTURE2D_DESC wanted = {.Width = viz.width, .Height = viz.height, .MipLevels = 1, .ArraySize = 1, .Format = SCREEN_FORMAT, .SampleDesc.Count = 1, .Usage = D3D11_USAGE_STAGING, .CPUAccessFlags = D3D11_CPU_ACCESS_READ};
+    EnterCriticalSection(&win.context_lock); // the size may change
+    const uint32_t full_width = viz.width, full_height = viz.height;
+    D3D11_TEXTURE2D_DESC wanted = {.Width = full_width, .Height = full_height, .MipLevels = 1, .ArraySize = 1, .Format = SCREEN_FORMAT, .SampleDesc.Count = 1, .Usage = D3D11_USAGE_STAGING, .CPUAccessFlags = D3D11_CPU_ACCESS_READ};
     ID3D11Texture2D *copy = NULL;
-    uint8_t *pixels = malloc((size_t)viz.width * viz.height * 4);
+    uint8_t *pixels = malloc((size_t)full_width * full_height * 4);
     HRESULT hr = pixels ? ID3D11Device_CreateTexture2D(win.device, &wanted, NULL, &copy) : E_OUTOFMEMORY;
+    if (SUCCEEDED(hr)) ID3D11DeviceContext_CopyResource(DC, (ID3D11Resource *)copy, (ID3D11Resource *)viz.target.texture);
+    LeaveCriticalSection(&win.context_lock);
     if (SUCCEEDED(hr)) {
         D3D11_MAPPED_SUBRESOURCE from;
-        EnterCriticalSection(&win.context_lock);
-        ID3D11DeviceContext_CopyResource(DC, (ID3D11Resource *)copy, (ID3D11Resource *)viz.target.texture);
-        LeaveCriticalSection(&win.context_lock);
         // Asks again and again rather than wait inside, where it would hold up the show.
         for (;;) {
             EnterCriticalSection(&win.context_lock);
@@ -1241,14 +1279,14 @@ uint64_t viz_snapshot(const uint8_t *path, size_t path_len, uint32_t width) {
             Sleep(1);
         }
         if (SUCCEEDED(hr)) {
-            const size_t stride = (size_t)viz.width * 4;
-            for (uint32_t y = 0; y < viz.height; y++) memcpy(pixels + y * stride, (const uint8_t *)from.pData + (size_t)y * from.RowPitch, stride);
+            const size_t stride = (size_t)full_width * 4;
+            for (uint32_t y = 0; y < full_height; y++) memcpy(pixels + y * stride, (const uint8_t *)from.pData + (size_t)y * from.RowPitch, stride);
             EnterCriticalSection(&win.context_lock);
             ID3D11DeviceContext_Unmap(DC, (ID3D11Resource *)copy, 0);
             LeaveCriticalSection(&win.context_lock);
         }
     }
-    bool ok = SUCCEEDED(hr) && write_picture(pixels, viz.width * 4, viz.width, viz.height, file, width);
+    bool ok = SUCCEEDED(hr) && write_picture(pixels, full_width * 4, full_width, full_height, file, width);
     if (!ok) viz_fail("could not write %.*s", (int)path_len, (const char *)path);
     RELEASE(copy);
     free(pixels);

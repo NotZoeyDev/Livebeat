@@ -7,6 +7,7 @@ Build with `blood build livebeat.main -o target/Livebeat`; `blood run livebeat.p
 
 The app runs on macOS and Windows, where the program is `target/Livebeat.exe` and Spout stands in for Syphon. `native/viz.h` is what both systems give the Blood code: `native/mac/` does it with Metal, `native/win/` with Direct3D 11, Media Foundation and WASAPI; `node.c` and `translate.c` are shared. `platform.blood` holds the few differences Blood code sees.
 - Change something in a `.metal.inc` file and its twin in `native/win/scene.hlsl` must change too, and the other way round. The same goes for OSC and MIDI in `mac/control.m` and `win/control.c`. `preview` pictures of both systems should look the same.
+- The output's size and frame rate are the user's choice (`HEIGHTS` and `RATES` in `settings.blood`) and change while the show runs. The canvas is 1920 by 1080 points in all of them, so shaders and effects count points and seconds, never pixels or frames.
 - Projects are the same on both: the node for other apps' pictures is `syphon in` in every file and only its label says Spout.
 - On Windows the picture reaches the window through memory (`viz_preview_pixels`), because `ui` can only bind outside textures on macOS. The menu bar needs `CreateWindowExW` to go through `win/app.c`, because `ui` asks for a window that Windows cannot paint one on.
 - `blood pkg fetch` fails with Git 2.56.0 for Windows (`unable to access 'NUL'`); an older Git works.

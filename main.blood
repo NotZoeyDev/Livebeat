@@ -3,7 +3,7 @@ namespace livebeat
 priv const VERSION: str = "0.1.0"
 priv const REPORT_NS: u64 = 5_000_000_000
 
-/// Live music visuals at 1080p60 into Syphon or Spout. Opens the window; with --headless it runs
+/// Live music visuals into Syphon or Spout. Opens the window; with --headless it runs
 /// the project in the terminal instead. `livebeat mcp` lets agents work on the open show, and
 /// `livebeat preview` renders pictures away from it.
 @derive(cli.Command)
@@ -90,11 +90,11 @@ priv fn run(c: Cli)
     if c.input is .Some(i) { settings.input = i.clone() }
     if c.osc is .Some(port) { settings.osc_port = port.to_u32() }
     let graph = if c.glsl is .Some(file) { Graph.of_shader(file) } else { Graph.load(graph_file)? }
-    check_native(Host.open(name, WIDTH, HEIGHT, stage.MAX_SHAPES.to_u32()))?
+    check_native(Host.open(name, width_of(settings.height), settings.height, stage.MAX_SHAPES.to_u32()))?
     defer Host.close()
     defer Host.audio_stop()
 
-    let e = Engine.new()
+    let e = Engine.new(settings.height, settings.fps)
     defer Engine.release(move e)
     if !c.headless { return run_window(e, move settings, move graph, graph_file)? }
 
@@ -102,7 +102,7 @@ priv fn run(c: Cli)
     check_native(Host.audio_start(settings.input))?
     check_native(Host.midi_start())?
     check_native(Host.osc_start(settings.osc_port))?
-    std.sys.Stdio.eprintln("${c.glsl ?? graph_file} on $SHARING as \"$name\", ${WIDTH}x$HEIGHT at $FPS fps, listening to ${settings.input}. Ctrl-C stops.")
+    std.sys.Stdio.eprintln("${c.glsl ?? graph_file} on $SHARING as \"$name\", ${width_of(settings.height)}x${settings.height} at ${settings.fps} fps, listening to ${settings.input}. Ctrl-C stops.")
     let limit_ns: Option<u64> = match c.seconds { .Some(s) => .Some(s * 1_000_000_000), .None => .None }
     scope {
         let renderer = fork { render_loop(e) }

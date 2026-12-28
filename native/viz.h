@@ -86,6 +86,9 @@ _Static_assert(sizeof(VizShape) == 64, "VizShape must match stage.Shape");
 
 // An empty name opens the renderer without a Syphon server, for previews.
 uint64_t viz_open(const uint8_t *name, size_t name_len, uint32_t width, uint32_t height, uint32_t max_shapes);
+// Render thread, between frames: draws at another size from the next one on. What effects remember of older frames
+// goes. Returns 0 when there is no memory for it, and goes on as before.
+uint64_t viz_resize(uint32_t width, uint32_t height);
 void viz_close(void);
 
 // Loads an image, or finds it again if it is loaded. Returns its slot, UINT64_MAX on failure.
@@ -271,6 +274,8 @@ uint64_t viz_model_load(const uint8_t *path, size_t path_len);
 void viz_model_keep(uint64_t places);
 
 // Internal to native/.
+// The canvas in points, `stage.WIDTH` and `stage.HEIGHT`. The output may have more pixels or fewer.
+enum { CANVAS_WIDTH = 1920, CANVAS_HEIGHT = 1080 };
 #ifdef __OBJC__
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>

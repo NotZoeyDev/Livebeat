@@ -963,9 +963,11 @@ priv fn run_effect(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
     let pass = Pass { kind: .Glow, target: target.to_u32(), source, a: k[0], b: k[1], c: k[2], d: k[3], e: k[4], f: k[5], g: k[6] }
     match job {
         .Trails => {
+            // Its knobs say what happens in a sixtieth of a second, so trails are as long at any frame rate.
+            let steps = seconds * 60.0
             // Two pictures swap roles: last frame's result is read while this one is drawn.
             let (now, before) = (s.steps[i].pictures[s.frame % 2], s.steps[i].pictures[(s.frame + 1) % 2])
-            pass = Pass { kind: .Trails, target: now.to_u32(), second: before.to_u32(), a: if s.steps[i].warm { k[0] } else { 0.0 }, ..pass }
+            pass = Pass { kind: .Trails, target: now.to_u32(), second: before.to_u32(), a: if s.steps[i].warm { std.f32.pow(std.f32.max(k[0], 0.0), steps) } else { 0.0 }, b: std.f32.pow(std.f32.max(k[1], 0.001), steps), c: k[2] * steps, ..pass }
             s.steps[i].warm = true
             target = now
         }

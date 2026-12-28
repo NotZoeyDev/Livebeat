@@ -646,6 +646,28 @@ test "a new scene closes at once, one with something in it only after a question
     assert d.graph.scenes.len() == 2 && d.errands.close_scene
 }
 
+test "the output's size and rate are picked from lists that close each other, and are remembered" {
+    let d = desk_with(["shape"])
+    assert d.settings.height == 1080 && d.settings.fps == 60
+    d.act(.ToggleHeights)
+    assert d.heights_open
+    d.act(.ToggleRates)
+    assert d.rates_open && !d.heights_open
+    d.act(.PickRate { place: 5 })
+    d.act(.PickHeight { place: 3 })
+    assert d.settings.fps == 120 && d.settings.height == 2160 && !d.rates_open && d.errands.save
+    for (h, w) in [(720u32, 1280u32), (1080, 1920), (1440, 2560), (2160, 3840)] { assert width_of(h) == w }
+    provide { std.sys.MemFs } {
+        d.settings.save()?
+        assert Settings.load().height == 2160 && Settings.load().fps == 120
+        // Written by hand, or before there was a choice.
+        for text in ["{\"height\":7,\"fps\":0}", "{}"] {
+            std.sys.write_text("settings.json", text)?
+            assert Settings.load().height == 1080 && Settings.load().fps == 60
+        }
+    }
+}
+
 test "saving a project without a name asks for one" {
     let d = desk_with(["shape"])
     d.home = "/live"

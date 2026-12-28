@@ -85,6 +85,7 @@ fragment half4 shape_fragment(ShapeVertex in [[stage_in]], const device Shape *s
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_zero);
     const device Shape &s = shapes[in.id];
     float2 p = in.local, size = s.size;
+    const float pixel = max(length(dfdx(p)), 1e-3); // in points; asked for here as it must not depend on the kind
     half4 color = half4(float4(s.color));
     half cover;
     if (s.kind == PICTURE) {
@@ -114,7 +115,7 @@ fragment half4 shape_fragment(ShapeVertex in [[stage_in]], const device Shape *s
             default: d = arc_distance(p, size.x, s.detail, s.stroke * 0.5); break;
         }
         if (s.stroke > 0.0 && s.kind != ARC) d = abs(d) - s.stroke * 0.5;
-        cover = half(saturate(0.5 - d));
+        cover = half(saturate(0.5 - d / pixel)); // sharp to the pixel at any size of the output
         if (s.glowing > 0.0) {
             half halo = half(saturate(1.0 - max(d, 0.0) / s.glowing));
             cover = max(cover, halo * halo * halo * 0.55h);
@@ -491,7 +492,7 @@ fragment half4 tv_fragment(Screen in [[stage_in]], constant Settings &set [[buff
     run /= 6.0h;
     half3 grey = half3(0.2126h, 0.7152h, 0.0722h);
     half3 out = max(run + dot(c.rgb, grey) - dot(run, grey), 0.0h);
-    float2 at = float2(in.position.xy);
+    float2 at = in.uv * HALF_CANVAS * 2.0;
     out += half((speckle(floor(at / 2.0), frame) - 0.35) * 0.35 * set.c);
     out *= half((1.0 - set.b * 0.75 * (0.5 + 0.5 * cos(at.y * PI * 0.5))) * (1.0 + set.b * 0.45));
     out *= half(rim.x * rim.y * (1.0 - set.a * 0.45 * smoothstep(0.5, 1.5, length(p))));

@@ -11,7 +11,7 @@ struct Settings { float a, b, c, d, e, f, g, h; };
 struct SparkSettings { float size, hue, colour, light, taken; };
 struct StirSettings { float amount, speed, push, swirl, currents, fall, life, seconds; };
 struct ViewSettings { float distance, orbit, tilt, spin, tumble, size, spread, arrange; };
-struct SolidSettings { float hue, rainbow, colour, light, lines, look, copies, stagger, taken; };
+struct SolidSettings { float hue, rainbow, colour, light, lines, look, copies, stagger, taken, pixel; }; // `pixel` in points
 struct WaySettings { float travel, turn, twist, bend, sides, rings, lanes, lines; };
 struct TunnelSettings { float hue, rainbow, colour, light, taken; };
 
@@ -158,7 +158,7 @@ float4 shape_fragment(ShapeVertex i) : SV_Target {
         else if (s.kind == STAR) d = star_distance(p, size.x, s.detail, s.inner);
         else d = arc_distance(p, size.x, s.detail, s.stroke * 0.5);
         if (s.stroke > 0.0 && s.kind != ARC) d = abs(d) - s.stroke * 0.5;
-        cover = saturate(0.5 - d);
+        cover = saturate(0.5 - d / max(length(across), 1e-3)); // sharp to the pixel at any size of the output
         if (s.glowing > 0.0) {
             float halo = saturate(1.0 - max(d, 0.0) / s.glowing);
             cover = max(cover, halo * halo * halo * 0.55);
@@ -563,7 +563,7 @@ float4 tv_fragment(Screen i) : SV_Target {
     run /= 6.0;
     float3 grey = float3(0.2126, 0.7152, 0.0722);
     float3 made = max(run + dot(c.rgb, grey) - dot(run, grey), 0.0);
-    float2 at = i.position.xy;
+    float2 at = i.uv * HALF_CANVAS * 2.0;
     made += (speckle(floor(at / 2.0), frame) - 0.35) * 0.35 * set.c;
     made *= (1.0 - set.b * 0.75 * (0.5 + 0.5 * cos(at.y * PI * 0.5))) * (1.0 + set.b * 0.45);
     made *= rim.x * rim.y * (1.0 - set.a * 0.45 * smoothstep(0.5, 1.5, length(p)));
@@ -947,8 +947,8 @@ float4 solid_fragment(SolidVertex i) : SV_Target {
     float shine = pow(saturate(dot(normal, normalize(lamp + eye))), 48.0) * (solid_set.taken > 0.5 ? 0.2 : 0.6), rim = pow(1.0 - saturate(dot(normal, eye)), 3.0);
     float3 color = base * max(lit, 0.05) + own + shine + paint(0.7, i.hue + 0.12, solid_set.colour) * rim * 0.45;
 
-    // How far the nearest edge is, in pixels.
-    float3 high = 1.0 / max(fwidth(i.across), 1e-5), far = i.across * high; // `high` is its triangle
+    // How far the nearest edge is, in points.
+    float3 high = solid_set.pixel / max(fwidth(i.across), 1e-5), far = i.across * high; // `high` is its triangle
     far = lerp(1e4, far, i.shows);
     float d = min(far.x, min(far.y, far.z)), width = max(solid_set.lines, 0.0) * clamp(4.0 / max(i.depth, 0.5), 0.35, 2.0);
     float lines = width <= 0.0 ? 0.0 : saturate(width * 0.5 + 0.5 - d) + 0.3 * exp(-d / (width * 1.6));

@@ -109,10 +109,11 @@ priv fn render(what: str, folder: str, small: bool, settings: [str])
     for moment in moments {
         let last_beat = 21.0 + moment.offset
         for f in 0u32..LEAD_IN {
-            let music = score(moment, last_beat - (LEAD_IN - 1 - f).to_f32() / FPS.to_f32() * TEMPO / 60.0)
+            // At 60 frames a second, whatever the show runs at.
+            let music = score(moment, last_beat - (LEAD_IN - 1 - f).to_f32() / 60.0 * TEMPO / 60.0)
             pretend_sound(music, mut player.sound)
             // Trying again after a busy GPU is still the same moment.
-            let step = 1.0 / FPS.to_f32()
+            let step = 1.0f32 / 60.0
             while !player.run(music, step) { Host.pump(1); step = 0.0 }
         }
         for k in kinds {

@@ -14,6 +14,11 @@ pub enum Msg {
     /// Opens the output's window, or closes it, full screen or not.
     ToggleScreen
     PickInput { input: u64 }
+    /// The size and the frame rate of the output, by their place in [[HEIGHTS]] and [[RATES]].
+    ToggleHeights
+    PickHeight { place: u64 }
+    ToggleRates
+    PickRate { place: u64 }
     Reload
     Undo
     Redo
@@ -150,6 +155,10 @@ pub struct Desk {
     pub inputs: Vec<str>
     pub input_problem: str = ""
     pub inputs_open: bool = false
+    pub heights_open: bool = false
+    pub rates_open: bool = false
+    /// Whether the GPU has no memory for the size picked.
+    pub too_large: bool = false
 
     /// What it calls its scene is the one on the canvas here. That is the one on screen unless `cueing`.
     pub graph: Graph
@@ -422,12 +431,14 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
             d.failures.push(Setting { name: d.kinds[i].name.clone(), value: "it was switched off: $why" })
         }
     }
+    e.wanted.store(format_of(d.settings.height, d.settings.fps), .Relaxed)
+    d.too_large = e.refused.load(.Relaxed) == 1
     let now = std.perf.now_ns()
     if now - d.counted_at > 1_000_000_000 {
         // The share of frames that made it, which holds still where counting them against a second does not.
         let total = e.rendered.load(.Relaxed)
         let (drawn, lost) = ((total - d.counted).to_f32(), (d.missed - d.missed_then).to_f32())
-        d.fps = if drawn > 0.0 { FPS.to_f32() * drawn / (drawn + lost) } else { 0.0 }
+        d.fps = if drawn > 0.0 { d.settings.fps.to_f32() * drawn / (drawn + lost) } else { 0.0 }
         d.counted = total
         d.missed_then = d.missed
         d.counted_at = now
@@ -701,7 +712,9 @@ pub fn Desk.act(mut d: Desk, move msg: Msg) {
 }
 
 priv fn Desk.answer(mut d: Desk, move msg: Msg) {
-    let (inputs_open, goals_open) = (d.inputs_open, d.goals_open)
+    let (inputs_open, goals_open, heights_open, rates_open) = (d.inputs_open, d.goals_open, d.heights_open, d.rates_open)
+    d.heights_open = false
+    d.rates_open = false
     d.inputs_open = false
     d.goals_open = 0
     match move msg {
@@ -715,6 +728,10 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.errands.tune_in = true
             d.errands.save = true
         }
+        .ToggleHeights => d.heights_open = !heights_open
+        .PickHeight { place } => { d.settings.height = HEIGHTS[place]; d.errands.save = true }
+        .ToggleRates => d.rates_open = !rates_open
+        .PickRate { place } => { d.settings.fps = RATES[place]; d.errands.save = true }
         .Reload => {
             d.errands.rescan = true
             d.errands.rebuild = true
