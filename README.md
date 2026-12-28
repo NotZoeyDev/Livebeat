@@ -29,11 +29,12 @@ Livebeat is an app for Mac and Windows I made to play visuals along with music. 
 
 Get it from the **[latest release](https://github.com/NotZoeyDev/Livebeat/releases/latest)**:
 
-| | Download |
-|---|---|
-| **Windows** | `Livebeat-x.x.x-setup.exe` |
-| **Windows, portable** | `Livebeat-x.x.x-portable.zip` |
-| **Mac** | `Livebeat-x.x.x-arm64.dmg` |
+<table>
+  <tr><th width="400" align="left">System</th><th width="800" align="left">Download</th></tr>
+  <tr><td><b>Windows</b></td><td><code>Livebeat-x.x.x-setup.exe</code></td></tr>
+  <tr><td><b>Windows, portable</b></td><td><code>Livebeat-x.x.x-portable.zip</code></td></tr>
+  <tr><td><b>Mac</b></td><td><code>Livebeat-x.x.x-arm64.dmg</code></td></tr>
+</table>
 
 The Mac version needs Apple silicon and macOS 15 or newer.
 
