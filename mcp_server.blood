@@ -214,6 +214,8 @@ priv fn read_tool(a: ReadArgs) -> str needs { std.sys.Fs } fails { ToolError, st
 
 priv fn picture_tool(folder: str, a: PictureArgs) -> mcp.Tool.Result needs { Host, Renderer, std.sys.Fs, std.sys.Clock } fails { ToolError, std.sys.IoError } {
     if a.count < 1 || a.count > 4 || !(a.apart >= 0.02 && a.apart <= 5.0) { fail ToolError { message: "count is 1 to 4, apart 0.02 to 5 seconds" } }
+    // A packed app starts without it.
+    std.sys.Fs.make_dir_all("$folder/target")?
     let content: Vec<mcp.Content> = []
     for i in 0..a.count {
         if i > 0 { std.sys.Clock.sleep(std.time.millis((a.apart * 1e3).to_i64())) }
