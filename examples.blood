@@ -1,0 +1,56 @@
+/// The example projects that come with the app, in `examples/`. Everything is saved right away, so one opens as a
+/// copy among the user's own projects, and the example stays as it is to start over from.
+namespace livebeat
+
+priv const EXAMPLES: str = "examples"
+
+/// Their names, for the Examples menu.
+pub fn example_names() -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    if !(std.sys.Fs.exists(EXAMPLES) ?? false) { return names }
+    for entry in std.sys.Fs.list(EXAMPLES) ?? [] {
+        if !entry.hidden && entry.name.ends_with(".json") { names.push(entry.name[0..entry.name.len() - 5].clone()) }
+    }
+    names.sort()
+    names
+}
+
+/// Goes on in a copy of an example.
+pub fn Desk.open_example(mut d: Desk, name: str) needs { std.sys.Fs } {
+    // What is open now is safe before anything replaces it.
+    d.save()
+    let path = try { copy_example(name)? } catch {
+        GraphError { message } => { d.project_problem = message; return },
+        std.sys.IoError { path, kind } => { d.project_problem = "could not copy the example to $path: $kind"; return },
+    }
+    d.turn_to(.Open, path)
+}
+
+/// The file of a copy nobody changed yet, or of a new one, so looking through the examples does not pile up files.
+priv fn copy_example(name: str) -> str needs { std.sys.Fs } fails { GraphError, std.sys.IoError } {
+    let file = "$EXAMPLES/$name.json"
+    if !std.sys.Fs.exists(file)? { fail GraphError { message: "$file is not there any more" } }
+    let example = Graph.load(file)?
+    let folder = kept_in(PROJECTS)
+    std.sys.Fs.make_dir_all(folder)?
+    let n: u64 = 1
+    let path = "$folder/$name.json"
+    while std.sys.Fs.exists(path)? {
+        // One that cannot be read is somebody's all the same.
+        let there: Option<Graph> = try Graph.load(path)
+        if there is .Some(copy) && is_untouched(copy, example) { return path }
+        n += 1
+        path = "$folder/$name $n.json"
+    }
+    example.save(path)?
+    path
+}
+
+/// Whether a copy is still what the example is. Showing another scene is no change, and neither is the counter, which
+/// goes on from the project before.
+priv fn is_untouched(copy: Graph, example: Graph) -> bool {
+    let c = copy.clone()
+    c.scene = example.scene
+    c.next_id = example.next_id
+    std.json.encode(c) == std.json.encode(example)
+}

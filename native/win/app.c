@@ -98,7 +98,7 @@ static HWND WINAPI create_window(DWORD more, LPCWSTR class_name, LPCWSTR title, 
 }
 typeof(&create_window) __imp_CreateWindowExW = create_window;
 
-static HMENU bar, recents;
+static HMENU bar, recents, examples;
 static uint64_t picked; // main thread only, like the menu itself
 static WNDPROC below; // the window's own
 
@@ -174,7 +174,7 @@ static void cover_line(HWND window) {
 }
 
 // The letters the menus open by, with Alt.
-static bool opens_menu(WPARAM letter) { return letter && letter < 128 && strchr("fesv", tolower((int)letter)); }
+static bool opens_menu(WPARAM letter) { return letter && letter < 128 && strchr("fesvx", tolower((int)letter)); }
 
 static LRESULT CALLBACK with_menu(HWND window, UINT message, WPARAM w, LPARAM l) {
     if (message == WM_KEYDOWN && !(l & 1 << 30)) { // once, however long it is held
@@ -281,9 +281,20 @@ void viz_menu_make(void) {
     add_menu(L"&Edit", edit, COUNT(edit));
     add_menu(L"&Scenes", scenes, COUNT(scenes));
     add_menu(L"&View", view, COUNT(view));
+    examples = add_menu(L"E&xamples", NULL, 0);
     viz_menu_recent(NULL, 0);
     below = (WNDPROC)SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)with_menu);
     SetMenu(window, bar);
+}
+
+// In a menu an `&` underlines what follows, and two are one. Returns how long the title is now.
+static size_t add_name(wchar_t *title, size_t used, size_t cap, const wchar_t *name) {
+    for (const wchar_t *c = name; *c && used + 2 < cap; c++) {
+        if (*c == L'&') title[used++] = L'&';
+        title[used++] = *c;
+    }
+    title[used] = 0;
+    return used;
 }
 
 void viz_menu_recent(const uint8_t *paths, size_t len) {
@@ -305,17 +316,12 @@ void viz_menu_recent(const uint8_t *paths, size_t len) {
     for (UINT i = 0; i < count; i++) {
         bool twice = false;
         for (UINT k = 0; k < count; k++) twice |= k != i && _wcsicmp(names[k], names[i]) == 0;
-        // In a menu an `&` underlines what follows, and two are one.
         wchar_t title[600];
-        size_t used = 0;
-        for (const wchar_t *part = names[i]; part; part = part == names[i] && twice ? folders[i] : NULL) {
-            if (part != names[i]) for (const wchar_t *c = L" — "; *c; c++) title[used++] = *c;
-            for (const wchar_t *c = part; *c && used < COUNT(title) - 8; c++) {
-                if (*c == L'&') title[used++] = L'&';
-                title[used++] = *c;
-            }
+        size_t used = add_name(title, 0, COUNT(title), names[i]);
+        if (twice) {
+            used = add_name(title, used, COUNT(title), L" — ");
+            add_name(title, used, COUNT(title), folders[i]);
         }
-        title[used] = 0;
         AppendMenuW(recents, MF_STRING, VIZ_MENU_RECENT + i, title);
     }
     for (UINT i = 0; i < count; i++) {
@@ -325,6 +331,19 @@ void viz_menu_recent(const uint8_t *paths, size_t len) {
     free(all);
     if (count > 0) AppendMenuW(recents, MF_SEPARATOR, 0, NULL);
     AppendMenuW(recents, count > 0 ? MF_STRING : MF_STRING | MF_GRAYED, VIZ_MENU_CLEAR, L"&Clear Menu");
+}
+
+void viz_menu_examples(const uint8_t *names, size_t len) {
+    if (!examples) return;
+    while (DeleteMenu(examples, 0, MF_BYPOSITION)) {}
+    wchar_t *all = wide(names, len), *rest = all;
+    UINT count = 0;
+    for (wchar_t *line; all && (line = wcstok_s(rest, L"\n", &rest));) {
+        wchar_t title[600];
+        add_name(title, 0, COUNT(title), line);
+        AppendMenuW(examples, MF_STRING, VIZ_MENU_EXAMPLE + count++, title);
+    }
+    free(all);
 }
 
 uint64_t viz_menu_take(void) {

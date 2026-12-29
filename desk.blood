@@ -97,6 +97,7 @@ pub enum Msg {
     NewProject
     OpenProject
     OpenRecent { path: str }
+    OpenExample { name: str }
     ForgetRecent
     Save
     SaveAs
@@ -310,6 +311,8 @@ pub struct Desk {
     pub inside: u64 = 0
     /// The groups in the library.
     pub saved: Vec<Saved> = []
+    /// The projects of the Examples menu.
+    pub examples: Vec<str> = []
     pub grab: Grab = .Nothing
     /// The drawing of a Blend whose modes show, as node and input.
     pub mixing: Option<(u64, str)> = .None
@@ -384,7 +387,7 @@ pub struct Desk {
     priv counted_at: u64 = 0
 }
 
-pub struct Errands { pub open: Option<str> = .None, pub menu: bool = false, pub close_scene: Option<u64> = .None, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub scroll: Option<(u64, f32)> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
+pub struct Errands { pub open: Option<str> = .None, pub example: Option<str> = .None, pub menu: bool = false, pub close_scene: Option<u64> = .None, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub scroll: Option<(u64, f32)> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
 
 pub fn Desk.new(move settings: Settings, move graph: Graph, project: str) -> Desk {
     let live = graph.scene
@@ -431,6 +434,11 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         d.errands.open = .None
         d.reopen(path)
     }
+    if d.errands.example is .Some(wanted) {
+        let name = wanted.clone()
+        d.errands.example = .None
+        d.open_example(name)
+    }
     if d.errands.menu {
         d.errands.menu = false
         Host.menu_recent(std.bytes.of_str(std.text.join(d.settings.recent, "\n")).view_of())
@@ -440,6 +448,8 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         d.inputs = input_names()
         d.folders = node_folders() ?? d.folders.clone()
         d.saved = saved_groups()
+        d.examples = example_names()
+        Host.menu_examples(std.bytes.of_str(std.text.join(d.examples, "\n")).view_of())
         d.fonts = font_names()
         // Another project may be open beside this one, but what waits to be saved is newer.
         if !d.errands.palettes {
@@ -935,6 +945,7 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         .NewProject => d.errands.ask = .New
         .OpenProject => d.errands.ask = .Open
         .OpenRecent { path } => d.errands.open = .Some(path)
+        .OpenExample { name } => d.errands.example = .Some(name)
         .ForgetRecent => {
             d.settings.recent.clear()
             d.errands.menu = true
@@ -1803,7 +1814,9 @@ pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
         25 => .Some(.Auto)
         26 => .Some(.ToggleScreen)
         31 => .Some(.Reload)
-        _ => if item >= 100 && item - 100 < d.settings.recent.len() { .Some(.OpenRecent { path: d.settings.recent[item - 100].clone() }) } else { .None }
+        _ => if item >= MENU_EXAMPLE && item - MENU_EXAMPLE < d.examples.len() { .Some(.OpenExample { name: d.examples[item - MENU_EXAMPLE].clone() }) }
+            else if item >= MENU_RECENT && item - MENU_RECENT < d.settings.recent.len() { .Some(.OpenRecent { path: d.settings.recent[item - MENU_RECENT].clone() }) }
+            else { .None }
     }
 }
 

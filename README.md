@@ -41,7 +41,7 @@ The Mac version needs Apple silicon and macOS 15 or newer. The Linux version nee
 
 To hear what your Mac plays, Livebeat needs BlackHole, a free virtual cable. [Setting up a Mac](docs/guide.md#setting-up-a-mac) shows how.
 
-New to it? [Using Livebeat](docs/guide.md) takes you from an empty window to a whole show, and the [node reference](docs/nodes.md) tells what every block does.
+New to it? Open something from the **Examples** menu and change it. [Using Livebeat](docs/guide.md) takes you from an empty window to a whole show, and the [node reference](docs/nodes.md) tells what every block does.
 
 Want to build it yourself? See [Building Livebeat](docs/building.md).
 

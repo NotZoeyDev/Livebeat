@@ -220,7 +220,8 @@ void viz_wear_icon(void);
 void viz_mind_title_bar(void);
 // Main thread, macOS only: the pointer in the app's window is an open hand (1), a closed one (2) or `ui`'s own (0).
 void viz_show_hand(uint32_t which);
-// Main thread. The app's menus, and the projects File > Open Recent lists, as paths on lines of their own.
+// Main thread. The app's menus, the projects File > Open Recent lists, as paths on lines of their own, and the names in
+// the Examples menu, on lines as well.
 // A Mac's menu bar has some of these from `ui` already, and those never come up here.
 enum {
     VIZ_MENU_NEW = 1, VIZ_MENU_OPEN, VIZ_MENU_SAVE, VIZ_MENU_SAVE_AS, VIZ_MENU_CLEAR, VIZ_MENU_EXIT,
@@ -229,16 +230,17 @@ enum {
     VIZ_MENU_NEW_SCENE, VIZ_MENU_COPY_SCENE, VIZ_MENU_DELETE_SCENE, VIZ_MENU_SCENE_LEFT, VIZ_MENU_SCENE_RIGHT,
     VIZ_MENU_CUE, VIZ_MENU_GO_LIVE, VIZ_MENU_AUTO,
     VIZ_MENU_PREVIEW, VIZ_MENU_FULL_SCREEN, VIZ_MENU_ZOOM_IN, VIZ_MENU_ZOOM_OUT, VIZ_MENU_FIT, VIZ_MENU_RELOAD,
-    VIZ_MENU_COUNT, VIZ_MENU_RECENT = 100,
+    VIZ_MENU_COUNT, VIZ_MENU_RECENT = 100, VIZ_MENU_EXAMPLE = 200,
 };
 _Static_assert(VIZ_MENU_COUNT <= 64, "viz_menu_state has a bit for each");
 void viz_menu_make(void);
 // The items that would do nothing now, and those that are on, as bits by their number.
 void viz_menu_state(uint64_t off, uint64_t on);
 void viz_menu_recent(const uint8_t *paths, size_t len);
-// What was picked since the last call, or 0. VIZ_MENU_RECENT is the first recent project, the next ones follow. On Linux
-// the app draws its menus itself, and this gives what was typed in the output's window instead: VIZ_MENU_KEY with the key
-// and its modifiers << 16, as `ui_host_abi.h` in Blood's `ui` numbers them.
+void viz_menu_examples(const uint8_t *names, size_t len);
+// What was picked since the last call, or 0. VIZ_MENU_RECENT is the first recent project and VIZ_MENU_EXAMPLE the first
+// example, the next ones follow. On Linux the app draws its menus itself, and this gives what was typed in the output's
+// window instead: VIZ_MENU_KEY with the key and its modifiers << 16, as `ui_host_abi.h` in Blood's `ui` numbers them.
 enum { VIZ_MENU_KEY = 1 << 24 };
 uint64_t viz_menu_take(void);
 

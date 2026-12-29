@@ -1,0 +1,76 @@
+namespace livebeat
+
+test "an example opens as a copy, the same one until it was changed, and never over a project" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("examples/shaders")?
+        let example = Graph.starter()
+        let _ = example.add_scene("Second")
+        example.save("examples/Rings.json")?
+        std.sys.write_text("examples/broken.json", "{}")?
+        let file = std.sys.Fs.read_text("examples/Rings.json")?
+
+        let d = Desk.new(Settings {}, Graph.blank(), "graph.json")
+        d.examples = example_names()
+        assert d.examples == ["Rings", "broken"]
+        d.act(.Add { kind: "shape" })
+        let .Some(msg) = d.menu_message(200) else { assert false; return }
+        d.act(msg)
+        assert d.errands.example == .Some("Rings") && d.menu_message(202) is .None
+
+        d.open_example("Rings")
+        assert d.project == "projects/Rings.json" && d.project_problem.is_empty() && d.graph.nodes.len() == example.nodes.len()
+        // What was open before is safe.
+        assert Graph.load("graph.json")?.nodes.len() == 3
+        // Looking at another scene leaves it as good as new.
+        d.act(.ShowPlace { place: 1 })
+        d.save()
+        d.open_example("Rings")
+        assert d.project == "projects/Rings.json" && !std.sys.Fs.exists("projects/Rings 2.json")?
+
+        d.act(.Add { kind: "glow" })
+        d.open_example("Rings")
+        assert d.project == "projects/Rings 2.json" && d.graph.nodes.len() == example.nodes.len()
+        assert Graph.load("projects/Rings.json")?.nodes.len() == example.nodes.len() + 1
+        assert std.sys.Fs.read_text("examples/Rings.json")? == file
+
+        // One that is gone or cannot be read leaves the open project as it is.
+        for name in ["broken", "gone"] {
+            d.open_example(name)
+            assert !d.project_problem.is_empty() && d.project == "projects/Rings 2.json" && !std.sys.Fs.exists("projects/$name.json")?
+        }
+    }
+}
+
+/// Everything in an example has to mean something to this version, or it would open with red nodes.
+priv fn faults(g: Graph, kinds: [Kind]) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<str> = []
+    for n in g.nodes {
+        let .Some(kind) = kind_named(kinds, n.kind) else { all.push("no kind ${n.kind}"); continue }
+        for s in n.knobs {
+            if kind.knob_at(s.name) is .None { all.push("${n.kind} has no knob ${s.name}") }
+            let _ = g.parse(s.value) catch { FormulaError { message } => { all.push("${n.kind} ${s.name}: $message"); Formula.zero() } }
+        }
+        for s in n.words {
+            let choices = word_choices(n.kind, s.name)
+            if !kind.words.contains(s.name) || !choices.is_empty() && !choices.contains(s.value) { all.push("${n.kind} has no ${s.name} ${s.value}") }
+            if s.name == "file" && !std.sys.Fs.exists(s.value)? { all.push("there is no ${s.value}") }
+        }
+    }
+    for s in g.scenes { if (!g.nodes.any { n => n.scene == s.id && n.kind == "output" }) { all.push("${s.name} has no output") } }
+    for r in g.rules { if g.goal_name(r.to).is_empty() || (try g.parse(r.formula)) is .Err(_) { all.push("a rule leads nowhere") } }
+    // Connecting everything once more refuses what does not fit.
+    let again = g.clone()
+    again.cables.clear()
+    for c in g.cables { again.connect(kinds, c) catch { GraphError { message } => all.push("${c.output} to ${c.input}: $message") } }
+    all
+}
+
+test "the examples that come with the app fit this version" {
+    provide { std.sys.SystemFs } {
+        let names = example_names()
+        assert !names.is_empty()
+        let found: Vec<str> = []
+        for name in names { for f in faults(Graph.load("examples/$name.json")?, built_in_kinds())? { found.push("$name: $f") } }
+        assert found == []
+    }
+}

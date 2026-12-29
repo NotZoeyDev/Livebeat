@@ -1,0 +1,729 @@
+{
+  "nodes": [
+    {
+      "id": 2,
+      "kind": "audio in",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 3,
+      "kind": "shape",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "size",
+          "value": "200 + x * 150"
+        },
+        {
+          "name": "sides",
+          "value": "5"
+        },
+        {
+          "name": "turn",
+          "value": "beat / 16"
+        },
+        {
+          "name": "hue",
+          "value": "0.9"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 4,
+      "kind": "trails",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 5,
+      "kind": "glow",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 6,
+      "kind": "output",
+      "x": 740.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 8,
+      "kind": "gradient",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 7,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "light",
+          "value": "0.08"
+        },
+        {
+          "name": "far_light",
+          "value": "0.3"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 9,
+      "kind": "text",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 7,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "size",
+          "value": "170"
+        },
+        {
+          "name": "every",
+          "value": "8"
+        },
+        {
+          "name": "length",
+          "value": "2"
+        }
+      ],
+      "words": [
+        {
+          "name": "words",
+          "value": "CLICK THE TEXT\nTYPE YOUR WORDS\nTHEY TAKE TURNS"
+        },
+        {
+          "name": "effect",
+          "value": "typewriter"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 10,
+      "kind": "colour pieces",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 7,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "hue",
+          "value": "0.85"
+        },
+        {
+          "name": "spread",
+          "value": "0.35"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 11,
+      "kind": "glow",
+      "x": 376.0,
+      "y": 192.0,
+      "scene": 7,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "0.4 + kick * 0.3"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 12,
+      "kind": "layers",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 7,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 13,
+      "kind": "output",
+      "x": 740.0,
+      "y": 16.0,
+      "scene": 7,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 15,
+      "kind": "spectrum",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 14,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "radius",
+          "value": "330"
+        },
+        {
+          "name": "height",
+          "value": "260"
+        },
+        {
+          "name": "bars",
+          "value": "64"
+        },
+        {
+          "name": "rainbow",
+          "value": "1"
+        },
+        {
+          "name": "turn",
+          "value": "beat / 64"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ring"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 16,
+      "kind": "waveform",
+      "x": 12.0,
+      "y": 300.0,
+      "scene": 14,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "radius",
+          "value": "300"
+        },
+        {
+          "name": "height",
+          "value": "90"
+        },
+        {
+          "name": "thickness",
+          "value": "4"
+        },
+        {
+          "name": "hue",
+          "value": "0.55"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ring"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 17,
+      "kind": "image",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 14,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "width",
+          "value": "440 + kick * 50"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 18,
+      "kind": "layers",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 14,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 19,
+      "kind": "glow",
+      "x": 376.0,
+      "y": 156.0,
+      "scene": 14,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 20,
+      "kind": "layers",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 14,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 21,
+      "kind": "output",
+      "x": 740.0,
+      "y": 16.0,
+      "scene": 14,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 23,
+      "kind": "gradient",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 22,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "light",
+          "value": "0.3"
+        },
+        {
+          "name": "far_light",
+          "value": "0.05"
+        },
+        {
+          "name": "hue",
+          "value": "0.7"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ring"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 24,
+      "kind": "motion shapes",
+      "x": 194.0,
+      "y": 192.0,
+      "scene": 22,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "count",
+          "value": "6"
+        },
+        {
+          "name": "size",
+          "value": "1000"
+        },
+        {
+          "name": "thickness",
+          "value": "8 + kick * 16"
+        },
+        {
+          "name": "beats",
+          "value": "8"
+        },
+        {
+          "name": "hue",
+          "value": "0.6"
+        },
+        {
+          "name": "light",
+          "value": "0.55"
+        }
+      ],
+      "words": [
+        {
+          "name": "design",
+          "value": "rings"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 25,
+      "kind": "spectrum",
+      "x": 194.0,
+      "y": 476.0,
+      "scene": 22,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "y",
+          "value": "-430"
+        },
+        {
+          "name": "width",
+          "value": "1900"
+        },
+        {
+          "name": "height",
+          "value": "300"
+        },
+        {
+          "name": "hue",
+          "value": "0.6"
+        },
+        {
+          "name": "rainbow",
+          "value": "0.35"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 26,
+      "kind": "text",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 22,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "size",
+          "value": "260"
+        },
+        {
+          "name": "light",
+          "value": "0.85"
+        }
+      ],
+      "words": [
+        {
+          "name": "words",
+          "value": "LIVEBEAT"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 27,
+      "kind": "animate",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 22,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "beats",
+          "value": "8"
+        }
+      ],
+      "words": [
+        {
+          "name": "motion",
+          "value": "pop"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 28,
+      "kind": "layers",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 22,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 29,
+      "kind": "glow",
+      "x": 740.0,
+      "y": 16.0,
+      "scene": 22,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 30,
+      "kind": "vignette",
+      "x": 922.0,
+      "y": 16.0,
+      "scene": 22,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 31,
+      "kind": "output",
+      "x": 1104.0,
+      "y": 16.0,
+      "scene": 22,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    }
+  ],
+  "cables": [
+    {
+      "from": 2,
+      "output": "kick",
+      "to": 3,
+      "input": "size"
+    },
+    {
+      "from": 3,
+      "output": "drawing",
+      "to": 4,
+      "input": "drawing"
+    },
+    {
+      "from": 4,
+      "output": "drawing",
+      "to": 5,
+      "input": "drawing"
+    },
+    {
+      "from": 5,
+      "output": "drawing",
+      "to": 6,
+      "input": "drawing"
+    },
+    {
+      "from": 9,
+      "output": "drawing",
+      "to": 10,
+      "input": "drawing"
+    },
+    {
+      "from": 10,
+      "output": "drawing",
+      "to": 11,
+      "input": "drawing"
+    },
+    {
+      "from": 8,
+      "output": "drawing",
+      "to": 12,
+      "input": "1"
+    },
+    {
+      "from": 11,
+      "output": "drawing",
+      "to": 12,
+      "input": "2"
+    },
+    {
+      "from": 12,
+      "output": "drawing",
+      "to": 13,
+      "input": "drawing"
+    },
+    {
+      "from": 15,
+      "output": "drawing",
+      "to": 18,
+      "input": "1"
+    },
+    {
+      "from": 16,
+      "output": "drawing",
+      "to": 18,
+      "input": "2"
+    },
+    {
+      "from": 18,
+      "output": "drawing",
+      "to": 19,
+      "input": "drawing"
+    },
+    {
+      "from": 19,
+      "output": "drawing",
+      "to": 20,
+      "input": "1"
+    },
+    {
+      "from": 17,
+      "output": "drawing",
+      "to": 20,
+      "input": "2"
+    },
+    {
+      "from": 20,
+      "output": "drawing",
+      "to": 21,
+      "input": "drawing"
+    },
+    {
+      "from": 26,
+      "output": "drawing",
+      "to": 27,
+      "input": "drawing"
+    },
+    {
+      "from": 23,
+      "output": "drawing",
+      "to": 28,
+      "input": "1"
+    },
+    {
+      "from": 24,
+      "output": "drawing",
+      "to": 28,
+      "input": "2"
+    },
+    {
+      "from": 25,
+      "output": "drawing",
+      "to": 28,
+      "input": "3"
+    },
+    {
+      "from": 27,
+      "output": "drawing",
+      "to": 28,
+      "input": "4"
+    },
+    {
+      "from": 28,
+      "output": "drawing",
+      "to": 29,
+      "input": "drawing"
+    },
+    {
+      "from": 29,
+      "output": "drawing",
+      "to": 30,
+      "input": "drawing"
+    },
+    {
+      "from": 30,
+      "output": "drawing",
+      "to": 31,
+      "input": "drawing"
+    }
+  ],
+  "groups": [],
+  "next_id": 32,
+  "scenes": [
+    {
+      "id": 1,
+      "name": "Jump on the kick",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 7,
+      "name": "Your own words",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 14,
+      "name": "See the sound",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 22,
+      "name": "All together",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    }
+  ],
+  "scene": 1,
+  "transition": {
+    "style": "fade",
+    "seconds": 1.0
+  },
+  "shared": [],
+  "snapshots": [],
+  "palette": {
+    "on": false,
+    "inks": []
+  },
+  "rules": [],
+  "auto": false
+}

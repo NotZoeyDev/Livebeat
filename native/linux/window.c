@@ -501,6 +501,7 @@ void viz_show_hand(uint32_t which) {}
 void viz_menu_make(void) {}
 void viz_menu_state(uint64_t off, uint64_t on) {}
 void viz_menu_recent(const uint8_t *paths, size_t len) {}
+void viz_menu_examples(const uint8_t *names, size_t len) {}
 uint64_t viz_take_pinch(float *out, size_t cap) { return 0; }
 void viz_clipboard_write(const uint8_t *text, size_t len) {}
 uint64_t viz_clipboard_read(uint8_t *out, size_t cap) { return 0; }

@@ -5,6 +5,7 @@ Livebeat listens to music and turns it into a moving picture. You decide what th
 - [Setting up a Mac](#setting-up-a-mac)
 - [Setting up Linux](#setting-up-linux)
 - [Your first show](#your-first-show)
+- [Examples to play with](#examples-to-play-with)
 - [The window](#the-window)
 - [Nodes and cables](#nodes-and-cables)
 - [Making things move](#making-things-move)
@@ -89,6 +90,23 @@ That is all there is to it: something that draws, effects behind each other, and
 
 For titles, lyrics and shapes that move, look at [Animate](nodes.md#animate) and [words that take turns](nodes.md#words-that-take-turns).
 
+## Examples to play with
+
+The **Examples** menu has ready-made projects. Play some music, open one and click through its scenes. Click any node to see how it is made, and change whatever you like.
+
+| Example | What is in it |
+|---|---|
+| **First steps** | The shape from above, your own words, the sound as a ring, and all of it on top of each other |
+| **Dancing words** | Letters that drop in, fall down, run around a heart, find their places and fly apart |
+| **Shapes in motion** | Small designs, a grid with waves in it, shapes that turn into each other, strings, and a line that draws itself |
+| **3D and tunnels** | A logo on a cube, a planet of gems, cards that show the sound, and two tunnels |
+| **Light and particles** | Sparks, a logo made of them, rays, two kinds of feedback, and a kaleidoscope |
+| **Picture effects** | The same picture through seven looks, such as halftone, letters and an old TV, and a shader to change. The picture is a group; double-click it to look inside |
+| **Moving by numbers** | The four waves of an LFO, a drum machine, a curve you draw, and random surprises |
+| **A whole show** | Five scenes that change by themselves with the music, a title that flies between them, one palette, a shared value and a morph on the build-up |
+
+An example opens as a copy among your own projects, so you cannot break it. Pick it again after you changed something, and you get a fresh one beside yours.
+
 ## The window
 
 ![The Livebeat window, with numbers on its parts](images/guide/window.png)
@@ -101,7 +119,7 @@ For titles, lyrics and shapes that move, look at [Animate](nodes.md#animate) and
 6. **The meters.** How loud the music is, how fast, and what is happening in it. If these do not move, Livebeat hears nothing.
 7. **The settings** of what you selected. With nothing selected, they are about the scene and the project.
 
-The pictures here are from Windows. On a Mac, the File, Edit, Scenes and View menus are in the menu bar at the top of the screen. On Linux they are at the top of the window, with the recent projects right in the File menu.
+The pictures here are from Windows. On a Mac, the File, Edit, Scenes, View and Examples menus are in the menu bar at the top of the screen. On Linux they are at the top of the window, with the recent projects right in the File menu.
 
 The list on the left has every node. Type in **Search nodes** to find one by its name or by what it does, such as `blur` or `letters`. A bar beside a list shows there is more; scroll, or drag it.
 

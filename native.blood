@@ -23,6 +23,7 @@ pub extern service Host {
     fn menu_make() = "viz_menu_make"
     fn menu_state(off: u64, on: u64) = "viz_menu_state"
     fn menu_recent(paths: [u8]) = "viz_menu_recent"
+    fn menu_examples(names: [u8]) = "viz_menu_examples"
     fn menu_take() -> u64 = "viz_menu_take"
     fn screen_is_open() -> u32 = "viz_screen_is_open"
     fn take_pinch(mut out: [f32]) -> u64 = "viz_take_pinch"

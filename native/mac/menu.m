@@ -7,7 +7,7 @@
 @end
 
 static VizMenus *owner;
-static NSMenu *recents;
+static NSMenu *recents, *examples;
 static uint64_t picked, off, on; // main thread only, like the menus themselves
 
 @implementation VizMenus
@@ -91,6 +91,7 @@ void viz_menu_make(void) {
         add(view, @"Fit Everything", VIZ_MENU_FIT, @"0");
         [view addItem:NSMenuItem.separatorItem];
         add(view, @"Reload Nodes", VIZ_MENU_RELOAD, @"");
+        examples = menu_named(@"Examples", 5);
         viz_menu_recent(NULL, 0);
     }
 }
@@ -110,6 +111,15 @@ void viz_menu_recent(const uint8_t *paths, size_t len) {
         }
         if (all.count > 0) [recents addItem:NSMenuItem.separatorItem];
         add(recents, @"Clear Menu", all.count > 0 ? VIZ_MENU_CLEAR : 0, @"");
+    }
+}
+
+void viz_menu_examples(const uint8_t *names, size_t len) {
+    @autoreleasepool {
+        if (!examples) return;
+        [examples removeAllItems];
+        NSArray<NSString *> *all = len > 0 ? [viz_string(names, len) componentsSeparatedByString:@"\n"] : @[];
+        for (NSUInteger i = 0; i < all.count; i++) add(examples, all[i], (NSInteger)(VIZ_MENU_EXAMPLE + i), @"");
     }
 }
 

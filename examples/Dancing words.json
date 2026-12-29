@@ -1,0 +1,820 @@
+{
+  "nodes": [
+    {
+      "id": 2,
+      "kind": "gradient",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "hue",
+          "value": "0.05"
+        },
+        {
+          "name": "spread",
+          "value": "0.12"
+        },
+        {
+          "name": "light",
+          "value": "0.1"
+        },
+        {
+          "name": "far_light",
+          "value": "0.4"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 3,
+      "kind": "text",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "size",
+          "value": "230"
+        },
+        {
+          "name": "every",
+          "value": "8"
+        }
+      ],
+      "words": [
+        {
+          "name": "words",
+          "value": "ONE LETTER\nAT A TIME"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 4,
+      "kind": "animate",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "beats",
+          "value": "8"
+        },
+        {
+          "name": "stagger",
+          "value": "0.6"
+        }
+      ],
+      "words": [
+        {
+          "name": "motion",
+          "value": "drop"
+        },
+        {
+          "name": "feel",
+          "value": "bounce"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 5,
+      "kind": "colour pieces",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "hue",
+          "value": "0.1"
+        },
+        {
+          "name": "spread",
+          "value": "0.5"
+        },
+        {
+          "name": "move",
+          "value": "floor(beat)"
+        }
+      ],
+      "words": [
+        {
+          "name": "look",
+          "value": "by turns"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 6,
+      "kind": "echo",
+      "x": 558.0,
+      "y": 192.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "copies",
+          "value": "4"
+        },
+        {
+          "name": "opacity",
+          "value": "0.35"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 7,
+      "kind": "layers",
+      "x": 740.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 8,
+      "kind": "output",
+      "x": 922.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 10,
+      "kind": "text",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 9,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "size",
+          "value": "160"
+        },
+        {
+          "name": "hue",
+          "value": "0.15"
+        }
+      ],
+      "words": [
+        {
+          "name": "words",
+          "value": "SHAKE IT ALL DOWN"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 11,
+      "kind": "colour pieces",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 9,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "spread",
+          "value": "1"
+        },
+        {
+          "name": "move",
+          "value": "0"
+        }
+      ],
+      "words": [
+        {
+          "name": "look",
+          "value": "random"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 12,
+      "kind": "physics",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 9,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "gather",
+          "value": "breakdown"
+        },
+        {
+          "name": "strength",
+          "value": "1200"
+        },
+        {
+          "name": "bounce",
+          "value": "0.6"
+        },
+        {
+          "name": "throw",
+          "value": "every(4)"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 13,
+      "kind": "glow",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 9,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "0.3"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 14,
+      "kind": "output",
+      "x": 740.0,
+      "y": 16.0,
+      "scene": 9,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 16,
+      "kind": "text",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 15,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "size",
+          "value": "120"
+        },
+        {
+          "name": "hue",
+          "value": "0.55"
+        }
+      ],
+      "words": [
+        {
+          "name": "words",
+          "value": "ROUND AND ROUND AND "
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 17,
+      "kind": "follow path",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 15,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "width",
+          "value": "900"
+        },
+        {
+          "name": "height",
+          "value": "900"
+        },
+        {
+          "name": "move",
+          "value": "beat / 32"
+        }
+      ],
+      "words": [
+        {
+          "name": "path",
+          "value": "circle"
+        },
+        {
+          "name": "pieces",
+          "value": "spread evenly"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 18,
+      "kind": "text",
+      "x": 12.0,
+      "y": 300.0,
+      "scene": 15,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "size",
+          "value": "90"
+        },
+        {
+          "name": "hue",
+          "value": "0.95"
+        }
+      ],
+      "words": [
+        {
+          "name": "words",
+          "value": "WE GO WITH LOVE "
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 19,
+      "kind": "follow path",
+      "x": 194.0,
+      "y": 246.0,
+      "scene": 15,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "width",
+          "value": "520"
+        },
+        {
+          "name": "height",
+          "value": "460"
+        },
+        {
+          "name": "move",
+          "value": "-beat / 32"
+        }
+      ],
+      "words": [
+        {
+          "name": "path",
+          "value": "heart"
+        },
+        {
+          "name": "pieces",
+          "value": "spread evenly"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 20,
+      "kind": "layers",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 15,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 21,
+      "kind": "glow",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 15,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 22,
+      "kind": "output",
+      "x": 740.0,
+      "y": 16.0,
+      "scene": 15,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 24,
+      "kind": "text",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 23,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "size",
+          "value": "190"
+        },
+        {
+          "name": "hue",
+          "value": "0.45"
+        }
+      ],
+      "words": [
+        {
+          "name": "words",
+          "value": "FIND YOUR PLACE"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 25,
+      "kind": "arrange",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 23,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "trigger",
+          "value": "every(8)"
+        },
+        {
+          "name": "beats",
+          "value": "2"
+        }
+      ],
+      "words": [
+        {
+          "name": "place",
+          "value": "pieces"
+        },
+        {
+          "name": "layout",
+          "value": "scattered"
+        },
+        {
+          "name": "then",
+          "value": "as it was"
+        },
+        {
+          "name": "feel",
+          "value": "elastic"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 26,
+      "kind": "trails",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 23,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "0.75"
+        },
+        {
+          "name": "zoom",
+          "value": "1"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 27,
+      "kind": "glow",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 23,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 28,
+      "kind": "output",
+      "x": 740.0,
+      "y": 16.0,
+      "scene": 23,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 30,
+      "kind": "text",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 29,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "size",
+          "value": "420"
+        },
+        {
+          "name": "every",
+          "value": "2"
+        },
+        {
+          "name": "length",
+          "value": "1.5"
+        },
+        {
+          "name": "hue",
+          "value": "random(beat / 2)"
+        }
+      ],
+      "words": [
+        {
+          "name": "words",
+          "value": "THREE\nTWO\nONE\nGO!"
+        },
+        {
+          "name": "effect",
+          "value": "fly apart"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 31,
+      "kind": "rgb split",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 29,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [
+        {
+          "name": "way",
+          "value": "outwards"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 32,
+      "kind": "glow",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 29,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 33,
+      "kind": "output",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 29,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    }
+  ],
+  "cables": [
+    {
+      "from": 3,
+      "output": "drawing",
+      "to": 4,
+      "input": "drawing"
+    },
+    {
+      "from": 4,
+      "output": "drawing",
+      "to": 5,
+      "input": "drawing"
+    },
+    {
+      "from": 5,
+      "output": "drawing",
+      "to": 6,
+      "input": "drawing"
+    },
+    {
+      "from": 2,
+      "output": "drawing",
+      "to": 7,
+      "input": "1"
+    },
+    {
+      "from": 6,
+      "output": "drawing",
+      "to": 7,
+      "input": "2"
+    },
+    {
+      "from": 7,
+      "output": "drawing",
+      "to": 8,
+      "input": "drawing"
+    },
+    {
+      "from": 10,
+      "output": "drawing",
+      "to": 11,
+      "input": "drawing"
+    },
+    {
+      "from": 11,
+      "output": "drawing",
+      "to": 12,
+      "input": "drawing"
+    },
+    {
+      "from": 12,
+      "output": "drawing",
+      "to": 13,
+      "input": "drawing"
+    },
+    {
+      "from": 13,
+      "output": "drawing",
+      "to": 14,
+      "input": "drawing"
+    },
+    {
+      "from": 16,
+      "output": "drawing",
+      "to": 17,
+      "input": "drawing"
+    },
+    {
+      "from": 18,
+      "output": "drawing",
+      "to": 19,
+      "input": "drawing"
+    },
+    {
+      "from": 17,
+      "output": "drawing",
+      "to": 20,
+      "input": "1"
+    },
+    {
+      "from": 19,
+      "output": "drawing",
+      "to": 20,
+      "input": "2"
+    },
+    {
+      "from": 20,
+      "output": "drawing",
+      "to": 21,
+      "input": "drawing"
+    },
+    {
+      "from": 21,
+      "output": "drawing",
+      "to": 22,
+      "input": "drawing"
+    },
+    {
+      "from": 24,
+      "output": "drawing",
+      "to": 25,
+      "input": "drawing"
+    },
+    {
+      "from": 25,
+      "output": "drawing",
+      "to": 26,
+      "input": "drawing"
+    },
+    {
+      "from": 26,
+      "output": "drawing",
+      "to": 27,
+      "input": "drawing"
+    },
+    {
+      "from": 27,
+      "output": "drawing",
+      "to": 28,
+      "input": "drawing"
+    },
+    {
+      "from": 30,
+      "output": "drawing",
+      "to": 31,
+      "input": "drawing"
+    },
+    {
+      "from": 31,
+      "output": "drawing",
+      "to": 32,
+      "input": "drawing"
+    },
+    {
+      "from": 32,
+      "output": "drawing",
+      "to": 33,
+      "input": "drawing"
+    }
+  ],
+  "groups": [],
+  "next_id": 34,
+  "scenes": [
+    {
+      "id": 1,
+      "name": "One by one",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 9,
+      "name": "Falling letters",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 15,
+      "name": "Round and round",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 23,
+      "name": "Loose letters",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 29,
+      "name": "Fly apart",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    }
+  ],
+  "scene": 1,
+  "transition": {
+    "style": "slide",
+    "seconds": 0.8
+  },
+  "shared": [],
+  "snapshots": [],
+  "palette": {
+    "on": false,
+    "inks": []
+  },
+  "rules": [],
+  "auto": false
+}

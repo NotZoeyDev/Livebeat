@@ -1,0 +1,1912 @@
+{
+  "nodes": [
+    {
+      "id": 2,
+      "kind": "gradient",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 7,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "hue",
+          "value": "0.6"
+        },
+        {
+          "name": "spread",
+          "value": "0.45"
+        },
+        {
+          "name": "light",
+          "value": "0.2"
+        },
+        {
+          "name": "far_light",
+          "value": "0.6"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 3,
+      "kind": "3d shape",
+      "x": 12.0,
+      "y": 192.0,
+      "scene": 1,
+      "group": 7,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "copies",
+          "value": "12"
+        },
+        {
+          "name": "spread",
+          "value": "3"
+        },
+        {
+          "name": "size",
+          "value": "0.9 + kick * 0.1"
+        },
+        {
+          "name": "distance",
+          "value": "6"
+        },
+        {
+          "name": "orbit",
+          "value": "beat / 32"
+        },
+        {
+          "name": "rainbow",
+          "value": "1"
+        },
+        {
+          "name": "light",
+          "value": "0.75"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ball"
+        },
+        {
+          "name": "arrange",
+          "value": "ring"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 4,
+      "kind": "image",
+      "x": 12.0,
+      "y": 512.0,
+      "scene": 1,
+      "group": 7,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "width",
+          "value": "1100"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 5,
+      "kind": "layers",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 7,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 6,
+      "kind": "output",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 9,
+      "kind": "gradient",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 8,
+      "group": 15,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "hue",
+          "value": "0.6"
+        },
+        {
+          "name": "spread",
+          "value": "0.45"
+        },
+        {
+          "name": "light",
+          "value": "0.2"
+        },
+        {
+          "name": "far_light",
+          "value": "0.6"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 10,
+      "kind": "3d shape",
+      "x": 12.0,
+      "y": 192.0,
+      "scene": 8,
+      "group": 15,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "copies",
+          "value": "12"
+        },
+        {
+          "name": "spread",
+          "value": "3"
+        },
+        {
+          "name": "size",
+          "value": "0.9 + kick * 0.1"
+        },
+        {
+          "name": "distance",
+          "value": "6"
+        },
+        {
+          "name": "orbit",
+          "value": "beat / 32"
+        },
+        {
+          "name": "rainbow",
+          "value": "1"
+        },
+        {
+          "name": "light",
+          "value": "0.75"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ball"
+        },
+        {
+          "name": "arrange",
+          "value": "ring"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 11,
+      "kind": "image",
+      "x": 12.0,
+      "y": 512.0,
+      "scene": 8,
+      "group": 15,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "width",
+          "value": "1100"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 12,
+      "kind": "layers",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 8,
+      "group": 15,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 13,
+      "kind": "halftone",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 8,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "size",
+          "value": "18"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 14,
+      "kind": "output",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 8,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 17,
+      "kind": "gradient",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 16,
+      "group": 24,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "hue",
+          "value": "0.6"
+        },
+        {
+          "name": "spread",
+          "value": "0.45"
+        },
+        {
+          "name": "light",
+          "value": "0.2"
+        },
+        {
+          "name": "far_light",
+          "value": "0.6"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 18,
+      "kind": "3d shape",
+      "x": 12.0,
+      "y": 192.0,
+      "scene": 16,
+      "group": 24,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "copies",
+          "value": "12"
+        },
+        {
+          "name": "spread",
+          "value": "3"
+        },
+        {
+          "name": "size",
+          "value": "0.9 + kick * 0.1"
+        },
+        {
+          "name": "distance",
+          "value": "6"
+        },
+        {
+          "name": "orbit",
+          "value": "beat / 32"
+        },
+        {
+          "name": "rainbow",
+          "value": "1"
+        },
+        {
+          "name": "light",
+          "value": "0.75"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ball"
+        },
+        {
+          "name": "arrange",
+          "value": "ring"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 19,
+      "kind": "image",
+      "x": 12.0,
+      "y": 512.0,
+      "scene": 16,
+      "group": 24,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "width",
+          "value": "1100"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 20,
+      "kind": "layers",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 16,
+      "group": 24,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 21,
+      "kind": "pixelate",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 16,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "size",
+          "value": "30"
+        },
+        {
+          "name": "gap",
+          "value": "0.3"
+        }
+      ],
+      "words": [
+        {
+          "name": "cells",
+          "value": "hexagons"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 22,
+      "kind": "glow",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 16,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "0.4 + kick * 0.3"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 23,
+      "kind": "output",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 16,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 26,
+      "kind": "gradient",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 25,
+      "group": 34,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "hue",
+          "value": "0.6"
+        },
+        {
+          "name": "spread",
+          "value": "0.45"
+        },
+        {
+          "name": "light",
+          "value": "0.2"
+        },
+        {
+          "name": "far_light",
+          "value": "0.6"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 27,
+      "kind": "3d shape",
+      "x": 12.0,
+      "y": 192.0,
+      "scene": 25,
+      "group": 34,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "copies",
+          "value": "12"
+        },
+        {
+          "name": "spread",
+          "value": "3"
+        },
+        {
+          "name": "size",
+          "value": "0.9 + kick * 0.1"
+        },
+        {
+          "name": "distance",
+          "value": "6"
+        },
+        {
+          "name": "orbit",
+          "value": "beat / 32"
+        },
+        {
+          "name": "rainbow",
+          "value": "1"
+        },
+        {
+          "name": "light",
+          "value": "0.75"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ball"
+        },
+        {
+          "name": "arrange",
+          "value": "ring"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 28,
+      "kind": "image",
+      "x": 12.0,
+      "y": 512.0,
+      "scene": 25,
+      "group": 34,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "width",
+          "value": "1100"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 29,
+      "kind": "layers",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 25,
+      "group": 34,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 30,
+      "kind": "colour",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 25,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "brightness",
+          "value": "1.8"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 31,
+      "kind": "ascii",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 25,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "size",
+          "value": "22"
+        },
+        {
+          "name": "fade",
+          "value": "0"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 32,
+      "kind": "glow",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 25,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "0.6"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 33,
+      "kind": "output",
+      "x": 740.0,
+      "y": 16.0,
+      "scene": 25,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 36,
+      "kind": "gradient",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 35,
+      "group": 44,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "hue",
+          "value": "0.6"
+        },
+        {
+          "name": "spread",
+          "value": "0.45"
+        },
+        {
+          "name": "light",
+          "value": "0.2"
+        },
+        {
+          "name": "far_light",
+          "value": "0.6"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 37,
+      "kind": "3d shape",
+      "x": 12.0,
+      "y": 192.0,
+      "scene": 35,
+      "group": 44,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "copies",
+          "value": "12"
+        },
+        {
+          "name": "spread",
+          "value": "3"
+        },
+        {
+          "name": "size",
+          "value": "0.9 + kick * 0.1"
+        },
+        {
+          "name": "distance",
+          "value": "6"
+        },
+        {
+          "name": "orbit",
+          "value": "beat / 32"
+        },
+        {
+          "name": "rainbow",
+          "value": "1"
+        },
+        {
+          "name": "light",
+          "value": "0.75"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ball"
+        },
+        {
+          "name": "arrange",
+          "value": "ring"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 38,
+      "kind": "image",
+      "x": 12.0,
+      "y": 512.0,
+      "scene": 35,
+      "group": 44,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "width",
+          "value": "1100"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 39,
+      "kind": "layers",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 35,
+      "group": 44,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 40,
+      "kind": "rgb split",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 35,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "6 + kick * 24"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 41,
+      "kind": "glitch",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 35,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "snare * 0.7"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 42,
+      "kind": "old tv",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 35,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 43,
+      "kind": "output",
+      "x": 740.0,
+      "y": 16.0,
+      "scene": 35,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 46,
+      "kind": "gradient",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 45,
+      "group": 54,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "hue",
+          "value": "0.6"
+        },
+        {
+          "name": "spread",
+          "value": "0.45"
+        },
+        {
+          "name": "light",
+          "value": "0.2"
+        },
+        {
+          "name": "far_light",
+          "value": "0.6"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 47,
+      "kind": "3d shape",
+      "x": 12.0,
+      "y": 192.0,
+      "scene": 45,
+      "group": 54,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "copies",
+          "value": "12"
+        },
+        {
+          "name": "spread",
+          "value": "3"
+        },
+        {
+          "name": "size",
+          "value": "0.9 + kick * 0.1"
+        },
+        {
+          "name": "distance",
+          "value": "6"
+        },
+        {
+          "name": "orbit",
+          "value": "beat / 32"
+        },
+        {
+          "name": "rainbow",
+          "value": "1"
+        },
+        {
+          "name": "light",
+          "value": "0.75"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ball"
+        },
+        {
+          "name": "arrange",
+          "value": "ring"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 48,
+      "kind": "image",
+      "x": 12.0,
+      "y": 512.0,
+      "scene": 45,
+      "group": 54,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "width",
+          "value": "1100"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 49,
+      "kind": "layers",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 45,
+      "group": 54,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 50,
+      "kind": "warp",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "0.12"
+        }
+      ],
+      "words": [
+        {
+          "name": "way",
+          "value": "waves"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 51,
+      "kind": "motion shapes",
+      "x": 194.0,
+      "y": 138.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "size",
+          "value": "900"
+        },
+        {
+          "name": "count",
+          "value": "6"
+        },
+        {
+          "name": "beats",
+          "value": "4"
+        },
+        {
+          "name": "thickness",
+          "value": "40"
+        }
+      ],
+      "words": [
+        {
+          "name": "design",
+          "value": "ripple"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 52,
+      "kind": "displace",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "80 + kick * 60"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 53,
+      "kind": "output",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 56,
+      "kind": "gradient",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 55,
+      "group": 64,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "hue",
+          "value": "0.6"
+        },
+        {
+          "name": "spread",
+          "value": "0.45"
+        },
+        {
+          "name": "light",
+          "value": "0.2"
+        },
+        {
+          "name": "far_light",
+          "value": "0.6"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 57,
+      "kind": "3d shape",
+      "x": 12.0,
+      "y": 192.0,
+      "scene": 55,
+      "group": 64,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "copies",
+          "value": "12"
+        },
+        {
+          "name": "spread",
+          "value": "3"
+        },
+        {
+          "name": "size",
+          "value": "0.9 + kick * 0.1"
+        },
+        {
+          "name": "distance",
+          "value": "6"
+        },
+        {
+          "name": "orbit",
+          "value": "beat / 32"
+        },
+        {
+          "name": "rainbow",
+          "value": "1"
+        },
+        {
+          "name": "light",
+          "value": "0.75"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ball"
+        },
+        {
+          "name": "arrange",
+          "value": "ring"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 58,
+      "kind": "image",
+      "x": 12.0,
+      "y": 512.0,
+      "scene": 55,
+      "group": 64,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "width",
+          "value": "1100"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 59,
+      "kind": "layers",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 55,
+      "group": 64,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 60,
+      "kind": "posterize",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 55,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "levels",
+          "value": "4"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 61,
+      "kind": "recolour",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 55,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "hue",
+          "value": "0.9"
+        },
+        {
+          "name": "spread",
+          "value": "0.6"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 62,
+      "kind": "tiles",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 55,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "count",
+          "value": "2"
+        },
+        {
+          "name": "across",
+          "value": "0"
+        }
+      ],
+      "words": [
+        {
+          "name": "row",
+          "value": "plain"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 63,
+      "kind": "output",
+      "x": 740.0,
+      "y": 16.0,
+      "scene": 55,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 66,
+      "kind": "gradient",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 65,
+      "group": 73,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "hue",
+          "value": "0.6"
+        },
+        {
+          "name": "spread",
+          "value": "0.45"
+        },
+        {
+          "name": "light",
+          "value": "0.2"
+        },
+        {
+          "name": "far_light",
+          "value": "0.6"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 67,
+      "kind": "3d shape",
+      "x": 12.0,
+      "y": 192.0,
+      "scene": 65,
+      "group": 73,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "copies",
+          "value": "12"
+        },
+        {
+          "name": "spread",
+          "value": "3"
+        },
+        {
+          "name": "size",
+          "value": "0.9 + kick * 0.1"
+        },
+        {
+          "name": "distance",
+          "value": "6"
+        },
+        {
+          "name": "orbit",
+          "value": "beat / 32"
+        },
+        {
+          "name": "rainbow",
+          "value": "1"
+        },
+        {
+          "name": "light",
+          "value": "0.75"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ball"
+        },
+        {
+          "name": "arrange",
+          "value": "ring"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 68,
+      "kind": "image",
+      "x": 12.0,
+      "y": 512.0,
+      "scene": 65,
+      "group": 73,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "width",
+          "value": "1100"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 69,
+      "kind": "layers",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 65,
+      "group": 73,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 70,
+      "kind": "edges",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 65,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 71,
+      "kind": "glow",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 65,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 72,
+      "kind": "output",
+      "x": 558.0,
+      "y": 16.0,
+      "scene": 65,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 75,
+      "kind": "shader",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 74,
+      "group": 0,
+      "twin": 0,
+      "knobs": [
+        {
+          "name": "resolution",
+          "value": "0.75"
+        }
+      ],
+      "words": [
+        {
+          "name": "file",
+          "value": "examples/shaders/silk.glsl"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 76,
+      "kind": "mirror",
+      "x": 194.0,
+      "y": 16.0,
+      "scene": 74,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [
+        {
+          "name": "keep",
+          "value": "left"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 77,
+      "kind": "output",
+      "x": 376.0,
+      "y": 16.0,
+      "scene": 74,
+      "group": 0,
+      "twin": 0,
+      "knobs": [],
+      "words": [],
+      "controls": []
+    }
+  ],
+  "cables": [
+    {
+      "from": 2,
+      "output": "drawing",
+      "to": 5,
+      "input": "1"
+    },
+    {
+      "from": 3,
+      "output": "drawing",
+      "to": 5,
+      "input": "2"
+    },
+    {
+      "from": 4,
+      "output": "drawing",
+      "to": 5,
+      "input": "3"
+    },
+    {
+      "from": 5,
+      "output": "drawing",
+      "to": 6,
+      "input": "drawing"
+    },
+    {
+      "from": 9,
+      "output": "drawing",
+      "to": 12,
+      "input": "1"
+    },
+    {
+      "from": 10,
+      "output": "drawing",
+      "to": 12,
+      "input": "2"
+    },
+    {
+      "from": 11,
+      "output": "drawing",
+      "to": 12,
+      "input": "3"
+    },
+    {
+      "from": 12,
+      "output": "drawing",
+      "to": 13,
+      "input": "drawing"
+    },
+    {
+      "from": 13,
+      "output": "drawing",
+      "to": 14,
+      "input": "drawing"
+    },
+    {
+      "from": 17,
+      "output": "drawing",
+      "to": 20,
+      "input": "1"
+    },
+    {
+      "from": 18,
+      "output": "drawing",
+      "to": 20,
+      "input": "2"
+    },
+    {
+      "from": 19,
+      "output": "drawing",
+      "to": 20,
+      "input": "3"
+    },
+    {
+      "from": 20,
+      "output": "drawing",
+      "to": 21,
+      "input": "drawing"
+    },
+    {
+      "from": 21,
+      "output": "drawing",
+      "to": 22,
+      "input": "drawing"
+    },
+    {
+      "from": 22,
+      "output": "drawing",
+      "to": 23,
+      "input": "drawing"
+    },
+    {
+      "from": 26,
+      "output": "drawing",
+      "to": 29,
+      "input": "1"
+    },
+    {
+      "from": 27,
+      "output": "drawing",
+      "to": 29,
+      "input": "2"
+    },
+    {
+      "from": 28,
+      "output": "drawing",
+      "to": 29,
+      "input": "3"
+    },
+    {
+      "from": 29,
+      "output": "drawing",
+      "to": 30,
+      "input": "drawing"
+    },
+    {
+      "from": 30,
+      "output": "drawing",
+      "to": 31,
+      "input": "drawing"
+    },
+    {
+      "from": 31,
+      "output": "drawing",
+      "to": 32,
+      "input": "drawing"
+    },
+    {
+      "from": 32,
+      "output": "drawing",
+      "to": 33,
+      "input": "drawing"
+    },
+    {
+      "from": 36,
+      "output": "drawing",
+      "to": 39,
+      "input": "1"
+    },
+    {
+      "from": 37,
+      "output": "drawing",
+      "to": 39,
+      "input": "2"
+    },
+    {
+      "from": 38,
+      "output": "drawing",
+      "to": 39,
+      "input": "3"
+    },
+    {
+      "from": 39,
+      "output": "drawing",
+      "to": 40,
+      "input": "drawing"
+    },
+    {
+      "from": 40,
+      "output": "drawing",
+      "to": 41,
+      "input": "drawing"
+    },
+    {
+      "from": 41,
+      "output": "drawing",
+      "to": 42,
+      "input": "drawing"
+    },
+    {
+      "from": 42,
+      "output": "drawing",
+      "to": 43,
+      "input": "drawing"
+    },
+    {
+      "from": 46,
+      "output": "drawing",
+      "to": 49,
+      "input": "1"
+    },
+    {
+      "from": 47,
+      "output": "drawing",
+      "to": 49,
+      "input": "2"
+    },
+    {
+      "from": 48,
+      "output": "drawing",
+      "to": 49,
+      "input": "3"
+    },
+    {
+      "from": 49,
+      "output": "drawing",
+      "to": 50,
+      "input": "drawing"
+    },
+    {
+      "from": 50,
+      "output": "drawing",
+      "to": 52,
+      "input": "drawing"
+    },
+    {
+      "from": 51,
+      "output": "drawing",
+      "to": 52,
+      "input": "glass"
+    },
+    {
+      "from": 52,
+      "output": "drawing",
+      "to": 53,
+      "input": "drawing"
+    },
+    {
+      "from": 56,
+      "output": "drawing",
+      "to": 59,
+      "input": "1"
+    },
+    {
+      "from": 57,
+      "output": "drawing",
+      "to": 59,
+      "input": "2"
+    },
+    {
+      "from": 58,
+      "output": "drawing",
+      "to": 59,
+      "input": "3"
+    },
+    {
+      "from": 59,
+      "output": "drawing",
+      "to": 60,
+      "input": "drawing"
+    },
+    {
+      "from": 60,
+      "output": "drawing",
+      "to": 61,
+      "input": "drawing"
+    },
+    {
+      "from": 61,
+      "output": "drawing",
+      "to": 62,
+      "input": "drawing"
+    },
+    {
+      "from": 62,
+      "output": "drawing",
+      "to": 63,
+      "input": "drawing"
+    },
+    {
+      "from": 66,
+      "output": "drawing",
+      "to": 69,
+      "input": "1"
+    },
+    {
+      "from": 67,
+      "output": "drawing",
+      "to": 69,
+      "input": "2"
+    },
+    {
+      "from": 68,
+      "output": "drawing",
+      "to": 69,
+      "input": "3"
+    },
+    {
+      "from": 69,
+      "output": "drawing",
+      "to": 70,
+      "input": "drawing"
+    },
+    {
+      "from": 70,
+      "output": "drawing",
+      "to": 71,
+      "input": "drawing"
+    },
+    {
+      "from": 71,
+      "output": "drawing",
+      "to": 72,
+      "input": "drawing"
+    },
+    {
+      "from": 75,
+      "output": "drawing",
+      "to": 76,
+      "input": "drawing"
+    },
+    {
+      "from": 76,
+      "output": "drawing",
+      "to": 77,
+      "input": "drawing"
+    }
+  ],
+  "groups": [
+    {
+      "id": 7,
+      "name": "The picture",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 1,
+      "inputs": [],
+      "outputs": [
+        {
+          "node": 5,
+          "name": "drawing"
+        }
+      ],
+      "words": [],
+      "from": "",
+      "print": ""
+    },
+    {
+      "id": 15,
+      "name": "The picture",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 8,
+      "inputs": [],
+      "outputs": [
+        {
+          "node": 12,
+          "name": "drawing"
+        }
+      ],
+      "words": [],
+      "from": "",
+      "print": ""
+    },
+    {
+      "id": 24,
+      "name": "The picture",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 16,
+      "inputs": [],
+      "outputs": [
+        {
+          "node": 20,
+          "name": "drawing"
+        }
+      ],
+      "words": [],
+      "from": "",
+      "print": ""
+    },
+    {
+      "id": 34,
+      "name": "The picture",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 25,
+      "inputs": [],
+      "outputs": [
+        {
+          "node": 29,
+          "name": "drawing"
+        }
+      ],
+      "words": [],
+      "from": "",
+      "print": ""
+    },
+    {
+      "id": 44,
+      "name": "The picture",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 35,
+      "inputs": [],
+      "outputs": [
+        {
+          "node": 39,
+          "name": "drawing"
+        }
+      ],
+      "words": [],
+      "from": "",
+      "print": ""
+    },
+    {
+      "id": 54,
+      "name": "The picture",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 45,
+      "inputs": [],
+      "outputs": [
+        {
+          "node": 49,
+          "name": "drawing"
+        }
+      ],
+      "words": [],
+      "from": "",
+      "print": ""
+    },
+    {
+      "id": 64,
+      "name": "The picture",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 55,
+      "inputs": [],
+      "outputs": [
+        {
+          "node": 59,
+          "name": "drawing"
+        }
+      ],
+      "words": [],
+      "from": "",
+      "print": ""
+    },
+    {
+      "id": 73,
+      "name": "The picture",
+      "x": 12.0,
+      "y": 16.0,
+      "scene": 65,
+      "inputs": [],
+      "outputs": [
+        {
+          "node": 69,
+          "name": "drawing"
+        }
+      ],
+      "words": [],
+      "from": "",
+      "print": ""
+    }
+  ],
+  "next_id": 78,
+  "scenes": [
+    {
+      "id": 1,
+      "name": "Without any",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 8,
+      "name": "Halftone",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 16,
+      "name": "Wall of lamps",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 25,
+      "name": "Made of letters",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 35,
+      "name": "Old TV",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 45,
+      "name": "Under water",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 55,
+      "name": "Pop art",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 65,
+      "name": "Neon edges",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 74,
+      "name": "Your own shader",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    }
+  ],
+  "scene": 1,
+  "transition": {
+    "style": "wipe",
+    "seconds": 1.0
+  },
+  "shared": [],
+  "snapshots": [],
+  "palette": {
+    "on": false,
+    "inks": []
+  },
+  "rules": [],
+  "auto": false
+}
