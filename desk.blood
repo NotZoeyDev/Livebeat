@@ -510,7 +510,7 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         let word = asked.clone()
         d.errands.pick = .None
         let kind = if d.graph.at(node) is .Some(i) { d.graph.nodes[i].kind.clone() } else { "" }
-        let what: Pick = match kind { "video" => .Video, "image folder" => .Folder, "shader" => .Shader, "3d model" => .Model, "text" => .Font, _ => .Image }
+        let what: Pick = match kind { "video" => .Video, "image folder" => .Folder, "shader" | "3d material" => .Shader, "3d model" => .Model, "text" | "3d text" => .Font, _ => .Image }
         if ask_file(what, "Choose the $word for ${label(kind)}", "") is .Some(path) { d.act(.Word { word, text: path, node }) }
     }
     if d.errands.copy is .Some(text) {
@@ -947,6 +947,8 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         .Reload => {
             d.errands.rescan = true
             d.errands.rebuild = true
+            // Shader files are read again too, whether or not a node changed.
+            d.errands.prepare = true
         }
         .Undo => {
             if (try d.past.pop()) is .Ok(graph) {

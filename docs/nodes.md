@@ -165,12 +165,13 @@ It is a path for other nodes too:
 
 | Node | What it does |
 |---|---|
-| **3D shape** | Cubes, balls, rings, pyramids, gems, cards or a floor, one or up to 300, in a ring, ball, grid, spiral or cloud |
+| **3D shape** | Cubes, balls, rings, pyramids, gems, cards, a floor, cylinders, cones, capsules, soft cubes, knots, stars, hearts or a landscape, one or up to 300, in a ring, ball, grid, spiral or cloud |
 | **3D model** | A model from a file: FBX, glTF, GLB, OBJ, STL or PLY, on a Mac also USDZ and Alembic. See [Models that move](#models-that-move) |
 | **3D scene** | One room for many shapes and models, which hide each other. See [3D scenes](#3d-scenes) |
 | **3D camera** | A camera for a 3D scene, with a movement of its own |
 | **3D light** | A sun, lamp or spot for a 3D scene. See [Lights and materials](#lights-and-materials) |
-| **3D material** | What 3D shapes and models are made of: metal, glass, a hologram and more |
+| **3D text** | Words with a depth, in any font. See [3D text](#3d-text) |
+| **3D material** | What 3D shapes, models and text are made of: metal, glass, a hologram and more, or your own shader |
 | **Tunnel** | A flight without end |
 
 Cable a drawing into a 3D shape, 3D model or Tunnel and it goes on the faces, the model or the walls. Try a video on a ring of cubes.
@@ -240,6 +241,46 @@ For one that dances in time, find out how many beats its loop has and put that i
 - PNG and JPG pictures work. Files packed with Draco, and faces that move by shape keys, do not.
 - A model may have 600,000 triangles and 256 moving parts.
 - The project remembers where the file is, so take the models along when you move it.
+
+### 3D text
+
+Type the words, one line below the other, and choose a font and style as for a **Text**. Then the letters can move:
+
+| Knob | What it does |
+|---|---|
+| **Depth** | How thick the letters are. `0.3 + kick` lets them jump out |
+| **Wave** | How high the letters go up and down. **Move** is how far that has gone |
+| **Letters turn** | Full turns of each letter, such as `beat / 8` |
+| **Delay** | How much later each letter does all that than the one before |
+| **Apart** | Moves the letters away from each other |
+
+A 3D text can have 200 letters.
+
+### A landscape without end
+
+The **Landscape** of a 3D shape goes far back and is the same again every 10. With **Z** at `fract(beat / 16) * 10` it comes towards you forever; with another **Size**, multiply the 10 by it.
+
+### Your own surfaces
+
+A **3D material** can have a **Shader**, a small file in GLSL that paints whatever is made of it. Lights, shadows and the rest of the material still work. There are some to begin with in the folder `surfaces`: lava, pulse rings, swiss cheese, oil and grid. The knobs **A**, **B** and **C** are for the shader; the first lines of each file say what they do.
+
+A surface looks like this:
+
+```glsl
+void surface(inout Surface s) {
+    float ring = pow(fract(s.place.y * 2.0 - beat * 0.5), 8.0);
+    s.color = mix(s.color, vec3(1.0, 0.2, 0.6), ring);
+    s.glow += ring * (1.0 + 3.0 * kick);
+}
+```
+
+- It may change `s.color`, `s.metal`, `s.rough`, `s.glow` and `s.alpha`. An alpha under a half leaves a hole, or with **Clear** makes it thinner.
+- It can read `s.place` (on the body itself, about -1 to 1), `s.room` (where that is in the scene), `s.normal` and `s.eye` (both as the camera sees them), `s.uv` and `s.copy`, the number of the copy.
+- It can use `time`, `beat`, `kick`, `snare`, `hat`, `volume`, `lows`, `mids`, `highs`, `energy`, `drop`, `build`, `breakdown`, `a`, `b` and `c`.
+- `iChannel0` is the drawing cabled into the body.
+- A shader from Shadertoy works too, as long as it is a single picture. It then goes on the body like a drawing.
+
+If something is wrong with it, the panel says in which line. After a change to the file, choose **Reload**. Holes do not show in shadows, and each body with a shader costs one more pass over the picture.
 
 ## Arrange
 

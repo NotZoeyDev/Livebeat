@@ -5,7 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 
-enum { CUBE, BALL, RING, PYRAMID, GEM, CARD, FLOOR, MADE, MOST_TRIANGLES = 600000, MOST_NEIGHBOURS = 256 };
+enum { CUBE, BALL, RING, PYRAMID, GEM, CARD, FLOOR, MADE_HERE, MADE = MADE_HERE + MORE_SHAPES, MOST_TRIANGLES = 600000, MOST_NEIGHBOURS = 256 };
 static const float SAME_PLANE = 0.9976f; // cosine of 4 degrees: a line between flatter neighbours is no edge
 static const float CREASE = 0.6f; // faces that turn more than this cosine stay apart in the light
 static const float PI = 3.14159265f;
@@ -530,7 +530,8 @@ uint64_t viz_body_make(uint32_t which) {
     if (which >= MADE) return UINT64_MAX;
     if (bodies.all[which]) return which;
     List made = {0};
-    make_body(&made, which);
+    if (which < MADE_HERE) make_body(&made, which);
+    else made.data = shape_make(which - MADE_HERE, &made.count);
     return keep(which, &made, NULL, NULL);
 }
 
@@ -572,6 +573,33 @@ uint64_t viz_model_load(const uint8_t *path, size_t path_len) {
         return UINT64_MAX;
     }
     return keep(place, &data, file, NULL);
+}
+
+uint64_t viz_words_load(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *words, size_t words_len) {
+    // No file is called this, with a line break in its name.
+    const size_t room = font_len + words_len + 32;
+    char *key = malloc(room);
+    if (!key) return UINT64_MAX;
+    snprintf(key, room, "words\n%.*s\n%u\n%.*s", (int)font_len, (const char *)font, style, (int)words_len, (const char *)words);
+    wchar_t *name = wide((const uint8_t *)key, strlen(key));
+    free(key);
+    uint32_t place = VIZ_MESHES;
+    for (uint32_t i = VIZ_MESHES; name && i-- > MADE;) {
+        if (bodies.paths[i] && wcscmp(bodies.paths[i], name) == 0) {
+            free(name);
+            return i;
+        }
+        if (!bodies.paths[i]) place = i;
+    }
+    if (place == VIZ_MESHES) viz_fail("%d models are loaded already; remove one first", VIZ_MESHES - MADE);
+    Model *model = name && place < VIZ_MESHES ? letters_make(font, font_len, style, words, words_len) : NULL;
+    if (!model) {
+        free(name);
+        return UINT64_MAX;
+    }
+    List data = {.data = model->corners, .count = model->count};
+    model->corners = NULL;
+    return keep(place, &data, name, model);
 }
 
 void viz_model_keep(uint64_t places) {

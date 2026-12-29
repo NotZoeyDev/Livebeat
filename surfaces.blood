@@ -1,0 +1,126 @@
+/// Shaders that paint 3D bodies. One writes `surface(inout Surface s)`, and the lights, shadows and material of the scene
+/// then fall on what it made. A Shadertoy goes on as a picture that moves.
+namespace livebeat
+
+/// The `VizSkin` block is what `set_skin` in `native/model.h` fills in, and [[put_skin]] below.
+priv const SKIN_PRELUDE: str = """
+#version 450
+#extension GL_EXT_shader_non_constant_global_initializers : enable
+layout(set = 0, binding = 8, std140) uniform VizSkin { vec4 viz_set[8]; };
+layout(set = 0, binding = 9) uniform sampler2D iChannel0;
+layout(location = 0) in vec4 viz_place;
+layout(location = 1) in vec4 viz_normal;
+layout(location = 2) in vec4 viz_eye;
+layout(location = 3) in vec4 viz_room;
+layout(location = 4) in vec4 viz_uv;
+layout(location = 0) out vec4 viz_coat;
+layout(location = 1) out vec4 viz_coarse;
+#define iChannel1 iChannel0
+#define iChannel2 iChannel0
+#define iChannel3 iChannel0
+#define iTime (viz_set[2].x)
+#define iGlobalTime iTime
+#define iTimeDelta (1.0 / 60.0)
+#define iFrame (int(iTime * 60.0))
+#define iResolution vec3(1920.0, 1080.0, 1.0)
+#define iMouse vec4(0.0)
+#define iDate vec4(2025.0, 1.0, 1.0, iTime)
+#define iSampleRate 48000.0
+#define texture2D texture
+#define texture2DLod textureLod
+vec3 viz_channel(int i) { return vec3(textureSize(iChannel0, 0), 1.0); }
+"""
+
+/// What a `surface` can use and change.
+priv const SURFACE_GIVEN: str = """
+struct Surface {
+    vec3 color;
+    float alpha, metal, rough, glow;
+    vec3 place, room, normal, eye;
+    vec2 uv;
+    float copy;
+};
+float time, beat, kick, snare, hat, volume, lows, mids, highs, drop, build, breakdown, energy, a, b, c;
+"""
+
+/// The colour of a body as the scene has it, before anything is painted on, and back to what the scene works with.
+priv const SKIN_MAIN: str = """
+
+vec3 viz_to_screen(vec3 v) { v = max(v, 0.0); return mix(1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055, v * 12.92, lessThanEqual(v, vec3(0.0031308))); }
+vec3 viz_to_light(vec3 v) { v = max(v, 0.0); return mix(pow((v + 0.055) / 1.055, vec3(2.4)), v / 12.92, lessThanEqual(v, vec3(0.04045))); }
+vec3 viz_ink(float light, float hue, float colour) {
+    float a = cos(hue * 6.28318531) * colour * 0.32, b = sin(hue * 6.28318531) * colour * 0.32;
+    float l = light + 0.3963377774 * a + 0.2158037573 * b, m = light - 0.1055613458 * a - 0.0638541728 * b, s = light - 0.0894841775 * a - 1.2914855480 * b;
+    l = l * l * l; m = m * m * m; s = s * s * s;
+    return max(vec3(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s), 0.0);
+}
+void viz_write(vec3 color, float metal, float rough, float glow, float alpha) {
+    // Something one sees through has no holes, it is only thinner there.
+    if (alpha < 0.5 && viz_set[6].w <= 0.0) discard;
+    viz_coat = vec4(viz_to_light(color), max(viz_place.w, 0.001));
+    viz_coarse = vec4(clamp(metal, 0.0, 1.0), clamp(rough, 0.0, 1.0), max(glow, 0.0), viz_set[6].w > 0.0 ? clamp(alpha, 0.0, 1.0) : 1.0);
+}
+void main() {
+    // All are read here, so none is left out and the rest move up.
+    vec4 place = viz_place, normal = viz_normal, eye = viz_eye, room = viz_room;
+    vec2 uv = viz_uv.xy;
+    vec3 color = viz_set[0].w < 0.0 ? viz_ink(viz_set[1].y, normal.w, viz_set[1].z) : viz_set[0].rgb;
+    vec4 on_it = texture(iChannel0, uv);
+    if (viz_set[1].x > 1.5) color *= on_it.rgb;
+    else if (viz_set[1].x > 0.5) color = color * (1.0 - on_it.a) * 0.35 + on_it.rgb;
+    vec3 toward = normalize(eye.xyz), facing = normalize(normal.xyz);
+    if (dot(toward, facing) < 0.0) facing = -facing;
+"""
+
+priv const SURFACE_END: str = """
+    time = viz_set[2].x; beat = viz_set[2].y; kick = viz_set[2].z; snare = viz_set[2].w;
+    hat = viz_set[3].x; volume = viz_set[3].y; lows = viz_set[3].z; mids = viz_set[3].w;
+    highs = viz_set[4].x; drop = viz_set[4].y; build = viz_set[4].z; breakdown = viz_set[4].w;
+    energy = viz_set[5].x; a = viz_set[5].y; b = viz_set[5].z; c = viz_set[5].w;
+    Surface s = Surface(viz_to_screen(color), 1.0, viz_set[6].x, viz_set[6].y, viz_set[6].z, (place.xyz - viz_set[7].xyz) * viz_set[7].w, room.xyz, facing, toward, uv, eye.w);
+    surface(s);
+    viz_write(s.color, s.metal, s.rough, s.glow, s.alpha);
+}
+"""
+
+priv const PICTURE_END: str = """
+    vec4 shown = vec4(0.0, 0.0, 0.0, 1.0);
+    mainImage(shown, vec2(fract(uv.x), 1.0 - fract(uv.y)) * iResolution.xy);
+    viz_write(clamp(shown.rgb, 0.0, 1.0) + 0.0 * (color + place.xyz + room.xyz + facing), viz_set[6].x, viz_set[6].y, viz_set[6].z, 1.0);
+}
+"""
+
+/// The source has neither `surface` nor `mainImage`.
+@derive(Copy, Show, Eq)
+pub struct NotSurface {}
+
+/// Completes a surface or a Shadertoy into a GLSL shader for a body. Errors keep the author's own line numbers.
+pub fn wrap_surface(source: str) -> str fails { NotSurface } {
+    let paints = has_function(source, "surface")
+    if !paints && !source.contains("mainImage") { fail NotSurface {} }
+    "${SKIN_PRELUDE.trim()}\n${if paints { SURFACE_GIVEN.trim() } else { "vec3 iChannelResolution[4] = vec3[4](viz_channel(0), viz_channel(0), viz_channel(0), viz_channel(0));\nfloat iChannelTime[4] = float[4](iTime, iTime, iTime, iTime);" }}\n#line 1\n$source$SKIN_MAIN${if paints { SURFACE_END } else { PICTURE_END }}"
+}
+
+priv fn has_function(source: str, name: str) -> bool {
+    for l in source.lines() {
+        let line = l.trim()
+        if line.starts_with("void") && line[4..line.len()].trim().starts_with(name) { return true }
+    }
+    false
+}
+
+/// Whether a shader paints the body at step `i`, so its passes come before.
+priv fn is_painted(s: Player, i: u64) -> bool { material_of(s, i) is .Some(j) && s.steps[j].slot != NONE && s.steps[i].picks[2] != 1 }
+
+/// The passes in which a shader paints a body: its pose, the music and the material in three, its place, and `body` drawn by it.
+priv fn put_skin(mut s: Player, i: u64, music: stage.Music, body: Pass) {
+    let .Some(j) = material_of(s, i) else { return }
+    let k = [0.0f32; 8]
+    for n in 0..8 { k[n] = s.steps[j].values[n] }
+    let _ = put_pose(mut s, i, music)
+    add_pass(mut s, Pass { kind: .More, a: k[0], b: k[1], c: k[2], d: if is_see_through(s, i) { 1.0 } else { 0.0 } })
+    add_pass(mut s, Pass { kind: .More, a: music.highs, b: music.drop, c: music.build, d: music.breakdown, e: music.energy, f: k[5], g: k[6], h: k[7] })
+    add_pass(mut s, Pass { kind: .More, a: music.time, b: music.beat, c: music.kick, d: music.snare, e: music.hat, f: music.volume, g: music.lows, h: music.mids })
+    put_place(mut s, i)
+    add_pass(mut s, Pass { kind: .Skin, target: s.steps[j].slot.to_u32(), ..body })
+}

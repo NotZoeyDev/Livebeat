@@ -22,6 +22,7 @@ struct ViewSettings {
 struct SolidSettings {
     float hue, rainbow, colour, light, lines, look, copies, stagger, taken, pixel, arrange, posed;
     float part, part_metal, part_rough, cutoff, part_r, part_g, part_b, part_a, glow_r, glow_g, glow_b, pictures;
+    float painted, spare_a, spare_b, spare_c;
 };
 enum Arrange : int { IN_RING, IN_BALL, IN_GRID, IN_SPIRAL, IN_CLOUD };
 enum Look : int { SOLID_LOOK, LINES_LOOK, BOTH_LOOK };
@@ -85,9 +86,8 @@ static void move_by_bones(thread float3 &at, thread float3 &normal, uint which, 
     normal = float3(dot(rows[0].xyz, normal), dot(rows[1].xyz, normal), dot(rows[2].xyz, normal));
 }
 
-vertex SolidVertex solid_vertex(uint v [[vertex_id]], uint i [[instance_id]], const device Corner *corners [[buffer(0)]],
-                                constant ViewSettings &view [[buffer(1)]], constant SolidSettings &set [[buffer(2)]], constant float4 *bones [[buffer(3)]]) {
-    const device Corner &c = corners[v];
+// Where a corner of copy `i` is in the room, and its normal there.
+static float3 placed(const device Corner &c, uint i, thread float3 &normal, constant ViewSettings &view, constant SolidSettings &set, constant float4 *bones) {
     float3 rests = c.at, way = c.normal;
     if (set.posed > 0.5 && c.weights != 0) move_by_bones(rests, way, c.bones, c.weights, bones);
     // Each a little ahead of the one before unless they go alike, and the last one grows as it comes.
@@ -95,13 +95,27 @@ vertex SolidVertex solid_vertex(uint v [[vertex_id]], uint i [[instance_id]], co
     float spin = (view.spin + own) * 2.0 * PI, tumble = (view.tumble + own * 0.7) * 2.0 * PI;
     float lean = view.lean * 2.0 * PI;
     float3 at = around_z(around_x(around_y(rests * view.size * grown, spin), tumble), lean) + arranged(int(set.arrange), i, set.copies) * view.spread;
-    float3 normal = around_z(around_x(around_y(way, spin), tumble), lean);
-    at = facing(at + float3(view.x - view.to_x, view.y - view.to_y, view.z - view.to_z), view);
+    normal = around_z(around_x(around_y(way, spin), tumble), lean);
+    return at + float3(view.x, view.y, view.z);
+}
+// A place in the room as the camera sees it.
+static float3 seen_from(float3 at, constant ViewSettings &view) {
+    at = facing(at - float3(view.to_x, view.to_y, view.to_z), view);
     at.z -= view.distance;
+    return at;
+}
+// And in the picture. The sun shines the same way everywhere, so from there nothing gets smaller.
+static float4 projected(float3 at, constant ViewSettings &view) {
+    if (view.parallel > 0.5) return float4(at.x * view.lens * view.aspect, at.y * view.lens, (-at.z - NEAR) / (FAR - NEAR), 1.0);
+    return float4(at.x * view.lens * view.aspect, at.y * view.lens, (-at.z - NEAR) * FAR / (FAR - NEAR), -at.z);
+}
+
+vertex SolidVertex solid_vertex(uint v [[vertex_id]], uint i [[instance_id]], const device Corner *corners [[buffer(0)]],
+                                constant ViewSettings &view [[buffer(1)]], constant SolidSettings &set [[buffer(2)]], constant float4 *bones [[buffer(3)]]) {
+    const device Corner &c = corners[v];
+    float3 normal, at = seen_from(placed(c, i, normal, view, set, bones), view);
     SolidVertex out;
-    // The sun shines the same way everywhere, so from there nothing gets smaller.
-    if (view.parallel > 0.5) out.position = float4(at.x * view.lens * view.aspect, at.y * view.lens, (-at.z - NEAR) / (FAR - NEAR), 1.0);
-    else out.position = float4(at.x * view.lens * view.aspect, at.y * view.lens, (-at.z - NEAR) * FAR / (FAR - NEAR), -at.z);
+    out.position = projected(at, view);
     out.normal = facing(normal, view);
     out.eye = -at;
     out.uv = c.uv;
@@ -109,6 +123,29 @@ vertex SolidVertex solid_vertex(uint v [[vertex_id]], uint i [[instance_id]], co
     out.shows = float3(c.edges & 1, c.edges >> 1 & 1, c.edges >> 2 & 1);
     out.hue = set.hue + set.rainbow * float(i) / max(ceil(set.copies), 1.0);
     out.depth = -at.z;
+    return out;
+}
+
+// For the shaders of surfaces.blood, which count these the same way.
+struct SkinVertex {
+    float4 position [[position]];
+    float4 place [[user(locn0)]]; // on the body itself, and how deep it is
+    float4 normal [[user(locn1)]]; // as the camera sees it, and the hue
+    float4 eye [[user(locn2)]]; // the way to it, and which copy this is
+    float4 room [[user(locn3)]]; // where it is in the room
+    float4 uv [[user(locn4)]];
+};
+vertex SkinVertex skin_vertex(uint v [[vertex_id]], uint i [[instance_id]], const device Corner *corners [[buffer(0)]],
+                              constant ViewSettings &view [[buffer(1)]], constant SolidSettings &set [[buffer(2)]], constant float4 *bones [[buffer(3)]]) {
+    const device Corner &c = corners[v];
+    float3 normal, room = placed(c, i, normal, view, set, bones), at = seen_from(room, view);
+    SkinVertex out;
+    out.place = float4(float3(c.at), -at.z);
+    out.normal = float4(facing(normal, view), set.hue + set.rainbow * float(i) / max(ceil(set.copies), 1.0));
+    out.eye = float4(-at, float(i));
+    out.room = float4(room, 0.0);
+    out.uv = float4(float2(c.uv), 0.0, 0.0);
+    out.position = projected(at, view);
     return out;
 }
 
@@ -209,7 +246,8 @@ static float3 lit_body(Stuff stuff, float3 base, float3 at, float3 normal, float
 
 fragment half4 solid_fragment(SolidVertex in [[stage_in]], bool front [[front_facing]], constant ViewSettings &view [[buffer(1)]], constant SolidSettings &set [[buffer(2)]],
                               texture2d<half> drawing [[texture(0)]], texture2d<float> shadow [[texture(1)]],
-                              texture2d<half> bumps [[texture(2)]], texture2d<half> surface [[texture(3)]], texture2d<half> shine_on [[texture(4)]]) {
+                              texture2d<half> bumps [[texture(2)]], texture2d<half> surface [[texture(3)]], texture2d<half> shine_on [[texture(4)]],
+                              texture2d<float> coats [[texture(5)]], texture2d<float> coarses [[texture(6)]]) {
     constexpr sampler tiled(filter::linear, address::repeat), fine(filter::linear, mip_filter::linear, address::repeat);
     float3 base = paint(set.light, in.hue, set.colour);
     float3 normal = normalize(in.normal), eye = normalize(in.eye);
@@ -250,7 +288,22 @@ fragment half4 solid_fragment(SolidVertex in [[stage_in]], bool front [[front_fa
         if ((pictures & 8) != 0) shines *= float4(shine_on.sample(fine, in.uv)).rgb;
     }
     float3 own = 0.0; // light of its own
-    if (set.taken > 0.5) {
+    if (set.painted > 0.5) {
+        // A shader painted it just before. On the very edge that may have missed this pixel, but not all around it.
+        int2 spot = int2(in.position.xy);
+        float4 coat = coats.read(uint2(spot));
+        for (int n = 0; n < 9 && coat.a <= 0.0; n++) {
+            int2 other = clamp(int2(in.position.xy) + int2(n % 3 - 1, n / 3 - 1), int2(0), int2(coats.get_width(), coats.get_height()) - 1);
+            float4 c = coats.read(uint2(other));
+            if (c.a > 0.0) { coat = c; spot = other; }
+        }
+        float4 coarse = coarses.read(uint2(spot));
+        // Where it left a hole there is nothing, or what lies behind.
+        if (view.clear <= 0.0 && (coat.a <= 0.0 || in.depth < coat.a - 0.02 - fwidth(in.depth) * 2.0)) discard_fragment();
+        base = coat.rgb;
+        stuff.metal = coarse.r; stuff.rough = coarse.g; stuff.glow = coarse.b;
+        alpha *= coarse.a;
+    } else if (set.taken > 0.5) {
         half4 c = drawing.sample(tiled, uv);
         // Light that covers nothing shines on the body; the rest is painted on it.
         base = base * (1.0 - float(c.a)) * 0.35 + float3(c.rgb);

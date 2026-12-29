@@ -123,7 +123,7 @@ priv fn strict_frame(mut s: Player, music: stage.Music) needs { Renderer } { wor
 
 test "no built-in node asks for memory while it draws" {
     for kind in built_in_kinds() {
-        if !kind.draws() || kind.job is .Folder | .Video | .Camera | .Receive | .Shader | .Solid | .Model { continue }
+        if !kind.draws() || kind.job is .Folder | .Video | .Camera | .Receive | .Shader | .Solid | .Model | .Letters { continue }
         let g = Graph {}
         let (words, node, output) = (g.add("text", 0.0, 0.0), g.add(kind.name, 0.0, 0.0), g.add("output", 0.0, 0.0))
         for input in kind.drawings { g.connect(built_in_kinds(), cable(words, node, input))? }

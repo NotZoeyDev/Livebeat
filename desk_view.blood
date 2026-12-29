@@ -589,7 +589,7 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
         if word == "font" { return draw_font(d, n, mut v) }
         if n.kind == "curve" { return draw_curve(d, n, mut v) }
         if word == "strokes" { return draw_strokes(d, n, mut v) }
-        if word == "file" || word == "folder" { ui.kit.button(mut v, "choose", "Choose...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickFile { word: word.clone(), node: n.id }) }
+        if word == "file" || word == "folder" || word == "shader" { ui.kit.button(mut v, "choose", "Choose...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickFile { word: word.clone(), node: n.id }) }
         let look = field_style(mut v, false)
         v.field("${n.id} $word", label(word), word_of(n, word), .{ style: look }) { move text => .Word { word: word.clone(), text: move text, node: n.id } }
     }
@@ -913,10 +913,10 @@ priv fn draw_font(d: Desk, n: Node, mut v: ui.View<Msg>) {
     let now = word_of(n, "font")
     let typing: Option<str> = if d.draft is .Some(draft) && draft.node == n.id && draft.knob == "font" { .Some(draft.text.clone()) } else { .None }
     let look = field_style(mut v, false)
-    v.field("${n.id} font", "Built in", typing ?? now.clone(), .{ style: look }) { move text => .TypeFont { node: n.id, text: move text } }
+    v.field("${n.id} font", if n.kind == "3d text" { "A plain one" } else { "Built in" }, typing ?? now.clone(), .{ style: look }) { move text => .TypeFont { node: n.id, text: move text } }
     v.row("fonts", ui.Box { gap: 6.0, align: .Center }) { mut v =>
         ui.kit.button(mut v, "choose", "Choose a file...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickFile { word: "font", node: n.id })
-        if !now.is_empty() { ui.kit.button(mut v, "plain", "Built in", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .TypeFont { node: n.id, text: "" }) }
+        if !now.is_empty() { ui.kit.button(mut v, "plain", if n.kind == "3d text" { "Plain" } else { "Built in" }, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .TypeFont { node: n.id, text: "" }) }
     }
     if typing is .None {
         if now.is_empty() { note(mut v, "hint", "Type the name of a font you have", t.muted) }

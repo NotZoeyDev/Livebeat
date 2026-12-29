@@ -8,7 +8,7 @@ pub enum Job {
     AudioIn, Maths, Smooth, Lfo, Envelope, Counter, Random, Sequencer, Curve, Control
     Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Sketch, Strings, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Trace, Push, Follow, Flow, Physics, Hero, Repeat, Layers, Switch
     /// From here to Shader a whole picture on the GPU.
-    Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Feedback, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Space, Tunnel, Shader
+    Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Feedback, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Letters, Space, Tunnel, Shader
     /// A camera, a light and a material for 3D, which draw nothing themselves.
     Eye, Lamp, Material
     Output
@@ -17,7 +17,7 @@ pub enum Job {
 }
 
 pub fn Job.is_effect(j: Job) -> bool {
-    j is .Opacity | .Blend | .Mask | .Colour | .Trails | .Glow | .Blur | .Feedback | .Kaleidoscope | .Mirror | .Split | .Glitch | .Vignette | .Pixelate | .Halftone | .Ascii | .Edges | .Posterize | .Recolour | .Warp | .Displace | .Tiles | .Tv | .Rays | .Cut | .Gradient | .Particles | .Solid | .Model | .Space | .Tunnel | .Shader
+    j is .Opacity | .Blend | .Mask | .Colour | .Trails | .Glow | .Blur | .Feedback | .Kaleidoscope | .Mirror | .Split | .Glitch | .Vignette | .Pixelate | .Halftone | .Ascii | .Edges | .Posterize | .Recolour | .Warp | .Displace | .Tiles | .Tv | .Rays | .Cut | .Gradient | .Particles | .Solid | .Model | .Letters | .Space | .Tunnel | .Shader
 }
 
 /// What a cable carries.
@@ -80,12 +80,12 @@ pub const DRAWING: str = "drawing"
 pub fn Kind.draws(k: Kind) -> bool { k.numbers.is_empty() && !(k.job is .Output | .Eye | .Lamp | .Material) }
 
 /// What an input takes. Knobs take numbers.
-pub fn Kind.wants(k: Kind, input: str) -> Sort { if !k.takes(input) { .Number } else if k.gathers { .Object } else if k.job is .Solid | .Model && input == MATERIAL { .Material } else { .Drawing } }
+pub fn Kind.wants(k: Kind, input: str) -> Sort { if !k.takes(input) { .Number } else if k.gathers { .Object } else if k.job is .Solid | .Model | .Letters && input == MATERIAL { .Material } else { .Drawing } }
 
 /// What an output gives.
-pub fn Kind.gives(k: Kind, output: str) -> Sort { if k.job is .Eye | .Lamp || k.job is .Solid | .Model && output == OBJECT { .Object } else if k.job == .Material { .Material } else if k.draws() { .Drawing } else { .Number } }
+pub fn Kind.gives(k: Kind, output: str) -> Sort { if k.job is .Eye | .Lamp || k.job is .Solid | .Model | .Letters && output == OBJECT { .Object } else if k.job == .Material { .Material } else if k.draws() { .Drawing } else { .Number } }
 
-pub fn Kind.output_names(k: Kind) -> Vec<str> { if k.job == .Eye { [CAMERA_OUT.clone()] } else if k.job == .Lamp { [LIGHT_OUT.clone()] } else if k.job == .Material { [MATERIAL.clone()] } else if k.job is .Solid | .Model { [DRAWING.clone(), OBJECT.clone()] } else if k.draws() { [DRAWING.clone()] } else { k.numbers.clone() } }
+pub fn Kind.output_names(k: Kind) -> Vec<str> { if k.job == .Eye { [CAMERA_OUT.clone()] } else if k.job == .Lamp { [LIGHT_OUT.clone()] } else if k.job == .Material { [MATERIAL.clone()] } else if k.job is .Solid | .Model | .Letters { [DRAWING.clone(), OBJECT.clone()] } else if k.draws() { [DRAWING.clone()] } else { k.numbers.clone() } }
 
 pub fn Kind.knob_at(k: Kind, name: str) -> Option<u64> { k.knobs.find_index { n => n.name == name } }
 
@@ -169,6 +169,18 @@ priv fn in_space(tumble: str) -> Vec<KnobKind> {
         knob("colour", "0.6", 0.0, 1.0, "from grey to vivid"), knob("light", "0.65", 0.0, 1.0, "from black to white")
         knob("x", "0", -100.0, 100.0, "to the right; a cube is about 1.5 wide"), knob("y", "0", -100.0, 100.0, "up"), knob("z", "0", -100.0, 100.0, "towards you"), knob("lean", "0", -10000.0, 10000.0, "full turns to the left")
     ]
+}
+
+/// The same for words.
+priv fn standing_letters() -> Vec<KnobKind> {
+    let all = in_space("0")
+    all.push(knob("depth", "0.3", 0.01, 10.0, "how thick the letters are"))
+    all.push(knob("wave", "0", -5.0, 5.0, "how high the letters go up and down"))
+    all.push(knob("move", "beat / 4", -10000.0, 10000.0, "how far that has gone, in whole waves"))
+    all.push(knob("letters turn", "0", -10000.0, 10000.0, "full turns of each letter"))
+    all.push(knob("delay", "0.08", -1.0, 1.0, "how much later each letter does all that"))
+    all.push(knob("apart", "0", -1.0, 10.0, "moves the letters away from each other"))
+    all
 }
 
 /// The same for a model, which may move.
@@ -358,6 +370,10 @@ priv fn plain_kinds() -> Vec<Kind> {
             drawings: [DRAWING.clone(), MATERIAL.clone()], words: ["file", "arrange", "look", "colours", "plays"], knobs: moving_body()
         }
         Kind {
+            name: "3d text", group: "3D", about: "Words with a depth, in any font. A drawing goes on them", job: .Letters
+            drawings: [DRAWING.clone(), MATERIAL.clone()], words: ["words", "arrange", "look", "font", "style"], knobs: standing_letters()
+        }
+        Kind {
             name: "3d scene", group: "3D", about: "One room for many 3D shapes and models, which hide each other. Connect their Object output, cameras and lights", job: .Space
             grows: true, gathers: true, knobs: [
                 knob("camera", "1", 0.0, 64.0, "which one it is seen by; 1.5 is halfway from the first to the second, and 0 is the one below")
@@ -382,9 +398,10 @@ priv fn plain_kinds() -> Vec<Kind> {
             ]
         }
         Kind {
-            name: "3d material", group: "3D", about: "What 3D shapes and models are made of. Connect it to their Material; many can share one", job: .Material, words: ["made of"], knobs: [
+            name: "3d material", group: "3D", about: "What 3D shapes and models are made of. Connect it to their Material; many can share one", job: .Material, words: ["made of", "shader"], knobs: [
                 knob("metal", "0", 0.0, 1.0, "from plastic to metal"), knob("rough", "0.35", 0.0, 1.0, "from a mirror to chalk"), knob("glow", "0", 0.0, 10.0, "shines by itself, in its own colour or picture")
                 knob("clear", "0", 0.0, 1.0, "how much one sees through it"), knob("rim", "0.2", 0.0, 4.0, "light around its edge")
+                knob("a", "0.5", 0.0, 1.0, "for the shader, if it has a use for it"), knob("b", "0.5", 0.0, 1.0, "and another"), knob("c", "0.5", 0.0, 1.0, "and one more")
             ]
         }
         Kind {
@@ -645,9 +662,10 @@ pub fn starting_words(kind: str, word: str) -> str {
         ("sequencer", "b") => "....x.......x..."
         ("sequencer", "c") => "..x...x...x...x."
         ("sequencer", "d") => "................"
-        ("text", "words") => "LIVEBEAT"
+        ("text" | "3d text", "words") => "LIVEBEAT"
+        ("3d text", "look") => "solid"
         ("text", "effect") => "none"
-        ("text", "style") => "bold"
+        ("text" | "3d text", "style") => "bold"
         ("motion shapes", "design") => "burst"
         ("motion shapes", "when") => "loop"
         ("animate", "motion") => "slide"
@@ -717,7 +735,7 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         ("draw on", "letters") => [TRACE_LETTERS[i].clone() for i in 0..TRACE_LETTERS.len]
         ("draw on", "feel") => [TRACE_FEELS[i].clone() for i in 0..TRACE_FEELS.len]
         ("draw on", "pieces") => [PIECES[i].clone() for i in 0..PIECES.len]
-        ("text", "style") => [STYLES_OF_FONT[i].clone() for i in 0..STYLES_OF_FONT.len]
+        ("text" | "3d text", "style") => [STYLES_OF_FONT[i].clone() for i in 0..STYLES_OF_FONT.len]
         ("motion shapes", "design") => [DESIGNS[i].clone() for i in 0..DESIGNS.len]
         ("motion shapes", "when") => [PLAYS[i].clone() for i in 0..PLAYS.len]
         ("text", "effect") => [TEXT_EFFECTS[i].clone() for i in 0..TEXT_EFFECTS.len]
@@ -740,7 +758,7 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         ("3d light", "shadow") => ["on", "off"]
         ("3d material", "made of") => [MADE_OF[i].clone() for i in 0..MADE_OF.len]
         ("3d camera", "moves") => [EYE_WAYS[i].clone() for i in 0..EYE_WAYS.len]
-        ("3d shape", "shape") => ["cube", "ball", "ring", "pyramid", "gem", "card", "floor"]
+        ("3d shape", "shape") => ["cube", "ball", "ring", "pyramid", "gem", "card", "floor", "cylinder", "cone", "capsule", "soft cube", "knot", "star", "heart", "landscape"]
         (_, "arrange") => ["ring", "ball", "grid", "spiral", "cloud"]
         (_, "look") => ["solid", "lines", "both"]
         ("3d model", "colours") => [COLOURS_FROM[i].clone() for i in 0..COLOURS_FROM.len]

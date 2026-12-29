@@ -5,7 +5,7 @@ namespace livebeat
 
 /// The twin of `VizPass` in `native/viz.h`.
 @repr(u32) @derive(Copy, Show, Eq)
-pub enum PassKind { Draw, Trails, Glow, Vignette, Mask, Shader, Finish, Blend, Colour, Kaleidoscope, Blur, Split, Mirror, Glitch, Gradient, Stir, Sparks, More, Space, Lamp, Dark, Shade, Solid, Tunnel, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Feedback }
+pub enum PassKind { Draw, Trails, Glow, Vignette, Mask, Shader, Finish, Blend, Colour, Kaleidoscope, Blur, Split, Mirror, Glitch, Gradient, Stir, Sparks, More, Space, Lamp, Dark, Shade, Skin, Solid, Tunnel, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Feedback }
 
 @repr(C) @derive(Copy, Show)
 pub struct Pass {
@@ -161,6 +161,8 @@ pub struct Step {
     priv kept: Vec<stage.Shape>
     priv kept_count: u64
     priv kept_at: u64
+    /// How far a 3D body goes from its middle.
+    priv reach: f32
     /// The seconds of each movement of a 3D model.
     priv clips: Vec<f32>
     /// The points of a Curve.
@@ -304,7 +306,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
         }
         let s = Step {
             id, scene: n.scene, job: kind.job, formulas: [], from: [Formula.zero() for _ in kind.knobs], glides_on: Vec.filled(kind.knobs.len(), false), looks: g.looks_of(n, kind), lows: [k.low for k in kind.knobs], highs: [k.high for k in kind.knobs], wires: [], drawings: []
-            lines: [], face: Typeface {}, tracks: [0; 4], clips: [], curve: [], sketch: [], modes: [], glides: if kind.job == .Push { Vec.filled(MOST_GLIDES, Glide {}) } else { [] }, track: if kind.job == .Follow { Track.ready() } else { Track {} }, flow: if kind.job is .Flow | .Hero { Flow.ready() } else { Flow.none() }, world: if kind.job == .Physics { World.ready() } else { World {} }, harp: if kind.job == .Strings { Harp.ready() } else { Harp {} }, called: if kind.job == .Hero { word_of(n, "name").trim() } else { "" }, kept: if kind.job == .Hero { Vec.filled(MOST_OF_HERO, stage.Shape {}) } else { [] }, kept_count: 0, kept_at: 0, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, flat: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
+            lines: [], face: Typeface {}, tracks: [0; 4], reach: 1.35, clips: [], curve: [], sketch: [], modes: [], glides: if kind.job == .Push { Vec.filled(MOST_GLIDES, Glide {}) } else { [] }, track: if kind.job == .Follow { Track.ready() } else { Track {} }, flow: if kind.job is .Flow | .Hero { Flow.ready() } else { Flow.none() }, world: if kind.job == .Physics { World.ready() } else { World {} }, harp: if kind.job == .Strings { Harp.ready() } else { Harp {} }, called: if kind.job == .Hero { word_of(n, "name").trim() } else { "" }, kept: if kind.job == .Hero { Vec.filled(MOST_OF_HERO, stage.Shape {}) } else { [] }, kept_count: 0, kept_at: 0, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, flat: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
             values: Vec.filled(kind.knobs.len(), 0.0f32), numbers: Vec.filled(kind.numbers.len(), 0.0f32), drawn: Range { first: 0, count: 0 }
         }
         for k in kind.knobs {
@@ -336,20 +338,22 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
                 _ => { if !choices.is_empty() { s.choice = place } }
             }
         }
-        if kind.job is .Image | .Folder | .Video | .Camera | .Receive | .Shader | .Solid | .Model {
+        if kind.job is .Image | .Folder | .Video | .Camera | .Receive | .Shader | .Solid | .Model | .Letters | .Material {
             s.slot = match kind.job {
                 .Image => Renderer.image_load(word_of(n, "file"))
                 .Folder => Renderer.folder_open(id, word_of(n, "folder"))
                 .Video => Renderer.video_open(id, word_of(n, "file"))
                 .Solid => Renderer.body_make(s.picks[0].to_u32())
                 .Model => Renderer.model_load(word_of(n, "file"))
+                .Letters => standing(word_of(n, "words"), word_of(n, "font"), word_of(n, "style"))
                 .Camera => Renderer.live_open(1, word_of(n, CAMERA))
                 .Receive => Renderer.live_open(0, word_of(n, "source"))
                 _ => NONE
             }
-            let problem = if kind.job == .Shader { load_shader(mut s, word_of(n, "file")) } else if s.slot == NONE { last_native_error() } else { "" }
+            let problem = if kind.job == .Shader { load_shader(mut s, word_of(n, "file"), false) } else if kind.job == .Material { let file = word_of(n, "shader"); if file.is_empty() { "" } else { load_shader(mut s, file, true) } } else if s.slot == NONE { last_native_error() } else { "" }
             if !problem.is_empty() { troubles.push(Trouble { node: id, message: problem }) }
             if kind.job == .Model && s.slot != NONE { s.clips = [c.seconds for c in model_info(s.slot).clips] }
+            if kind.job == .Letters && s.slot != NONE { s.reach = model_info(s.slot).reach }
             if kind.job == .Image && s.slot != NONE { s.aspect = Renderer.image_aspect(s.slot) }
         }
         match kind.job {
@@ -441,14 +445,18 @@ pub fn movers_of(g: Graph) -> Vec<Mover> {
 }
 
 /// Reads, completes and compiles a shader; returns what went wrong, or nothing.
-priv fn load_shader(mut s: Step, file: str) -> str needs { Renderer, std.sys.Fs } {
+priv fn load_shader(mut s: Step, file: str, on_body: bool) -> str needs { Renderer, std.sys.Fs } {
     if file.is_empty() { return "no shader chosen" }
     let source = std.sys.Fs.read_text(file) catch {
         std.sys.IoError { path, kind } => return "could not read $path: $kind",
         std.Malformed { .. } => return "$file is not text",
     }
-    let glsl = wrap_shadertoy(source) catch { NotShadertoy {} => return "$file has no main or mainImage, so it draws nothing" }
-    s.slot = Renderer.shader_load(glsl)
+    let glsl = if on_body {
+        wrap_surface(source) catch { NotSurface {} => return "$file has no surface or mainImage, so it paints nothing" }
+    } else {
+        wrap_shadertoy(source) catch { NotShadertoy {} => return "$file has no main or mainImage, so it draws nothing" }
+    }
+    s.slot = Renderer.shader_load(glsl, if on_body { 1 } else { 0 })
     if s.slot == NONE { last_native_error() } else { "" }
 }
 
@@ -646,10 +654,11 @@ pub fn Player.adopt(mut s: Player, move steps: Vec<Step>) {
                 }
                 steps[i].maths.resume(old.maths)
             }
-            if old.id == steps[i].id && old.job == steps[i].job && old.job is .Image | .Folder | .Video | .Shader | .Model && steps[i].slot == NONE {
+            if old.id == steps[i].id && old.job == steps[i].job && old.job is .Image | .Folder | .Video | .Shader | .Model | .Letters | .Material && steps[i].slot == NONE {
                 steps[i].slot = old.slot
                 steps[i].aspect = old.aspect
                 steps[i].clips = old.clips.clone()
+                steps[i].reach = old.reach
             }
         }
     }
@@ -960,7 +969,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
 }
 
 /// Whether a step only shows in the room of a 3D scene.
-priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material || t.job is .Solid | .Model && !t.flat }
+priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material || t.job is .Solid | .Model | .Letters && !t.flat }
 
 /// Draws the steps of the show, or all the others.
 priv fn draw_steps(mut s: Player, live: bool, music: stage.Music, seconds: f32) needs { Renderer } {
@@ -1567,7 +1576,7 @@ priv fn run_effect(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
         if s.steps[i].slot == NONE { return }
     }
     if job == .Particles { return run_particles(mut s, i, shapes, target, seconds) }
-    if job is .Solid | .Model { return run_body(mut s, i, target, music) }
+    if job is .Solid | .Model | .Letters { return run_body(mut s, i, target, music) }
     if job == .Space { return run_room(mut s, i, target, music) }
     if job == .Tunnel { return run_tunnel(mut s, i, shapes, target) }
     let has_input = shapes.count > 0
@@ -1717,13 +1726,13 @@ pub fn Player.place_of(s: Player, id: u64) -> Option<u64> { if s.step_of(id) is 
 /// A bit for every 3D body in use.
 pub fn Player.bodies(s: Player) -> u64 {
     let places: u64 = 0
-    for t in s.steps { if t.job is .Solid | .Model && t.slot != NONE { places |= 1u64 << t.slot } }
+    for t in s.steps { if t.job is .Solid | .Model | .Letters && t.slot != NONE { places |= 1u64 << t.slot } }
     places
 }
 
 priv fn places_of(steps: [Step], shaders: bool) -> u64 {
     let places: u64 = 0
-    for t in steps { if t.job is .Image | .Text | .Folder | .Video | .Camera | .Receive | .Shader && (t.job == .Shader) == shaders && t.slot != NONE { places |= 1u64 << t.slot } }
+    for t in steps { if t.job is .Image | .Text | .Folder | .Video | .Camera | .Receive | .Shader | .Material && t.job is .Shader | .Material == shaders && t.slot != NONE { places |= 1u64 << t.slot } }
     places
 }
 

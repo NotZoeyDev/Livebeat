@@ -134,7 +134,7 @@ pub fn Sight.shaken(v: Sight, much: f32, time: f32) -> Sight {
 priv fn place_of_body(t: Step) -> (f32, f32, f32) { (t.values[14], t.values[15], t.values[16]) }
 
 /// Whether a step puts a body into a room.
-pub fn Step.is_there(t: Step) -> bool { t.job is .Solid | .Model && !t.skipped && t.slot != NONE && t.values[0] > 0.0 && t.values[1] > 0.0 }
+pub fn Step.is_there(t: Step) -> bool { t.job is .Solid | .Model | .Letters && !t.skipped && t.slot != NONE && t.values[0] > 0.0 && t.values[1] > 0.0 }
 
 /// The view of a 3D camera at step `j`, in the room of step `i`.
 priv fn camera_view(s: Player, i: u64, j: u64, time: f32) -> Sight {
@@ -143,7 +143,7 @@ priv fn camera_view(s: Player, i: u64, j: u64, time: f32) -> Sight {
     let free = s.steps[j].picks[0] == 1
     if free { v.distance = 0.0 }
     let input = std.f32.round(k[8]).to_u64()
-    if input > 0 && input <= s.steps[i].drawings.len() && s.steps[i].drawings[input - 1] is .Some(body) && s.steps[body].job is .Solid | .Model {
+    if input > 0 && input <= s.steps[i].drawings.len() && s.steps[i].drawings[input - 1] is .Some(body) && s.steps[body].job is .Solid | .Model | .Letters {
         let at = place_of_body(s.steps[body])
         if free { v = v.aimed(at) } else { v.x += at.0; v.y += at.1; v.z += at.2 }
     }
@@ -186,14 +186,18 @@ priv fn put_body(mut s: Player, i: u64, target: u64, last: bool, music: stage.Mu
     let shapes = incoming(s, i, 0)
     let source = if taken { as_picture(mut s, shapes, GATHER) } else { 0u32 }
     let (arrange, look) = (s.steps[i].picks[1].to_u32(), s.steps[i].picks[2].to_f32())
-    let posed = put_pose(mut s, i, music)
     let dyed_by_knobs = s.steps[i].job == .Model && s.steps[i].picks[3] == 1
+    let painted = is_painted(s, i)
+    let posed = s.steps[i].job == .Letters || s.steps[i].job == .Model && !s.steps[i].clips.is_empty()
+    let body = Pass {
+        kind: .Solid, target: target.to_u32(), source, second: (if taken { 1u32 } else { 0 }) + (if last { 2u32 } else { 0 }) + arrange * 4 + (if posed { HAS_POSE } else { 0 }) + (if dyed_by_knobs { IN_KNOB_COLOURS } else { 0 }) + (if painted { IS_PAINTED } else { 0 }), first: s.steps[i].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32()
+        a: dyed.hue, b: dyed.spread, c: dyed.colour, d: (dyed.light + dyed.far_light) * 0.5, e: k[9], f: look, g: k[1], h: k[5]
+    }
+    if painted { put_skin(mut s, i, music, body) }
+    let _ = put_pose(mut s, i, music)
     put_material(mut s, i, std.f32.fract(music.beat / 4.0))
     put_place(mut s, i)
-    add_pass(mut s, Pass {
-        kind: .Solid, target: target.to_u32(), source, second: (if taken { 1u32 } else { 0 }) + (if last { 2u32 } else { 0 }) + arrange * 4 + (if posed { HAS_POSE } else { 0 }) + (if dyed_by_knobs { IN_KNOB_COLOURS } else { 0 }), first: s.steps[i].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32()
-        a: dyed.hue, b: dyed.spread, c: dyed.colour, d: (dyed.light + dyed.far_light) * 0.5, e: k[9], f: look, g: k[1], h: k[5]
-    })
+    add_pass(mut s, body)
 }
 
 /// Begins a room: its air, the lamp it has without any other as the camera sees it, and the camera.
@@ -221,7 +225,7 @@ priv fn run_room(mut s: Player, i: u64, target: u64, music: stage.Music) {
     let left: u64 = 0
     for d in s.steps[i].drawings { if d is .Some(j) && s.steps[j].is_there() { left += 1 } }
     // Half a room would never show.
-    if left == 0 || s.pass_count + left * 8 + MOST_LAMPS * 2 + 5 > MAX_PASSES { return }
+    if left == 0 || s.pass_count + left * 14 + MOST_LAMPS * 2 + 5 > MAX_PASSES { return }
     let v = room_view(s, i, music.time)
     let (fog, ambient) = (s.steps[i].values[8], s.steps[i].values[9])
     begin_room(mut s, v, fog, v.distance, v.facing(LAMP), ambient)
@@ -265,7 +269,7 @@ pub fn Player.room_of(s: Player, id: u64, time: f32) -> Option<(Sight, Vec<Thing
             all.push(Thing { id: s.steps[j].id, input: d + 1, x: k[0], y: k[1], z: k[2], reach: 0.3, being: .Lamp, to: if s.steps[j].picks[0] == 1 { .None } else { .Some((k[3], k[4], k[5])) } })
         } else {
             let at = place_of_body(s.steps[j])
-            all.push(Thing { id: s.steps[j].id, input: d + 1, x: at.0, y: at.1, z: at.2, reach: k[0] + (if k[1] > 1.0 { k[2] } else { 0.0 }), being: .Body })
+            all.push(Thing { id: s.steps[j].id, input: d + 1, x: at.0, y: at.1, z: at.2, reach: k[0] * s.steps[j].reach / 1.35 + (if k[1] > 1.0 { k[2] } else { 0.0 }), being: .Body })
         }
     }
     .Some((room_view(s, i, time), all))

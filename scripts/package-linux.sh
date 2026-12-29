@@ -53,7 +53,7 @@ echo '  the app'
 quietly "$BLOOD" build livebeat.main --release -o "$folder/Livebeat"
 
 # Only what is in Git: a node made for one show is nobody else's.
-git -c safe.directory="$root" -c core.quotepath=off ls-files examples nodes stage | grep -v '_tests\.blood$' >"$work/files"
+git -c safe.directory="$root" -c core.quotepath=off ls-files examples nodes stage surfaces | grep -v '_tests\.blood$' >"$work/files"
 while IFS= read -r file; do place "$file" "$folder/$file"; done <"$work/files"
 place AGENTS.md "$folder/AGENTS.md"
 # The picture every new Image node starts with.

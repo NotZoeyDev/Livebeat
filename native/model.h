@@ -29,6 +29,9 @@ typedef struct Model {
     float *rest; // the bones without a movement
     ModelClip *clips;
     uint32_t clip_count;
+    float *letters; // of words: where the middle of each is, which has a bone of its own
+    float middle[3], scale; // brings its corners as they are in the file about as far as 1 from the middle
+    float reach; // how far it goes from the middle, 0 for about 1
     char notes[1024]; // what is missing, a line each
 } Model;
 
@@ -36,6 +39,14 @@ typedef struct Model {
 bool model_reads(const char *path);
 // NULL and an error when it cannot be read. `path` is UTF-8. Takes at most `most` triangles.
 Model *model_read(const char *path, uint32_t most);
+// The shapes after those the systems make themselves, from 0: cylinder, cone, capsule, soft cube, knot, star, heart,
+// landscape. The caller frees them.
+enum { MORE_SHAPES = 8 };
+VizCorner *shape_make(uint32_t which, size_t *count);
+// Words as one model without parts, a line for each of theirs. Its pose is how far the wave is, how high it goes, turns of
+// each letter, how much later the next one is, how far they are apart, and their depth.
+Model *letters_make(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *words, size_t len);
+void letters_pose(const Model *m, const float *pose, float *bones);
 // Frees the pixels, once the graphics card has them.
 void model_let_go_of_pixels(Model *m);
 void model_free(Model *m);
@@ -49,6 +60,15 @@ static inline void set_part(float *set, const ModelPart *p, bool has_drawing) {
     for (int i = 0; i < KINDS_OF_TEXTURE; i++) if (p->textures[i] >= 0 && !(i == OF_COLOR && has_drawing)) pictures |= 1 << i;
     memcpy(set + PART_AT, own, sizeof own);
     set[PART_AT + 11] = (float)pictures;
+}
+// The same for a shader that paints a body: the colour, whether there is a picture with it, and its settings. Without a
+// part the colour is each copy's own.
+static inline void set_skin(float *skin, const Model *m, const ModelPart *p, const float *set, const float *given, bool has_drawing) {
+    const float own[] = {p ? p->color[0] : 0, p ? p->color[1] : 0, p ? p->color[2] : 0, p ? p->color[3] : -1, has_drawing ? 1 : p && p->textures[OF_COLOR] >= 0 ? 2 : 0, set[3], set[2], 0};
+    memcpy(skin, own, sizeof own);
+    memcpy(skin + SKIN_GIVEN, given, (SKIN_FLOATS - SKIN_GIVEN) * sizeof(float));
+    const float at[] = {m ? m->middle[0] : 0, m ? m->middle[1] : 0, m ? m->middle[2] : 0, m && m->scale > 0 ? m->scale : 1};
+    memcpy(skin + SKIN_PLACE, at, sizeof at);
 }
 // The movements and what is missing, as lines of text.
 uint64_t model_about(const Model *m, uint8_t *out, size_t cap);

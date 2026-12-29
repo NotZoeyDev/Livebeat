@@ -40,8 +40,8 @@ enum { SET_PLACE, MORE_PLACE, DRAW_PLACE, BONE_PLACE, PLACES };
 
 static const float FRAME_BUDGET = 0.93f; // of the time a frame lasts
 
-typedef enum { SHAPE_VERTEX, BAND_VERTEX, SCREEN_VERTEX, SPARK_VERTEX, SOLID_VERTEX, VERTICES } Vertex;
-static const char *const vertex_names[VERTICES] = {"shape_vertex", "band_vertex", "screen_vertex", "spark_vertex", "solid_vertex"};
+typedef enum { SHAPE_VERTEX, BAND_VERTEX, SCREEN_VERTEX, SPARK_VERTEX, SOLID_VERTEX, SKIN_VERTEX, VERTICES } Vertex;
+static const char *const vertex_names[VERTICES] = {"shape_vertex", "band_vertex", "screen_vertex", "spark_vertex", "solid_vertex", "skin_vertex"};
 // The effects by their pass, then those no pass names.
 enum { SHAPE = VIZ_KINDS, SPARK, SOLID, SHRINK, STRETCH, SHOW, FRAGMENTS };
 static const char *const fragment_names[FRAGMENTS] = {
@@ -89,6 +89,8 @@ static struct {
     Cloud clouds[VIZ_CLOUDS]; // particles, made when a node first has some
     Picture many; // the bodies before their edges are smoothed
     ID3D11DepthStencilView *many_depth;
+    Picture skins[2]; // what shaders paint on the body that comes next: its colour and depth, and what it is made of
+    ID3D11DepthStencilView *skin_depth;
     Picture shadow; // how far the light of a lamp gets, made when one first throws a shadow
     ID3D11DepthStencilView *shadow_depth;
     Picture low; // shaders at less than full size draw here first
@@ -327,7 +329,9 @@ static char *without_mips(const char *hlsl) {
     return made;
 }
 
-uint64_t viz_shader_load(const uint8_t *glsl, size_t glsl_len) {
+// Direct3D puts any vertices before a pixel shader, so one for a body is no different here.
+uint64_t viz_shader_load(const uint8_t *glsl, size_t glsl_len, uint32_t on_body) {
+    (void)on_body;
     // Only the window thread loads shaders.
     uint64_t place = UINT64_MAX;
     for (int i = VIZ_SHADERS - 1; i >= 0; i--) {
@@ -608,6 +612,8 @@ void viz_close(void) {
     }
     picture_free(&viz.many);
     RELEASE(viz.many_depth);
+    for (int i = 0; i < 2; i++) picture_free(&viz.skins[i]);
+    RELEASE(viz.skin_depth);
     picture_free(&viz.shadow);
     RELEASE(viz.shadow_depth);
     Picture *rest[] = {&viz.low, &viz.sound, &viz.target, &viz.black, &viz.clear, &viz.letters, &viz.cue};
@@ -795,7 +801,7 @@ typedef struct {
     ID3D11PixelShader *shaders[VIZ_SHADERS];
     Picture slots[VIZ_SLOTS]; // the images and media held, the others only borrowed
     float screens;
-    float more[24]; // of the last VIZ_MORE, and of the two before
+    float more[MORE_FLOATS]; // of the last VIZ_MORE, and of those before
     float view[ROOM_FLOATS]; // the room bodies are in now, `ViewSettings` in the shader
     float dark[ROOM_FLOATS]; // the same room as the lamp with a shadow sees it
     bool in_room; // whether one is in it already
@@ -1070,6 +1076,57 @@ static void draw_shadow(Frame *frame, const VizPass *pass) {
     body_drop(body);
 }
 
+static bool make_skins(void) {
+    if (viz.skin_depth && viz.skins[0].width == viz.width && viz.skins[0].height == viz.height) return true;
+    for (int i = 0; i < 2; i++) picture_free(&viz.skins[i]);
+    RELEASE(viz.skin_depth);
+    const D3D11_TEXTURE2D_DESC wanted = {.Width = viz.width, .Height = viz.height, .MipLevels = 1, .ArraySize = 1, .Format = DXGI_FORMAT_D32_FLOAT, .SampleDesc.Count = 1, .BindFlags = D3D11_BIND_DEPTH_STENCIL};
+    ID3D11Texture2D *depth = NULL;
+    if (picture_make(&viz.skins[0], SCENE_FORMAT, viz.width, viz.height, FOR_DRAWING, NULL, 0) && picture_make(&viz.skins[1], SCENE_FORMAT, viz.width, viz.height, FOR_DRAWING, NULL, 0)
+        && SUCCEEDED(ID3D11Device_CreateTexture2D(win.device, &wanted, NULL, &depth))) ID3D11Device_CreateDepthStencilView(win.device, (ID3D11Resource *)depth, NULL, &viz.skin_depth);
+    RELEASE(depth);
+    return viz.skin_depth;
+}
+
+// Lets a shader, by its place in `target`, paint the body that comes next, as the camera sees it.
+static void draw_skin(Frame *frame, const VizPass *pass) {
+    if (!make_skins()) return;
+    begin_pass(NULL, NULL, viz.width, viz.height, false);
+    for (int i = 0; i < 2; i++) ID3D11DeviceContext_ClearRenderTargetView(DC, viz.skins[i].target, nothing);
+    ID3D11DeviceContext_ClearDepthStencilView(DC, viz.skin_depth, D3D11_CLEAR_DEPTH, 1.0f, 0);
+    Body *body = body_hold(pass->first);
+    ID3D11PixelShader *shader = pass->target < VIZ_SHADERS ? frame->shaders[pass->target] : NULL;
+    if (body && shader && pass->count > 0) {
+        float set[BODY_FLOATS] = {0}, skin[SKIN_FLOATS];
+        memcpy(set, pass->set, sizeof pass->set);
+        set[ARRANGED] = (float)(pass->second >> 2 & 7);
+        set[IS_POSED] = (float)put_bones(frame, body, pass, SKIN_POSE);
+        memcpy(frame->view + PLACE_AT, frame->more, sizeof pass->set);
+        set_constants(viz.settings[SET_PLACE], set, sizeof set);
+        set_constants(viz.settings[MORE_PLACE], frame->view, sizeof frame->view);
+        ID3D11RenderTargetView *const both[2] = {viz.skins[0].target, viz.skins[1].target};
+        ID3D11DeviceContext_OMSetRenderTargets(DC, 2, both, viz.skin_depth);
+        ID3D11DeviceContext_OMSetDepthStencilState(DC, viz.nearest, 0);
+        ID3D11DeviceContext_VSSetShaderResources(DC, AT_SHAPES, 1, &body->view);
+        ID3D11DeviceContext_PSSetConstantBuffers(DC, SKIN_BINDING, 1, &viz.uniforms);
+        ID3D11DeviceContext_PSSetSamplers(DC, SKIN_BINDING + 1, 1, &viz.samplers[3]);
+        set_state(SKIN_VERTEX, shader, false, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        const bool taken = pass->second & 1;
+        const Model *model = !body->model || body->model->part_count == 0 || pass->second & IN_KNOB_COLOURS ? NULL : body->model;
+        for (uint32_t i = 0; i < (model ? model->part_count : 1); i++) {
+            const ModelPart *part = model ? &model->parts[i] : NULL;
+            set_skin(skin, body->model, part, set, frame->more + 8, taken);
+            set_constants(viz.uniforms, skin, sizeof skin);
+            read_picture(SKIN_BINDING + 1, taken ? &frame->slots[pass->source] : skin[SKIN_HAS] > 0 ? &body->textures[part->textures[OF_COLOR]] : &viz.black);
+            set_draw(part ? part->first : 0, 0, 0);
+            ID3D11DeviceContext_DrawInstanced(DC, part ? part->count : body->corners, pass->count, 0, 0);
+        }
+        ID3D11DeviceContext_OMSetDepthStencilState(DC, viz.no_depth, 0);
+        ID3D11DeviceContext_OMSetRenderTargets(DC, 0, NULL, NULL);
+    }
+    body_drop(body);
+}
+
 // The settings are `ViewSettings` in the shader, gathered from the passes before. Its own: hue, rainbow, colour, light, width of the lines, look, how many, stagger.
 static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target) {
     Body *body = body_hold(pass->first);
@@ -1083,6 +1140,7 @@ static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target
     set[IS_TAKEN] = (float)(pass->second & 1);
     set[PIXEL_IN_POINTS] = (float)CANVAS_HEIGHT / (float)viz.height;
     set[ARRANGED] = (float)(pass->second >> 2 & 7);
+    set[PAINTED] = pass->second & IS_PAINTED && viz.skin_depth ? 1 : 0;
     memcpy(frame->view + PLACE_AT, frame->more, sizeof pass->set);
     memcpy(frame->view + MATERIAL_AT, frame->more + 8, 7 * sizeof(float));
     // Lines and clear bodies hide nothing behind them.
@@ -1096,7 +1154,8 @@ static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target
         ID3D11DeviceContext_VSSetShaderResources(DC, AT_SHAPES, 1, &body->view);
         read_picture(0, &frame->slots[pass->source]);
         read_picture(1, &viz.shadow);
-        const Model *model = pass->second & IN_KNOB_COLOURS ? NULL : body->model;
+        if (set[PAINTED] > 0) for (uint32_t i = 0; i < 2; i++) read_picture(5 + i, &viz.skins[i]);
+        const Model *model = !body->model || body->model->part_count == 0 || pass->second & IN_KNOB_COLOURS ? NULL : body->model;
         // Glass and the like after what one sees through it.
         for (int clear = 0; clear < (model ? 2 : 1); clear++) {
             const bool over = lines_only || clear;
@@ -1123,11 +1182,11 @@ static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target
 
 static void run_pass(Frame *frame, const VizPass *pass) {
     bool finishing = pass->kind == VIZ_FINISH;
-    if (pass->kind >= VIZ_KINDS || pass->source >= VIZ_SLOTS || pass->second >= VIZ_SLOTS) return;
+    if (pass->kind >= VIZ_KINDS || pass->source >= VIZ_SLOTS || (pass->second >= VIZ_SLOTS && pass->kind != VIZ_SOLID && pass->kind != VIZ_SKIN)) return;
     if (finishing && pass->target && !viz.cue.view) return;
     if (pass->kind == VIZ_STIR) return stir(frame, pass);
     if (pass->kind == VIZ_MORE) {
-        memmove(frame->more + 8, frame->more, 2 * sizeof pass->set);
+        memmove(frame->more + 8, frame->more, sizeof frame->more - sizeof pass->set);
         memcpy(frame->more, pass->set, sizeof pass->set);
         return;
     }
@@ -1149,6 +1208,7 @@ static void run_pass(Frame *frame, const VizPass *pass) {
     }
     if (pass->kind == VIZ_DARK) return begin_shadow(frame, pass);
     if (pass->kind == VIZ_SHADE) return draw_shadow(frame, pass);
+    if (pass->kind == VIZ_SKIN) return draw_skin(frame, pass);
     if (!finishing && (pass->target < VIZ_FIRST_PICTURE || pass->target >= VIZ_SLOTS)) return;
     const Picture *target = finishing ? (pass->target ? &viz.cue : &viz.target) : &viz.pictures[pass->target - VIZ_FIRST_PICTURE];
     if (pass->kind == VIZ_DRAW) return draw_shapes(frame, pass, target);
@@ -1166,7 +1226,7 @@ static void run_pass(Frame *frame, const VizPass *pass) {
     if (soft) shrink(source, copies);
     begin_on(target, false);
     set_constants(viz.settings[SET_PLACE], pass->set, sizeof pass->set);
-    if (pass->kind == VIZ_TUNNEL) set_constants(viz.settings[MORE_PLACE], frame->more, sizeof frame->more);
+    if (pass->kind == VIZ_TUNNEL) set_constants(viz.settings[MORE_PLACE], frame->more, sizeof pass->set);
     set_draw(0, 0, 0);
     read_picture(0, source);
     if (soft) for (uint32_t i = 0; i < BLOOM_LEVELS; i++) read_picture(i + 1, &viz.bloom[i]);

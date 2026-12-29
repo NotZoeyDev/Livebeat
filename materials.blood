@@ -12,6 +12,8 @@ priv const SUN: u64 = 0
 priv const SPOT: u64 = 2
 /// The place of the floor among the shapes. It lies under everything, so it only catches shadows.
 priv const GROUND: u64 = 6
+/// The same for hills, which lie under everything too.
+priv const HILLS: u64 = 14
 
 /// The material of the body at step `i`, if it has one.
 priv fn material_of(s: Player, i: u64) -> Option<u64> { if s.steps[i].drawings.len() > 1 && s.steps[i].drawings[1] is .Some(j) && s.steps[j].job == .Material && !s.steps[j].skipped { .Some(j) } else { .None } }
@@ -65,7 +67,7 @@ priv fn light_room(mut s: Player, i: u64, v: Sight, music: stage.Music) {
 }
 
 /// Whether a body throws a shadow.
-priv fn throws_shadow(s: Player, j: u64) -> bool { s.steps[j].is_there() && !is_see_through(s, j) && !(s.steps[j].job == .Solid && s.steps[j].picks[0] == GROUND) }
+priv fn throws_shadow(s: Player, j: u64) -> bool { s.steps[j].is_there() && !is_see_through(s, j) && !(s.steps[j].job == .Solid && s.steps[j].picks[0] is GROUND | HILLS) }
 
 /// What the light at step `j` sees of the room at step `i`: from where a spot is, or for the sun from outside, just
 /// wide enough for all that throws a shadow.
@@ -75,7 +77,7 @@ priv fn light_sight(s: Player, i: u64, j: u64) -> Option<Sight> {
     for d in s.steps[i].drawings {
         let .Some(b) = d else { continue }
         if !throws_shadow(s, b) { continue }
-        let (p, r) = (place_of_body(s.steps[b]), s.steps[b].values[0] * 1.35 + (if s.steps[b].values[1] > 1.0 { s.steps[b].values[2] * 1.3 } else { 0.0 }))
+        let (p, r) = (place_of_body(s.steps[b]), s.steps[b].values[0] * s.steps[b].reach + (if s.steps[b].values[1] > 1.0 { s.steps[b].values[2] * 1.3 } else { 0.0 }))
         low = (std.f32.min(low.0, p.0 - r), std.f32.min(low.1, p.1 - r), std.f32.min(low.2, p.2 - r))
         high = (std.f32.max(high.0, p.0 + r), std.f32.max(high.1, p.1 + r), std.f32.max(high.2, p.2 + r))
     }

@@ -11,7 +11,7 @@ pub const GOES_ON: [str; 2] = ["on and on", "by position"]
 pub struct Clip { pub name: str, pub seconds: f32 }
 
 /// What a model has to say for itself: its movements, and what is missing.
-pub struct ModelInfo { pub clips: Vec<Clip> = [], pub notes: Vec<str> = [] }
+pub struct ModelInfo { pub clips: Vec<Clip> = [], pub notes: Vec<str> = [], pub reach: f32 = 1.35 }
 
 /// Whether a file of this name brings its own colours.
 pub fn brings_colours(file: str) -> bool { let name = file.lower(); [".fbx", ".gltf", ".glb"].any { end => name.ends_with(end) } }
@@ -21,6 +21,7 @@ pub fn read_info(text: str) -> ModelInfo {
     for line in text.lines() {
         let part = line.split("\t")
         if part.len() == 3 && part[0] == "clip" { info.clips.push(Clip { name: part[1].clone(), seconds: (std.num.parse_f64(part[2]) ?? 0.0).to_f32() }) }
+        if part.len() == 2 && part[0] == "reach" { info.reach = (std.num.parse_f64(part[1]) ?? 1.35).to_f32() }
         if part.len() == 2 && part[0] == "note" { info.notes.push(part[1].clone()) }
     }
     info
@@ -31,6 +32,18 @@ pub fn model_info(place: u64) -> ModelInfo needs { Renderer } {
     let buffer: Vec<u8> = Vec.filled(8192, 0u8)
     let len = Renderer.model_about(place, mut buffer)
     read_info(native_text(buffer, len))
+}
+
+/// Fonts to take where nobody chose one, as not every computer has the same.
+priv const PLAIN_FONTS: [str; 6] = ["Arial", "Helvetica Neue", "Helvetica", "Liberation Sans", "DejaVu Sans", "Noto Sans"]
+
+/// Words as a body, and its place.
+priv fn standing(words: str, font: str, style: str) -> u64 needs { Renderer } {
+    let how = (STYLES_OF_FONT.find_index { x => x == style } ?? 0).to_u32()
+    if !font.is_empty() { return Renderer.words_load(font, how, words) }
+    let room: Vec<f32> = Vec.filled(4096 * 3, 0.0f32)
+    for name in PLAIN_FONTS { if Renderer.font_outline(name, how, "A", mut room) > 0 { return Renderer.words_load(name, how, words) } }
+    NONE
 }
 
 /// The movement `knob` asks for, from 1, the one it is on the way to, and how far. 0 is to stand still. Both count
@@ -53,6 +66,12 @@ pub fn second_of(seconds: f32, beats: f32, position: f32, goes: bool, beat: f32,
 
 /// Adds the pass with where a model is in its movements, and says whether it has any.
 priv fn put_pose(mut s: Player, i: u64, music: stage.Music) -> bool {
+    if s.steps[i].job == .Letters {
+        let k = s.steps[i].values.view_of()
+        let pass = Pass { kind: .More, a: std.f32.fract(k[20]), b: k[19], c: k[21], d: k[22], e: k[23], f: k[18] }
+        add_pass(mut s, pass)
+        return true
+    }
     let count = s.steps[i].clips.len()
     if s.steps[i].job != .Model || count == 0 { return false }
     let k = [s.steps[i].values[18], s.steps[i].values[19], s.steps[i].values[20]]
@@ -66,3 +85,5 @@ priv fn put_pose(mut s: Player, i: u64, music: stage.Music) -> bool {
 /// Has a pose in the pass before, and colours from the knobs: `HAS_POSE` and `IN_KNOB_COLOURS` in `native/viz.h`.
 priv const HAS_POSE: u32 = 32
 priv const IN_KNOB_COLOURS: u32 = 64
+/// Painted by a shader in the passes before.
+priv const IS_PAINTED: u32 = 128

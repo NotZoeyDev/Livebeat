@@ -64,7 +64,7 @@ typedef struct {
 enum {
     VIZ_DRAW, VIZ_TRAILS, VIZ_GLOW, VIZ_VIGNETTE, VIZ_MASK, VIZ_SHADER, VIZ_FINISH, VIZ_BLEND, VIZ_COLOUR, VIZ_KALEIDOSCOPE,
     VIZ_BLUR, VIZ_SPLIT, VIZ_MIRROR, VIZ_GLITCH, VIZ_GRADIENT,
-    VIZ_STIR, VIZ_SPARKS, VIZ_MORE, VIZ_SPACE, VIZ_LAMP, VIZ_DARK, VIZ_SHADE, VIZ_SOLID, VIZ_TUNNEL,
+    VIZ_STIR, VIZ_SPARKS, VIZ_MORE, VIZ_SPACE, VIZ_LAMP, VIZ_DARK, VIZ_SHADE, VIZ_SKIN, VIZ_SOLID, VIZ_TUNNEL,
     VIZ_PIXELATE, VIZ_HALFTONE, VIZ_ASCII, VIZ_EDGES, VIZ_POSTERIZE, VIZ_RECOLOUR, VIZ_WARP, VIZ_DISPLACE, VIZ_TILES, VIZ_TV, VIZ_RAYS, VIZ_CUT, VIZ_FEEDBACK, VIZ_KINDS
 };
 typedef struct {
@@ -76,6 +76,7 @@ typedef struct {
     // one lamp, which sees the room as its settings say; the two VIZ_MORE before are `shadow_x` and on in the shaders. Each
     // VIZ_SHADE is a body that throws it, and each VIZ_SOLID one that shows, after its material and its place in two
     // VIZ_MORE: which body, how many, and in `second` 1 if `source` goes on it, 2 if it is the last, and its arrangement times 4.
+    // VIZ_SKIN lets a shader, by its place in `target`, paint the body of the VIZ_SOLID right after it.
     // With HAS_POSE there is one more VIZ_MORE before those, `pose` in native/model.h.
     float set[8];          // the effect's settings
 } VizPass;
@@ -158,8 +159,8 @@ uint64_t viz_osc_start(uint32_t port);
 uint64_t viz_osc_take(uint8_t *out, size_t cap, float *value, size_t value_cap);
 
 // Compiles complete Vulkan GLSL for VIZ_SHADER passes, or finds it again. Returns its place,
-// UINT64_MAX on failure.
-uint64_t viz_shader_load(const uint8_t *glsl, size_t glsl_len);
+// UINT64_MAX on failure. With `on_body` it paints bodies for VIZ_SKIN passes, see surfaces.blood.
+uint64_t viz_shader_load(const uint8_t *glsl, size_t glsl_len, uint32_t on_body);
 void viz_shader_keep(uint64_t places);
 
 // Main thread. A camera or, without `is_camera`, what another app sends through Syphon, by its name. It is one slot
@@ -304,7 +305,10 @@ uint64_t viz_probe(const uint8_t *name, size_t name_len, double seconds, const u
 // The place of a body, UINT64_MAX when there is none: one of those made here, or read from a file. Window thread only.
 uint64_t viz_body_make(uint32_t which);
 uint64_t viz_model_load(const uint8_t *path, size_t path_len);
-// The movements of a model, as lines of `clip`, its name and its seconds, and `note` with what is missing. Tabs between.
+// The same for words in a font, letters with a depth. Lines are apart by a line break.
+uint64_t viz_words_load(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *words, size_t words_len);
+// The movements of a model, as lines of `clip`, its name and its seconds, `note` with what is missing, and `reach`, how
+// far words go from their middle. Tabs between.
 uint64_t viz_model_about(uint64_t place, uint8_t *out, size_t cap);
 // Lets go of all whose bit is not set.
 void viz_model_keep(uint64_t places);
@@ -313,7 +317,11 @@ void viz_model_keep(uint64_t places);
 enum { PLACE_AT = 16, MATERIAL_AT = 24, LAMP_COUNT = 31, SHADOW_AT = 32, SHADOW_LAMP = 46, LAMPS = 48, MOST_LAMPS = 8, ROOM_FLOATS = LAMPS + MOST_LAMPS * 16 };
 enum { SHADOW_SIZE = 2048 }; // also in the shaders
 // Places in `SolidSettings` of the shaders, and what `second` of a VIZ_SOLID or VIZ_SHADE says besides.
-enum { IS_TAKEN = 8, PIXEL_IN_POINTS, ARRANGED, IS_POSED, PART_AT, BODY_FLOATS = 24, HAS_POSE = 32, IN_KNOB_COLOURS = 64 };
+enum { IS_TAKEN = 8, PIXEL_IN_POINTS, ARRANGED, IS_POSED, PART_AT, PAINTED = 24, BODY_FLOATS = 28, HAS_POSE = 32, IN_KNOB_COLOURS = 64, IS_PAINTED = 128 };
+// Places in `VizSkin` of surfaces.blood, and what the passes before a VIZ_SKIN are, newest first: where the body is, three
+// with what a shader can use, and the pose.
+enum { SKIN_HAS = 4, SKIN_LIGHT = 5, SKIN_COLOUR = 6, SKIN_GIVEN = 8, SKIN_PLACE = 28, SKIN_FLOATS = 32, SKIN_POSE = 32, MORE_FLOATS = 40 };
+enum { SKIN_BINDING = 8 }; // of `VizSkin`; its picture is the next
 
 // Whether what is behind a body shows through its material: some clearness, glass or a hologram.
 static inline bool is_clear(const float *view) { return view[MATERIAL_AT + 3] > 0 || view[MATERIAL_AT + 5] == 2 || view[MATERIAL_AT + 5] == 4; }

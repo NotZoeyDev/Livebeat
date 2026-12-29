@@ -79,7 +79,7 @@ try {
     foreach ($name in 'msvcp140', 'vcruntime140', 'vcruntime140_1') { Place "$runtime/$name.dll" "$name.dll" }
 
     # Only what is in Git: a node made for one show is nobody else's.
-    foreach ($file in Run git -c core.quotepath=off ls-files examples nodes stage) { if ($file -notlike '*_tests.blood') { Place "$root/$file" $file } }
+    foreach ($file in Run git -c core.quotepath=off ls-files examples nodes stage surfaces) { if ($file -notlike '*_tests.blood') { Place "$root/$file" $file } }
     Place "$root/AGENTS.md" 'AGENTS.md'
     # The picture every new Image node starts with.
     Place "$root/images/livebeat.png" 'images/livebeat.png'

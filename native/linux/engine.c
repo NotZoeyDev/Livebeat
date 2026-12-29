@@ -42,8 +42,8 @@ enum { SLOT = 48 }; // smaller blocks of settings are filled up to this
 
 static const float FRAME_BUDGET = 0.93f; // of the time a frame lasts
 
-typedef enum { SHAPE_VERTEX, BAND_VERTEX, SCREEN_VERTEX, SPARK_VERTEX, SOLID_VERTEX, VERTICES } Vertex;
-static const char *const vertex_names[VERTICES] = {"shape_vertex", "band_vertex", "screen_vertex", "spark_vertex", "solid_vertex"};
+typedef enum { SHAPE_VERTEX, BAND_VERTEX, SCREEN_VERTEX, SPARK_VERTEX, SOLID_VERTEX, SKIN_VERTEX, VERTICES } Vertex;
+static const char *const vertex_names[VERTICES] = {"shape_vertex", "band_vertex", "screen_vertex", "spark_vertex", "solid_vertex", "skin_vertex"};
 // The effects by their pass, then those no pass names.
 enum { SHAPE = VIZ_KINDS, SPARK, SOLID, SHRINK, STRETCH, SHOW, FRAGMENTS };
 static const char *const fragment_names[FRAGMENTS] = {
@@ -81,10 +81,10 @@ typedef struct {
 } Flight;
 
 static struct {
-    VkDescriptorSetLayout set, shader_set;
-    VkPipelineLayout layout, shader_layout;
+    VkDescriptorSetLayout set, shader_set, skin_set;
+    VkPipelineLayout layout, shader_layout, skin_layout;
     VkSampler samplers[4], repeat; // as numbered in scene.hlsl; the last one is for shaders
-    VkShaderModule screen_vertex, show_fragment;
+    VkShaderModule screen_vertex, skin_vertex, show_fragment;
     VkPipeline pipelines[PIPELINES], stir;
     PFN_vkCmdPushDescriptorSetKHR push;
     size_t slot; // how far apart constants have to be
@@ -95,6 +95,8 @@ static struct {
     Picture *bloom[BLOOM_LEVELS];
     Buffer clouds[VIZ_CLOUDS]; // particles, made when a node first has some
     struct { VkImage image; VkDeviceMemory memory; VkImageView view; } many, many_depth; // the bodies before their edges are smoothed
+    Picture *skins[2]; // what shaders paint on the body that comes next: its colour and depth, and what it is made of
+    Picture skin_depth;
     Picture shadow; // how far the light of a lamp gets, made when one first throws a shadow
     Picture *low; // shaders at less than full size draw here first
     Picture *sound, *target, *black, *clear, *letters;
@@ -395,6 +397,7 @@ typedef struct {
     bool strip, over; // premultiplied, so one state both covers and adds light
     enum { NO_DEPTH, NEAREST, ALL } depth; // which of the bodies in a pixel show: any, the nearest, or all in front of that
     bool dark; // only how deep things are, for a shadow
+    bool skin; // into both of `skins`
     VkPipeline made;
 } Plan;
 
@@ -410,7 +413,7 @@ static void plan_one(void *context) {
     };
     const VkDynamicState moving[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     const VkPipelineRenderingCreateInfo into = {
-        VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = p->dark ? 0 : 1, .pColorAttachmentFormats = &p->format, .depthAttachmentFormat = p->depth ? DEPTH_FORMAT : VK_FORMAT_UNDEFINED,
+        VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = p->dark ? 0 : p->skin ? 2 : 1, .pColorAttachmentFormats = (VkFormat[2]){p->format, p->format}, .depthAttachmentFormat = p->depth ? DEPTH_FORMAT : VK_FORMAT_UNDEFINED,
     };
     const VkGraphicsPipelineCreateInfo all = {
         VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &into, .stageCount = p->dark ? 1 : 2, .pStages = stages, .layout = p->layout,
@@ -418,9 +421,9 @@ static void plan_one(void *context) {
         .pInputAssemblyState = &(VkPipelineInputAssemblyStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = p->strip ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST},
         .pViewportState = &(VkPipelineViewportStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1},
         .pRasterizationState = &(VkPipelineRasterizationStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE, .lineWidth = 1.0f},
-        .pMultisampleState = &(VkPipelineMultisampleStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = p->depth && !p->dark ? SOLID_SAMPLES : VK_SAMPLE_COUNT_1_BIT},
+        .pMultisampleState = &(VkPipelineMultisampleStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = p->depth && !p->dark && !p->skin ? SOLID_SAMPLES : VK_SAMPLE_COUNT_1_BIT},
         .pDepthStencilState = &(VkPipelineDepthStencilStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO, .depthTestEnable = p->depth != NO_DEPTH, .depthWriteEnable = p->depth == NEAREST, .depthCompareOp = p->depth == NO_DEPTH ? VK_COMPARE_OP_ALWAYS : VK_COMPARE_OP_LESS},
-        .pColorBlendState = &(VkPipelineColorBlendStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = p->dark ? 0 : 1, .pAttachments = &blend},
+        .pColorBlendState = &(VkPipelineColorBlendStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = p->dark ? 0 : p->skin ? 2 : 1, .pAttachments = (VkPipelineColorBlendAttachmentState[2]){blend, blend}},
         .pDynamicState = &(VkPipelineDynamicStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = 2, .pDynamicStates = moving},
     };
     if (vkCreateGraphicsPipelines(gpu.device, VK_NULL_HANDLE, 1, &all, NULL, &p->made) != VK_SUCCESS) p->made = VK_NULL_HANDLE;
@@ -493,10 +496,11 @@ static bool make_shaders(void) {
             ok = false;
         }
     }
-    // These two are needed again, for shaders and for the output's window.
+    // These are needed again, for shaders and for the output's window.
     viz.screen_vertex = builds[SCREEN_VERTEX].made;
+    viz.skin_vertex = builds[SKIN_VERTEX].made;
     viz.show_fragment = builds[VERTICES + SHOW].made;
-    for (int i = 0; i < BUILDS; i++) if (builds[i].made && i != SCREEN_VERTEX && i != VERTICES + SHOW) vkDestroyShaderModule(gpu.device, builds[i].made, NULL);
+    for (int i = 0; i < BUILDS; i++) if (builds[i].made && i != SCREEN_VERTEX && i != SKIN_VERTEX && i != VERTICES + SHOW) vkDestroyShaderModule(gpu.device, builds[i].made, NULL);
     return ok;
 }
 
@@ -513,7 +517,7 @@ static void shader_drop(Shader *s) {
     free(s);
 }
 
-uint64_t viz_shader_load(const uint8_t *glsl, size_t glsl_len) {
+uint64_t viz_shader_load(const uint8_t *glsl, size_t glsl_len, uint32_t on_body) {
     // Only the window thread loads shaders.
     uint64_t place = UINT64_MAX;
     for (int i = VIZ_SHADERS - 1; i >= 0; i--) {
@@ -540,6 +544,13 @@ uint64_t viz_shader_load(const uint8_t *glsl, size_t glsl_len) {
     uint32_t *words = viz_spirv(s->source, NULL, 'f', &count);
     if (words) {
         Plan p = {.vertex = viz.screen_vertex, .fragment = module_of(words, count), .vertex_name = vertex_names[SCREEN_VERTEX], .fragment_name = "main", .layout = viz.shader_layout, .format = SCENE_FORMAT};
+        if (on_body) {
+            p.vertex = viz.skin_vertex;
+            p.vertex_name = vertex_names[SKIN_VERTEX];
+            p.layout = viz.skin_layout;
+            p.depth = NEAREST;
+            p.skin = true;
+        }
         if (p.fragment) plan_one(&p);
         if (p.fragment) vkDestroyShaderModule(gpu.device, p.fragment, NULL);
         s->pipeline = p.made;
@@ -698,9 +709,18 @@ static bool make_states(void) {
     count = 0;
     for (int i = 0; i < VIZ_CHANNELS; i++) PLACE(i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, &viz.repeat);
     PLACE(VIZ_UNIFORM_BINDING, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, NULL);
-    #undef PLACE
     set.bindingCount = count;
     ok = ok && vkCreateDescriptorSetLayout(gpu.device, &set, NULL, &viz.shader_set) == VK_SUCCESS;
+    // Those of surfaces.blood, with what the vertices of a body need.
+    count = 0;
+    for (int i = 0; i < PLACES; i++) PLACE(i, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, NULL);
+    PLACE(AT_SHAPES, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, NULL);
+    PLACE(SKIN_BINDING, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, NULL);
+    PLACE(SKIN_BINDING + 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, &viz.repeat);
+    #undef PLACE
+    set.bindingCount = count;
+    ok = ok && vkCreateDescriptorSetLayout(gpu.device, &set, NULL, &viz.skin_set) == VK_SUCCESS;
+    ok = ok && vkCreatePipelineLayout(gpu.device, &(VkPipelineLayoutCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &viz.skin_set}, NULL, &viz.skin_layout) == VK_SUCCESS;
     ok = ok && vkCreatePipelineLayout(gpu.device, &(VkPipelineLayoutCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &viz.set}, NULL, &viz.layout) == VK_SUCCESS;
     ok = ok && vkCreatePipelineLayout(gpu.device, &(VkPipelineLayoutCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &viz.shader_set}, NULL, &viz.shader_layout) == VK_SUCCESS;
     const VkSemaphoreTypeCreateInfo counting = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE};
@@ -798,6 +818,16 @@ static void free_shadow(void) {
     viz.shadow.memory = VK_NULL_HANDLE;
 }
 
+static void free_skins(void) {
+    for (int i = 0; i < 2; i++) picture_swap(&viz.skins[i], NULL);
+    if (viz.skin_depth.view) vkDestroyImageView(gpu.device, viz.skin_depth.view, NULL);
+    if (viz.skin_depth.image) vkDestroyImage(gpu.device, viz.skin_depth.image, NULL);
+    if (viz.skin_depth.memory) vkFreeMemory(gpu.device, viz.skin_depth.memory, NULL);
+    viz.skin_depth.view = VK_NULL_HANDLE;
+    viz.skin_depth.image = VK_NULL_HANDLE;
+    viz.skin_depth.memory = VK_NULL_HANDLE;
+}
+
 static void free_many(void) {
     if (viz.many.view) vkDestroyImageView(gpu.device, viz.many.view, NULL);
     if (viz.many.image) vkDestroyImage(gpu.device, viz.many.image, NULL);
@@ -822,6 +852,7 @@ uint64_t viz_resize(uint32_t width, uint32_t height) {
         // The rest is made again when a frame needs it.
         for (int i = 0; i < VIZ_PICTURES; i++) picture_swap(&viz.pictures[i], NULL);
         free_many();
+        free_skins();
         picture_swap(&viz.low, NULL);
         picture_swap(&viz.cue, NULL);
         share_format(width, height, 0);
@@ -849,11 +880,13 @@ void viz_close(void) {
         for (int i = 0; i < PIPELINES; i++) if (viz.pipelines[i]) vkDestroyPipeline(gpu.device, viz.pipelines[i], NULL);
         if (viz.stir) vkDestroyPipeline(gpu.device, viz.stir, NULL);
         if (viz.screen_vertex) vkDestroyShaderModule(gpu.device, viz.screen_vertex, NULL);
+        if (viz.skin_vertex) vkDestroyShaderModule(gpu.device, viz.skin_vertex, NULL);
         if (viz.show_fragment) vkDestroyShaderModule(gpu.device, viz.show_fragment, NULL);
         for (int i = 0; i < VIZ_PICTURES; i++) picture_swap(&viz.pictures[i], NULL);
         for (int i = 0; i < BLOOM_LEVELS; i++) picture_swap(&viz.bloom[i], NULL);
         for (int i = 0; i < VIZ_CLOUDS; i++) buffer_free(&viz.clouds[i]);
         free_many();
+        free_skins();
         free_shadow();
         Picture **rest[] = {&viz.low, &viz.sound, &viz.target, &viz.black, &viz.clear, &viz.letters, &viz.cue};
         for (size_t i = 0; i < COUNT(rest); i++) picture_swap(rest[i], NULL);
@@ -873,8 +906,10 @@ void viz_close(void) {
         }
         if (viz.layout) vkDestroyPipelineLayout(gpu.device, viz.layout, NULL);
         if (viz.shader_layout) vkDestroyPipelineLayout(gpu.device, viz.shader_layout, NULL);
+        if (viz.skin_layout) vkDestroyPipelineLayout(gpu.device, viz.skin_layout, NULL);
         if (viz.set) vkDestroyDescriptorSetLayout(gpu.device, viz.set, NULL);
         if (viz.shader_set) vkDestroyDescriptorSetLayout(gpu.device, viz.shader_set, NULL);
+        if (viz.skin_set) vkDestroyDescriptorSetLayout(gpu.device, viz.skin_set, NULL);
         for (int i = 0; i < 4; i++) if (viz.samplers[i]) vkDestroySampler(gpu.device, viz.samplers[i], NULL);
         if (viz.repeat) vkDestroySampler(gpu.device, viz.repeat, NULL);
         if (gpu.finished) vkDestroySemaphore(gpu.device, gpu.finished, NULL);
@@ -1050,7 +1085,7 @@ typedef struct {
     VkCommandBuffer to;
     Picture *slots[VIZ_SLOTS]; // held by the flight
     float screens;
-    float more[24]; // of the last VIZ_MORE, and of the two before
+    float more[MORE_FLOATS]; // of the last VIZ_MORE, and of those before
     float view[ROOM_FLOATS]; // the room bodies are in now, `ViewSettings` in the shader
     float dark[ROOM_FLOATS]; // the same room as the lamp with a shadow sees it
     bool in_room, shadow_begun; // whether one is in it already, and in the shadow
@@ -1360,6 +1395,70 @@ static void draw_shadow(Frame *f, const VizPass *pass) {
 }
 
 // The settings are `ViewSettings` in the shader, gathered from the passes before. Its own: hue, rainbow, colour, light, width of the lines, look, how many, stagger.
+static bool make_skins(void) {
+    if (viz.skin_depth.view) return true;
+    for (int i = 0; i < 2; i++) if (!viz.skins[i]) viz.skins[i] = picture_make(SCENE_FORMAT, viz.width, viz.height, FOR_DRAWING, NULL, 0);
+    const bool ok = viz.skins[0] && viz.skins[1] && make_image(DEPTH_FORMAT, viz.width, viz.height, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, &viz.skin_depth.image, &viz.skin_depth.memory)
+                 && (viz.skin_depth.view = make_view(viz.skin_depth.image, DEPTH_FORMAT, 1));
+    if (!ok) free_skins();
+    return ok;
+}
+
+// Lets a shader, by its place in `target`, paint the body that comes next, as the camera sees it.
+static void draw_skin(Frame *f, const VizPass *pass) {
+    if (!make_skins()) return;
+    Body *body = f->flight->body_count < MOST_HELD ? body_hold(pass->first) : NULL;
+    if (body) f->flight->bodies[f->flight->body_count++] = body;
+    const Shader *shader = pass->target < VIZ_SHADERS ? f->flight->shaders[pass->target] : NULL;
+    VkRenderingAttachmentInfo colors[2];
+    for (int i = 0; i < 2; i++) {
+        viz.skins[i]->fresh = false;
+        image_barrier(f->to, viz.skins[i]->image, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        colors[i] = (VkRenderingAttachmentInfo){
+            VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = viz.skins[i]->target, .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        };
+    }
+    barrier_for(f->to, viz.skin_depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+    const VkRenderingAttachmentInfo depth = {
+        VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = viz.skin_depth.view, .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE, .clearValue.depthStencil.depth = 1.0f,
+    };
+    vkCmdBeginRendering(f->to, &(VkRenderingInfo){VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea.extent = {viz.width, viz.height}, .layerCount = 1, .colorAttachmentCount = 2, .pColorAttachments = colors, .pDepthAttachment = &depth});
+    if (body && shader && pass->count > 0) {
+        float set[BODY_FLOATS] = {0}, skin[SKIN_FLOATS];
+        memcpy(set, pass->set, sizeof pass->set);
+        set[ARRANGED] = (float)(pass->second >> 2 & 7);
+        set[IS_POSED] = (float)put_bones(f, body, pass, SKIN_POSE);
+        memcpy(f->view + PLACE_AT, f->more, sizeof pass->set);
+        set_viewport(f->to, 0, 0, (float)viz.width, (float)viz.height);
+        vkCmdSetScissor(f->to, 0, 1, &(VkRect2D){.extent = {viz.width, viz.height}});
+        set_constants(f, SET_PLACE, set, sizeof set);
+        set_constants(f, MORE_PLACE, f->view, sizeof f->view);
+        vkCmdBindPipeline(f->to, VK_PIPELINE_BIND_POINT_GRAPHICS, shader->pipeline);
+        const VkDescriptorBufferInfo corners = {body->buffer.buffer, 0, VK_WHOLE_SIZE};
+        const bool taken = pass->second & 1;
+        const Model *model = !body->model || body->model->part_count == 0 || pass->second & IN_KNOB_COLOURS ? NULL : body->model;
+        for (uint32_t i = 0; i < (model ? model->part_count : 1); i++) {
+            const ModelPart *part = model ? &model->parts[i] : NULL;
+            set_skin(skin, body->model, part, set, f->more + 8, taken);
+            set_draw(f, part ? part->first : 0, 0, 0);
+            const VkDescriptorBufferInfo given = constants_of(f, skin, sizeof skin);
+            const VkDescriptorImageInfo picture = reading(taken ? f->slots[pass->source] : skin[SKIN_HAS] > 0 ? body->textures[part->textures[OF_COLOR]] : viz.black);
+            VkWriteDescriptorSet all[PLACES + 3];
+            uint32_t count = 0;
+            for (uint32_t k = 0; k < PLACES; k++) all[count++] = write_of(k, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, NULL, &f->constants[k]);
+            all[count++] = write_of(AT_SHAPES, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, NULL, &corners);
+            all[count++] = write_of(SKIN_BINDING, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, NULL, &given);
+            all[count++] = write_of(SKIN_BINDING + 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, &picture, NULL);
+            viz.push(f->to, VK_PIPELINE_BIND_POINT_GRAPHICS, viz.skin_layout, 0, count, all);
+            vkCmdDraw(f->to, part ? part->count : body->corners, pass->count, 0, 0);
+        }
+    }
+    vkCmdEndRendering(f->to);
+    for (int i = 0; i < 2; i++) image_barrier(f->to, viz.skins[i]->image, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+}
+
 static void draw_solids(Frame *f, const VizPass *pass, Picture *target) {
     Body *body = f->flight->body_count < MOST_HELD ? body_hold(pass->first) : NULL;
     if (body) f->flight->bodies[f->flight->body_count++] = body;
@@ -1373,6 +1472,7 @@ static void draw_solids(Frame *f, const VizPass *pass, Picture *target) {
     set[IS_TAKEN] = (float)(pass->second & 1);
     set[PIXEL_IN_POINTS] = (float)CANVAS_HEIGHT / (float)viz.height;
     set[ARRANGED] = (float)(pass->second >> 2 & 7);
+    set[PAINTED] = pass->second & IS_PAINTED && viz.skin_depth.view ? 1 : 0;
     memcpy(f->view + PLACE_AT, f->more, sizeof pass->set);
     memcpy(f->view + MATERIAL_AT, f->more + 8, 7 * sizeof(float));
     const bool goes_on = f->in_room, last = pass->second & 2;
@@ -1399,11 +1499,12 @@ static void draw_solids(Frame *f, const VizPass *pass, Picture *target) {
     set_constants(f, MORE_PLACE, f->view, sizeof f->view);
     read_picture(f, 0, f->slots[pass->source]);
     if (f->view[SHADOW_LAMP] >= 0) read_picture(f, 1, &viz.shadow);
+    if (set[PAINTED] > 0) for (uint32_t i = 0; i < 2; i++) read_picture(f, 5 + i, viz.skins[i]);
     const VkDescriptorBufferInfo shapes = f->shapes;
     if (body && pass->count > 0) {
         f->shapes = (VkDescriptorBufferInfo){body->buffer.buffer, 0, VK_WHOLE_SIZE};
         set[IS_POSED] = (float)put_bones(f, body, pass, 16);
-        const Model *model = pass->second & IN_KNOB_COLOURS ? NULL : body->model;
+        const Model *model = !body->model || body->model->part_count == 0 || pass->second & IN_KNOB_COLOURS ? NULL : body->model;
         // Glass and the like after what one sees through it.
         for (int clear = 0; clear < (model ? 2 : 1); clear++) {
             for (uint32_t i = 0; i < (model ? model->part_count : 1); i++) {
@@ -1419,7 +1520,7 @@ static void draw_solids(Frame *f, const VizPass *pass, Picture *target) {
             }
         }
         // The pictures of a model may be gone before the next pass.
-        for (uint32_t i = 2; i < 5; i++) read_picture(f, i, viz.clear);
+        for (uint32_t i = 2; i < SIZES; i++) read_picture(f, i, viz.clear);
         f->shapes = shapes;
     }
     read_picture(f, 1, viz.clear);
@@ -1428,11 +1529,11 @@ static void draw_solids(Frame *f, const VizPass *pass, Picture *target) {
 
 static void run_pass(Frame *f, const VizPass *pass, const VizShape *shapes) {
     const bool finishing = pass->kind == VIZ_FINISH;
-    if (pass->kind >= VIZ_KINDS || pass->source >= VIZ_SLOTS || pass->second >= VIZ_SLOTS) return;
+    if (pass->kind >= VIZ_KINDS || pass->source >= VIZ_SLOTS || (pass->second >= VIZ_SLOTS && pass->kind != VIZ_SOLID && pass->kind != VIZ_SKIN)) return;
     if (finishing && pass->target && !viz.cue) return;
     if (pass->kind == VIZ_STIR) return stir(f, pass);
     if (pass->kind == VIZ_MORE) {
-        memmove(f->more + 8, f->more, 2 * sizeof pass->set);
+        memmove(f->more + 8, f->more, sizeof f->more - sizeof pass->set);
         memcpy(f->more, pass->set, sizeof pass->set);
         return;
     }
@@ -1454,6 +1555,7 @@ static void run_pass(Frame *f, const VizPass *pass, const VizShape *shapes) {
     }
     if (pass->kind == VIZ_DARK) return begin_shadow(f, pass);
     if (pass->kind == VIZ_SHADE) return draw_shadow(f, pass);
+    if (pass->kind == VIZ_SKIN) return draw_skin(f, pass);
     if (!finishing && (pass->target < VIZ_FIRST_PICTURE || pass->target >= VIZ_SLOTS)) return;
     Picture *target = finishing ? (pass->target ? viz.cue : viz.target) : viz.pictures[pass->target - VIZ_FIRST_PICTURE];
     if (pass->kind == VIZ_DRAW) return draw_shapes(f, pass, target, shapes);
@@ -1471,7 +1573,7 @@ static void run_pass(Frame *f, const VizPass *pass, const VizShape *shapes) {
     if (soft) shrink(f, source, copies);
     begin_on(f, target, false);
     set_constants(f, SET_PLACE, pass->set, sizeof pass->set);
-    if (pass->kind == VIZ_TUNNEL) set_constants(f, MORE_PLACE, f->more, sizeof f->more);
+    if (pass->kind == VIZ_TUNNEL) set_constants(f, MORE_PLACE, f->more, sizeof pass->set);
     set_draw(f, 0, 0, 0);
     read_picture(f, 0, source);
     if (soft) for (uint32_t i = 0; i < BLOOM_LEVELS; i++) read_picture(f, i + 1, viz.bloom[i]);

@@ -95,7 +95,7 @@ static const MTLPixelFormat SCENE_FORMAT = MTLPixelFormatRGBA16Float;
 static struct {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
-    id<MTLFunction> screen_vertex;
+    id<MTLFunction> screen_vertex, skin_vertex;
     id<MTLComputePipelineState> stir;
     id<MTLRenderPipelineState> solids, solid_lines, shades, sparks, quads, bands, shrink, stretch, copy, show, turn, effects[VIZ_KINDS];
     id<MTLTexture> pictures[VIZ_PICTURES]; // made when a pass first needs them
@@ -103,6 +103,7 @@ static struct {
     id<MTLTexture> bloom[BLOOM_LEVELS];
     id<MTLBuffer> clouds[VIZ_CLOUDS]; // particles, made when a node first has some
     id<MTLDepthStencilState> nearest, all; // which of the bodies in a pixel show: the nearest, or all in front of that
+    id<MTLTexture> skins[2], skin_depth; // what shaders paint on the body that comes next: its colour and depth, and what it is made of
     id<MTLTexture> shadow; // how far the light of a lamp gets, made when one first throws a shadow
     id<MTLTexture> many, many_depth; // several bodies before their edges are smoothed, made when there first are
     id<MTLTexture> low; // shaders at less than full size draw here first
@@ -232,6 +233,7 @@ static bool make_resources(NSString *name, uint32_t width, uint32_t height) {
         return false;
     }
     viz.screen_vertex = [library newFunctionWithName:@"screen_vertex"];
+    viz.skin_vertex = [library newFunctionWithName:@"skin_vertex"];
     viz.quads = make_pipeline(library, @"shape_vertex", @"shape_fragment", SCENE_FORMAT, true);
     viz.bands = make_pipeline(library, @"band_vertex", @"shape_fragment", SCENE_FORMAT, true);
     viz.shrink = make_pipeline(library, @"screen_vertex", @"shrink_fragment", SCENE_FORMAT, false);
@@ -397,7 +399,7 @@ void viz_close(void) {
         viz.stir = nil;
         for (int i = 0; i < VIZ_CLOUDS; i++) viz.clouds[i] = nil;
         viz.nearest = viz.all = nil;
-        viz.many = viz.many_depth = viz.shadow = nil;
+        viz.many = viz.many_depth = viz.shadow = viz.skins[0] = viz.skins[1] = viz.skin_depth = nil;
         viz_model_keep(0);
         viz.solids = viz.solid_lines = viz.shades = viz.sparks = viz.quads = viz.bands = viz.shrink = viz.stretch = viz.copy = viz.show = viz.turn = nil;
         for (int i = 0; i < VIZ_KINDS; i++) viz.effects[i] = nil;
@@ -491,7 +493,7 @@ uint64_t viz_image_put(const char *key, const uint8_t *rgba, uint32_t width, uin
     }
 }
 
-uint64_t viz_shader_load(const uint8_t *glsl, size_t glsl_len) {
+uint64_t viz_shader_load(const uint8_t *glsl, size_t glsl_len, uint32_t on_body) {
     @autoreleasepool {
         NSString *source = viz_string(glsl, glsl_len);
         if (!source) {
@@ -520,9 +522,13 @@ uint64_t viz_shader_load(const uint8_t *glsl, size_t glsl_len) {
             return UINT64_MAX;
         }
         MTLRenderPipelineDescriptor *descriptor = [MTLRenderPipelineDescriptor new];
-        descriptor.vertexFunction = viz.screen_vertex;
+        descriptor.vertexFunction = on_body ? viz.skin_vertex : viz.screen_vertex;
         descriptor.fragmentFunction = [library newFunctionWithName:@"viz_fragment"];
         descriptor.colorAttachments[0].pixelFormat = SCENE_FORMAT;
+        if (on_body) {
+            descriptor.colorAttachments[1].pixelFormat = SCENE_FORMAT;
+            descriptor.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+        }
         id<MTLRenderPipelineState> pipeline = [viz.device newRenderPipelineStateWithDescriptor:descriptor error:&error];
         if (!pipeline) {
             viz_fail("Metal pipeline: %s", error.localizedDescription.UTF8String);
@@ -657,7 +663,7 @@ typedef struct {
     __unsafe_unretained id<MTLRenderPipelineState> shaders[VIZ_SHADERS];
     __unsafe_unretained id<MTLTexture> slots[VIZ_SLOTS];
     float screens;
-    float more[24]; // of the last VIZ_MORE, and of the two before
+    float more[MORE_FLOATS]; // of the last VIZ_MORE, and of those before
     float view[ROOM_FLOATS]; // the room bodies are in now, `ViewSettings` in the shader
     float dark[ROOM_FLOATS]; // the same room as the lamp with a shadow sees it
     bool in_room, shadow_begun; // whether one is in it already, and in the shadow
@@ -836,6 +842,59 @@ static void draw_shadow(Frame *frame, const VizPass *pass) {
 }
 
 // The settings are `ViewSettings` in the shader, gathered from the passes before. Its own: hue, rainbow, colour, light, width of the lines, look, how many, stagger.
+// Lets a shader, by its place in `target`, paint the body that comes next, as the camera sees it.
+static void draw_skin(Frame *frame, const VizPass *pass) {
+    const NSUInteger width = viz.target.width, height = viz.target.height;
+    if (viz.skins[0].width != width || viz.skins[0].height != height) {
+        for (int i = 0; i < 2; i++) viz.skins[i] = viz_make_texture(SCENE_FORMAT, width, height, MTLStorageModePrivate, false);
+        MTLTextureDescriptor *wanted = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:width height:height mipmapped:NO];
+        wanted.usage = MTLTextureUsageRenderTarget;
+        wanted.storageMode = MTLStorageModePrivate;
+        viz.skin_depth = [viz.device newTextureWithDescriptor:wanted];
+        if (!viz.skins[0] || !viz.skins[1]) viz.skin_depth = nil;
+    }
+    if (!viz.skin_depth) return;
+    VizBody *body = viz_body(pass->first);
+    id<MTLRenderPipelineState> shader = pass->target < VIZ_SHADERS ? frame->shaders[pass->target] : nil;
+    MTLRenderPassDescriptor *descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
+    for (NSUInteger i = 0; i < 2; i++) {
+        descriptor.colorAttachments[i].texture = viz.skins[i];
+        descriptor.colorAttachments[i].loadAction = MTLLoadActionClear;
+        descriptor.colorAttachments[i].clearColor = MTLClearColorMake(0, 0, 0, 0);
+        descriptor.colorAttachments[i].storeAction = MTLStoreActionStore;
+    }
+    descriptor.depthAttachment.texture = viz.skin_depth;
+    descriptor.depthAttachment.loadAction = MTLLoadActionClear;
+    descriptor.depthAttachment.clearDepth = 1.0;
+    descriptor.depthAttachment.storeAction = MTLStoreActionDontCare;
+    id<MTLRenderCommandEncoder> encoder = [frame->commands renderCommandEncoderWithDescriptor:descriptor];
+    if (body && shader && pass->count > 0) {
+        float set[BODY_FLOATS] = {0}, skin[SKIN_FLOATS];
+        memcpy(set, pass->set, sizeof pass->set);
+        set[ARRANGED] = (float)(pass->second >> 2 & 7);
+        id<MTLBuffer> bones = bones_of(frame, body, pass, SKIN_POSE);
+        set[IS_POSED] = bones != nil;
+        memcpy(frame->view + PLACE_AT, frame->more, sizeof pass->set);
+        [encoder setRenderPipelineState:shader];
+        [encoder setDepthStencilState:viz.nearest];
+        [encoder setVertexBuffer:body.corners offset:0 atIndex:0];
+        [encoder setVertexBuffer:bones ? bones : body.corners offset:0 atIndex:3];
+        [encoder setVertexBytes:frame->view length:sizeof frame->view atIndex:1];
+        [encoder setVertexBytes:set length:sizeof set atIndex:2];
+        [encoder setFragmentSamplerState:viz.sampler atIndex:SKIN_BINDING + 1];
+        const bool taken = pass->second & 1;
+        const Model *model = !body.model || body.model->part_count == 0 || pass->second & IN_KNOB_COLOURS ? NULL : body.model;
+        for (uint32_t i = 0; i < (model ? model->part_count : 1); i++) {
+            const ModelPart *part = model ? &model->parts[i] : NULL;
+            set_skin(skin, body.model, part, set, frame->more + 8, taken);
+            [encoder setFragmentBytes:skin length:sizeof skin atIndex:SKIN_BINDING];
+            [encoder setFragmentTexture:taken ? frame->slots[pass->source] : skin[SKIN_HAS] > 0 ? body.textures[(NSUInteger)part->textures[OF_COLOR]] : viz.black atIndex:SKIN_BINDING + 1];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:part ? part->first : 0 vertexCount:part ? part->count : body.corners.length / sizeof(VizCorner) instanceCount:pass->count];
+        }
+    }
+    [encoder endEncoding];
+}
+
 static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target) {
     VizBody *body = viz_body(pass->first);
     float set[BODY_FLOATS] = {0};
@@ -843,6 +902,7 @@ static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target
     set[IS_TAKEN] = (float)(pass->second & 1);
     set[PIXEL_IN_POINTS] = (float)CANVAS_HEIGHT / (float)target.height;
     set[ARRANGED] = (float)(pass->second >> 2 & 7);
+    set[PAINTED] = pass->second & IS_PAINTED && viz.skin_depth ? 1 : 0;
     memcpy(frame->view + PLACE_AT, frame->more, sizeof pass->set);
     memcpy(frame->view + MATERIAL_AT, frame->more + 8, 7 * sizeof(float));
     const bool goes_on = frame->in_room, last = pass->second & 2;
@@ -884,7 +944,8 @@ static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target
         [encoder setFragmentTexture:frame->slots[pass->source] atIndex:0];
         [encoder setFragmentTexture:viz.shadow ? viz.shadow : viz.black atIndex:1];
         for (NSUInteger k = 2; k < 5; k++) [encoder setFragmentTexture:viz.black atIndex:k];
-        const Model *model = pass->second & IN_KNOB_COLOURS ? NULL : body.model;
+        for (NSUInteger k = 0; k < 2; k++) [encoder setFragmentTexture:set[PAINTED] > 0 ? viz.skins[k] : viz.black atIndex:5 + k];
+        const Model *model = !body.model || body.model->part_count == 0 || pass->second & IN_KNOB_COLOURS ? NULL : body.model;
         // Glass and the like after what one sees through it.
         for (int clear = 0; clear < (model ? 2 : 1); clear++) {
             const bool over = lines_only || clear;
@@ -908,11 +969,11 @@ static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target
 
 static void run_pass(Frame *frame, const VizPass *pass) {
     bool finishing = pass->kind == VIZ_FINISH;
-    if (pass->kind >= VIZ_KINDS || pass->source >= VIZ_SLOTS || pass->second >= VIZ_SLOTS) return;
+    if (pass->kind >= VIZ_KINDS || pass->source >= VIZ_SLOTS || (pass->second >= VIZ_SLOTS && pass->kind != VIZ_SOLID && pass->kind != VIZ_SKIN)) return;
     if (finishing && pass->target && !viz.cue) return;
     if (pass->kind == VIZ_STIR) return stir(frame, pass);
     if (pass->kind == VIZ_MORE) {
-        memmove(frame->more + 8, frame->more, 2 * sizeof pass->set);
+        memmove(frame->more + 8, frame->more, sizeof frame->more - sizeof pass->set);
         memcpy(frame->more, pass->set, sizeof pass->set);
         return;
     }
@@ -934,6 +995,7 @@ static void run_pass(Frame *frame, const VizPass *pass) {
     }
     if (pass->kind == VIZ_DARK) return begin_shadow(frame, pass);
     if (pass->kind == VIZ_SHADE) return draw_shadow(frame, pass);
+    if (pass->kind == VIZ_SKIN) return draw_skin(frame, pass);
     if (!finishing && (pass->target < VIZ_FIRST_PICTURE || pass->target >= VIZ_SLOTS)) return;
     id<MTLTexture> target = finishing ? (pass->target ? viz.cue : viz.target) : viz.pictures[pass->target - VIZ_FIRST_PICTURE];
     if (pass->kind == VIZ_DRAW) return draw_shapes(frame, pass, target);

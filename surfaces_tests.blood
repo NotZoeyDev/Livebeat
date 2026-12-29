@@ -1,0 +1,42 @@
+/// Shaders that paint bodies, and words as bodies.
+namespace livebeat
+
+test "a surface and a Shadertoy become shaders for a body, with their own line numbers" {
+    let s = wrap_surface("void surface(inout Surface s) { s.glow = kick; }")?
+    assert s.starts_with("#version 450") && s.contains("#line 1\nvoid surface(") && s.contains("surface(s);") && !s.contains("mainImage")
+    let p = wrap_surface("// a surface(\nvoid mainImage(out vec4 c, in vec2 at) { c = vec4(at / iResolution.xy, 0.0, 1.0); }")?
+    // A Shadertoy may well call something of its own `beat` or `a`.
+    assert p.contains("mainImage(shown") && !p.contains("float time, beat")
+    assert (try wrap_surface("void main() {}")) is .Err(_)
+}
+
+test "a shader paints its body right before that shows, with the pose for both" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = Graph {}
+        for kind in ["3d text", "3d material", "3d scene", "output"] { let _ = g.add(kind, 0.0, 0.0) }
+        let kinds = built_in_kinds()
+        wire(mut g, kinds, 1, OBJECT, 3, "1")?
+        wire(mut g, kinds, 2, MATERIAL, 1, MATERIAL)?
+        wire(mut g, kinds, 3, DRAWING, 4, "drawing")?
+        for (knob, value) in [("depth", "0.4"), ("wave", "0.5"), ("move", "1.25")] { g.set_knob(1, knob, .Some(value.clone())) }
+        for (knob, value) in [("metal", "0.7"), ("a", "0.2"), ("c", "0.9")] { g.set_knob(2, knob, .Some(value.clone())) }
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        let (steps, _) = prepare(g, kinds)
+        for i in 0..steps.len() { if steps[i].job == .Letters { steps[i].slot = 20 }; if steps[i].job == .Material { steps[i].slot = 3 } }
+        s.adopt(move steps)
+        let all = passes_of(mut s, 1.0)
+        let (skin, body) = (all.find_index { p => p.kind == .Skin } ?? 0, all.find_index { p => p.kind == .Solid } ?? 0)
+        assert skin > 4 && body == skin + 4 && all[skin].target == 3 && all[skin].first == 20 && all[body].first == 20 && all[body].second & IS_PAINTED != 0
+        for at in [skin - 5, body - 3] { assert all[at].kind == .More && all[at].a == 0.25 && all[at].b == 0.5 && all[at].f == 0.4 }
+        assert all[skin - 4].a == 0.7 && all[skin - 3].f == 0.2 && all[skin - 3].h == 0.9
+        for i in 0u64..5 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
+    }
+}
+
+test "Reload reads shader files again even when no node changed" {
+    let d = Desk.new(Settings {}, Graph {}, "")
+    d.errands = Errands {}
+    d.act(.Reload)
+    assert d.errands.prepare && !d.errands.fresh
+}

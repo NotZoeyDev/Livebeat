@@ -848,7 +848,14 @@ Model *model_read(const char *path, uint32_t most) {
         free(k->rest);
         free(k);
     }
-    if (ok) return made;
+    if (ok) {
+        // For shaders on it: how large it is before its bones move it, whatever its file measures in.
+        float low[3] = {INFINITY, INFINITY, INFINITY}, high[3] = {-INFINITY, -INFINITY, -INFINITY}, across = 0;
+        for (uint32_t i = 0; i < made->count; i++) for (int n = 0; n < 3; n++) low[n] = fminf(low[n], made->corners[i].at[n]), high[n] = fmaxf(high[n], made->corners[i].at[n]);
+        for (int n = 0; n < 3; n++) made->middle[n] = (low[n] + high[n]) * 0.5f, across += (high[n] - low[n]) * (high[n] - low[n]);
+        made->scale = across > 0 ? 2 / sqrtf(across) : 1;
+        return made;
+    }
     model_free(made);
     return NULL;
 }
@@ -869,6 +876,7 @@ void model_free(Model *m) {
     free(m->textures);
     free(m->rest);
     free(m->clips);
+    free(m->letters);
     free(m);
 }
 
@@ -887,6 +895,10 @@ static void pose_of(const Model *m, float clip, float second, float *to, float s
 }
 
 void model_pose(const Model *m, const float *pose, float *bones) {
+    if (m->letters) {
+        letters_pose(m, pose, bones);
+        return;
+    }
     memset(bones, 0, (size_t)m->bone_count * BONE_FLOATS * sizeof(float));
     const float mix = fmaxf(0, fminf(pose[4], 1));
     if (mix < 1) pose_of(m, pose[0], pose[1], bones, 1 - mix);
@@ -895,7 +907,7 @@ void model_pose(const Model *m, const float *pose, float *bones) {
 
 uint64_t model_about(const Model *m, uint8_t *out, size_t cap) {
     char text[8192] = {0};
-    size_t used = 0;
+    size_t used = m && m->reach > 0 ? (size_t)snprintf(text, sizeof text, "reach\t%.3f\n", (double)m->reach) : 0;
     for (uint32_t i = 0; m && i < m->clip_count && used < sizeof text - 100; i++) {
         char name[64];
         snprintf(name, sizeof name, "%s", m->clips[i].name);
