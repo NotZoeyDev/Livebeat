@@ -6,7 +6,7 @@ test "tidied cards do not touch, and cables run to the right" {
     let highs: Vec<f32> = [80.0f32, 500.0, 120.0, 60.0, 90.0, 300.0, 70.0, 70.0, 50.0]
     let links: Vec<Wired> = []
     for (from, to, into) in [(0u64, 1u64, 200.0f32), (1, 2, 40.0), (3, 2, 60.0), (0, 2, 80.0), (4, 5, 30.0)] { links.push(Wired { from, to, out: 35.0, into }) }
-    let at = in_columns(highs, links)
+    let at = in_columns(highs, links, 1000.0, 700.0)
     for l in links { assert at[l.from].0 < at[l.to].0 }
     for a in 0..highs.len() { for b in 0..a {
         assert (at[a].0 - at[b].0).abs() >= NODE_W + 10.0 || at[a].1 >= at[b].1 + highs[b] + 10.0 || at[b].1 >= at[a].1 + highs[a] + 10.0
@@ -14,9 +14,9 @@ test "tidied cards do not touch, and cables run to the right" {
     // One alone beside another has a straight cable.
     assert at[4].1 + 35.0 == at[5].1 + 30.0
     // Folded groups can lead to each other in a circle.
-    let round = in_columns([50.0f32, 50.0], [Wired { from: 0, to: 1, out: 0.0, into: 0.0 }, Wired { from: 1, to: 0, out: 0.0, into: 0.0 }])
+    let round = in_columns([50.0f32, 50.0], [Wired { from: 0, to: 1, out: 0.0, into: 0.0 }, Wired { from: 1, to: 0, out: 0.0, into: 0.0 }], 1000.0, 700.0)
     assert round[0] != round[1]
-    assert in_columns([], []).is_empty()
+    assert in_columns([], [], 1000.0, 700.0).is_empty()
 }
 
 priv fn lit() -> Desk {
@@ -98,12 +98,12 @@ test "a minimized node shows what is connected, and opens for a cable held over 
     let d = lit()
     let shape = d.graph.at(2) ?? 0
     let full = d.face(shape).inputs.len()
-    d.act(.Minimize)
+    d.act(.Shrink { on: true, all: true })
     let f = d.face(d.graph.at(2) ?? 0)
     // The cable and the MIDI control.
     assert [i.name.clone() for i in f.inputs] == ["z", "spin"] && [o.name.clone() for o in f.outputs] == [OBJECT.clone()]
     assert d.face(d.graph.at(4) ?? 0).outputs.len() == 1 && !d.would_minimize()
-    d.act(.Tidy { w: 1000.0, h: 700.0 })
+    d.act(.Tidy { w: 1000.0, h: 700.0, all: true })
     let n = d.graph.nodes[d.graph.at(2) ?? 0].clone()
     let (x, y) = ((n.x + 40.0) * d.zoom + d.pan_x, (n.y + 10.0) * d.zoom + d.pan_y)
     d.grab = .Loose { from: 5, output: "result", old: .None, x, y }
@@ -116,4 +116,64 @@ test "a minimized node shows what is connected, and opens for a cable held over 
     // The button on the node itself.
     d.act(.Press { x: (n.x + NODE_W - 10.0) * d.zoom + d.pan_x, y, more: false, twice: false })
     assert !d.graph.nodes[d.graph.at(2) ?? 0].small && d.would_minimize()
+}
+
+test "a tidied canvas has no cable behind a card, and fills its room better than one tall column" {
+    // Sixteen things into one scene, one number into most of them, and a chain with a short cut past it.
+    let highs: Vec<f32> = [300.0f32]
+    let links: Vec<Wired> = []
+    for i in 0u64..16 { highs.push(if i % 3 == 0 { 220.0 } else { 90.0 }); links.push(Wired { from: i + 1, to: 0, out: 35.0, into: 35.0 + 15.0 * i.to_f32() }) }
+    highs.push(280.0)
+    for i in 0u64..16 { if i % 4 != 0 { links.push(Wired { from: 17, to: i + 1, out: 35.0 + 18.0 * (i % 5).to_f32(), into: 53.0 }) } }
+    for i in 0u64..4 { highs.push(70.0); links.push(Wired { from: 18 + i, to: if i == 0 { 0 } else { 17 + i }, out: 35.0, into: 35.0 }) }
+    links.push(Wired { from: 21, to: 0, out: 35.0, into: 290.0 })
+    let at = in_columns(highs, links, 860.0, 760.0)
+    let (wide, high) = (0.0f32, 0.0f32)
+    for a in 0..highs.len() {
+        wide = std.f32.max(wide, at[a].0 + NODE_W)
+        high = std.f32.max(high, at[a].1 + highs[a])
+        for b in 0..a { assert (at[a].0 - at[b].0).abs() >= NODE_W + 10.0 || at[a].1 >= at[b].1 + highs[b] + 10.0 || at[b].1 >= at[a].1 + highs[a] + 10.0 }
+    }
+    // One column of them would be over 2500 high.
+    assert high < 1600.0 && std.f32.min(860.0 / wide, 760.0 / high) > 0.45
+    for l in links {
+        let walls = [Wall { left: at[i].0, top: at[i].1, right: at[i].0 + NODE_W, bottom: at[i].1 + highs[i] } for i in 0..highs.len() if i != l.from && i != l.to]
+        let way = way_around((at[l.from].0 + NODE_W, at[l.from].1 + l.out), (at[l.to].0, at[l.to].1 + l.into), walls)
+        assert behind(way, walls) == 0
+    }
+}
+
+test "a cable goes around what is in its way, and straight where nothing is" {
+    let wall = Wall { left: 200.0, top: 0.0, right: 350.0, bottom: 300.0 }
+    let way = way_around((100.0, 250.0), (500.0, 250.0), [wall.clone()])
+    // Below, which is nearer than above.
+    assert way.len() == 4 && way[1] == (192.0, 308.0) && way[2] == (358.0, 308.0) && behind(way, [wall.clone()]) == 0
+    assert way_around((100.0, 400.0), (500.0, 400.0), [wall.clone()]).len() == 2 && way_around((500.0, 250.0), (100.0, 250.0), [wall]).len() == 2
+}
+
+priv fn folded_card(d: Desk) -> Card { let g = d.graph.groups[0]; Card { id: g.id, x: g.x, y: g.y, face: d.group_face(0), place: 0, is_group: true } }
+
+test "groups are minimized as nodes are, by their button, the menu or with others" {
+    let d = lit()
+    d.select([1, 2])
+    d.act(.Fold)
+    let group = d.graph.groups[0].id
+    d.graph.groups[0].inputs = [Port { node: 2, name: "spin" }, Port { node: 2, name: "hue" }]
+    d.select([group])
+    assert folded_card(d).face.inputs.len() == 2 && d.shrinks() == (true, false, true, false)
+    let .Some(msg) = d.menu_message(34) else { assert false; return }
+    d.act(msg)
+    assert d.graph.groups[0].small && [i.name.clone() for i in folded_card(d).face.inputs] == ["spin"] && !d.graph.nodes[0].small
+    let c = folded_card(d)
+    d.act(.Press { x: (c.x + NODE_W - 10.0) * d.zoom + d.pan_x, y: (c.y + 10.0) * d.zoom + d.pan_y, more: false, twice: false })
+    assert !d.graph.groups[0].small && folded_card(d).face.inputs.len() == 2
+    // A cable held over it opens it as well.
+    d.act(.Shrink { on: true, all: true })
+    let (x, y) = ((c.x + 40.0) * d.zoom + d.pan_x, (c.y + 10.0) * d.zoom + d.pan_y)
+    d.grab = .Loose { from: 5, output: "result", old: .None, x, y }
+    d.act(.Drag { x, y })
+    assert d.opened == group && folded_card(d).face.inputs.len() == 2
+    d.act(.LetGo)
+    d.act(.Shrink { on: false, all: true })
+    assert d.shrinks().3 == false
 }

@@ -14,6 +14,8 @@ pub struct Group {
     pub x: f32
     pub y: f32
     pub scene: u64 = 0
+    /// Whether the canvas only shows what is connected to it.
+    pub small: bool = false
     /// The drawings it takes and the knobs it shows, all of which take cables.
     pub inputs: Vec<Port> = []
     pub outputs: Vec<Port> = []

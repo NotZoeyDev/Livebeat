@@ -131,11 +131,11 @@ The list on the left has every node. Type in **Search nodes** to find one by its
 | Zoom | Ctrl and scroll, or the buttons at the bottom right |
 | See everything | Click **Fit** |
 | Select several nodes | Drag a box around them, or click with Shift |
-| Hide what a node does not use | Click the **-** at its top right, and the **+** to see everything again |
-| Do that for many | Select them, or none for all, and click **Minimize** at the bottom right |
-| Put the nodes in order | Click **Tidy up**. With several selected, only those move |
+| Hide what a node or group does not use | Click the **-** at its top right, and the **+** to see everything again |
+| Do that for many | Select them, or none for all, and click **Minimize** at the bottom right, or use the **View** menu |
+| Put the nodes in order | Click **Tidy up**. With several selected, only those move. **View > Tidy Up** always moves all |
 
-A minimized node still takes cables: hold one over it, and it opens to let you choose where it goes.
+A minimized node or group still takes cables: hold one over it, and it opens to let you choose where it goes. Cables lead around the nodes between their ends where there is room.
 
 ## Nodes and cables
 
@@ -296,8 +296,8 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 | Ctrl+A | Select everything |
 | Delete | Delete what is selected |
 | Ctrl+B | Skip, or take in again |
-| Ctrl+E | Minimize, or show everything again |
-| Ctrl+L | Tidy up |
+| Ctrl+E, Ctrl+Shift+E | Minimize, expand: what is selected, or everything |
+| Ctrl+L, Ctrl+Shift+L | Tidy up everything, tidy up what is selected |
 | Ctrl+G, Ctrl+Shift+G | Group, ungroup |
 | Ctrl+=, Ctrl+-, Ctrl+0 | Zoom in, zoom out, show everything |
 | Ctrl+N, Ctrl+O | New project, open a project |

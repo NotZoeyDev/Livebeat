@@ -90,6 +90,14 @@ void viz_menu_make(void) {
         add(view, @"Zoom Out", VIZ_MENU_ZOOM_OUT, @"-");
         add(view, @"Fit Everything", VIZ_MENU_FIT, @"0");
         [view addItem:NSMenuItem.separatorItem];
+        add(view, @"Tidy Up", VIZ_MENU_TIDY, @"l");
+        add_shifted(view, @"Tidy Up Selection", VIZ_MENU_TIDY_SELECTION, @"l");
+        [view addItem:NSMenuItem.separatorItem];
+        add(view, @"Minimize Selection", VIZ_MENU_MINIMIZE, @"e");
+        add_shifted(view, @"Expand Selection", VIZ_MENU_EXPAND, @"e");
+        add(view, @"Minimize All", VIZ_MENU_MINIMIZE_ALL, @"");
+        add(view, @"Expand All", VIZ_MENU_EXPAND_ALL, @"");
+        [view addItem:NSMenuItem.separatorItem];
         add(view, @"Reload Nodes", VIZ_MENU_RELOAD, @"");
         examples = menu_named(@"Examples", 5);
         viz_menu_recent(NULL, 0);

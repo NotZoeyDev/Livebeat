@@ -156,9 +156,9 @@ pub enum Msg {
     /// Takes one back into a 3D thing, and one into everything it is connected to.
     TakeBack { node: u64, input: str }
     MergeHelper { node: u64 }
-    /// Shows only what is connected, of the nodes selected or of all, and puts them in order.
-    Minimize
-    Tidy { w: f32, h: f32 }
+    /// Shows only what is connected or everything again, and puts in order, of the nodes selected or of all.
+    Shrink { on: bool, all: bool }
+    Tidy { w: f32, h: f32, all: bool }
     /// Makes the selected group a reusable node, or a new version of the one it is.
     SaveGroup
     AddSaved { name: str }
@@ -1026,10 +1026,7 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         .Next => d.errands.next = d.only()
         .Seek { share } => { if d.only() is .Some(id) { d.errands.seek = .Some((id, share)) } }
         .Press { x, y, more, twice } => {
-            if d.button_at(x, y) is .Some(id) && d.graph.at(id) is .Some(i) {
-                d.graph.nodes[i].small = !d.graph.nodes[i].small
-                return d.changed("")
-            }
+            if d.press_minimize(x, y) { return }
             if twice && d.hit(x, y) is .Body { id, .. } && d.graph.group_at(id) is .Some(_) { return d.open_group(id) }
             if twice && d.hit(x, y) is .Body { id, .. } && d.graph.at(id) is .Some(i) && d.graph.nodes[i].kind == "drawn line" {
                 d.select([id])
@@ -1107,8 +1104,8 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.draft = .None
             if !into.is_empty() { d.select([into[0].to]); d.changed("") }
         }
-        .Minimize => d.minimize()
-        .Tidy { w, h } => d.tidy(w, h)
+        .Shrink { on, all } => d.shrink(on, all)
+        .Tidy { w, h, all } => d.tidy(w, h, all)
         .GiveHelper { node, kind, input } => {
             let .Some(id) = d.graph.hand_over(d.kinds, node, kind, input) else { return }
             d.draft = .None
@@ -1857,6 +1854,8 @@ pub fn menu_key(item: u64) -> Option<(i32, u32)> {
         28 => .Some((61, cmd))
         29 => .Some((45, cmd))
         30 => .Some((48, cmd))
+        32 => .Some((108, cmd))
+        33 => .Some((108, cmd | shift))
         _ => .None
     }
 }
@@ -1865,6 +1864,7 @@ pub fn menu_key(item: u64) -> Option<(i32, u32)> {
 /// field is being typed in, the items for text always work.
 pub fn Desk.menu_state(d: Desk, typing: bool) -> (u64, u64) {
     let (none, scenes, i) = (d.selected.is_empty(), d.graph.scenes.len(), d.graph.scene_at(d.graph.scene) ?? 0)
+    let shrinks = d.shrinks()
     let off: u64 = 0
     for (item, dead) in [
         (7u64, d.past.is_empty() && !typing), (8, d.future.is_empty() && !typing), (9, none && !typing), (10, none && !typing)
@@ -1872,6 +1872,7 @@ pub fn Desk.menu_state(d: Desk, typing: bool) -> (u64, u64) {
         (16, d.inside != 0 || !d.selected.any { id => d.graph.group_at(id) is .Some(_) })
         (17, !d.picked().any { id => d.graph.at(id) is .Some(n) && d.can_skip(n) })
         (18, scenes >= MOST_SCENES), (19, scenes >= MOST_SCENES), (20, scenes == 1), (21, i == 0), (22, i + 1 == scenes), (24, d.cue() is .None)
+        (32, d.is_bare()), (33, d.selected.len() < 2), (34, !shrinks.0), (35, !shrinks.1), (36, !shrinks.2), (37, !shrinks.3)
     ] { if dead { off |= 1u64 << item } }
     let on: u64 = 0
     for (item, lit) in [(23u64, d.cueing), (25, d.graph.auto), (26, d.screen)] { if lit { on |= 1u64 << item } }
@@ -1900,6 +1901,10 @@ pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
         25 => .Some(.Auto)
         26 => .Some(.ToggleScreen)
         31 => .Some(.Reload)
+        34 => .Some(.Shrink { on: true, all: false })
+        35 => .Some(.Shrink { on: false, all: false })
+        36 => .Some(.Shrink { on: true, all: true })
+        37 => .Some(.Shrink { on: false, all: true })
         _ => if item >= MENU_EXAMPLE && item - MENU_EXAMPLE < d.examples.len() { .Some(.OpenExample { name: d.examples[item - MENU_EXAMPLE].clone() }) }
             else if item >= MENU_RECENT && item - MENU_RECENT < d.settings.recent.len() { .Some(.OpenRecent { path: d.settings.recent[item - MENU_RECENT].clone() }) }
             else { .None }

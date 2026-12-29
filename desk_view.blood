@@ -37,8 +37,10 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     let shift = ui.Mods { cmd: true, shift: true }
     v.key(.Char { ch: 97 }, cmd, .SelectAll)
     v.key(.Char { ch: 98 }, cmd, .Skip)
-    v.key(.Char { ch: 101 }, cmd, .Minimize)
-    v.key(.Char { ch: 108 }, cmd, .Tidy { w: middle.w, h: middle.h })
+    v.key(.Char { ch: 101 }, cmd, .Shrink { on: true, all: d.selected.is_empty() })
+    v.key(.Char { ch: 101 }, shift, .Shrink { on: false, all: d.selected.is_empty() })
+    v.key(.Char { ch: 108 }, cmd, .Tidy { w: middle.w, h: middle.h, all: true })
+    v.key(.Char { ch: 108 }, shift, .Tidy { w: middle.w, h: middle.h, all: false })
     v.key(.Char { ch: 99 }, cmd, .Copy)
     v.key(.Char { ch: 120 }, cmd, .Cut)
     v.key(.Char { ch: 118 }, cmd, .Paste { w: middle.w, h: middle.h })
@@ -488,6 +490,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             note(mut v, "count", "${d.selected.len()} selected", t.muted)
             v.space()
             if d.inside == 0 { ui.kit.button(mut v, "fold", "Group", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Fold) }
+            ui.kit.button(mut v, "small", if d.would_minimize() { "Minimize" } else { "Expand" }, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Shrink { on: d.would_minimize(), all: false })
             ui.kit.button(mut v, "copy", "Duplicate", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Duplicate)
             ui.kit.button(mut v, "skip", "Skip", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Skip)
             ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Delete)
@@ -1093,6 +1096,7 @@ priv fn draw_group(d: Desk, g: Group, mut v: ui.View<Msg>) {
         v.space()
         violet_button(mut v, "open", "Open", true, .OpenGroup { id: g.id })
         ui.kit.button(mut v, "skip", if skipped { "Skipped" } else { "Skip" }, ghost, .Dark, .Skip)
+        if d.can_shrink(true, false) || d.can_shrink(false, false) { ui.kit.button(mut v, "small", if d.would_minimize() { "Minimize" } else { "Expand" }, ghost, .Dark, .Shrink { on: d.would_minimize(), all: false }) }
         ui.kit.button(mut v, "unfold", "Ungroup", ghost, .Dark, .Unfold)
         ui.kit.button(mut v, "delete", "Delete", ghost, .Dark, .Delete)
     }

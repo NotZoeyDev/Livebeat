@@ -1,21 +1,27 @@
-/// Puts cards on the canvas in columns, so that cables run from left to right.
+/// Puts cards on the canvas in columns, so that cables run from left to right, and leads cables around cards.
 namespace livebeat
 
 /// A cable between two cards by their places, and how far below the top of each it ends.
 pub struct Wired { pub from: u64, pub to: u64, pub out: f32, pub into: f32 }
 
-/// From one column to the next, between two cards in a column, and between what is not connected.
-priv const COLUMN: f32 = 210.0
-priv const BETWEEN: f32 = 22.0
-priv const APART: f32 = 60.0
-/// How many cards without a cable go side by side.
-priv const LOOSE_IN_ROW: u64 = 6
+/// How far it is from one column to the next and between two cards in a column, roomy first. The last is the least.
+priv const SPACES: [(f32, f32); 4] = [(270.0, 56.0), (250.0, 42.0), (230.0, 30.0), (210.0, 22.0)]
+/// Between parts that are not connected.
+priv const APART: f32 = 50.0
+/// What a cable that passes a column needs there.
+priv const LANE: f32 = 8.0
+priv const BESIDE_LANE: f32 = 12.0
+/// How much of the tallest column a column may have.
+priv const SHARES: [f32; 9] = [10.0, 0.8, 0.65, 0.5, 0.4, 0.33, 0.25, 0.2, 0.15]
 
-/// Where each card goes, given how high they are. What is connected stays together, with its end on the right; each
-/// card is as near as it can be to what it goes into, and beside the input it goes into. No two touch.
-pub fn in_columns(highs: Vec<f32>, links: Vec<Wired>) -> Vec<(f32, f32)> {
+/// Places, and how wide and high they are together.
+priv struct Laid { places: Vec<(f32, f32)>, wide: f32, high: f32 }
+
+/// Where each card goes, given how high they are and the canvas they are for. What is connected stays together, with its
+/// end on the right; each card is as near as it can be to what it goes into. No two touch. Of many ways it takes the one
+/// that can be shown largest, with as much room between them as that leaves.
+pub fn in_columns(highs: Vec<f32>, links: Vec<Wired>, w: f32, h: f32) -> Vec<(f32, f32)> {
     let count = highs.len()
-    let places: Vec<(f32, f32)> = Vec.filled(count, (0.0f32, 0.0f32))
     // How many steps each is from an end, by the longest way. Folded groups can make a circle, which has to stop.
     let steps: Vec<u64> = Vec.filled(count, 0)
     let part: Vec<u64> = [i for i in 0..count]
@@ -28,55 +34,234 @@ pub fn in_columns(highs: Vec<f32>, links: Vec<Wired>) -> Vec<(f32, f32)> {
         }
         if settled { break }
     }
-    let (base, done): (f32, Vec<bool>) = (0.0, Vec.filled(count, false))
-    for first in 0..count {
-        // The parts by their first card, each once.
-        if part[first] != first || !links.any({ l => l.from == first || l.to == first }) { continue }
-        let members = [i for i in 0..count if part[i] == first]
-        let far: u64 = 0
-        for i in members { far = std.num.max<u64>(far, steps[i]) }
-        let (top, bottom) = (std.f32.MAX, 0.0 - std.f32.MAX)
-        for step in 0..far + 1 {
-            // Beside the input of the next column, the nearest to where it goes.
-            let column: Vec<(u64, f32)> = []
-            for i in members {
-                if steps[i] != step { continue }
-                let (wish, found) = (0.0f32, false)
-                for l in links {
-                    if l.from != i || steps[l.to] + 1 != step { continue }
-                    let y = places[l.to].1 + l.into - l.out
-                    if !found || y < wish { wish = y; found = true }
-                }
-                let at = column.len()
-                column.push((i, wish))
-                while at > 0 && column[at - 1].1 > wish { column.swap(at - 1, at); at -= 1 }
-            }
-            if column.is_empty() { continue }
-            let (y, off): (f32, f32) = (0.0 - std.f32.MAX, 0.0)
-            for (i, wish) in column {
-                let at = std.f32.max(wish, y)
-                places[i] = ((far - step).to_f32() * COLUMN, at)
-                off += at - wish
-                y = at + highs[i] + BETWEEN
-            }
-            // Pushed apart to both sides, not only down.
-            off = off / column.len().to_f32()
-            for (i, _) in column {
-                places[i] = (places[i].0, places[i].1 - off)
-                top = std.f32.min(top, places[i].1)
-                bottom = std.f32.max(bottom, places[i].1 + highs[i])
-            }
+    let parts: Vec<Vec<u64>> = []
+    for first in 0..count { if part[first] == first { parts.push([i for i in 0..count if part[i] == first]) } }
+    let (least_wide, least_high) = SPACES[SPACES.len - 1]
+    let (best, largest) = best_way(highs, links, steps, parts, least_wide, least_high, w, h)
+    for (across, between) in SPACES {
+        let (roomy, zoom) = best_way(highs, links, steps, parts, across, between, w, h)
+        if zoom >= largest * 0.97 { return move roomy }
+    }
+    move best
+}
+
+/// The best with this much room, and how large it can be shown.
+priv fn best_way(highs: Vec<f32>, links: Vec<Wired>, steps: Vec<u64>, parts: Vec<Vec<u64>>, across: f32, between: f32, w: f32, h: f32) -> (Vec<(f32, f32)>, f32) {
+    let (best, largest): (Vec<(f32, f32)>, f32) = ([], 0.0)
+    let (tallest, is_plain) = (0.0f32, true)
+    for split in 0..SHARES.len {
+        let share = SHARES[split]
+        let limit = if share > 1.0 { std.f32.MAX } else { tallest * share }
+        let blocks = [laid(highs, links, steps, p, limit, across, between) for p in parts]
+        if share > 1.0 { for b in blocks { tallest = std.f32.max(tallest, b.high) } }
+        // The tallest parts first, side by side as far as the row goes.
+        let order: Vec<u64> = []
+        for b in 0..blocks.len() {
+            let at = order.len()
+            order.push(b)
+            while at > 0 && blocks[order[at - 1]].high < blocks[b].high { order.swap(at - 1, at); at -= 1 }
         }
-        for i in members { places[i] = (places[i].0, std.f32.round(places[i].1 - top + base)); done[i] = true }
-        base += bottom - top + APART
+        let (row, widest) = (0.0f32, 0.0f32)
+        for b in blocks { widest = std.f32.max(widest, b.wide) }
+        for n in 0..std.num.min<u64>(order.len(), 12) {
+            row += blocks[order[n]].wide + (if n > 0 { APART } else { 0.0 })
+            let room = std.f32.max(row, widest)
+            let places: Vec<(f32, f32)> = Vec.filled(highs.len(), (0.0f32, 0.0f32))
+            let (x, y, tall, wide): (f32, f32, f32, f32) = (0.0, 0.0, 0.0, 0.0)
+            for b in order {
+                if x > 0.0 && x + blocks[b].wide > room + 0.5 { x = 0.0; y += tall + APART; tall = 0.0 }
+                for m in 0..parts[b].len() { places[parts[b][m]] = (std.f32.round(x + blocks[b].places[m].0), std.f32.round(y + blocks[b].places[m].1)) }
+                wide = std.f32.max(wide, x + blocks[b].wide)
+                tall = std.f32.max(tall, blocks[b].high)
+                x += blocks[b].wide + APART
+            }
+            let zoom = std.f32.min(std.f32.min(w / wide, h / (y + tall)), 1.0)
+            let plain = split == 0
+            if best.is_empty() || zoom > largest * (if plain == is_plain { 1.03 } else { 1.2 }) { best = move places; largest = zoom; is_plain = plain }
+        }
     }
-    let (slot, tall): (u64, f32) = (0, 0.0)
-    for i in 0..count {
-        if done[i] { continue }
-        if slot == LOOSE_IN_ROW { slot = 0; base += tall + BETWEEN; tall = 0.0 }
-        places[i] = (slot.to_f32() * (COLUMN - 30.0), std.f32.round(base))
-        tall = std.f32.max(tall, highs[i])
-        slot += 1
+    (move best, largest)
+}
+
+/// One part in columns no higher than `limit`, if their cards are not either.
+priv fn laid(highs: Vec<f32>, links: Vec<Wired>, steps: Vec<u64>, members: Vec<u64>, limit: f32, across: f32, between: f32) -> Laid {
+    let count = highs.len()
+    let far: u64 = 0
+    for i in members { far = std.num.max<u64>(far, steps[i]) }
+    // How high the row of each is, with all that only goes into it, so that a chain runs straight.
+    let room = highs.clone()
+    let behind_it: Vec<f32> = Vec.filled(count, 0.0f32)
+    for back in 0..far + 1 {
+        for i in members {
+            if steps[i] != far - back { continue }
+            room[i] = std.f32.max(room[i], behind_it[i] - between)
+            let (goes, into): (u64, u64) = (0, 0)
+            for l in links { if l.from == i { goes += 1; into = l.to } }
+            if goes == 1 { behind_it[into] += room[i] + between }
+        }
     }
-    places
+    // The column of each, from the right, and in which order they came.
+    let column: Vec<Option<u64>> = Vec.filled(count, .None)
+    let turn: Vec<f32> = Vec.filled(count, 0.0f32)
+    let (next, last, dealt): (f32, u64, bool) = (0.0, 0, false)
+    for step in 0..far + 1 {
+        let line: Vec<(u64, f32)> = []
+        for i in members {
+            if steps[i] != step { continue }
+            let key = std.f32.MAX
+            for l in links { if l.from == i && column[l.to] is .Some(_) { key = std.f32.min(key, turn[l.to] * 10000.0 + l.into) } }
+            let at = line.len()
+            line.push((i, key))
+            while at > 0 && line[at - 1].1 > key { line.swap(at - 1, at); at -= 1 }
+        }
+        // Too many rows for the height go into several blocks behind each other. They are dealt out in turn, so the
+        // cables of one block find gaps all along the block before it.
+        let total = 0.0f32
+        for (i, _) in line { total += room[i] + between }
+        let blocks: u64 = if dealt || total <= limit { 1 } else { std.f32.min((total / limit).ceil(), line.len().to_f32()).to_u64() }
+        if blocks > 1 { dealt = true }
+        for n in 0..line.len() {
+            let i = line[n].0
+            let at: u64 = 0
+            for l in links { if l.from == i && column[l.to] is .Some(c) { at = std.num.max<u64>(at, c + 1) } }
+            at += n % blocks * (far - step + 1)
+            last = std.num.max<u64>(last, at)
+            column[i] = .Some(at)
+            turn[i] = next
+            next += 1.0
+        }
+    }
+    // Without the columns nothing is in.
+    let full: Vec<u64> = []
+    for c in 0..last + 1 { if members.any({ i => column[i] == .Some(c) }) { full.push(c) } }
+    for i in members { let c = column[i] ?? 0; column[i] = full.find_index { f => f == c } }
+    // The cards, and after them a lane in each column a cable has to pass.
+    let place: Vec<u64> = [column[i] ?? 0 for i in 0..count]
+    let high = room.clone()
+    let lanes: Vec<(u64, u64, u64)> = []
+    let ways: Vec<Wired> = []
+    for l in links {
+        if !members.contains(l.from) || place[l.from] <= place[l.to] { continue }
+        let (before, into) = (l.to, l.into)
+        for c in place[l.to] + 1..place[l.from] {
+            let found: Option<u64> = .None
+            for lane in lanes { if lane.0 == l.from && lane.1 == c { found = .Some(lane.2) } }
+            let lane = found ?? high.len()
+            if found is .None { lanes.push((l.from, c, lane)); high.push(LANE); place.push(c) }
+            ways.push(Wired { from: lane, to: before, out: LANE * 0.5, into })
+            before = lane
+            into = LANE * 0.5
+        }
+        ways.push(Wired { from: l.from, to: before, out: l.out, into })
+    }
+    let all = members.clone()
+    for i in count..high.len() { all.push(i) }
+    let y: Vec<f32> = Vec.filled(high.len(), 0.0f32)
+    for c in 0..full.len() {
+        // Beside the input of the next column, the nearest to where it goes.
+        let line: Vec<(u64, f32)> = []
+        for i in all {
+            if place[i] != c { continue }
+            let (wish, found) = (0.0f32, false)
+            for l in ways {
+                if l.from != i { continue }
+                let want = y[l.to] + l.into - l.out
+                if !found || want < wish { wish = want; found = true }
+            }
+            let at = line.len()
+            line.push((i, wish))
+            while at > 0 && line[at - 1].1 > wish { line.swap(at - 1, at); at -= 1 }
+        }
+        let (down, off, was): (f32, f32, bool) = (0.0 - std.f32.MAX, 0.0, false)
+        for n in 0..line.len() {
+            let (i, wish) = line[n]
+            let lane = i >= count
+            let gap = if n == 0 { 0.0 } else if lane || was { BESIDE_LANE } else { between }
+            let at = std.f32.max(wish, down + gap)
+            y[i] = at
+            off += at - wish
+            down = at + high[i]
+            was = lane
+        }
+        // Pushed apart to both sides, not only down.
+        off = off / std.f32.max(line.len().to_f32(), 1.0)
+        for (i, _) in line { y[i] -= off }
+    }
+    let (top, bottom) = (std.f32.MAX, 0.0 - std.f32.MAX)
+    for i in members { top = std.f32.min(top, y[i]); bottom = std.f32.max(bottom, y[i] + highs[i]) }
+    let end = full.len() - 1
+    Laid { places: [((end - place[i]).to_f32() * across, y[i] - top) for i in members], wide: end.to_f32() * across + NODE_W, high: bottom - top }
+}
+
+// ── Cables ──
+
+/// A card in the way: its left, top, right and bottom.
+pub struct Wall { pub left: f32, pub top: f32, pub right: f32, pub bottom: f32 }
+
+/// How far a cable stays away from a card it goes around.
+priv const CLEARANCE: f32 = 8.0
+/// Longer ways around than this are harder to follow than a cable behind a card.
+priv const LONGEST_WAY: f32 = 700.0
+
+/// How far the handles of a curve reach: of a whole cable, or of one piece of a longer way.
+pub fn bend_of(a: (f32, f32), b: (f32, f32), whole: bool, zoom: f32) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+    if whole { std.f32.clamp(std.f32.sqrt(dx * dx + dy * dy) * 0.45, 20.0 * zoom, 120.0 * zoom) } else { dx.abs() * 0.5 }
+}
+
+/// How much of a way lies behind cards.
+pub fn behind(way: Vec<(f32, f32)>, walls: Vec<Wall>) -> u64 {
+    let hits: u64 = 0
+    for n in 1..way.len() {
+        let (a, b) = (way[n - 1], way[n])
+        let bend = bend_of(a, b, way.len() == 2, 1.0)
+        for i in 0u64..33 {
+            let t = i.to_f32() / 32.0
+            let u = 1.0 - t
+            let x = u * u * u * a.0 + 3.0 * u * u * t * (a.0 + bend) + 3.0 * u * t * t * (b.0 - bend) + t * t * t * b.0
+            let y = (u * u * u + 3.0 * u * u * t) * a.1 + (3.0 * u * t * t + t * t * t) * b.1
+            for w in walls { if x > w.left && x < w.right && y > w.top && y < w.bottom { hits += 1; break } }
+        }
+    }
+    hits
+}
+
+/// The points a cable goes through from `a` to `b`, around the cards between them. Only the two when nothing is in the
+/// way, or there is no good way around.
+pub fn way_around(a: (f32, f32), b: (f32, f32), walls: Vec<Wall>) -> Vec<(f32, f32)> {
+    let straight: Vec<(f32, f32)> = [a, b]
+    if b.0 < a.0 + 40.0 { return move straight }
+    let hidden = behind(straight, walls)
+    if hidden == 0 { return move straight }
+    let line: Vec<Wall> = []
+    for w in walls {
+        if w.right < a.0 + 1.0 || w.left > b.0 - 1.0 { continue }
+        let at = line.len()
+        line.push(w.clone())
+        while at > 0 && line[at - 1].left > w.left { line.swap(at - 1, at); at -= 1 }
+    }
+    let way: Vec<(f32, f32)> = [a]
+    let first: u64 = 0
+    while first < line.len() {
+        // Those above each other are passed in one go.
+        let (after, right) = (first + 1, line[first].right)
+        while after < line.len() && line[after].left < right + 2.0 * CLEARANCE { right = std.f32.max(right, line[after].right); after += 1 }
+        let (from, to) = (std.f32.max(line[first].left - CLEARANCE, a.0 + 2.0), std.f32.min(right + CLEARANCE, b.0 - 2.0))
+        let last = way[way.len() - 1]
+        let wish = last.1 + (b.1 - last.1) * std.f32.clamp(((from + to) * 0.5 - last.0) / std.f32.max(b.0 - last.0, 1.0), 0.0, 1.0)
+        let (best, least) = (wish, std.f32.MAX)
+        let tries: Vec<f32> = [wish]
+        for i in first..after { tries.push(line[i].top - CLEARANCE); tries.push(line[i].bottom + CLEARANCE) }
+        for y in tries {
+            let free = true
+            for i in first..after { if y > line[i].top - CLEARANCE + 0.1 && y < line[i].bottom + CLEARANCE - 0.1 { free = false } }
+            if free && (y - wish).abs() < least { best = y; least = (y - wish).abs() }
+        }
+        if least > LONGEST_WAY { return move straight }
+        way.push((from, best))
+        way.push((to, best))
+        first = after
+    }
+    way.push(b)
+    if behind(way, walls) < hidden { move way } else { move straight }
 }

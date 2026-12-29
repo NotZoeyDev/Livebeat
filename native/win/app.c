@@ -270,6 +270,9 @@ void viz_menu_make(void) {
     static const MenuLine view[] = {
         {VIZ_MENU_PREVIEW, L"Open &Preview"}, {VIZ_MENU_FULL_SCREEN, L"&Full Screen\tF11"}, {0},
         {VIZ_MENU_ZOOM_IN, L"Zoom &In\tCtrl+="}, {VIZ_MENU_ZOOM_OUT, L"Zoom &Out\tCtrl+-"}, {VIZ_MENU_FIT, L"Fit &Everything\tCtrl+0"}, {0},
+        {VIZ_MENU_TIDY, L"&Tidy Up\tCtrl+L"}, {VIZ_MENU_TIDY_SELECTION, L"Tidy Up &Selection\tCtrl+Shift+L"}, {0},
+        {VIZ_MENU_MINIMIZE, L"&Minimize Selection\tCtrl+E"}, {VIZ_MENU_EXPAND, L"E&xpand Selection\tCtrl+Shift+E"},
+        {VIZ_MENU_MINIMIZE_ALL, L"Minimize &All"}, {VIZ_MENU_EXPAND_ALL, L"Expan&d All"}, {0},
         {VIZ_MENU_RELOAD, L"&Reload Nodes"},
     };
     HWND window = app_window();

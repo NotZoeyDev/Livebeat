@@ -61,17 +61,23 @@ pub fn Desk.face(d: Desk, i: u64) -> Face {
             if c.from == n.id && !outputs.contains(c.output) { outputs.push(c.output.clone()) }
         }
     }
-    // The one a cable is held over opens, so there is something to put it on.
-    if n.small && d.opened != n.id {
-        inputs.retain { name => d.is_fed(n.id, name) }
-        let used = [o.clone() for o in outputs if d.graph.cables.any({ c => c.from == n.id && c.output == o })]
-        if !used.is_empty() { outputs = move used } else { outputs.truncate(1) }
-    }
-    Face {
+    let f = Face {
         inputs: [Dot { node: n.id, name: name.clone(), text: label(name), sort: d.takes_sort(i, name) } for name in inputs]
         outputs: [Dot { node: n.id, name: name.clone(), text: label(name), sort: d.gives_sort(i, name) } for name in outputs]
     }
+    if n.small { d.shrink_face(n.id, mut f) }
+    f
 }
+
+/// Leaves only what is connected on a minimized card. The one a cable is held over opens, so there is something to put it on.
+priv fn Desk.shrink_face(d: Desk, id: u64, mut f: Face) {
+    if d.opened == id { return }
+    f.inputs.retain { o => d.is_fed(o.node, o.name) }
+    if f.outputs.any({ o => d.is_used(o) }) { f.outputs.retain { o => d.is_used(o) } } else { f.outputs.truncate(1) }
+}
+
+/// Whether a cable leaves from an output.
+priv fn Desk.is_used(d: Desk, o: Dot) -> bool { d.graph.cables.any { c => c.from == o.node && c.output == o.name } }
 
 /// The face of a folded group, drawings on top and numbers below.
 pub fn Desk.group_face(d: Desk, q: u64) -> Face {
@@ -85,6 +91,7 @@ pub fn Desk.group_face(d: Desk, q: u64) -> Face {
             if d.graph.at(p.node) is .Some(i) && d.gives_sort(i, p.name) == sort { f.outputs.push(Dot { node: p.node, name: p.name.clone(), text: d.port_label(g.outputs, p), sort }) }
         }
     }
+    if g.small { d.shrink_face(g.id, mut f) }
     f
 }
 
@@ -107,13 +114,14 @@ pub fn Desk.cards(d: Desk) -> Vec<Card> {
         let n = d.graph.nodes[i]
         if d.is_here(n) && n.id != d.opened { all.push(Card { id: n.id, x: n.x, y: n.y, face: d.face(i), place: i, is_group: false }) }
     }
+    for q in 0..d.graph.groups.len() {
+        if d.inside != 0 { break }
+        let g = d.graph.groups[q]
+        if g.scene == d.graph.scene && g.id != d.opened { all.push(Card { id: g.id, x: g.x, y: g.y, face: d.group_face(q), place: q, is_group: true }) }
+    }
     // Over the others while it is open.
     if d.graph.at(d.opened) is .Some(i) { let n = d.graph.nodes[i]; if d.is_here(n) { all.push(Card { id: n.id, x: n.x, y: n.y, face: d.face(i), place: i, is_group: false }) } }
-    if d.inside != 0 { return all }
-    for q in 0..d.graph.groups.len() {
-        let g = d.graph.groups[q]
-        if g.scene == d.graph.scene { all.push(Card { id: g.id, x: g.x, y: g.y, face: d.group_face(q), place: q, is_group: true }) }
-    }
+    if d.inside == 0 && d.graph.group_at(d.opened) is .Some(q) { let g = d.graph.groups[q]; if g.scene == d.graph.scene { all.push(Card { id: g.id, x: g.x, y: g.y, face: d.group_face(q), place: q, is_group: true }) } }
     all
 }
 
@@ -161,43 +169,70 @@ pub fn Desk.hit(d: Desk, x: f32, y: f32) -> Hit {
     .Nothing
 }
 
-/// Whether a node has anything to hide, or hides it already.
-pub fn Desk.can_minimize(d: Desk, i: u64) -> bool {
-    let n = d.graph.nodes[i]
-    if n.small { return true }
-    let f = d.face(i)
-    f.inputs.any({ o => !d.is_fed(o.node, o.name) }) || f.outputs.len() > 1 && f.outputs.any({ o => !d.graph.cables.any { c => c.from == o.node && c.output == o.name } })
+priv fn Desk.is_small(d: Desk, c: Card) -> bool { if c.is_group { d.graph.groups[c.place].small } else { d.graph.nodes[c.place].small } }
+
+priv fn Desk.set_small(mut d: Desk, c: Card, on: bool) { if c.is_group { d.graph.groups[c.place].small = on } else { d.graph.nodes[c.place].small = on } }
+
+/// Whether a card has anything to hide, or hides it already.
+pub fn Desk.can_minimize(d: Desk, c: Card) -> bool {
+    if d.is_small(c) { return true }
+    c.face.inputs.any({ o => !d.is_fed(o.node, o.name) }) || c.face.outputs.len() > 1 && c.face.outputs.any({ o => !d.is_used(o) })
 }
 
-/// The node whose button to minimize it is at a point.
-pub fn Desk.button_at(d: Desk, x: f32, y: f32) -> Option<u64> {
-    let .Body { id, row: .None } = d.hit(x, y) else { return .None }
-    let .Some(i) = d.graph.at(id) else { return .None }
-    if (x - d.pan_x) / d.zoom - d.graph.nodes[i].x < NODE_W - 24.0 || !d.can_minimize(i) { .None } else { .Some(id) }
+/// Presses the button to minimize a card if there is one at a point, and says whether there was.
+pub fn Desk.press_minimize(mut d: Desk, x: f32, y: f32) -> bool {
+    let .Body { id, row: .None } = d.hit(x, y) else { return false }
+    let cards = d.cards()
+    let .Some(i) = cards.find_index { c => c.id == id } else { return false }
+    if (x - d.pan_x) / d.zoom - cards[i].x < NODE_W - 24.0 || !d.can_minimize(cards[i]) { return false }
+    let on = !d.is_small(cards[i])
+    d.set_small(cards[i], on)
+    d.changed("")
+    true
 }
 
-/// The nodes on the canvas a button for some or all is for: those selected, or every one.
-priv fn Desk.shrinkable(d: Desk) -> Vec<u64> { [i for i in 0..d.graph.nodes.len() if d.is_here(d.graph.nodes[i]) && (d.selected.is_empty() || d.selected.contains(d.graph.nodes[i].id))] }
+/// Whether the button minimizes those selected, or all when none is, and not opens them again.
+pub fn Desk.would_minimize(d: Desk) -> bool { d.can_shrink(true, d.selected.is_empty()) }
 
-/// Whether the button minimizes, not opens again.
-pub fn Desk.would_minimize(d: Desk) -> bool { d.shrinkable().any { i => !d.graph.nodes[i].small && d.can_minimize(i) } }
+/// Whether any card of those selected, or of `all`, can be minimized or opened again.
+pub fn Desk.can_shrink(d: Desk, on: bool, all: bool) -> bool { d.cards().any { c => (all || d.selected.contains(c.id)) && d.is_small(c) != on && (!on || d.can_minimize(c)) } }
 
-pub fn Desk.minimize(mut d: Desk) {
-    let on = d.would_minimize()
-    for i in d.shrinkable() { d.graph.nodes[i].small = on && (d.graph.nodes[i].small || d.can_minimize(i)) }
+/// The four of [[can_shrink]] at once: minimize and open those selected, and all.
+pub fn Desk.shrinks(d: Desk) -> (bool, bool, bool, bool) {
+    let (some, back, every, all_back) = (false, false, false, false)
+    for c in d.cards() {
+        let chosen = d.selected.contains(c.id)
+        if d.is_small(c) { all_back = true; if chosen { back = true } }
+        else if (!every || chosen && !some) && d.can_minimize(c) { every = true; if chosen { some = true } }
+    }
+    (some, back, every, all_back)
+}
+
+/// Minimizes them or opens them again.
+pub fn Desk.shrink(mut d: Desk, on: bool, all: bool) {
+    if !d.can_shrink(on, all) { return }
+    for c in d.cards() { if (all || d.selected.contains(c.id)) && (!on || d.can_minimize(c)) { d.set_small(c, on) } }
     d.changed("")
 }
 
-/// Opens a minimized node while a cable is held over it, until the pointer leaves it.
+/// Opens a minimized card while a cable is held over it, until the pointer leaves it.
 pub fn Desk.peek_into(mut d: Desk, x: f32, y: f32) {
     if !(d.grab is .Loose { .. } | .Seeking { .. }) { d.opened = 0; return }
-    let over = match d.hit(x, y) { .Body { id, .. } | .Input { id, .. } | .Output { id, .. } => id, .Nothing => 0 }
-    d.opened = if d.graph.at(over) is .Some(i) && d.graph.nodes[i].small { over } else { 0 }
+    let .Some(id) = d.card_at(x, y) else { d.opened = 0; return }
+    if d.cards().any({ c => c.id == id && d.is_small(c) }) { d.opened = id } else { d.opened = 0 }
 }
 
-/// Puts what is selected in order, or everything if that is less than two.
-pub fn Desk.tidy(mut d: Desk, w: f32, h: f32) {
-    let some = d.selected.len() > 1
+/// The topmost card at a point.
+priv fn Desk.card_at(d: Desk, x: f32, y: f32) -> Option<u64> {
+    let (left, top, reach) = ((x - d.pan_x) / d.zoom, (y - d.pan_y) / d.zoom, REACH / d.zoom)
+    let found: Option<u64> = .None
+    for c in d.cards() { if left >= c.x - reach && left <= c.x + NODE_W + reach && top >= c.y && top <= c.y + c.face.height() { found = .Some(c.id) } }
+    found
+}
+
+/// Puts what is selected in order, or `all`, which then fills a `w` by `h` canvas.
+pub fn Desk.tidy(mut d: Desk, w: f32, h: f32, all: bool) {
+    let some = !all
     let cards = d.cards()
     if some { cards.retain { c => d.selected.contains(c.id) } }
     if cards.is_empty() { return }
@@ -212,7 +247,7 @@ pub fn Desk.tidy(mut d: Desk, w: f32, h: f32) {
     }
     let (left, top) = (cards[0].x, cards[0].y)
     for c in cards { left = std.f32.min(left, c.x); top = std.f32.min(top, c.y) }
-    let places = in_columns([c.face.height() for c in cards], links)
+    let places = in_columns([c.face.height() for c in cards], links, w - 48.0, h - 48.0)
     for n in 0..cards.len() {
         let (x, y) = (left + places[n].0, top + places[n].1)
         if cards[n].is_group { d.graph.groups[cards[n].place].x = x; d.graph.groups[cards[n].place].y = y }
@@ -299,23 +334,42 @@ priv fn Desk.free_place_in(d: Desk, height: f32, but: u64, scene: u64, group: u6
 priv fn flow_color(sort: Sort) -> ui.Color { match sort { .Drawing => violet(), .Object => body_ink(), .Material => sand(), .Deform => ui.Color.from_rgb(0x7bd88f, 1.0), .Animation => ui.Color.from_rgb(0xff9d57, 1.0), .Transform => ui.Color.from_rgb(0x6fa8ff, 1.0), .Position => ui.Color.from_rgb(0xc3d95b, 1.0), .Stretch => ui.Color.from_rgb(0xe0705a, 1.0), .Rotation => ui.Color.from_rgb(0xb8c4d6, 1.0), .Number => cyan() } }
 
 pub fn cable_line(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), zoom: f32, color: ui.Color) {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
-    let bend = std.f32.clamp(std.f32.sqrt(dx * dx + dy * dy) * 0.45, 20.0 * zoom, 120.0 * zoom)
+    curve(mut c, a, b, bend_of(a, b, true, zoom), zoom, color)
+}
+
+priv fn curve(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), bend: f32, zoom: f32, color: ui.Color) {
     c.cubic_bezier(ui.canvas.Pt.new(a.0, a.1), ui.canvas.Pt.new(a.0 + bend, a.1), ui.canvas.Pt.new(b.0 - bend, b.1), ui.canvas.Pt.new(b.0, b.1), ui.canvas.StrokeStyle { width: std.f32.max(2.0 * zoom, 1.0), ink: color })
 }
 
 priv fn Desk.carries(d: Desk, c: Cable) -> Sort { if d.graph.at(c.from) is .Some(i) { d.gives_sort(i, c.output) } else { .Drawing } }
 
-/// Both ends of every cable in sight, and what it carries.
-priv fn Desk.cable_lines(d: Desk) -> Vec<((f32, f32), (f32, f32), Sort)> {
-    let all: Vec<((f32, f32), (f32, f32), Sort)> = []
+/// The pieces of every cable in sight: from where to where, how far they bend, and what they carry. A cable goes around
+/// the cards between its ends.
+priv fn Desk.cable_lines(d: Desk) -> Vec<((f32, f32), (f32, f32), f32, Sort)> {
+    let all: Vec<((f32, f32), (f32, f32), f32, Sort)> = []
+    let cards = d.cards()
     for cable in d.graph.cables {
         // Both ends in the same folded group.
         let group = d.graph.group_of(cable.to)
         if group != d.inside && group == d.graph.group_of(cable.from) { continue }
         if d.grab is .Loose { old: .Some(held), .. } && held == cable { continue }
         let (.Some(a), .Some(b)) = (d.dot(cable.from, cable.output, false), d.dot(cable.to, cable.input, true)) else { continue }
-        all.push((a, b, d.carries(cable)))
+        let (one, two) = (d.card_of(cards, cable.from), d.card_of(cards, cable.to))
+        let walls: Vec<Wall> = []
+        for i in 0..cards.len() {
+            if one == .Some(i) || two == .Some(i) { continue }
+            let c = cards[i]
+            let x = c.x * d.zoom + d.pan_x
+            // In points of the canvas itself, however large it is shown.
+            if x < b.0 && x + NODE_W * d.zoom > a.0 { walls.push(Wall { left: c.x, top: c.y, right: c.x + NODE_W, bottom: c.y + c.face.height() }) }
+        }
+        let sort = d.carries(cable)
+        if walls.is_empty() { all.push((a, b, bend_of(a, b, true, d.zoom), sort)); continue }
+        let way = way_around(((a.0 - d.pan_x) / d.zoom, (a.1 - d.pan_y) / d.zoom), ((b.0 - d.pan_x) / d.zoom, (b.1 - d.pan_y) / d.zoom), walls)
+        for n in 1..way.len() {
+            let (from, to) = ((way[n - 1].0 * d.zoom + d.pan_x, way[n - 1].1 * d.zoom + d.pan_y), (way[n].0 * d.zoom + d.pan_x, way[n].1 * d.zoom + d.pan_y))
+            all.push((from, to, bend_of(from, to, way.len() == 2, d.zoom), sort))
+        }
     }
     all
 }
@@ -451,7 +505,7 @@ priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
         let lines = d.cable_lines()
         for part in 0..(lines.len() + CABLES_EACH - 1) / CABLES_EACH {
             v.canvas("cables $part", ANY_WINDOW) { mut c, _ =>
-                for i in part * CABLES_EACH..std.num.min<u64>((part + 1) * CABLES_EACH, lines.len()) { cable_line(mut c, lines[i].0, lines[i].1, d.zoom, flow_color(lines[i].2)) }
+                for i in part * CABLES_EACH..std.num.min<u64>((part + 1) * CABLES_EACH, lines.len()) { curve(mut c, lines[i].0, lines[i].1, lines[i].2, d.zoom, flow_color(lines[i].3)) }
             }
         }
         for c in d.cards() { draw_card(d, c, mut v) }
@@ -516,8 +570,8 @@ priv fn draw_zoom(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
             ui.kit.button(mut v, "undo", "Undo", ui.kit.ButtonStyle { disabled: d.past.is_empty(), ..ghost }, .Dark, .Undo)
             ui.kit.button(mut v, "redo", "Redo", ui.kit.ButtonStyle { disabled: d.future.is_empty(), ..ghost }, .Dark, .Redo)
             v.spacer("gap", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
-            ui.kit.button(mut v, "small", if d.would_minimize() { "Minimize" } else { "Expand" }, ghost, .Dark, .Minimize)
-            ui.kit.button(mut v, "tidy", "Tidy up", ghost, .Dark, .Tidy { w: size.w, h: size.h })
+            ui.kit.button(mut v, "small", if d.would_minimize() { "Minimize" } else { "Expand" }, ghost, .Dark, .Shrink { on: d.would_minimize(), all: d.selected.is_empty() })
+            ui.kit.button(mut v, "tidy", "Tidy up", ghost, .Dark, .Tidy { w: size.w, h: size.h, all: d.selected.len() < 2 })
             v.spacer("gap 2", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
             ui.kit.button(mut v, "out", "-", ghost, .Dark, .Zoom { by: 0.8, x, y })
             ui.kit.button(mut v, "real", "${fixed((d.zoom * 100.0).to_f64(), 0)}%", ghost, .Dark, .Zoom { by: 1.0 / d.zoom, x, y })
@@ -556,10 +610,10 @@ priv fn draw_card(d: Desk, card: Card, mut v: ui.View<Msg>) {
         }
         let title = ui.PaintText { at: ui.Rect.new(x + 11.0 * z, y + 6.0 * z, (NODE_W - 32.0) * z, 16.0 * z), color: if out { t.subtle } else { t.text }, font: ui.Font.sized(12.5 * z, ui.FACE_SEMIBOLD) }
         let _ = v.paint_text(if waiting { "$name..." } else if out { "$name (skipped)" } else { name }, title)
-        if !card.is_group && d.can_minimize(card.place) {
+        if d.can_minimize(card) {
             let ink = t.muted
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + (NODE_W - 17.0) * z, y + (HEADER * 0.5 - 0.75) * z, 9.0 * z, 1.5 * z), fill: ink })
-            if d.graph.nodes[card.place].small { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + (NODE_W - 13.25) * z, y + (HEADER * 0.5 - 4.5) * z, 1.5 * z, 9.0 * z), fill: ink }) }
+            if d.is_small(card) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + (NODE_W - 13.25) * z, y + (HEADER * 0.5 - 4.5) * z, 1.5 * z, 9.0 * z), fill: ink }) }
         }
         if !card.is_group && d.can_skip(card.place) {
             draw_dot(mut v, x, y + HEADER * 0.5 * z, z * 0.8, if out { amber() } else { t.muted }, out || d.is_fed(card.id, SKIP))
