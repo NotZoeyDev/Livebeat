@@ -1248,19 +1248,21 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
             s.steps[i].kept_at = s.tick
             if s.partner(i) is .Some(other) {
                 s.flying = true
-                let (from, to) = if s.steps[i].scene == s.scene { (other, i) } else { (i, other) }
+                // One that turned around flies the same way back, so it goes on from where it is whatever the feel.
+                let (from, to) = if (s.steps[i].scene == s.scene) != s.turned { (other, i) } else { (i, other) }
+                let t = if s.turned { 1.0 - s.faded(music.time) } else { s.faded(music.time) }
+                let feel = s.steps[to].picks[1]
                 let (a, b) = (s.steps[from].kept_count, s.steps[to].kept_count)
-                let way = flight(s.steps[from].kept.view_of()[0..a], s.steps[to].kept.view_of()[0..b], s.faded(music.time))
-                // The scene that comes says how, so both do the same.
-                if !way.paired && s.steps[to].picks[1] == 0 && a > 0 && b > 0 {
+                let way = flight(s.steps[from].kept.view_of()[0..a], s.steps[to].kept.view_of()[0..b], t, feel)
+                // The scene it set out for says how, so both do the same.
+                if !way.paired && s.steps[to].picks[2] == 0 && a > 0 && b > 0 {
                     let ends = [Range { first, count: a }, Range { first: first + a, count: b }]
                     for j in 0..a { let shape = s.steps[from].kept[j]; put(mut s, shape) }
                     for j in 0..b { let shape = s.steps[to].kept[j]; put(mut s, shape) }
                     if s.used == first + a + b && has_outlines(s, ends[0]) && has_outlines(s, ends[1]) {
                         // Those were only to work from; what shows comes after them.
                         first = s.used
-                        let t = s.faded(music.time)
-                        if t <= 0.0 { pass_on(mut s, ends[0], 1.0) } else if t >= 1.0 { pass_on(mut s, ends[1], 1.0) } else { flow_between(mut s, i, ends, Flowing { t }) }
+                        if t <= 0.0 { pass_on(mut s, ends[0], 1.0) } else if t >= 1.0 { pass_on(mut s, ends[1], 1.0) } else { flow_between(mut s, i, ends, Flowing { t, feel }) }
                         way.count = 0
                     } else { s.used = first }
                 }
@@ -1370,6 +1372,8 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
 priv fn flow_between(mut s: Player, i: u64, ends: [Range; 2], how: Flowing) {
     let flow = std.mem.take(mut s.steps[i].flow)
     flow.clear()
+    let places = [Place {}; 2]
+    for e in 0u64..2 { places[e] = place_of(s.arena.view_of()[ends[e].first..ends[e].first + ends[e].count]) }
     for e in 0u64..2 {
         for j in 0..ends[e].count {
             let at = ends[e].first + j
@@ -1382,7 +1386,12 @@ priv fn flow_between(mut s: Player, i: u64, ends: [Range; 2], how: Flowing) {
             } else { track.outline(shape) }
             if e == 0 { flow.one = move track } else { flow.two = move track }
             flow.belong(e == 1, at)
-            if how.fill(shape, e == 1, j, ends[e].count) is .Some(solid) { put(mut s, solid) }
+            if how.fill(shape, e == 1, j, ends[e].count) is .Some(solid) {
+                // It rides along with its lines, or it would show twice while those bounce into place.
+                let away = how.away(e == 1, j, ends[e].count)
+                let (own, other) = (places[e], places[1 - e])
+                put(mut s, stage.Shape { x: solid.x + (other.x - own.x) * away, y: solid.y + (other.y - own.y) * away, ..solid })
+            }
         }
     }
     let (used, room) = (s.used, s.arena.len())

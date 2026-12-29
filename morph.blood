@@ -50,6 +50,13 @@ pub fn Flowing.fill(how: Flowing, s: stage.Shape, coming: bool, i: u64, count: u
     if there <= 0.0 { .None } else { .Some(s.fade(there)) }
 }
 
+/// How far a shape's lines are from its own place, 0 when they are there and 1 when they are all the way at the other
+/// drawing. Under 0 they shot past it.
+pub fn Flowing.away(how: Flowing, coming: bool, i: u64, count: u64) -> f32 {
+    let share = eased(how.feel, how.turn(i, count))
+    if coming { 1.0 - share } else { share }
+}
+
 /// Goes along a line from corner to corner.
 @derive(Copy)
 priv struct Walk { first: u64, end: u64, at: u64, zero: f32, own: f32 }

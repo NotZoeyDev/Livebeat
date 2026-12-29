@@ -415,7 +415,7 @@ priv fn plain_kinds() -> Vec<Kind> {
                 knob("gather", "0", 0.0, 1.0, "pulls them back to their places; at 1 a throw only jolts them")
             ]
         }
-        Kind { name: "hero", group: "Arrange", about: "Flies from its place in one scene to its place in the next. Put one in both, with the same name", job: .Hero, drawings: ["drawing"], words: ["name", "if different"] }
+        Kind { name: "hero", group: "Arrange", about: "Flies from its place in one scene to its place in the next. Put one in both, with the same name", job: .Hero, drawings: ["drawing"], words: ["name", "feel", "if different"] }
         Kind {
             name: "repeat", group: "Arrange", about: "Copies a drawing around a ring", job: .Repeat, drawings: ["drawing"]
             knobs: [
@@ -574,6 +574,7 @@ pub fn starting_words(kind: str, word: str) -> str {
         ("feedback", "how") => "flow"
         ("hero", "name") => "hero"
         ("hero", "if different") => "by outlines"
+        ("hero", "feel") => "smooth"
         ("follow path", "path") => "circle"
         ("follow path", "pieces") => "keep spacing"
         ("follow path", "facing") => "along the path"
@@ -656,7 +657,7 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         ("colour pieces", "look") => [PAINTS[i].clone() for i in 0..PAINTS.len]
         ("arrange", "layout" | "then") => [LAYOUTS[i].clone() for i in 0..LAYOUTS.len]
         ("arrange", "place") => [PLACED[i].clone() for i in 0..PLACED.len]
-        ("animate" | "arrange", "feel") => [FEELS[i].clone() for i in 0..FEELS.len]
+        ("animate" | "arrange" | "hero", "feel") => [FEELS[i].clone() for i in 0..FEELS.len]
         ("animate" | "colour pieces", "pieces") => [PIECES[i].clone() for i in 0..PIECES.len]
         (_, "fit") => ["by width", "fill", "whole"]
         // In the order the GPU numbers them.

@@ -5,7 +5,7 @@ test "a hero of the same pieces moves piece by piece, and is exactly itself at b
     let from = [stage.rect(-500.0, 0.0, 100.0, 50.0).turn(0.1), stage.disc(-400.0, 100.0, 20.0)]
     // Many turns further, yet it only turns the short way.
     let to = [stage.rect(500.0, 200.0, 300.0, 50.0).turn(0.1 + 7.0 * stage.TAU + 0.2), stage.disc(600.0, 100.0, 40.0)]
-    let (start, half, end) = (flight(from, to, 0.0), flight(from, to, 0.5), flight(from, to, 1.0))
+    let (start, half, end) = (flight(from, to, 0.0, 0), flight(from, to, 0.5, 0), flight(from, to, 1.0, 0))
     assert start.count == 2 && start.piece(from, to, 0).x == -500.0 && start.piece(from, to, 0).turned == 0.1 && end.piece(from, to, 1).w == 40.0
     let middle = half.piece(from, to, 0)
     assert middle.x == 0.0 && middle.y == 100.0 && middle.w == 100.0 && (middle.turned - 0.2).abs() < 0.001 && middle.color.a == 1.0
@@ -15,7 +15,7 @@ test "one of other pieces flies as a whole, grows into its new size and never le
     let small = [stage.disc(-600.0, 0.0, 50.0)]
     let large = [stage.rect(500.0, 0.0, 400.0, 400.0), stage.rect(500.0, 0.0, 100.0, 100.0)]
     for t in [0.0f32, 0.2, 0.5, 0.8, 1.0] {
-        let f = flight(small, large, t)
+        let f = flight(small, large, t, 0)
         assert f.count == 3
         let (old, new) = (f.piece(small, large, 0), f.piece(small, large, 1))
         assert (old.x - new.x).abs() < 0.01 && std.f32.max(old.color.a, new.color.a) == 1.0
@@ -25,11 +25,11 @@ test "one of other pieces flies as a whole, grows into its new size and never le
         if t == 1.0 { assert new.w == 200.0 && new.x == 500.0 && old.color.a == 0.0 }
     }
     // Light adds up, so there one goes as much as the other comes.
-    let f = flight([small[0].add()], [large[0].add(), large[1].add()], 0.5)
+    let f = flight([small[0].add()], [large[0].add(), large[1].add()], 0.5, 0)
     assert f.piece([small[0].add()], [large[0].add(), large[1].add()], 0).color.a == 0.5
     // Nothing, or something without a size.
-    assert flight([], [], 0.5).count == 0
-    let dot = flight([stage.disc(5.0, 5.0, 0.0)], [large[0]], 0.5)
+    assert flight([], [], 0.5, 0).count == 0
+    let dot = flight([stage.disc(5.0, 5.0, 0.0)], [large[0]], 0.5, 0)
     assert dot.piece([stage.disc(5.0, 5.0, 0.0)], [large[0]], 0).x.is_finite()
 }
 
@@ -70,6 +70,89 @@ test "different shapes flow by their outlines, alike in both scenes, unless they
             work_out(mut s, stage.Music { time: 11.5, bpm: 120.0 }, 0.01)
             assert hero_shapes(s, hero).len() < 20
         }
+    }
+}
+
+test "every feel starts and ends in place, and none makes a shape that cannot be" {
+    let (one, two) = ([stage.disc(-500.0, 0.0, 200.0).outline(20.0)], [stage.disc(500.0, 0.0, 2.0).outline(1.0).fade(0.5)])
+    let other = [stage.rect(500.0, 0.0, 4.0, 4.0)]
+    for feel in 0..FEELS.len {
+        assert (flight(one, two, 0.0, feel).piece(one, two, 0).x + 500.0).abs() < 1.0 && (flight(one, two, 1.0, feel).piece(one, two, 0).x - 500.0).abs() < 1.0
+        let farthest = -1.0e9f32
+        for i in 0u32..101 {
+            let t = i.to_f32() / 100.0
+            let s = flight(one, two, t, feel).piece(one, two, 0)
+            farthest = std.f32.max(farthest, s.x)
+            assert s.w >= 0.0 && s.stroke >= 1.0 && s.color.a >= 0.5 && s.color.a <= 1.0
+            let f = flight(one, other, t, feel)
+            for j in 0..f.count { let p = f.piece(one, other, j); assert p.w >= 0.0 && p.color.a >= 0.0 && p.color.a <= 1.0 }
+        }
+        // Overshoot and elastic go past the place and come back.
+        if feel == 2 || feel == 4 { assert farthest > 520.0 } else { assert farthest < 501.0 }
+    }
+}
+
+test "a filled shape rides along with its outlines while they still bounce" {
+    for feel in 0..FEELS.len {
+        let how = Flowing { t: 0.8, feel }
+        assert (how.away(true, 0, 1) - (1.0 - eased(feel, 0.8))).abs() < 0.0001 && (how.away(false, 0, 1) - eased(feel, 0.8)).abs() < 0.0001
+        assert Flowing { t: 1.0, feel }.away(true, 0, 1).abs() < 0.01 && Flowing { t: 0.0, feel }.away(false, 0, 1).abs() < 0.01
+    }
+    let g = Graph {}
+    let (a, b, morph, output) = (g.add("shape", 0.0, 0.0), g.add("shape", 0.0, 0.0), g.add("morph shapes", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    for (id, x, sides) in [(a, "-500", "0"), (b, "500", "4")] { g.set_knob(id, "x", .Some(x.clone())); g.set_knob(id, "sides", .Some(sides.clone())); g.set_knob(id, "outline", .Some("0")) }
+    g.set_knob(morph, "hold", .Some("0"))
+    g.set_knob(morph, "position", .Some("0.9"))
+    g.set_word(morph, "feel", "even")
+    g.connect(built_in_kinds(), cable(a, morph, "1"))?
+    g.connect(built_in_kinds(), cable(b, morph, "2"))?
+    g.connect(built_in_kinds(), cable(morph, output, "drawing"))?
+    provide { std.sys.MemFs, Renderer } {
+        let (steps, _) = prepare(g, built_in_kinds())
+        let s = Player.new()
+        s.adopt(move steps)
+        work_out(mut s, stage.Music { bpm: 120.0 }, 0.01)
+        assert hero_shapes(s, morph).any { x => x.kind == .Polygon && (x.x - 400.0).abs() < 0.5 }
+    }
+}
+
+test "a hero that turns around flies the same way back, whatever the feel" {
+    let g = Graph {}
+    let (shape, hero, output) = (g.add("shape", 0.0, 0.0), g.add("hero", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.set_knob(shape, "x", .Some("-500"))
+    g.connect(built_in_kinds(), cable(shape, hero, "drawing"))?
+    g.connect(built_in_kinds(), cable(hero, output, "drawing"))?
+    let first = g.scene
+    let second = g.copy_scene(first, "Second")
+    let there = [n.id for n in g.nodes if n.scene == second && (n.kind == "shape" || n.kind == "hero")]
+    g.set_knob(there[0], "x", .Some("500"))
+    // The first has another feel, which only counts for flights to it.
+    g.set_word(there[1], "feel", "elastic")
+    g.set_word(hero, "feel", "even")
+    g.transition.seconds = 1.0
+    provide { std.sys.MemFs, Renderer } {
+        let (steps, _) = prepare(g, built_in_kinds())
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        s.set_transition(g.transition)
+        s.adopt(move steps)
+        s.cut_to(first)
+        for time in [1.0f32, 1.01] { work_out(mut s, stage.Music { time, bpm: 120.0 }, 0.01) }
+        s.show(second)
+        for time in [10.0f32, 10.1, 10.2] { work_out(mut s, stage.Music { time, bpm: 120.0 }, 0.01) }
+        let before = hero_shapes(s, hero)[0].x
+        assert (before - stage.mix(-500.0, 500.0, eased(4, 0.2))).abs() < 0.5
+        s.show(first)
+        work_out(mut s, stage.Music { time: 10.2, bpm: 120.0 }, 0.01)
+        assert (hero_shapes(s, hero)[0].x - before).abs() < 0.5 && (hero_shapes(s, there[1])[0].x - before).abs() < 0.5
+        work_out(mut s, stage.Music { time: 10.3, bpm: 120.0 }, 0.01)
+        assert (hero_shapes(s, hero)[0].x - stage.mix(-500.0, 500.0, eased(4, 0.1))).abs() < 0.5
+        // A new flight there has the first one's own feel.
+        s.show(second)
+        for time in [20.0f32, 22.0] { work_out(mut s, stage.Music { time, bpm: 120.0 }, 0.01) }
+        s.show(first)
+        for time in [30.0f32, 30.25] { work_out(mut s, stage.Music { time, bpm: 120.0 }, 0.01) }
+        assert (hero_shapes(s, hero)[0].x - 250.0).abs() < 0.5
     }
 }
 

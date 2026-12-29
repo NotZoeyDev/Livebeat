@@ -26,12 +26,12 @@ pub fn place_of(shapes: [stage.Shape]) -> Place {
 @derive(Copy)
 pub struct Flight { t: f32, paired: bool, from: Place, to: Place, pub count: u64 }
 
-/// `t` runs from 0 to 1.
-pub fn flight(from: [stage.Shape], to: [stage.Shape], t: f32) -> Flight {
+/// `t` runs from 0 to 1, and `feel` is a place in [[FEELS]]. Some of those go a little too far and come back.
+pub fn flight(from: [stage.Shape], to: [stage.Shape], t: f32, feel: u64) -> Flight {
     // Piece for piece when both are made of the same ones, or else as a whole.
     let paired = from.len == to.len
     if paired { for i in 0..from.len { if !are_alike(from[i], to[i]) { paired = false; break } } }
-    Flight { t: stage.ease_in_out(t), paired, from: place_of(from), to: place_of(to), count: if paired { to.len } else { from.len + to.len } }
+    Flight { t: eased(feel, t), paired, from: place_of(from), to: place_of(to), count: if paired { to.len } else { from.len + to.len } }
 }
 
 /// Whether one can turn into the other by its size, place and colour alone.
@@ -43,10 +43,11 @@ priv fn are_alike(a: stage.Shape, b: stage.Shape) -> bool {
 /// Shape `i` of its `count` now.
 pub fn Flight.piece(f: Flight, from: [stage.Shape], to: [stage.Shape], i: u64) -> stage.Shape {
     if f.paired { return between(from[i], to[i], f.t) }
-    let far = stage.mix(f.from.far, f.to.far, f.t)
+    let far = std.f32.max(stage.mix(f.from.far, f.to.far, f.t), 0.0)
     let comes = i >= from.len
     let (s, own) = if comes { (to[i - from.len], f.to) } else { (from[i], f.from) }
-    let there = if comes { f.t } else { 1.0 - f.t }
+    let gone = std.f32.clamp(f.t, 0.0, 1.0)
+    let there = if comes { gone } else { 1.0 - gone }
     // Light adds up, but of two that cover, one must be whole or what is behind would shine through.
     let solid = if s.light > 0.5 { there } else { std.f32.min(there * 2.0, 1.0) }
     stage.Shape { x: s.x - own.x, y: s.y - own.y, ..s }.place(stage.mix(f.from.x, f.to.x, f.t), stage.mix(f.from.y, f.to.y, f.t), if own.far > 0.01 { far / own.far } else { 1.0 }, 0.0).fade(solid)
@@ -55,10 +56,12 @@ pub fn Flight.piece(f: Flight, from: [stage.Shape], to: [stage.Shape], i: u64) -
 priv fn between(a: stage.Shape, b: stage.Shape, t: f32) -> stage.Shape {
     // The short way round, however many turns either has made.
     let turn = (b.turned - a.turned) / stage.TAU
+    // Only its place, size and turn may go too far; there is no such thing as less than no line, or more than solid.
+    let part = std.f32.clamp(t, 0.0, 1.0)
     stage.Shape {
-        x: stage.mix(a.x, b.x, t), y: stage.mix(a.y, b.y, t), w: stage.mix(a.w, b.w, t), h: stage.mix(a.h, b.h, t)
-        turned: a.turned + (turn - (turn + 0.5).floor()) * stage.TAU * t, rounded: stage.mix(a.rounded, b.rounded, t), stroke: stage.mix(a.stroke, b.stroke, t)
-        glowing: stage.mix(a.glowing, b.glowing, t), color: a.color.mix(b.color, t), detail: stage.mix(a.detail, b.detail, t), inner: stage.mix(a.inner, b.inner, t), light: stage.mix(a.light, b.light, t), ..b
+        x: stage.mix(a.x, b.x, t), y: stage.mix(a.y, b.y, t), w: std.f32.max(stage.mix(a.w, b.w, t), 0.0), h: std.f32.max(stage.mix(a.h, b.h, t), 0.0)
+        turned: a.turned + (turn - (turn + 0.5).floor()) * stage.TAU * t, rounded: std.f32.max(stage.mix(a.rounded, b.rounded, t), 0.0), stroke: stage.mix(a.stroke, b.stroke, part)
+        glowing: stage.mix(a.glowing, b.glowing, part), color: a.color.mix(b.color, part), detail: stage.mix(a.detail, b.detail, part), inner: stage.mix(a.inner, b.inner, part), light: stage.mix(a.light, b.light, part), ..b
     }
 }
 
