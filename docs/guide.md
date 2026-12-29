@@ -158,7 +158,7 @@ Click a node to see its knobs. Each has a slider and a box:
 ![The Size knob of a shape, with the kick on its cable](images/guide/knob.png)
 
 - **Drag the slider** for a fixed value.
-- **Drag the number** in the box to the left or right, which also goes for the small ones such as X, Y and Z. With Shift it goes faster, with Alt (Option on a Mac) finer. A click goes into the box to type. What there is no half of, such as **Copies**, goes in whole numbers, and **Beats** in quarters.
+- **Drag the number** in the box to the left or right, which also goes for the small ones such as X, Y and Z. With Shift it goes faster, with Alt (Option on a Mac) finer. A click goes into the box to type, and a double click puts the number back to its default. What there is no half of, such as **Copies**, goes in whole numbers, and **Beats** in quarters.
 - **Type a formula** into the box, and the knob moves by itself.
 - **Reset** brings back what it had at first.
 

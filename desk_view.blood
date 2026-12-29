@@ -591,16 +591,18 @@ priv fn helper_button(mut v: ui.View<Msg>, id: str, text: str, node: u64, kind: 
     ui.kit.button(mut v, id, text, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .GiveHelper { node, kind: kind.clone(), input: input.clone() })
 }
 
-/// The formula of a knob. While it is a plain number, dragging it to the sides changes it and a click goes into it, as in
-/// other programs for 3D.
+/// The formula of a knob. While it is a plain number, dragging it to the sides changes it, a click goes into it and
+/// a double click puts it back to its default, as in other programs for 3D.
 priv fn number_field(d: Desk, n: Node, k: KnobKind, typed: str, look: ui.StyleId, mut v: ui.View<Msg>) {
     v.stack("number ${n.id} ${k.name}", ui.Box { h: .Fixed { pt: 34.0 } }) { mut v =>
         let field = v.scope_id().child("maths")
         v.field("maths", "Formula for ${label(k.name)}", typed, .{ style: look }) { move text => .Maths { knob: k.name.clone(), text: move text, node: n.id } }
-        if !is_number(typed) || d.editing is .Some(e) && e.field == field { return }
+        if !is_number(typed) || d.editing is .Some(e) && e.field == field && !e.fresh { return }
         let over = v.scope_id().child("pull")
         v.rect("pull", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
         v.on_input { move ev => match ev.kind {
+            // The one before was a click as well, not the end of dragging it.
+            .Down { button: .Left, clicks } if clicks >= 2 && d.editing is .Some(e) && e.field == field => .Send(.ResetNumber { node: n.id, knob: k.name.clone() })
             .Down { button: .Left, .. } => .Send(.PullNumber { node: n.id, knob: k.name.clone(), field, x: ev.x })
             .Move => .Send(if d.pull is .Some(_) { .PullTo { x: ev.x, speed: if ev.mods.shift { 10.0 } else if ev.mods.opt { 0.1 } else { 1.0 } } } else { .OverNumber { over } })
             .Up { .. } => .Send(.DropNumber)
@@ -623,6 +625,7 @@ priv fn draw_trio(d: Desk, n: Node, kind: Kind, trio: u64, mut v: ui.View<Msg>) 
         v.row("head", ui.Box { align: .Center }) { mut v =>
             v.text("name", label(input), title)
             v.space()
+            if free.any({ name => setting_in(n.knobs, name) is .Some(_) }) { ui.kit.button(mut v, "reset", "Reset", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ResetTrio { node: n.id, trio }) }
             helper_button(mut v, "own", "Its own node", n.id, TRIO_NODES[trio], input)
         }
         let problems: Vec<str> = []

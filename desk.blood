@@ -12,9 +12,12 @@ pub struct WindowError {}
 /// A number held by the mouse. `value` is where it would be without its limits and rounding.
 pub struct NumberPull { pub node: u64, pub knob: str, pub field: ui.Id, pub start: f32, pub x: f32, pub value: f32, pub moved: bool }
 
-/// A field someone clicked into, and whether it has the keys yet.
+/// A field someone clicked into, whether it has the keys yet, and whether another click still makes it a double one.
 @derive(Copy)
-pub struct Editing { pub field: ui.Id, pub there: bool }
+pub struct Editing { pub field: ui.Id, pub there: bool, pub at: u64, pub fresh: bool = true }
+
+/// How long the second click of a double one can take, as `ui` counts them.
+priv const TWICE: u64 = 400_000_000
 
 pub enum Msg {
     ToggleInputs
@@ -170,6 +173,10 @@ pub enum Msg {
     PullTo { x: f32, speed: f32 }
     DropNumber
     LeaveNumber
+    /// Puts a number back to what its kind starts with.
+    ResetNumber { node: u64, knob: str }
+    /// The same for the knobs shown as one, but not those with a cable or control.
+    ResetTrio { node: u64, trio: u64 }
     /// Shows only what is connected or everything again, and puts in order, of the nodes selected or of all.
     Shrink { on: bool, all: bool }
     Tidy { w: f32, h: f32, all: bool }
@@ -1135,10 +1142,28 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         }
         .PullTo { x, speed } => d.pull_to(x, speed)
         .DropNumber => {
-            if d.pull is .Some(p) && !p.moved { d.editing = .Some(Editing { field: p.field, there: false }) }
+            if d.pull is .Some(p) && !p.moved { d.editing = .Some(Editing { field: p.field, there: false, at: std.perf.now_ns() }) }
             d.pull = .None
         }
         .LeaveNumber => d.pull = .None
+        .ResetTrio { node, trio } => {
+            let .Some(i) = d.graph.at(node) else { return }
+            let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return }
+            let names = [name.clone() for name in kind.trio_knobs(trio) if !d.is_fed(node, name)]
+            d.editing = .None
+            d.draft = .None
+            for name in names { d.graph.set_knob(node, name, .None) }
+            d.changed("")
+        }
+        .ResetNumber { node, knob } => {
+            d.pull = .None
+            d.editing = .None
+            d.draft = .None
+            let .Some(i) = d.graph.at(node) else { return }
+            if setting_in(d.graph.nodes[i].knobs, knob) is .None { return }
+            d.graph.set_knob(node, knob, .None)
+            d.changed("")
+        }
         .Shrink { on, all } => d.shrink(on, all)
         .Tidy { w, h, all } => d.tidy(w, h, all)
         .GiveHelper { node, kind, input } => {
@@ -1778,9 +1803,9 @@ priv fn Desk.pull_to(mut d: Desk, x: f32, speed: f32) {
 pub fn Desk.wants_keys(mut d: Desk) -> Option<ui.Id> { if d.editing is .Some(e) && !e.there { .Some(e.field) } else { .None } }
 
 /// Whether the keys are still in the field someone clicked into. If not, its number can be dragged again.
-pub fn Desk.mind_editing(mut d: Desk, focused: ui.Id) {
+pub fn Desk.mind_editing(mut d: Desk, focused: ui.Id, now: u64) {
     let .Some(e) = d.editing else { return }
-    if focused == e.field { d.editing = .Some(Editing { field: e.field, there: true }) } else if e.there { d.editing = .None }
+    if focused == e.field { d.editing = .Some(Editing { there: true, fresh: e.fresh && now < e.at + TWICE, ..e }) } else if e.there { d.editing = .None }
 }
 
 priv fn Desk.type_formula(mut d: Desk, node: u64, knob: str, move text: str) {
@@ -2059,7 +2084,7 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
                 if d.wants_keys() is .Some(field) { cmds.focus(field) }
                 move cmds
             }
-            desk.mind_editing(scene.focused())
+            desk.mind_editing(scene.focused(), std.perf.now_ns())
             desk.roll_tabs(std.perf.now_ns())
             move_list(mut desk, mut scene)
             desk.measure_lists(scene)

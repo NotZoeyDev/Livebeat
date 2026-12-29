@@ -793,11 +793,29 @@ test "a number is dragged to the sides, and a click goes into it" {
     d.act(.Undo)
     // A click without moving.
     drag_by_mouse(mut scene, mut d, mut shell, (x, y), (x + 1.0, y))
-    d.mind_editing(scene.focused())
-    assert is_typing(scene) && d.editing is .Some(e) && e.there && !(pointer_look(d, scene) is .Sideways)
+    let clicked = std.perf.now_ns()
+    d.mind_editing(scene.focused(), clicked)
+    assert is_typing(scene) && d.editing is .Some(e) && e.there && e.fresh
+    // Too late for a double click, it is only a field.
+    d.mind_editing(scene.focused(), clicked + 500_000_000)
+    scene.invalidate()
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    scene.input_with(mut d, .Move { x: x + 3.0, y }, draw_desk, on_message)
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    assert pointer_look(d, scene) is .Beam
     // The keys elsewhere, it can be dragged again.
-    d.mind_editing(ui.Id.none())
+    d.mind_editing(ui.Id.none(), clicked)
     assert d.editing is .None
+    scene.invalidate()
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    // Clicked twice, it is the default again, and that is one step back.
+    d.graph.set_knob(1, "x", .Some("4"))
+    scene.invalidate()
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    drag_by_mouse(mut scene, mut d, mut shell, (x, y), (x, y))
+    d.mind_editing(scene.focused(), std.perf.now_ns())
+    drag_by_mouse(mut scene, mut d, mut shell, (x, y), (x, y))
+    assert setting_in(d.graph.nodes[0].knobs, "x") is .None && d.editing is .None && d.pull is .None
 }
 
 test "dragging a number keeps to its limits, goes fast and fine, and leaves formulas alone" {
@@ -819,6 +837,17 @@ test "dragging a number keeps to its limits, goes fast and fine, and leaves form
     assert d.pull is .None
     // A hue goes all the way around in a few hundred points, not in fifty.
     assert (pull_step(0.0, 1.0, 0.5) - 1.0 / 300.0).abs() < 0.0001
+}
+
+test "a position goes back to its default in one step, but for what a control moves" {
+    let d = desk_with(["3d light"])
+    d.graph.set_knob(1, "x", .Some("sin(beat) * 2"))
+    d.graph.set_knob(1, "y", .Some("x + 1"))
+    d.graph.set_knob(1, "z", .Some("9"))
+    d.graph.set_knob(1, "to x", .Some("2"))
+    d.graph.nodes[0].controls = [Setting { name: "y", value: "osc /y" }]
+    d.act(.ResetTrio { node: 1, trio: 0 })
+    assert [k.name.clone() for k in d.graph.nodes[0].knobs] == ["y", "to x"]
 }
 
 test "what there is no half of is set in whole numbers, and beats in quarters" {
