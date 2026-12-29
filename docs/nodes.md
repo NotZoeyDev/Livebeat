@@ -67,7 +67,9 @@ These make or change numbers between Audio in and a knob.
 
 Shaders can hear the music: `iChannel0` holds the spectrum and the waveform, as on Shadertoy. Cable a drawing in, and it holds that instead.
 
-On Windows, videos play in the formats Windows knows, so no ProRes.
+Videos play in the formats your system knows. On a Mac that includes ProRes, on Windows it does not.
+
+On a Mac, the camera needs [your permission](guide.md#allow-the-microphone-and-the-camera).
 
 ## Draw
 

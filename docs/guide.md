@@ -2,6 +2,7 @@
 
 Livebeat listens to music and turns it into a moving picture. You decide what that picture is by placing **nodes** and joining them with **cables**. No code needed.
 
+- [Setting up a Mac](#setting-up-a-mac)
 - [Your first show](#your-first-show)
 - [The window](#the-window)
 - [Nodes and cables](#nodes-and-cables)
@@ -18,9 +19,41 @@ What every node does is in the [node reference](nodes.md).
 
 On a Mac, press Command where this guide says Ctrl.
 
+## Setting up a Mac
+
+On Windows you can skip this. A Mac needs three things once.
+
+### Open it the first time
+
+1. Open the `.dmg` and drag Livebeat into **Applications**.
+2. Open Livebeat. macOS stops it, because the app is not signed. Close that message.
+3. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. The button is only there for about an hour after you tried to open the app.
+
+After an update, macOS may ask all this again.
+
+### Let it hear your music
+
+On a Mac, Livebeat cannot hear by itself what other apps play. The music has to go through a virtual cable:
+
+1. Install [BlackHole](https://existential.audio/blackhole/), the version with 2 channels.
+2. Open **Audio MIDI Setup**, which comes with your Mac. Click **+** at the bottom left and choose **Create Multi-Output Device**.
+3. Tick your speakers or headphones first, then **BlackHole 2ch**. Your speakers have to be at the top. Turn on **Drift Correction** for BlackHole.
+4. Choose this Multi-Output Device as the output in **System Settings > Sound**. Now you hear the music, and so does Livebeat.
+5. In Livebeat, pick **BlackHole 2ch** under **Listening to**.
+
+The volume keys do not work on a Multi-Output Device. Change the volume in your music app, or that of your speakers in Audio MIDI Setup.
+
+Does the music come in through an audio interface, a mixer or a microphone? Then you do not need BlackHole. Pick that device under **Listening to**.
+
+### Allow the microphone and the camera
+
+macOS calls every sound input a microphone, BlackHole too. Click **Allow** when it asks, or Livebeat hears nothing. It asks for the camera when you use a **Camera** node.
+
+If you said no, switch Livebeat on in **System Settings > Privacy & Security**, under **Microphone** or **Camera**, and start it again.
+
 ## Your first show
 
-1. **Play some music.** On Windows, Livebeat hears what your PC plays. On a Mac, it needs a virtual cable such as [BlackHole](https://existential.audio/blackhole/) that your music plays into. Pick it under **Listening to**, top left. The meters on the right should move.
+1. **Play some music.** On Windows, Livebeat hears what your PC plays. On a Mac, [set up BlackHole](#let-it-hear-your-music) first. What it listens to is under **Listening to**, top left. The meters on the right should move.
 2. **Start fresh** with **File > New Project** and give it a name. You get two nodes: **Audio in**, which is the music, and **Output**, which is the picture.
 3. **Add a shape:** scroll the list on the left to **Draw** and click **Shape**. Drag it by its name to where you want it.
 4. **Connect it:** drag from the purple **Drawing** dot of the Shape to the **Drawing** dot of the Output. The shape shows up in the picture.
@@ -43,6 +76,8 @@ That is all there is to it: something that draws, effects behind each other, and
 5. **The picture,** just as the audience sees it. Click it to open it in its own window. Below it is how many frames a second you get, and how many were missed.
 6. **The meters.** How loud the music is, how fast, and what is happening in it. If these do not move, Livebeat hears nothing.
 7. **The settings** of what you selected. With nothing selected, they are about the scene and the project.
+
+The pictures here are from Windows. On a Mac, the File, Edit, Scenes and View menus are in the menu bar at the top of the screen.
 
 ### Finding your way on the canvas
 
@@ -134,7 +169,9 @@ When the canvas gets full, select some nodes and press **Ctrl+G**. They become o
 
 **On a projector or second screen:** click the picture on the top right. It opens in its own window. Drag that to the other screen and double-click it to fill the screen. Esc makes it small again.
 
-**In OBS or other visuals software:** Livebeat always sends its picture as **Visuals**, through Spout on Windows and Syphon on a Mac. OBS needs a plugin for Spout; on a Mac, it can receive Syphon by itself. Livebeat can receive as well, with the **Spout in** or **Syphon in** node.
+If your own screen goes black on a Mac when you do this, turn on **Displays have separate Spaces** in **System Settings > Desktop & Dock**, then log out and in again.
+
+**In OBS or other visuals software:** Livebeat always sends its picture as **Visuals**, through Spout on Windows and Syphon on a Mac. OBS needs a plugin for Spout. On a Mac it needs none: add a **Syphon Client** source and choose **Visuals**. Livebeat can receive as well, with the **Spout in** or **Syphon in** node.
 
 **Size and speed:** pick them under **Output** on the left. 1920 x 1080 at 60 FPS suits most screens. If frames are missed, choose a smaller size, or lower **Resolution** on Shader nodes.
 
@@ -167,6 +204,8 @@ Projects only remember where your pictures, videos, shaders and models are. If y
 
 Reusable nodes are in `groups`, right beside it.
 
+The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder** and paste the path. Your projects are not inside the app, so you can replace it with a new version and keep them.
+
 ## Keys
 
 | Key | |
@@ -184,11 +223,18 @@ Reusable nodes are in `groups`, right beside it.
 | Ctrl+=, Ctrl+-, Ctrl+0 | Zoom in, zoom out, show everything |
 | Ctrl+N, Ctrl+O | New project, open a project |
 | Ctrl+S, Ctrl+Shift+S | Save, save as |
-| F11 (Windows) | Full screen |
+| F11 (Windows), Control+Command+F (Mac) | Full screen |
+| Shift+Command+W (Mac) | Close the window, because Command+W deletes the scene |
 
 ## When something is wrong
 
-**The meters do not move.** Livebeat hears nothing. Check **Listening to**. On a Mac, also allow it under System Settings, Privacy & Security, Microphone.
+**The meters do not move.** Livebeat hears nothing. Check **Listening to**. On a Mac, also check that:
+
+- the sound output of your Mac is the Multi-Output Device, and not just your speakers. It can change when you plug in headphones.
+- **BlackHole 2ch** is ticked in that device, in Audio MIDI Setup.
+- Livebeat is on in **System Settings > Privacy & Security > Microphone**. Start it again after you change this.
+
+**The camera stays black on a Mac.** Click the Camera node to see why. Livebeat has to be on in **System Settings > Privacy & Security > Camera**, and another app may be holding the camera.
 
 **It says "No beat yet".** It needs a few seconds of music with a clear beat.
 
