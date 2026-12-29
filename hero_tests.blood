@@ -1,0 +1,80 @@
+/// What two scenes both have, on its way from one to the other.
+namespace livebeat
+
+test "a hero of the same pieces moves piece by piece, and is exactly itself at both ends" {
+    let from = [stage.rect(-500.0, 0.0, 100.0, 50.0).turn(0.1), stage.disc(-400.0, 100.0, 20.0)]
+    // Many turns further, yet it only turns the short way.
+    let to = [stage.rect(500.0, 200.0, 300.0, 50.0).turn(0.1 + 7.0 * stage.TAU + 0.2), stage.disc(600.0, 100.0, 40.0)]
+    let (start, half, end) = (flight(from, to, 0.0), flight(from, to, 0.5), flight(from, to, 1.0))
+    assert start.count == 2 && start.piece(from, to, 0).x == -500.0 && start.piece(from, to, 0).turned == 0.1 && end.piece(from, to, 1).w == 40.0
+    let middle = half.piece(from, to, 0)
+    assert middle.x == 0.0 && middle.y == 100.0 && middle.w == 100.0 && (middle.turned - 0.2).abs() < 0.001 && middle.color.a == 1.0
+}
+
+test "one of other pieces flies as a whole, grows into its new size and never lets the background through" {
+    let small = [stage.disc(-600.0, 0.0, 50.0)]
+    let large = [stage.rect(500.0, 0.0, 400.0, 400.0), stage.rect(500.0, 0.0, 100.0, 100.0)]
+    for t in [0.0f32, 0.2, 0.5, 0.8, 1.0] {
+        let f = flight(small, large, t)
+        assert f.count == 3
+        let (old, new) = (f.piece(small, large, 0), f.piece(small, large, 1))
+        assert (old.x - new.x).abs() < 0.01 && std.f32.max(old.color.a, new.color.a) == 1.0
+        // Both are as far across from corner to corner.
+        assert (place_of([old]).far - place_of([new]).far).abs() < 0.1
+        if t == 0.0 { assert old.w == 50.0 && old.x == -600.0 && new.color.a == 0.0 }
+        if t == 1.0 { assert new.w == 200.0 && new.x == 500.0 && old.color.a == 0.0 }
+    }
+    // Light adds up, so there one goes as much as the other comes.
+    let f = flight([small[0].add()], [large[0].add(), large[1].add()], 0.5)
+    assert f.piece([small[0].add()], [large[0].add(), large[1].add()], 0).color.a == 0.5
+    // Nothing, or something without a size.
+    assert flight([], [], 0.5).count == 0
+    let dot = flight([stage.disc(5.0, 5.0, 0.0)], [large[0]], 0.5)
+    assert dot.piece([stage.disc(5.0, 5.0, 0.0)], [large[0]], 0).x.is_finite()
+}
+
+priv fn hero_shapes(s: Player, id: u64) -> Vec<stage.Shape> { [x for x in s.shapes_view(s.steps[s.step_of(id) ?? 99].drawn)] }
+
+test "both scenes draw the hero in the same place while they change, and others stay where they are" {
+    let g = Graph {}
+    let (shape, hero, output) = (g.add("shape", 0.0, 0.0), g.add("hero", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.set_knob(shape, "x", .Some("-500"))
+    g.connect(built_in_kinds(), cable(shape, hero, "drawing"))?
+    g.connect(built_in_kinds(), cable(hero, output, "drawing"))?
+    let first = g.scene
+    let second = g.copy_scene(first, "Second")
+    let there = [n.id for n in g.nodes if n.scene == second && (n.kind == "shape" || n.kind == "hero")]
+    g.set_knob(there[0], "x", .Some("500"))
+    assert g.hero_scenes(g.nodes[g.at(hero) ?? 0]) == ["Second"]
+    for (name, style) in [("hero", "slide"), ("hero", "wipe"), ("other", "slide")] {
+        g.set_word(there[1], "name", name)
+        g.transition.style = style.clone()
+        g.transition.seconds = 1.0
+        provide { std.sys.MemFs, Renderer } {
+            let (steps, troubles) = prepare(g, built_in_kinds())
+            assert troubles.is_empty()
+            let s = Player.new()
+            s.set_cues(cues_of(g))
+            s.set_transition(g.transition)
+            s.adopt(move steps)
+            s.cut_to(first)
+            for i in 0u64..3 { work_out(mut s, stage.Music { time: 1.0 + i.to_f32() * 0.01, bpm: 120.0 }, 0.01) }
+            assert hero_shapes(s, hero)[0].x == -500.0
+            s.show(second)
+            work_out(mut s, stage.Music { time: 10.0, bpm: 120.0 }, 0.01)
+            assert hero_shapes(s, hero)[0].x == -500.0 && hero_shapes(s, there[1])[0].x == (if name == "hero" { -500.0f32 } else { 500.0 })
+            work_out(mut s, stage.Music { time: 10.5, bpm: 120.0 }, 0.01)
+            let (a, b) = (hero_shapes(s, hero)[0].x, hero_shapes(s, there[1])[0].x)
+            let how = s.passes_view()[s.pass_count - 1].d
+            // A slide would show it twice, so it fades instead; a wipe leaves the picture where it is.
+            if name == "hero" { assert a.abs() < 0.01 && b.abs() < 0.01 && how == (if style == "slide" { 0.0f32 } else { 4.0 }) }
+            else { assert a == -500.0 && b == 500.0 && how == 5.0 }
+            // Turning around halfway goes on from there.
+            s.show(first)
+            work_out(mut s, stage.Music { time: 10.5, bpm: 120.0 }, 0.01)
+            if name == "hero" { assert hero_shapes(s, hero)[0].x.abs() < 0.01 }
+            work_out(mut s, stage.Music { time: 11.6, bpm: 120.0 }, 0.01)
+            assert hero_shapes(s, hero)[0].x == -500.0
+        }
+    }
+}

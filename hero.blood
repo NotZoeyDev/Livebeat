@@ -1,0 +1,68 @@
+/// The Hero node: what two scenes both have flies from its place in one to its place in the other while they change.
+/// Both scenes draw it in the same place on the way, so it stays solid while all around it one becomes the other.
+namespace livebeat
+
+/// The most shapes a hero can have. One with more stays in its scene.
+pub const MOST_OF_HERO: u64 = 2048
+
+/// Where shapes lie: the middle of all, and how far it is across from corner to corner.
+@derive(Copy, Show)
+pub struct Place { pub x: f32 = 0.0, pub y: f32 = 0.0, pub far: f32 = 0.0 }
+
+pub fn place_of(shapes: [stage.Shape]) -> Place {
+    if shapes.len == 0 { return Place {} }
+    let (left, right, low, high) = (1.0e9f32, -1.0e9f32, 1.0e9f32, -1.0e9f32)
+    for s in shapes {
+        let (w, h) = (reach_to(s, s.turned, 1.0, 0.0), reach_to(s, s.turned, 0.0, 1.0))
+        left = std.f32.min(left, s.x - reach_to(s, s.turned, -1.0, 0.0))
+        right = std.f32.max(right, s.x + w)
+        low = std.f32.min(low, s.y - reach_to(s, s.turned, 0.0, -1.0))
+        high = std.f32.max(high, s.y + h)
+    }
+    Place { x: (left + right) * 0.5, y: (low + high) * 0.5, far: std.f32.sqrt((right - left) * (right - left) + (high - low) * (high - low)) }
+}
+
+/// A hero on its way from one drawing to another.
+@derive(Copy)
+pub struct Flight { t: f32, paired: bool, from: Place, to: Place, pub count: u64 }
+
+/// `t` runs from 0 to 1.
+pub fn flight(from: [stage.Shape], to: [stage.Shape], t: f32) -> Flight {
+    // Piece for piece when both are made of the same ones, or else as a whole.
+    let paired = from.len == to.len
+    if paired { for i in 0..from.len { if !are_alike(from[i], to[i]) { paired = false; break } } }
+    Flight { t: stage.ease_in_out(t), paired, from: place_of(from), to: place_of(to), count: if paired { to.len } else { from.len + to.len } }
+}
+
+/// Whether one can turn into the other by its size, place and colour alone.
+priv fn are_alike(a: stage.Shape, b: stage.Shape) -> bool {
+    if a.kind != b.kind || (a.stroke > 0.0) != (b.stroke > 0.0) { return false }
+    !(a.kind is .Glyph | .Picture) || a.detail == b.detail && a.inner == b.inner
+}
+
+/// Shape `i` of its `count` now.
+pub fn Flight.piece(f: Flight, from: [stage.Shape], to: [stage.Shape], i: u64) -> stage.Shape {
+    if f.paired { return between(from[i], to[i], f.t) }
+    let far = stage.mix(f.from.far, f.to.far, f.t)
+    let comes = i >= from.len
+    let (s, own) = if comes { (to[i - from.len], f.to) } else { (from[i], f.from) }
+    let there = if comes { f.t } else { 1.0 - f.t }
+    // Light adds up, but of two that cover, one must be whole or what is behind would shine through.
+    let solid = if s.light > 0.5 { there } else { std.f32.min(there * 2.0, 1.0) }
+    stage.Shape { x: s.x - own.x, y: s.y - own.y, ..s }.place(stage.mix(f.from.x, f.to.x, f.t), stage.mix(f.from.y, f.to.y, f.t), if own.far > 0.01 { far / own.far } else { 1.0 }, 0.0).fade(solid)
+}
+
+priv fn between(a: stage.Shape, b: stage.Shape, t: f32) -> stage.Shape {
+    // The short way round, however many turns either has made.
+    let turn = (b.turned - a.turned) / stage.TAU
+    stage.Shape {
+        x: stage.mix(a.x, b.x, t), y: stage.mix(a.y, b.y, t), w: stage.mix(a.w, b.w, t), h: stage.mix(a.h, b.h, t)
+        turned: a.turned + (turn - (turn + 0.5).floor()) * stage.TAU * t, rounded: stage.mix(a.rounded, b.rounded, t), stroke: stage.mix(a.stroke, b.stroke, t)
+        glowing: stage.mix(a.glowing, b.glowing, t), color: a.color.mix(b.color, t), detail: stage.mix(a.detail, b.detail, t), inner: stage.mix(a.inner, b.inner, t), light: stage.mix(a.light, b.light, t), ..b
+    }
+}
+
+/// The other scenes with a hero called the same as this one.
+pub fn Graph.hero_scenes(g: Graph, n: Node) -> Vec<str> {
+    [s.name.clone() for s in g.scenes if s.id != n.scene && (g.nodes.any { o => o.kind == n.kind && o.scene == s.id && word_of(o, "name").trim() == word_of(n, "name").trim() })]
+}

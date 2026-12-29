@@ -189,6 +189,7 @@ Cable a drawing into one of these and it goes on the faces, the model or the wal
 | **Push** | Shoves the pieces of a drawing aside, as a wave on every kick or around a point. See [Push](#push) |
 | **Follow path** | Moves letters, copies or shapes along a path. See [Follow path](#follow-path) |
 | **Physics** | Letters, shapes and copies fall, bounce and bump into each other. See [Physics](#physics) |
+| **Hero** | Flies from its place in one scene to its place in the next. See [Hero](#hero) |
 | **Morph shapes** | One drawing turns into the next: a shape into a word, a word into what you drew. See [Morph shapes](#morph-shapes) |
 | **Repeat** | Copies a drawing around a ring, each turned outwards |
 | **Opacity** | Fades a whole drawing |
@@ -276,6 +277,18 @@ Put it behind a Text, an Arrange, a Repeat or a Shape. Every letter, copy or sha
 - **Bump into** says whether they push each other away or pass through.
 
 Pieces bump into each other as if they were round, so letters in a pile overlap a little. The first 512 pieces do that, and 2048 can fall. When the scene comes on screen, all are in their places again.
+
+### Hero
+
+Something that two scenes share, such as a logo or a title, can fly from its place in one to its place in the other while they change:
+
+1. Put a **Hero** behind the logo, before any effects.
+2. Click **+ Copy** above the canvas, and move, turn, resize or recolour the logo in the new scene.
+3. Show one scene, then the other.
+
+What counts is the **Name**: heroes with the same one belong together, so a scene can have several. They need not show the same thing. A circle can become a word; then one turns into the other on the way.
+
+The flight takes as long as the transition, so set that to a second or more. **Slide**, **Zoom** and **Black** move or hide the whole picture, so they are a **Fade** while a hero flies, and with **Cut** there is no time to fly. A hero of over 2048 shapes stays where it is.
 
 ## Effects
 

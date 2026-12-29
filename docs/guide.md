@@ -173,6 +173,8 @@ A scene is one look, with its own nodes. Make one for every song, or for the qui
 - Drag its tab to put it elsewhere in the row. Held at the end of a long row, it scrolls.
 - Click its tab with the middle mouse button to delete it. If there is something in it, Livebeat asks first.
 
+To let a logo or title fly from its place in one scene to its place in the next, put a [Hero](nodes.md#hero) behind it in both.
+
 With nothing selected, the tabs on the right are for the scene and the whole project:
 
 ![The panels for transitions, automatic scenes and shared values](images/guide/panels.png)

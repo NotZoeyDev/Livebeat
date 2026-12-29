@@ -530,6 +530,10 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             else { ui.kit.button(mut v, "leave", "Make it the group's output", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .GiveOut { node: n.id }) }
         }
         if kind.job == .Switch || kind.job == .Text && lines_of(word_of(n, "words")).len() > 1 { ui.kit.button(mut v, "next", "Show the next one now", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Next) }
+        if kind.job == .Hero {
+            let there = d.graph.hero_scenes(n)
+            note(mut v, "there", if there.is_empty() { "No other scene has a hero of this name yet" } else { "Flies to and from ${std.text.join(there, ", ")}" }, if there.is_empty() { t.muted } else { cyan() })
+        }
         if kind.job == .Video && d.reading.length > 0.0 { draw_film(d, n, mut v) }
         if kind.grows { draw_inputs(d, n, kind, mut v) }
         // The modes of a Blend are beside its drawings.
