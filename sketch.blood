@@ -1,0 +1,146 @@
+/// The Drawn line node: strokes someone draws with the mouse. They are kept as text, `-600 0, 0 200 / 10 20, 30 40`:
+/// the points of each stroke, right of and above the centre, with a slash between strokes.
+namespace livebeat
+
+/// How a stroke gets from point to point.
+pub const LINES: [str; 2] = ["smooth", "straight"]
+
+pub const MOST_STROKES: u64 = 64
+/// Of all strokes together.
+pub const MOST_MARKS: u64 = 600
+
+/// The strokes in a text. What cannot be read is left out.
+pub fn strokes_of(text: str) -> Vec<Vec<(f32, f32)>> {
+    let all: Vec<Vec<(f32, f32)>> = []
+    let count: u64 = 0
+    for part in text.split("/") {
+        let stroke: Vec<(f32, f32)> = []
+        for pair in part.split(",") {
+            let words = [w.clone() for w in pair.trim().split(" ") if !w.is_empty()]
+            if words.len() != 2 || count >= MOST_MARKS { continue }
+            let x: Option<f64> = try std.num.parse_f64(words[0])
+            let y: Option<f64> = try std.num.parse_f64(words[1])
+            if x is .Some(across) && y is .Some(up) && across.is_finite() && up.is_finite() {
+                stroke.push((std.f32.clamp(across.to_f32(), -4000.0, 4000.0), std.f32.clamp(up.to_f32(), -4000.0, 4000.0)))
+                count += 1
+            }
+        }
+        if stroke.len() > 1 && all.len() < MOST_STROKES { all.push(move stroke) }
+    }
+    all
+}
+
+pub fn strokes_text(strokes: Vec<Vec<(f32, f32)>>) -> str { std.text.join([std.text.join(["${short(p.0, 0)} ${short(p.1, 0)}" for p in s], ", ") for s in strokes], " / ") }
+
+priv fn gap_of(a: (f32, f32), b: (f32, f32)) -> f32 { std.f32.sqrt((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1)) }
+
+/// What the mouse drew, with only the points that matter: none of those left out is further than `near` from the line.
+/// One that ends close to where it began is closed.
+pub fn tidied(raw: Vec<(f32, f32)>, near: f32) -> Vec<(f32, f32)> {
+    let points = raw.clone()
+    let long: f32 = 0.0
+    for i in 1..points.len() { long += gap_of(points[i - 1], points[i]) }
+    if long < 8.0 { return [] }
+    let last = points.len() - 1
+    if long > 200.0 && gap_of(points[0], points[last]) < 60.0 { points[last] = points[0] }
+    let keep: Vec<bool> = Vec.filled(points.len(), false)
+    keep[0] = true
+    keep[last] = true
+    let open: Vec<(u64, u64)> = [(0, last)]
+    // Between two points kept, the one furthest from the line through them is kept as well, and so on.
+    while !open.is_empty() {
+        let (a, b) = open[open.len() - 1]
+        open.truncate(open.len() - 1)
+        let (far, at) = (near, 0u64)
+        for i in a + 1..b {
+            let off = away(points[i], points[a], points[b])
+            if off > far { far = off; at = i }
+        }
+        if at == 0 { continue }
+        keep[at] = true
+        open.push((a, at))
+        open.push((at, b))
+    }
+    [points[i] for i in 0..points.len() if keep[i]]
+}
+
+/// How far a point is from the line between two others.
+priv fn away(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+    let long = dx * dx + dy * dy
+    if long < 0.0001 { return gap_of(p, a) }
+    let t = std.f32.clamp(((p.0 - a.0) * dx + (p.1 - a.1) * dy) / long, 0.0, 1.0)
+    gap_of(p, (a.0 + dx * t, a.1 + dy * t))
+}
+
+/// The two points a smooth line heads for between point `i` and the next, as those of a curve of the third degree.
+pub fn handles(s: Vec<(f32, f32)>, i: u64) -> ((f32, f32), (f32, f32)) {
+    let last = s.len() - 1
+    let closed = s.len() > 3 && gap_of(s[0], s[last]) < 0.5
+    let before = if i > 0 { s[i - 1] } else if closed { s[last - 1] } else { s[0] }
+    let after = if i + 2 <= last { s[i + 2] } else if closed { s[1] } else { s[last] }
+    let (a, b) = (s[i], s[i + 1])
+    // No further than a third of the way, or it would swing out where a long part follows a short one.
+    let most = gap_of(a, b) / 3.0
+    let (one, two) = (((b.0 - before.0) / 6.0, (b.1 - before.1) / 6.0), ((after.0 - a.0) / 6.0, (after.1 - a.1) / 6.0))
+    let (m, n) = (std.f32.min(1.0, most / std.f32.max(gap_of(one, (0.0, 0.0)), 0.001)), std.f32.min(1.0, most / std.f32.max(gap_of(two, (0.0, 0.0)), 0.001)))
+    ((a.0 + one.0 * m, a.1 + one.1 * m), (b.0 - two.0 * n, b.1 - two.1 * n))
+}
+
+/// The strokes as points to draw straight lines between, each with whether a stroke begins there.
+pub fn sketched(text: str, straight: bool) -> Vec<(f32, f32, bool)> {
+    let all: Vec<(f32, f32, bool)> = []
+    for s in strokes_of(text) {
+        all.push((s[0].0, s[0].1, true))
+        for i in 0..s.len() - 1 {
+            let (a, b) = (s[i], s[i + 1])
+            if straight { all.push((b.0, b.1, false)); continue }
+            let (p, q) = handles(s, i)
+            let parts = std.f32.clamp(gap_of(a, b) / 14.0, 1.0, 10.0).to_u64()
+            for j in 1..parts + 1 {
+                let t = j.to_f32() / parts.to_f32()
+                let u = 1.0 - t
+                let (w0, w1, w2, w3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+                all.push((a.0 * w0 + p.0 * w1 + q.0 * w2 + b.0 * w3, a.1 * w0 + p.1 * w1 + q.1 * w2 + b.1 * w3, false))
+            }
+        }
+    }
+    all
+}
+
+/// `k`: size, thickness, halo, spread, x, y, turn, opacity, hue, colour, light.
+pub fn draw_sketch(inks: Inks, k: [f32], points: Vec<(f32, f32, bool)>, mut out: [stage.Shape]) -> u64 {
+    let n: u64 = 0
+    let many = std.f32.max(points.len().to_f32(), 1.0)
+    for i in 1..points.len() {
+        let (a, b) = (points[i - 1], points[i])
+        if b.2 { continue }
+        let color = inks.paint(k[10], k[9] * 0.32, k[8] + k[3] * i.to_f32() / many)
+        stage.put(mut out, mut n, stage.line(a.0 * k[0], a.1 * k[0], b.0 * k[0], b.1 * k[0], k[1]).glow(k[2]).paint(color).fade(k[7]).place(k[4], k[5], 1.0, k[6] * stage.TAU))
+    }
+    n
+}
+
+// ── Lines that go on from each other ──
+
+/// Both ends of a line with round ends, or none for any other shape.
+pub fn ends_of(s: stage.Shape) -> Option<((f32, f32), (f32, f32))> {
+    if s.kind != .Box || s.stroke != 0.0 || s.rounded <= 0.0 || s.rounded < s.h - 0.01 || s.w <= s.h { return .None }
+    let (sn, cs) = std.f32.sin_cos(s.turned)
+    let far = s.w - s.h
+    .Some(((s.x - far * cs, s.y - far * sn), (s.x + far * cs, s.y + far * sn)))
+}
+
+/// How many shapes from `first` on are one line, each starting where the one before ends. 1 for any other shape.
+pub fn run_of(shapes: [stage.Shape], first: u64) -> u64 {
+    let count: u64 = 1
+    let .Some(ends) = ends_of(shapes[first]) else { return 1 }
+    let at = ends.1
+    while first + count < shapes.len {
+        let .Some(next) = ends_of(shapes[first + count]) else { return count }
+        if gap_of(at, next.0) > 0.5 { return count }
+        at = next.1
+        count += 1
+    }
+    count
+}

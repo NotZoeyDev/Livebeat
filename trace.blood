@@ -13,7 +13,9 @@ pub const TRACE_LETTERS: [str; 2] = ["traced", "wiped in"]
 pub fn drawn_part(at: f32, feel: u64, order: u64, stagger: f32, i: u64, count: u64, seed: u32) -> (f32, f32) {
     let rank = rank_in(order, i, count, seed)
     let how: u64 = if feel == 2 { 5 } else { feel }
-    if at > 1.0 { (eased(how, share_of(at - 1.0, rank, stagger)), 1.0) } else { (0.0, eased(how, share_of(at, rank, stagger))) }
+    // One alone has no others to wait for, so it takes all the time there is.
+    let between = if count < 2 { 0.0 } else { stagger }
+    if at > 1.0 { (eased(how, share_of(at - 1.0, rank, between)), 1.0) } else { (0.0, eased(how, share_of(at, rank, between))) }
 }
 
 /// Follows an outline and draws what lies between two places on it.

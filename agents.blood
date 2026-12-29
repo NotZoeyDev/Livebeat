@@ -293,12 +293,13 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
         "palette" => {
             let text = c.text.trim().lower()
             let inks = inks_in(text)
+            for o in d.own { if o.name.trim().lower() == text { d.graph.palette = Palette { on: true, inks: o.inks.clone() }; return } }
             let ready: Option<u64> = .None
             for i in 0..PALETTES.len { if PALETTES[i].0 == text { ready = .Some(i) } }
             if text == "off" { d.graph.palette.on = false }
             else if ready is .Some(i) { d.graph.palette = Palette { on: true, inks: preset(i) } }
             else if inks.len() == INKS { d.graph.palette = Palette { on: true, inks: move inks } }
-            else { refuse("a palette is off, $INKS web colours such as #ff2d95, or one of ${std.text.join([PALETTES[i].0.clone() for i in 0..PALETTES.len], ", ")}")? }
+            else { refuse("a palette is off, $INKS web colours such as #ff2d95, or one of ${std.text.join([PALETTES[i].0.clone() for i in 0..PALETTES.len], ", ")}${std.text.join([", ${o.name}" for o in d.own], "")}")? }
         }
         "auto" => {
             if c.text != "on" && c.text != "off" { refuse("auto takes the text on or off")? }
@@ -351,6 +352,7 @@ pub fn Desk.describe(d: Desk) -> str {
     for i in 0..d.graph.shared.len() { let s = d.graph.shared[i]; out = "${out}Shared value ${s.name} = ${s.formula}${if s.control.is_empty() { "" } else { " with x from ${s.control}" }}, now ${fixed(d.shared[i].to_f64(), 2)}\n" }
     out = "${out}Scenes change with the transition ${d.graph.transition.style}${if d.graph.transition.style == "cut" { "" } else { " over ${short(d.graph.transition.seconds, 1)} s" }}\n"
     if d.graph.palette.on { out = "${out}The palette is on: ${std.text.join([k.hex() for k in d.graph.palette.inks], ", ")}. A node's hue picks from it: 0, 0.2, 0.4, 0.6 and 0.8\n" }
+    if !d.own.is_empty() { out = "${out}The user's own palettes: ${std.text.join([o.name.clone() for o in d.own], ", ")}\n" }
     if !d.graph.rules.is_empty() { out = "${out}Rules that change scenes are ${if d.graph.auto { "ON" } else { "off" }}:\n" }
     for r in d.graph.rules { out = "$out  #${r.id} in ${if r.scene is .Some(id) { d.graph.scene_name(id) } else { "any scene" }}, when ${r.formula}: show ${if scene_in(r.to) is .Some(_) { d.graph.goal_name(r.to) } else { r.to }}\n" }
     for s in d.graph.scenes {
@@ -394,6 +396,7 @@ pub fn Desk.describe_kinds(d: Desk) -> str {
         for b in k.knobs { if b.name != SKIP { out = "$out  knob ${b.name} = ${b.start}  [${short(b.low, 3)} to ${short(b.high, 3)}] ${b.about}\n" } }
         for w in k.words {
             if w == "font" { out = "$out  word font: the name of an installed font or the path of a .ttf, .otf or .ttc file; empty is the built-in one, which only has plain English letters\n"; continue }
+            if w == "strokes" { out = "$out  word strokes: a line drawn by hand, as points right of and above the centre with commas between them and a slash between strokes, such as \"-600 0, 0 200, 600 0 / -100 -200, 100 -200\"; at most $MOST_MARKS points. End a stroke on its first point to close it\n"; continue }
             if k.name == "blend" && w == "modes" { out = "$out  word modes: empty  inputs with a mode of their own, such as \"2 multiply, 4 screen\"; the others take mode\n"; continue }
             if k.name == "draw on" && w == "letters" { out = "$out  word letters: traced  [traced | wiped in]  traced needs a font set in the text; the built-in one is always wiped in\n"; continue }
             if k.name == "curve" && w == "curve" { out = "$out  word curve: ${starting_words(k.name, w)}  points as across, up (both 0 to 1) and how it goes on: ${std.text.join([EASES[e].clone() for e in 0..EASES.len], " | ")}; at most $MOST_POINTS\n"; continue }

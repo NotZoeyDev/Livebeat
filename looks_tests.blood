@@ -204,6 +204,44 @@ test "each hue takes its colour from the palette, light and grey still count, an
     assert (made.hue - made.hue.floor() - p.inks[2].hue).abs() < 0.01 && made.spread.abs() <= 0.5 && off.dye(d).hue == 0.4
 }
 
+test "someone's own palettes are kept beside the settings, for every project" {
+    provide { std.sys.MemFs } {
+        let d = Desk.new(Settings {}, one_shape()?, "graph.json")
+        d.own = load_palettes()?
+        assert d.own.is_empty()
+        d.act(.TakePalette { place: 2 })
+        d.act(.TypeInk { text: "#123456" })
+        d.act(.KeepPalette)
+        d.act(.NameOwn { place: 0, text: "Friday\nnight, with a very long name" })
+        assert d.own.len() == 1 && d.own[0].name == "Friday night, with a" && d.errands.palettes && d.graph.palette.on
+        save_palettes(d.own)?
+        // Another project, another day.
+        let e = Desk.new(Settings {}, Graph {}, "other.json")
+        e.own = load_palettes()?
+        assert e.own == d.own && e.graph.palette.inks.is_empty()
+        e.act(.TakeOwn { place: 0 })
+        assert e.graph.palette.on && e.graph.palette.inks[0].hex() == "#123456" && e.graph.palette.inks == d.graph.palette.inks
+        // Changed colours only reach it when asked, and undo is for the project alone.
+        e.act(.TypeInk { text: "#ff0000" })
+        assert e.own[0].inks[0].hex() == "#123456"
+        e.act(.UpdatePalette)
+        e.act(.Undo)
+        assert e.own[0].inks[0].hex() == "#ff0000" && e.graph.palette.inks[0].hex() == "#123456"
+        e.act(.KeepPalette)
+        assert e.own.len() == 2 && e.own[1].name == "My palette 1"
+        assert told(mut e, r#"{"ask":"Edit","changes":[{"action":"palette","text":"friday night, with a"}]}"#).ok && e.graph.palette.inks[0].hex() == "#ff0000"
+        e.act(.ForgetOwn { place: 0 })
+        assert e.own.len() == 1 && e.own_picked is .None && e.graph.palette.on
+        // A damaged file is not saved over.
+        std.sys.write_text("palettes.json", "{\"palettes\": [")?
+        assert (try load_palettes()) is .Err(_)
+        e.own_problem = "it is damaged"
+        e.act(.KeepPalette)
+        assert e.own.len() == 1
+    }
+    assert palette_name("éééééééééééééééé").len() == 20
+}
+
 test "a palette comes in softly, goes over to another, and leaves" {
     let (one, two) = (Palette { on: true, inks: preset(0) }.ready(), Palette { on: true, inks: preset(5) }.ready())
     let now = Inks {}

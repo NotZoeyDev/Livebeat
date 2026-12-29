@@ -6,7 +6,7 @@ namespace livebeat
 @derive(Copy, Eq)
 pub enum Job {
     AudioIn, Maths, Smooth, Lfo, Envelope, Counter, Random, Sequencer, Curve, Control
-    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Trace, Push, Follow, Repeat, Layers, Switch
+    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Sketch, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Trace, Push, Follow, Repeat, Layers, Switch
     /// From here to Shader a whole picture on the GPU.
     Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Tunnel, Shader
     Output
@@ -280,6 +280,12 @@ priv fn plain_kinds() -> Vec<Kind> {
                 knob("size", "380", 0.0, 1200.0, "from the centre to the edge"), knob("thickness", "14", 1.0, 100.0, "of the lines, or how large the confetti is"), knob("spread", "0.25", -1.0, 1.0, "how the colour changes from piece to piece")
             ]))
         }
+        Kind {
+            name: "drawn line", group: "Draw", about: "What you draw with the mouse. Cable it into Follow path or Draw on as well", job: .Sketch, words: ["strokes", "line"]
+            knobs: coloured(placing([
+                knob("size", "1", 0.0, 5.0, "how large it is; 1 is as you drew it"), knob("thickness", "10", 0.5, 100.0, "of the line"), knob("halo", "0", 0.0, 100.0, "soft light around it"), knob("spread", "0", -2.0, 2.0, "how the colour changes along the line")
+            ]))
+        }
         Kind { name: "background", group: "Draw", about: "One colour over everything", job: .Background, knobs: coloured([]) }
         Kind {
             name: "gradient", group: "Draw", about: "Colours that run into each other", job: .Gradient, words: ["shape"]
@@ -515,6 +521,8 @@ pub fn starting_words(kind: str, word: str) -> str {
     match (kind, word) {
         ("maths", "formula") => "x + y"
         ("image", "file") => "images/livebeat.png"
+        ("drawn line", "strokes") => "-640 -60, -480 160, -300 200, -160 40, -40 -180, 120 -220, 260 -60, 220 120, 80 140, 60 -20, 240 -160, 460 -80, 640 100"
+        ("drawn line", "line") => "smooth"
         ("curve", "curve") => CURVES[0].1.clone()
         ("curve", "play") => "loop"
         ("draw on", "when") => "loop"
@@ -577,6 +585,7 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         (_, "count") => [COUNTS[i].clone() for i in 0..COUNTS.len]
         ("lfo", "wave") => [WAVES[i].clone() for i in 0..WAVES.len]
         (_, "order") => ["in order", "shuffled"]
+        ("drawn line", "line") => [LINES[i].clone() for i in 0..LINES.len]
         ("curve", "play") => [CURVE_PLAYS[i].clone() for i in 0..CURVE_PLAYS.len]
         ("draw on", "when") => [TRACE_WHENS[i].clone() for i in 0..TRACE_WHENS.len]
         ("push", "push") => [PUSHES[i].clone() for i in 0..PUSHES.len]

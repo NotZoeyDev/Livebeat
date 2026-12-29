@@ -17,6 +17,7 @@
 
 # What the app remembers on this computer
 /settings.json
+/palettes.json
 /graph.json
 
 # Projects and saved groups. The hidden ones may be links to folders elsewhere

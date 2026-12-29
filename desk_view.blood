@@ -39,7 +39,7 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 100 }, cmd, .Duplicate)
     v.key(.Char { ch: 103 }, cmd, .Fold)
     v.key(.Char { ch: 103 }, shift, .Unfold)
-    if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
+    if d.large_sketch() is .Some(_) { v.key(.Escape, ui.Mods {}, .SketchLarge) } else if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
     for i in 0u32..9 { v.key(.Char { ch: 49 + i }, cmd, .ShowPlace { place: i.to_u64() }) }
     v.key(.Enter, cmd, .GoLive)
     v.key(.Char { ch: 122 }, cmd, .Undo)
@@ -57,7 +57,7 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
         }
         v.col("middle", ui.Box { h: .Fill }) { mut v =>
             draw_scenes(d, mut v, middle.w)
-            draw_canvas(d, mut v, middle)
+            if d.large_sketch() is .Some(i) { draw_large_sketch(d, d.graph.nodes[i], mut v, middle) } else { draw_canvas(d, mut v, middle) }
         }
         v.col("right", ui.Box { w: .Fixed { pt: RIGHT }, h: .Fill, gap: 10.0 }) { mut v =>
             draw_picture(d, mut v, RIGHT)
@@ -461,6 +461,7 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
         if n.kind == "sequencer" { return draw_track(d, n, word, mut v) }
         if word == "font" { return draw_font(d, n, mut v) }
         if n.kind == "curve" { return draw_curve(d, n, mut v) }
+        if word == "strokes" { return draw_strokes(d, n, mut v) }
         if word == "file" || word == "folder" { ui.kit.button(mut v, "choose", "Choose...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickFile { word: word.clone(), node: n.id }) }
         let look = field_style(mut v, false)
         v.field("${n.id} $word", label(word), word_of(n, word), .{ style: look }) { move text => .Word { word: word.clone(), text: move text, node: n.id } }
@@ -577,6 +578,80 @@ priv fn draw_track(d: Desk, n: Node, word: str, mut v: ui.View<Msg>) {
 
 /// 16 of them in four groups fill the panel.
 priv const STEP_W: f32 = (RIGHT - 3.0 * 8.0 - 12.0 * 3.0) / 16.0
+
+/// The pad of a Drawn line in the panel, and what can be done with it.
+priv fn draw_strokes(d: Desk, n: Node, mut v: ui.View<Msg>) {
+    let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
+    let large = d.large_sketch() is .Some(_)
+    if !large { draw_pad(d, n, RIGHT, mut v) }
+    v.row("pad buttons", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        violet_button(mut v, "large", if large { "Done" } else { "Draw large" }, large, .SketchLarge)
+        v.space()
+        ui.kit.button(mut v, "back", "Remove last", ghost, .Dark, .SketchBack { node: n.id })
+        ui.kit.button(mut v, "clear", "Clear", ghost, .Dark, .SketchClear { node: n.id })
+    }
+    if !large { note(mut v, "hint", "Hold the mouse down and draw. End where you began to close it", ui.Theme.dark().muted) }
+}
+
+/// The same pad as large as the canvas.
+priv fn draw_large_sketch(d: Desk, n: Node, mut v: ui.View<Msg>, room: ui.Size) {
+    v.col("sketch", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+        draw_pad(d, n, std.f32.min(room.w, (room.h - 50.0) * 16.0 / 9.0), mut v)
+        v.row("row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            note(mut v, "hint", "Hold the mouse down and draw. This is the whole picture", ui.Theme.dark().muted)
+            violet_button(mut v, "done", "Done", true, .SketchLarge)
+        }
+    }
+}
+
+/// How many parts of a smooth line one canvas has room for.
+priv const PARTS_EACH: u64 = 16
+
+/// The whole picture, `wide` points across, to draw strokes on.
+priv fn draw_pad(d: Desk, n: Node, wide: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let (scale, tall, id) = (wide / stage.WIDTH, wide * 9.0 / 16.0, n.id)
+    let straight = word_of(n, "line") == LINES[1]
+    let strokes = strokes_of(word_of(n, "strokes"))
+    // The example is only there until the first stroke.
+    let example = setting_in(n.words, "strokes") is .None
+    let held = d.sketching == .Some(n.id)
+    if held && example { strokes = [] }
+    let old = strokes.len()
+    if held { let now = d.stroke_now(n.id); if now.len() > 1 { strokes.push(move now) } }
+    let parts: Vec<(u64, u64)> = []
+    for s in 0..strokes.len() { for i in 0..strokes[s].len() - 1 { parts.push((s, i)) } }
+    let floor = v.style(ui.Style { bg: .Some(t.bg), radius: 8.0, clip_children: true, border_w: 1.0, border: .Some(t.border) })
+    v.stack("pad", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: tall }, style: floor }) { mut v =>
+        v.stack("grid", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            for i in 1u64..8 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(wide * i.to_f32() / 8.0, 0.0, if i == 4 { 2.0 } else { 1.0 }, tall), fill: t.surface }) }
+            for i in 1u64..4 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, tall * i.to_f32() / 4.0, wide, if i == 2 { 2.0 } else { 1.0 }), fill: t.surface }) }
+        }
+        for part in 0..(parts.len() + PARTS_EACH - 1) / PARTS_EACH {
+            v.canvas("strokes $part", ui.Size { w: wide, h: tall }) { mut c, _ =>
+                for q in part * PARTS_EACH..std.num.min<u64>((part + 1) * PARTS_EACH, parts.len()) {
+                    let (s, i) = parts[q]
+                    let (a, b) = (strokes[s][i], strokes[s][i + 1])
+                    let (one, two) = if straight { (a, b) } else { handles(strokes[s], i) }
+                    let ink = ui.canvas.StrokeStyle { width: std.f32.max(wide / 300.0, 1.5), ink: if s >= old { cyan() } else if example { t.muted } else { violet() } }
+                    c.cubic_bezier(pad_point(a, scale, wide, tall), pad_point(one, scale, wide, tall), pad_point(two, scale, wide, tall), pad_point(b, scale, wide, tall), ink)
+                }
+            }
+        }
+    }
+    v.on_input { move ev =>
+        let (x, y) = (std.f32.clamp(ev.x / scale - stage.WIDTH * 0.5, 0.0 - stage.WIDTH * 0.5, stage.WIDTH * 0.5), std.f32.clamp(stage.HEIGHT * 0.5 - ev.y / scale, 0.0 - stage.HEIGHT * 0.5, stage.HEIGHT * 0.5))
+        match ev.kind {
+            .Down { button: .Left, .. } => .Send(.SketchPress { node: id, x, y })
+            .Move => { if held { .Send(.SketchDrag { x, y }) } else { .Pass } }
+            .Up { .. } | .Cancel => { if held { .Send(.SketchRelease) } else { .Pass } }
+            _ => .Pass
+        }
+    }
+}
+
+priv fn pad_point(p: (f32, f32), scale: f32, wide: f32, tall: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(wide * 0.5 + p.0 * scale, tall * 0.5 - p.1 * scale) }
 
 /// How high the picture of a Curve is, and the room around it for points on its edge.
 priv const CURVE_H: f32 = 170.0
@@ -975,21 +1050,45 @@ priv fn draw_palette(d: Desk, mut v: ui.View<Msg>) {
             v.field("ink hex ${d.ink}", "Web colour", text, .{ style: look }) { move text => .TypeInk { text: move text } }
             if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
         }
-        note(mut v, "ready", "Start from", t.muted)
-        for i in 0..PALETTES.len {
-            let all = preset(i)
-            let clear = v.style(ui.Style { bg: .Some(t.surface), hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), 0.2)), radius: 6.0, pad: ui.Insets.zero(), border_w: 1.0, border: .Some(if p.on && p.inks == all { violet() } else { t.surface }) })
-            v.stack("ready $i", ui.Box { w: .Fixed { pt: RIGHT }, h: .Fixed { pt: 30.0 } }) { mut v =>
-                v.button_box("take", "", .Fill, .Fill, clear, .TakePalette { place: i })
-                v.describe_click_label("The palette ${PALETTES[i].0}")
-                v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    v.decorative()
-                    let _ = v.paint_text(label(PALETTES[i].0), ui.PaintText { at: ui.Rect.new(12.0, 7.0, 90.0, 16.0), color: t.text, font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-                    for c in 0..INKS { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(RIGHT - 222.0 + 43.0 * c.to_f32(), 7.0, 38.0, 16.0), fill: ui.Color.from_rgb(all[c].screen(), 1.0), radius: 4.0 }) }
+        v.row("own", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            note(mut v, "title", "Yours, in every project", t.muted)
+            v.space()
+            if d.own_picked is .Some(i) && i < d.own.len() && d.own[i].inks != inks { violet_button(mut v, "update", "Update", false, .UpdatePalette) }
+            if !(d.own.any { o => o.inks == inks }) { violet_button(mut v, "keep", "+ Save this one", false, .KeepPalette) }
+        }
+        if !d.own_problem.is_empty() { note(mut v, "own problem", sentence(d.own_problem), red()) }
+        for i in 0..d.own.len() {
+            let on = p.on && p.inks == d.own[i].inks
+            palette_row(mut v, "own $i", if d.own[i].name.is_empty() { "No name" } else { d.own[i].name }, d.own[i].inks, on, .TakeOwn { place: i })
+            if inks == d.own[i].inks && d.own_picked == .Some(i) {
+                v.row("own name $i", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    let look = field_style(mut v, false)
+                    v.field("palette $i", "Name of the palette", d.own[i].name, .{ style: look }) { move text => .NameOwn { place: i, text: move text } }
+                    ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ForgetOwn { place: i })
                 }
             }
         }
+        note(mut v, "ready", "Start from", t.muted)
+        for i in 0..PALETTES.len {
+            let all = preset(i)
+            palette_row(mut v, "ready $i", label(PALETTES[i].0), all, p.on && p.inks == all, .TakePalette { place: i })
+        }
         note(mut v, "how", "The Hue of a node says which: 0 the first, 0.2 the second, up to 0.8. Pictures, videos and shaders keep their own colours", t.muted)
+    }
+}
+
+/// A palette to click: its name and its colours.
+priv fn palette_row(mut v: ui.View<Msg>, key: str, name: str, inks: Vec<Ink>, on: bool, move msg: Msg) {
+    let t = ui.Theme.dark()
+    let look = v.style(ui.Style { bg: .Some(t.surface), hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), 0.2)), radius: 6.0, pad: ui.Insets.zero(), border_w: 1.0, border: .Some(if on { violet() } else { t.surface }) })
+    v.stack(key, ui.Box { w: .Fixed { pt: RIGHT }, h: .Fixed { pt: 30.0 } }) { mut v =>
+        v.button_box("take", "", .Fill, .Fill, look, move msg)
+        v.describe_click_label("The palette $name")
+        v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            let _ = v.paint_text(name, ui.PaintText { at: ui.Rect.new(12.0, 7.0, 124.0, 16.0), color: t.text, font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+            for c in 0..INKS { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(RIGHT - 222.0 + 43.0 * c.to_f32(), 7.0, 38.0, 16.0), fill: ui.Color.from_rgb(inks[c].screen(), 1.0), radius: 4.0 }) }
+        }
     }
 }
 

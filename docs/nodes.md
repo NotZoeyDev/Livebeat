@@ -111,6 +111,7 @@ On a Mac, the camera needs [your permission](guide.md#allow-the-microphone-and-t
 | **Text** | Words, or a list of them that takes turns. See [Words that take turns](#words-that-take-turns) |
 | **Shape** | A circle, polygon or star, filled or as an outline. Under 3 sides it is a circle |
 | **Motion shapes** | Small designs that move by themselves: bursts, rings, bars, ripples, a line that draws itself, confetti, arcs and squares. In a loop, or once on every trigger |
+| **Drawn line** | What you draw with the mouse. See [Drawn line](#drawn-line) |
 | **Background** | One colour over everything |
 | **Gradient** | Colours that run into each other, as a line or a ring |
 | **Particles** | Thousands of sparks that fly with the music. Cable a drawing in, and they fly from its bright parts in its colours |
@@ -139,6 +140,17 @@ Type the name of any font on your computer under **Font**, or part of it and pic
 The built-in font only has plain English letters, so pick another for accents and other alphabets. Letters a font lacks come from one of your system's. Right-to-left and joined scripts such as Arabic do not come out right yet, and neither do coloured emoji.
 
 A project remembers a font by its name or file, so take it along to other computers.
+
+### Drawn line
+
+Hold the mouse down on the pad and draw; the pad is the whole picture. **Draw large** puts it in place of the canvas, for finer lines. Each time you hold down makes another stroke. End one where it began, and it closes.
+
+**Smooth** rounds the line, **Straight** makes corners. **Spread** runs the colours along it.
+
+It is a path for other nodes too:
+
+- Cable it into **Path** of a [Follow path](#follow-path), and text or dots go along your line.
+- Put [Draw on](#draw-on) behind it, and it draws itself, stroke after stroke.
 
 ## 3D
 
@@ -207,7 +219,7 @@ The pieces are pieces for the other nodes too. Set **Burst** to 0 and put **Anim
 
 ### Draw on
 
-Put it right behind a Shape, a Waveform, Motion shapes, a Repeat or a node of your own. Outlines and lines are followed from start to end, clockwise from the top. Filled shapes get an outline first, **Thickness** wide, and then fill up. So do the letters of a Text, unless you set **Letters** to **Wiped in**.
+Put it right behind a Shape, a Drawn line, a Waveform, Motion shapes, a Repeat or a node of your own. Outlines and lines are followed from start to end, clockwise from the top. Filled shapes get an outline first, **Thickness** wide, and then fill up. So do the letters of a Text, unless you set **Letters** to **Wiped in**.
 
 The letters of the built-in font, pictures and videos have no outline to follow, so they are wiped in from left to right. Pick a **Font** in the Text to have its letters traced.
 

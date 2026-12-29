@@ -111,7 +111,11 @@ pub fn Track.outline(mut t: Track, s: stage.Shape) {
             count = corners + 1
         }
         .Box if s.stroke == 0.0 && s.rounded > 0.0 && s.rounded >= s.h - 0.01 && s.w > s.h => {
-            // A line with round ends.
+            // A line with round ends. One that starts where the last ended goes on with it.
+            if t.points.len() > 0 && ends_of(s) is .Some(ends) {
+                let last = t.points[t.points.len() - 1]
+                if (ends.0.0 - last.0).abs() < 0.5 && (ends.0.1 - last.1).abs() < 0.5 { t.to(ends.1.0, ends.1.1); return }
+            }
             at[0] = (s.h - s.w, 0.0)
             at[1] = (s.w - s.h, 0.0)
             count = 2

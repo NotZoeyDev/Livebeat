@@ -33,12 +33,28 @@ pub enum Msg {
     TypeInk { text: str }
     /// One of [[PALETTES]].
     TakePalette { place: u64 }
+    /// Keeps the colours of now for every project, or puts them in the place of the ones they came from.
+    KeepPalette
+    UpdatePalette
+    /// One of someone's own, by its place.
+    TakeOwn { place: u64 }
+    NameOwn { place: u64, text: str }
+    ForgetOwn { place: u64 }
     /// How one drawing of a Blend is mixed; an empty mode is the node's own.
     Mix { node: u64, input: str, mode: str }
     /// Opens or closes the modes of one drawing of a Blend.
     ShowModes { node: u64, input: str }
     /// Smooths what a knob says over that many seconds, or no longer with 0.
     Soften { node: u64, knob: str, seconds: f32 }
+    /// Draws a stroke of a Drawn line, in points from the centre of the picture.
+    SketchPress { node: u64, x: f32, y: f32 }
+    SketchDrag { x: f32, y: f32 }
+    SketchRelease
+    /// Takes the last stroke back, or all of them.
+    SketchBack { node: u64 }
+    SketchClear { node: u64 }
+    /// Draws in place of the canvas, or in the panel again.
+    SketchLarge
     /// Takes the point of a Curve under the pointer, or puts one there. Both from 0 to 1, `y` upwards.
     BendPress { node: u64, x: f32, y: f32 }
     BendDrag { x: f32, y: f32 }
@@ -270,6 +286,10 @@ pub struct Desk {
     /// The chosen point of a Curve, as node and place, and whether the pointer holds it.
     pub point: Option<(u64, u64)> = .None
     pub bending: bool = false
+    /// The stroke being drawn, the node it is for, and whether that is in place of the canvas.
+    pub stroke: Vec<(f32, f32)> = []
+    pub sketching: Option<u64> = .None
+    pub sketch_large: bool = false
     /// How many there were, so each is an undo of its own.
     priv bends: u64 = 0
     pub draft: Option<Draft> = .None
@@ -290,6 +310,10 @@ pub struct Desk {
     pub morph: f32 = 0.0
     /// The colour of the palette that is open.
     pub ink: u64 = 0
+    /// The palettes someone made, which all projects share, the one last picked, and why they are not here.
+    pub own: Vec<OwnPalette> = []
+    pub own_picked: Option<u64> = .None
+    pub own_problem: str = ""
     pub midi: Vec<str> = []
     /// Whether the output's own window is open.
     pub screen: bool = false
@@ -325,7 +349,7 @@ pub struct Desk {
     priv counted_at: u64 = 0
 }
 
-pub struct Errands { pub open: Option<str> = .None, pub menu: bool = false, pub close_scene: bool = false, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
+pub struct Errands { pub open: Option<str> = .None, pub menu: bool = false, pub close_scene: bool = false, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
 
 pub fn Desk.new(move settings: Settings, move graph: Graph, project: str) -> Desk {
     let live = graph.scene
@@ -381,6 +405,11 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         d.folders = node_folders() ?? d.folders.clone()
         d.saved = saved_groups()
         d.fonts = font_names()
+        // Another project may be open beside this one, but what waits to be saved is newer.
+        if !d.errands.palettes {
+            d.own_problem = ""
+            d.own = load_palettes() catch { GraphError { message } => { d.own_problem = message.clone(); [] } }
+        }
         d.follow_library()
     }
     if d.errands.rebuild {
@@ -401,6 +430,10 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
     if d.errands.screen is .Some(open) {
         d.errands.screen = .None
         Host.screen_show(if open { 1 } else { 0 })
+    }
+    if d.errands.palettes {
+        d.errands.palettes = false
+        d.notice = try { save_palettes(d.own)?; d.notice.clone() } catch { std.sys.IoError { path, kind } => "Could not save $path: $kind" }
     }
     if d.errands.keep is .Some(id) {
         d.errands.keep = .None
@@ -721,6 +754,8 @@ pub fn Desk.turn_to(mut d: Desk, ask: Ask, path: str) needs { std.sys.Fs } {
             }
         }
         d.restore(move graph)
+        d.own_picked = .None
+        d.sketch_large = false
         d.selected = []
         d.past.clear()
         d.future.clear()
@@ -1221,8 +1256,38 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         .TakePalette { place } => {
             if place >= PALETTES.len { return }
             d.graph.palette = Palette { on: true, inks: preset(place) }
+            d.own_picked = .None
             d.draft = .None
             d.changed("")
+        }
+        .KeepPalette => {
+            // With a file nobody can read, saving would lose what is in it.
+            if !d.own_problem.is_empty() { d.notice = sentence(d.own_problem); return }
+            if d.own.len() >= MOST_PALETTES { d.notice = "There is room for $MOST_PALETTES palettes of your own"; return }
+            let inks = if d.graph.palette.inks.len() < INKS { preset(0) } else { d.graph.palette.inks.clone() }
+            d.own.push(OwnPalette { name: free_palette_name(d.own), inks: move inks })
+            d.own_picked = .Some(d.own.len() - 1)
+            d.errands.palettes = true
+        }
+        .UpdatePalette => {
+            if d.own_picked is .Some(i) && i < d.own.len() && d.graph.palette.inks.len() == INKS {
+                d.own[i].inks = d.graph.palette.inks.clone()
+                d.errands.palettes = true
+            }
+        }
+        .TakeOwn { place } => {
+            if place >= d.own.len() { return }
+            d.graph.palette = Palette { on: true, inks: d.own[place].inks.clone() }
+            d.own_picked = .Some(place)
+            d.draft = .None
+            d.changed("")
+        }
+        .NameOwn { place, text } => { if place < d.own.len() { d.own[place].name = palette_name(text); d.errands.palettes = true } }
+        .ForgetOwn { place } => {
+            if place >= d.own.len() { return }
+            let _ = try d.own.remove(place)
+            d.own_picked = .None
+            d.errands.palettes = true
         }
         .Mix { node, input, mode } => {
             if d.graph.at(node) is .Some(i) {
@@ -1235,6 +1300,31 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         .Soften { node, knob, seconds } => {
             if d.meaning(node) is .Some(id) && d.graph.at(id) is .Some(i) && d.knob_of(node, knob) is .Some(k) { d.type_formula(node, knob, with_smoothing(formula_of(d.graph.nodes[i], k), seconds)) }
         }
+        .SketchPress { node, x, y } => { d.sketching = .Some(node); d.stroke = [(x, y)] }
+        .SketchDrag { x, y } => {
+            if d.sketching is .Some(_) && d.stroke.len() < 4000 && (d.stroke[d.stroke.len() - 1].0 != x || d.stroke[d.stroke.len() - 1].1 != y) { d.stroke.push((x, y)) }
+        }
+        .SketchRelease => {
+            let .Some(node) = d.sketching else { return }
+            let made = d.stroke_now(node)
+            d.sketching = .None
+            d.stroke = []
+            if made.len() < 2 { return }
+            let all = d.strokes_drawn(node)
+            let count = made.len()
+            for s in all { count += s.len() }
+            if all.len() >= MOST_STROKES || count > MOST_MARKS { d.notice = "The drawing is full; put the rest in another Drawn line"; return }
+            all.push(move made)
+            d.keep_strokes(node, all)
+        }
+        .SketchBack { node } => {
+            let all = d.strokes_drawn(node)
+            if all.is_empty() { return }
+            all.truncate(all.len() - 1)
+            d.keep_strokes(node, all)
+        }
+        .SketchClear { node } => d.keep_strokes(node, [])
+        .SketchLarge => { d.sketch_large = !d.sketch_large; d.sketching = .None; d.stroke = [] }
         .BendPress { node, x, y } => {
             let points = d.points_of(node)
             d.point = .None
@@ -1324,6 +1414,28 @@ priv fn Desk.mix_ink(mut d: Desk, ink: Ink) {
     d.graph.palette.inks[std.num.min<u64>(d.ink, INKS - 1)] = ink
     d.draft = .None
     d.changed("ink ${d.ink}")
+}
+
+/// The strokes someone drew, which are none while the node still shows its example.
+priv fn Desk.strokes_drawn(d: Desk, node: u64) -> Vec<Vec<(f32, f32)>> {
+    if d.graph.at(node) is .Some(i) && setting_in(d.graph.nodes[i].words, "strokes") is .Some(text) { strokes_of(text) } else { [] }
+}
+
+/// The stroke in the hand as it will be kept. Straight lines take fewer corners.
+pub fn Desk.stroke_now(d: Desk, node: u64) -> Vec<(f32, f32)> {
+    let straight = d.graph.at(node) is .Some(i) && word_of(d.graph.nodes[i], "line") == LINES[1]
+    if d.stroke.len() < 2 { [] } else { tidied(d.stroke, if straight { 14.0 } else { 3.0 }) }
+}
+
+priv fn Desk.keep_strokes(mut d: Desk, node: u64, strokes: Vec<Vec<(f32, f32)>>) {
+    d.graph.set_word(node, "strokes", strokes_text(strokes))
+    d.changed("")
+}
+
+/// The Drawn line someone draws in place of the canvas.
+pub fn Desk.large_sketch(d: Desk) -> Option<u64> {
+    if !d.sketch_large { return .None }
+    if d.selected_node() is .Some(i) && d.graph.nodes[i].kind == "drawn line" { .Some(i) } else { .None }
 }
 
 /// The points of a Curve node.

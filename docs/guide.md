@@ -184,6 +184,8 @@ Formulas glide as well: a knob that pulses with the kick fades over into one tha
 
 Click an empty spot on the canvas, then **Palette**, and pick one of the palettes there or mix your own five colours. All nodes in all scenes take their colours from it from then on, and go over to new ones softly. Switch it off, and everything is as it was.
 
+**Save this one** keeps your colours under **Yours**, and every project you open has them there. Click one to use it, and type to rename it. After changing its colours, **Update** puts the new ones in its place. A project has its own copy of the colours, so changing or deleting a saved palette never changes a project. They are in `palettes.json`, beside the settings; copy that file to take them to another computer.
+
 The **Hue** of a node says which colour it takes: 0 the first, 0.2 the second, 0.4, 0.6, and 0.8 the last. **Colour** at 0.6 and **Light** at 0.7 show it just as it is. Particles, gradients, recolours and 3D run from one colour of the palette to another. Pictures, videos and shaders keep their own.
 
 ### Preparing a scene while another one plays

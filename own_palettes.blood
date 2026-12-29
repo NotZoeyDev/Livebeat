@@ -1,0 +1,43 @@
+/// The palettes someone made, in `palettes.json` beside the settings, so every project has them.
+namespace livebeat
+
+priv const PALETTES_FILE: str = "palettes.json"
+pub const MOST_PALETTES: u64 = 100
+priv const LONGEST_PALETTE: u64 = 20
+
+@derive(std.Json, Eq)
+pub struct OwnPalette { pub name: str, pub inks: Vec<Ink> }
+
+@derive(std.Json)
+priv struct PaletteFile { palettes: Vec<OwnPalette> = [] }
+
+/// The palettes in the file, none when there is no file yet.
+pub fn load_palettes() -> Vec<OwnPalette> needs { std.sys.Fs } fails { GraphError } {
+    if !(std.sys.Fs.exists(PALETTES_FILE) ?? false) { return [] }
+    // One that cannot be read must not be taken for an empty one, or the next palette would be saved over it.
+    let text = std.sys.Fs.read_text(PALETTES_FILE) catch { _ => fail GraphError { message: "could not read $PALETTES_FILE, so your palettes are not here" } }
+    let file = std.json.decode<PaletteFile>(text) catch { std.json.Bad { .. } => fail GraphError { message: "$PALETTES_FILE is damaged, so your palettes are not here" } }
+    [p.clone() for p in file.palettes if p.inks.len() == INKS]
+}
+
+pub fn save_palettes(all: Vec<OwnPalette>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = std.json.encode(PaletteFile { palettes: all.clone() })
+    // Written beside it first, so a crash halfway never costs any.
+    std.sys.write_text("$PALETTES_FILE.new", std.json.format_pretty(text) ?? text)?
+    std.sys.Fs.rename("$PALETTES_FILE.new", PALETTES_FILE)?
+}
+
+/// A name none of them has.
+pub fn free_palette_name(all: Vec<OwnPalette>) -> str {
+    let n: u64 = 1
+    while (all.any { p => p.name == "My palette $n" }) { n += 1 }
+    "My palette $n"
+}
+
+/// The name as it is kept: in one line and short enough for its row.
+pub fn palette_name(text: str) -> str {
+    let name = text.replace("\n", " ")
+    let end = std.num.min<u64>(name.len(), LONGEST_PALETTE)
+    while !name.is_char_boundary(end) { end -= 1 }
+    name[0..end].clone()
+}
