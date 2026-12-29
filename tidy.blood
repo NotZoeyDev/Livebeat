@@ -1,4 +1,4 @@
-/// Puts cards on the canvas in columns, so that cables run from left to right, and leads cables around cards.
+/// Puts cards on the canvas in columns, so that cables run from left to right.
 namespace livebeat
 
 /// A cable between two cards by their places, and how far below the top of each it ends.
@@ -191,77 +191,4 @@ priv fn laid(highs: Vec<f32>, links: Vec<Wired>, steps: Vec<u64>, members: Vec<u
     for i in members { top = std.f32.min(top, y[i]); bottom = std.f32.max(bottom, y[i] + highs[i]) }
     let end = full.len() - 1
     Laid { places: [((end - place[i]).to_f32() * across, y[i] - top) for i in members], wide: end.to_f32() * across + NODE_W, high: bottom - top }
-}
-
-// ── Cables ──
-
-/// A card in the way: its left, top, right and bottom.
-pub struct Wall { pub left: f32, pub top: f32, pub right: f32, pub bottom: f32 }
-
-/// How far a cable stays away from a card it goes around.
-priv const CLEARANCE: f32 = 8.0
-/// Longer ways around than this are harder to follow than a cable behind a card.
-priv const LONGEST_WAY: f32 = 700.0
-
-/// How far the handles of a curve reach: of a whole cable, or of one piece of a longer way.
-pub fn bend_of(a: (f32, f32), b: (f32, f32), whole: bool, zoom: f32) -> f32 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
-    if whole { std.f32.clamp(std.f32.sqrt(dx * dx + dy * dy) * 0.45, 20.0 * zoom, 120.0 * zoom) } else { dx.abs() * 0.5 }
-}
-
-/// How much of a way lies behind cards.
-pub fn behind(way: Vec<(f32, f32)>, walls: Vec<Wall>) -> u64 {
-    let hits: u64 = 0
-    for n in 1..way.len() {
-        let (a, b) = (way[n - 1], way[n])
-        let bend = bend_of(a, b, way.len() == 2, 1.0)
-        for i in 0u64..33 {
-            let t = i.to_f32() / 32.0
-            let u = 1.0 - t
-            let x = u * u * u * a.0 + 3.0 * u * u * t * (a.0 + bend) + 3.0 * u * t * t * (b.0 - bend) + t * t * t * b.0
-            let y = (u * u * u + 3.0 * u * u * t) * a.1 + (3.0 * u * t * t + t * t * t) * b.1
-            for w in walls { if x > w.left && x < w.right && y > w.top && y < w.bottom { hits += 1; break } }
-        }
-    }
-    hits
-}
-
-/// The points a cable goes through from `a` to `b`, around the cards between them. Only the two when nothing is in the
-/// way, or there is no good way around.
-pub fn way_around(a: (f32, f32), b: (f32, f32), walls: Vec<Wall>) -> Vec<(f32, f32)> {
-    let straight: Vec<(f32, f32)> = [a, b]
-    if b.0 < a.0 + 40.0 { return move straight }
-    let hidden = behind(straight, walls)
-    if hidden == 0 { return move straight }
-    let line: Vec<Wall> = []
-    for w in walls {
-        if w.right < a.0 + 1.0 || w.left > b.0 - 1.0 { continue }
-        let at = line.len()
-        line.push(w.clone())
-        while at > 0 && line[at - 1].left > w.left { line.swap(at - 1, at); at -= 1 }
-    }
-    let way: Vec<(f32, f32)> = [a]
-    let first: u64 = 0
-    while first < line.len() {
-        // Those above each other are passed in one go.
-        let (after, right) = (first + 1, line[first].right)
-        while after < line.len() && line[after].left < right + 2.0 * CLEARANCE { right = std.f32.max(right, line[after].right); after += 1 }
-        let (from, to) = (std.f32.max(line[first].left - CLEARANCE, a.0 + 2.0), std.f32.min(right + CLEARANCE, b.0 - 2.0))
-        let last = way[way.len() - 1]
-        let wish = last.1 + (b.1 - last.1) * std.f32.clamp(((from + to) * 0.5 - last.0) / std.f32.max(b.0 - last.0, 1.0), 0.0, 1.0)
-        let (best, least) = (wish, std.f32.MAX)
-        let tries: Vec<f32> = [wish]
-        for i in first..after { tries.push(line[i].top - CLEARANCE); tries.push(line[i].bottom + CLEARANCE) }
-        for y in tries {
-            let free = true
-            for i in first..after { if y > line[i].top - CLEARANCE + 0.1 && y < line[i].bottom + CLEARANCE - 0.1 { free = false } }
-            if free && (y - wish).abs() < least { best = y; least = (y - wish).abs() }
-        }
-        if least > LONGEST_WAY { return move straight }
-        way.push((from, best))
-        way.push((to, best))
-        first = after
-    }
-    way.push(b)
-    if behind(way, walls) < hidden { move way } else { move straight }
 }

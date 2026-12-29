@@ -279,6 +279,7 @@ pub fn osc_name(kind: str) -> str { kind.replace(" ", "_") }
 
 /// The text for a value set by hand, as short as its range allows.
 pub fn hand_set(k: KnobKind, value: f32) -> str {
+    if k.whole { return short(k.landed(value, false), 0) }
     let span = k.high - k.low
     short(value, if span < 0.5 { 4 } else if span > 50.0 { 1 } else { 2 })
 }

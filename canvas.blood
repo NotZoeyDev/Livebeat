@@ -334,42 +334,23 @@ priv fn Desk.free_place_in(d: Desk, height: f32, but: u64, scene: u64, group: u6
 priv fn flow_color(sort: Sort) -> ui.Color { match sort { .Drawing => violet(), .Object => body_ink(), .Material => sand(), .Deform => ui.Color.from_rgb(0x7bd88f, 1.0), .Animation => ui.Color.from_rgb(0xff9d57, 1.0), .Transform => ui.Color.from_rgb(0x6fa8ff, 1.0), .Position => ui.Color.from_rgb(0xc3d95b, 1.0), .Stretch => ui.Color.from_rgb(0xe0705a, 1.0), .Rotation => ui.Color.from_rgb(0xb8c4d6, 1.0), .Number => cyan() } }
 
 pub fn cable_line(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), zoom: f32, color: ui.Color) {
-    curve(mut c, a, b, bend_of(a, b, true, zoom), zoom, color)
-}
-
-priv fn curve(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), bend: f32, zoom: f32, color: ui.Color) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+    let bend = std.f32.clamp(std.f32.sqrt(dx * dx + dy * dy) * 0.45, 20.0 * zoom, 120.0 * zoom)
     c.cubic_bezier(ui.canvas.Pt.new(a.0, a.1), ui.canvas.Pt.new(a.0 + bend, a.1), ui.canvas.Pt.new(b.0 - bend, b.1), ui.canvas.Pt.new(b.0, b.1), ui.canvas.StrokeStyle { width: std.f32.max(2.0 * zoom, 1.0), ink: color })
 }
 
 priv fn Desk.carries(d: Desk, c: Cable) -> Sort { if d.graph.at(c.from) is .Some(i) { d.gives_sort(i, c.output) } else { .Drawing } }
 
-/// The pieces of every cable in sight: from where to where, how far they bend, and what they carry. A cable goes around
-/// the cards between its ends.
-priv fn Desk.cable_lines(d: Desk) -> Vec<((f32, f32), (f32, f32), f32, Sort)> {
-    let all: Vec<((f32, f32), (f32, f32), f32, Sort)> = []
-    let cards = d.cards()
+/// Both ends of every cable in sight, and what it carries.
+priv fn Desk.cable_lines(d: Desk) -> Vec<((f32, f32), (f32, f32), Sort)> {
+    let all: Vec<((f32, f32), (f32, f32), Sort)> = []
     for cable in d.graph.cables {
         // Both ends in the same folded group.
         let group = d.graph.group_of(cable.to)
         if group != d.inside && group == d.graph.group_of(cable.from) { continue }
         if d.grab is .Loose { old: .Some(held), .. } && held == cable { continue }
         let (.Some(a), .Some(b)) = (d.dot(cable.from, cable.output, false), d.dot(cable.to, cable.input, true)) else { continue }
-        let (one, two) = (d.card_of(cards, cable.from), d.card_of(cards, cable.to))
-        let walls: Vec<Wall> = []
-        for i in 0..cards.len() {
-            if one == .Some(i) || two == .Some(i) { continue }
-            let c = cards[i]
-            let x = c.x * d.zoom + d.pan_x
-            // In points of the canvas itself, however large it is shown.
-            if x < b.0 && x + NODE_W * d.zoom > a.0 { walls.push(Wall { left: c.x, top: c.y, right: c.x + NODE_W, bottom: c.y + c.face.height() }) }
-        }
-        let sort = d.carries(cable)
-        if walls.is_empty() { all.push((a, b, bend_of(a, b, true, d.zoom), sort)); continue }
-        let way = way_around(((a.0 - d.pan_x) / d.zoom, (a.1 - d.pan_y) / d.zoom), ((b.0 - d.pan_x) / d.zoom, (b.1 - d.pan_y) / d.zoom), walls)
-        for n in 1..way.len() {
-            let (from, to) = ((way[n - 1].0 * d.zoom + d.pan_x, way[n - 1].1 * d.zoom + d.pan_y), (way[n].0 * d.zoom + d.pan_x, way[n].1 * d.zoom + d.pan_y))
-            all.push((from, to, bend_of(from, to, way.len() == 2, d.zoom), sort))
-        }
+        all.push((a, b, d.carries(cable)))
     }
     all
 }
@@ -505,7 +486,7 @@ priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
         let lines = d.cable_lines()
         for part in 0..(lines.len() + CABLES_EACH - 1) / CABLES_EACH {
             v.canvas("cables $part", ANY_WINDOW) { mut c, _ =>
-                for i in part * CABLES_EACH..std.num.min<u64>((part + 1) * CABLES_EACH, lines.len()) { curve(mut c, lines[i].0, lines[i].1, lines[i].2, d.zoom, flow_color(lines[i].3)) }
+                for i in part * CABLES_EACH..std.num.min<u64>((part + 1) * CABLES_EACH, lines.len()) { cable_line(mut c, lines[i].0, lines[i].1, d.zoom, flow_color(lines[i].2)) }
             }
         }
         for c in d.cards() { draw_card(d, c, mut v) }

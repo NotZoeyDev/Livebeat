@@ -28,7 +28,15 @@ pub enum Sort { Drawing, Object, Material, Deform, Animation, Transform, Positio
 
 pub fn Sort.called(s: Sort) -> str { match s { .Drawing => "a drawing", .Object => "a 3D object, camera or light", .Material => "a 3D material", .Deform => "a 3D deform", .Animation => "a 3D animation", .Transform => "a 3D transform", .Position => "a 3D position", .Stretch => "a 3D stretch", .Rotation => "a 3D rotation", .Number => "a number" } }
 
-pub struct KnobKind { pub name: str, pub start: str, pub low: f32, pub high: f32, pub about: str }
+/// `whole` is for what there is no half of, such as copies. `step` is how far a slider goes at once, where less is of use
+/// now and then; 0 is any way.
+pub struct KnobKind { pub name: str, pub start: str, pub low: f32, pub high: f32, pub about: str, pub whole: bool = false, pub step: f32 = 0.0 }
+
+/// Where a value someone sets by hand lands: on the steps of the knob, or on tenths of them if it is to be `fine`.
+pub fn KnobKind.landed(k: KnobKind, value: f32, fine: bool) -> f32 {
+    let step = if k.whole { 1.0 } else if fine { k.step * 0.1 } else { k.step }
+    std.f32.clamp(if step > 0.0 { std.f32.round(value / step) * step } else { value }, k.low, k.high)
+}
 
 /// One kind of node: its connections, top to bottom, and what it says about itself.
 pub struct Kind {
@@ -146,8 +154,16 @@ pub fn Kind.custom(name: str, handle: u64, description: str) -> Kind fails { Nat
 }
 
 priv fn knob(name: str, start: str, low: f32, high: f32, about: str) -> KnobKind {
-    KnobKind { name: name.clone(), start: start.clone(), low, high, about: about.clone() }
+    // Points of the canvas and beats have steps of their own.
+    let step: f32 = if name == "beats" { 0.25 } else if high - low >= 400.0 && high - low < 5000.0 { 1.0 } else { 0.0 }
+    KnobKind { name: name.clone(), start: start.clone(), low, high, about: about.clone(), step }
 }
+
+/// One of which there are only whole ones.
+priv fn counted(name: str, start: str, low: f32, high: f32, about: str) -> KnobKind { KnobKind { whole: true, step: 1.0, ..knob(name, start, low, high, about) } }
+
+/// One that picks from a list, where halfway is on the way from one to the next.
+priv fn picking(name: str, start: str, low: f32, high: f32, about: str) -> KnobKind { KnobKind { step: 1.0, ..knob(name, start, low, high, about) } }
 
 /// Where a drawing sits, shared by the nodes that place one.
 priv fn placing(size: Vec<KnobKind>) -> Vec<KnobKind> {
@@ -185,13 +201,13 @@ pub fn built_in_kinds() -> Vec<Kind> {
 
 /// Counting settings, shared by the nodes that move on by themselves.
 priv fn counting(every: str) -> Vec<KnobKind> {
-    [knob("every", every, 1.0, 128.0, "how many until the next"), knob("trigger", "x", 0.0, 1.0, "counts when it passes half")]
+    [counted("every", every, 1.0, 128.0, "how many until the next"), knob("trigger", "x", 0.0, 1.0, "counts when it passes half")]
 }
 
 /// What a 3D body has besides its shape: how it turns, how many there are, and where the camera is.
 priv fn in_space(tumble: str) -> Vec<KnobKind> {
     [
-        knob("size", "1 + kick * 0.12", 0.0, 5.0, "how large each is"), knob("copies", "1", 0.0, 300.0, "how many"), knob("spread", "3", 0.0, 20.0, "how far apart")
+        knob("size", "1 + kick * 0.12", 0.0, 5.0, "how large each is"), counted("copies", "1", 0.0, 300.0, "how many"), knob("spread", "3", 0.0, 20.0, "how far apart")
         knob("spin", "beat / 8", -10000.0, 10000.0, "full turns around itself"), knob("tumble", tumble, -10000.0, 10000.0, "full turns head over heels"), knob("stagger", "1", 0.0, 1.0, "how differently copies are turned; 0 turns them all alike")
         knob("orbit", "0", -10000.0, 10000.0, "full turns of the camera around all"), knob("tilt", "0.05", -0.25, 0.25, "how far the camera looks down"), knob("distance", "3.5", 0.5, 40.0, "how far away the camera is")
         knob("lines", "3 + kick * 3", 0.0, 20.0, "how thick the edges are"), knob("hue", "0.75", 0.0, 1.0, "around the colour wheel"), knob("rainbow", "0.2", -1.0, 1.0, "how the colour changes from copy to copy")
@@ -240,7 +256,7 @@ priv fn standing_letters() -> Vec<KnobKind> {
 /// Which movement a model makes, and when.
 priv fn moving_knobs() -> Vec<KnobKind> {
     [
-        knob("movement", "1", 0.0, 64.0, "which of the movements it makes; 1.5 is halfway from the first to the second, and 0 stands still")
+        picking("movement", "1", 0.0, 64.0, "which of the movements it makes; 1.5 is halfway from the first to the second, and 0 stands still")
         knob("beats", "0", 0.0, 256.0, "how long a movement takes; 0 is as long as it was made for")
         knob("position", "0", -10000.0, 10000.0, "how far on it is, in whole movements")
     ]
@@ -284,7 +300,7 @@ priv fn plain_kinds() -> Vec<Kind> {
         }
         Kind {
             name: "counter", group: "Numbers", about: "Counts, and starts over at the wrap", job: .Counter, numbers: ["count", "share"], words: ["count"]
-            knobs: [knob("wrap", "4", 1.0, 128.0, "how many before it starts over"), knob("trigger", "x", 0.0, 1.0, "counts when it passes half")]
+            knobs: [counted("wrap", "4", 1.0, 128.0, "how many before it starts over"), knob("trigger", "x", 0.0, 1.0, "counts when it passes half")]
         }
         Kind {
             name: "random", group: "Numbers", about: "A new surprise every so often", job: .Random, numbers: ["result"], words: ["count"]
@@ -314,7 +330,7 @@ priv fn plain_kinds() -> Vec<Kind> {
             name: "spectrum", group: "Sound", about: "Bars of low to high notes", job: .Spectrum, words: ["shape"]
             knobs: {
                 let all: Vec<KnobKind> = [
-                    knob("bars", "48", 4.0, 64.0, "how many"), knob("height", "360", 0.0, 1080.0, "of the loudest bar"), knob("width", "1500", 0.0, 1920.0, "of a line of bars")
+                    counted("bars", "48", 4.0, 64.0, "how many"), knob("height", "360", 0.0, 1080.0, "of the loudest bar"), knob("width", "1500", 0.0, 1920.0, "of a line of bars")
                     knob("radius", "240", 0.0, 900.0, "of a ring of bars"), knob("thickness", "0.6", 0.05, 1.0, "share of its place a bar fills"), knob("rainbow", "0.15", -1.0, 1.0, "how the colour changes with the notes")
                 ]
                 coloured(placing(all))
@@ -376,7 +392,7 @@ priv fn plain_kinds() -> Vec<Kind> {
         Kind {
             name: "shape", group: "Draw", about: "A circle, polygon or star", job: .Shape
             knobs: coloured(placing([
-                knob("size", "200", 0.0, 1200.0, "from the centre to a corner"), knob("sides", "6", 0.0, 24.0, "corners; under 3 is a circle")
+                knob("size", "200", 0.0, 1200.0, "from the centre to a corner"), counted("sides", "6", 0.0, 24.0, "corners; under 3 is a circle")
                 knob("star", "0", 0.0, 0.9, "how deep the notches go"), knob("outline", "8", 0.0, 100.0, "line thickness; 0 fills it")
                 knob("halo", "30", 0.0, 150.0, "soft light around the edge")
             ]))
@@ -384,7 +400,7 @@ priv fn plain_kinds() -> Vec<Kind> {
         Kind {
             name: "motion shapes", group: "Draw", about: "Small designs that move by themselves, in a loop or on a trigger", job: .Moving, words: ["design", "when"]
             knobs: coloured(placing([
-                knob("beats", "2", 0.25, 128.0, "how long it takes"), knob("trigger", "x", 0.0, 1.0, "plays it when it passes half, but not a loop"), knob("count", "12", 1.0, MOST_PIECES, "how many pieces")
+                knob("beats", "2", 0.25, 128.0, "how long it takes"), knob("trigger", "x", 0.0, 1.0, "plays it when it passes half, but not a loop"), counted("count", "12", 1.0, MOST_PIECES, "how many pieces")
                 knob("size", "380", 0.0, 1200.0, "from the centre to the edge"), knob("thickness", "14", 1.0, 100.0, "of the lines, or how large the confetti is"), knob("spread", "0.25", -1.0, 1.0, "how the colour changes from piece to piece")
             ]))
         }
@@ -392,7 +408,7 @@ priv fn plain_kinds() -> Vec<Kind> {
             name: "strings", group: "Draw", about: "Strings that a hit plucks, or the notes they hear, and that swing until they are quiet", job: .Strings, words: ["form", "pluck"]
             knobs: {
                 let all: Vec<KnobKind> = [
-                    knob("strings", "12", 1.0, 48.0, "how many"), knob("trigger", "kick", 0.0, 1.0, "plucks when it passes half, but not by their notes"), knob("strength", "90", 0.0, 500.0, "how far they swing")
+                    counted("strings", "12", 1.0, 48.0, "how many"), knob("trigger", "kick", 0.0, 1.0, "plucks when it passes half, but not by their notes"), knob("strength", "90", 0.0, 500.0, "how far they swing")
                     knob("place", "0.3", 0.0, 1.0, "where along them they are plucked"), knob("speed", "2.5", 0.1, 20.0, "swings a second of the lowest; the highest does twice as many"), knob("fade", "1.5", 0.1, 20.0, "seconds until they are quiet")
                     knob("length", "1700", 0.0, 3000.0, "of lines, and across all rays"), knob("gap", "64", 0.0, 400.0, "between them, and the hole in the middle of rays"), knob("thickness", "4", 0.5, 60.0, "of each"), knob("halo", "16", 0.0, 100.0, "soft light around them")
                     knob("rainbow", "0.25", -1.0, 1.0, "how the colour changes from the first to the last")
@@ -443,7 +459,7 @@ priv fn plain_kinds() -> Vec<Kind> {
         Kind {
             name: "3d scene", group: "3D", about: "One room for many 3D shapes and models, which hide each other. Connect their Object output, cameras and lights", job: .Space
             grows: true, gathers: true, knobs: [
-                knob("camera", "1", 0.0, 64.0, "which one it is seen by; 1.5 is halfway from the first to the second, and 0 is the one below")
+                picking("camera", "1", 0.0, 64.0, "which one it is seen by; 1.5 is halfway from the first to the second, and 0 is the one below")
                 knob("orbit", "0", -10000.0, 10000.0, "full turns of that around all"), knob("tilt", "0.05", -0.25, 0.25, "how far it looks down"), knob("distance", "7", 0.0, 100.0, "how far away it is")
                 knob("x", "0", -100.0, 100.0, "what it looks at, to the right"), knob("y", "0", -100.0, 100.0, "and up"), knob("z", "0", -100.0, 100.0, "and towards you"), knob("lens", "1", 0.2, 6.0, "zooms in")
                 knob("fog", "0.05", 0.0, 1.0, "how soon things fade in the distance"), knob("ambient", "0.25", 0.0, 2.0, "how bright it is where no light falls, once there is a 3D light or material")
@@ -453,7 +469,7 @@ priv fn plain_kinds() -> Vec<Kind> {
             name: "3d camera", group: "3D", about: "A camera for a 3D scene. Connect it there; several can take turns", job: .Eye, drawings: [POSITION.clone()], words: ["moves"], knobs: [
                 knob("x", "0", -100.0, 100.0, "to the right: the point it circles, or itself if it is free"), knob("y", "0", -100.0, 100.0, "up"), knob("z", "0", -100.0, 100.0, "towards you")
                 knob("orbit", "beat / 32", -10000.0, 10000.0, "full turns around the point, or to the side"), knob("tilt", "0.05", -0.25, 0.25, "how far it looks down"), knob("distance", "7", 0.0, 100.0, "how far it is from the point; a free one ignores this")
-                knob("roll", "0", -10000.0, 10000.0, "full turns to the left"), knob("lens", "1", 0.2, 6.0, "zooms in"), knob("follow", "0", 0.0, 64.0, "the number of the object it looks at; 0 for none"), knob("shake", "0", 0.0, 10.0, "how much it trembles")
+                knob("roll", "0", -10000.0, 10000.0, "full turns to the left"), knob("lens", "1", 0.2, 6.0, "zooms in"), counted("follow", "0", 0.0, 64.0, "the number of the object it looks at; 0 for none"), knob("shake", "0", 0.0, 10.0, "how much it trembles")
             ]
         }
         Kind {
@@ -497,7 +513,7 @@ priv fn plain_kinds() -> Vec<Kind> {
             name: "tunnel", group: "3D", about: "A flight without end. A drawing goes on its walls", job: .Tunnel, drawings: [DRAWING.clone()]
             knobs: [
                 knob("travel", "beat / 2", -100000.0, 100000.0, "how far along it is"), knob("turn", "beat / 64", -10000.0, 10000.0, "full turns of the view"), knob("twist", "0.3", -3.0, 3.0, "how much the walls wind")
-                knob("bend", "0.5", 0.0, 2.0, "how much the way curves"), knob("sides", "0", 0.0, 12.0, "corners; under 3 is round"), knob("rings", "1", 0.0, 8.0, "how close the rings are"), knob("lanes", "8", 0.0, 48.0, "how many lines run along")
+                knob("bend", "0.5", 0.0, 2.0, "how much the way curves"), counted("sides", "0", 0.0, 12.0, "corners; under 3 is round"), knob("rings", "1", 0.0, 8.0, "how close the rings are"), counted("lanes", "8", 0.0, 48.0, "how many lines run along")
                 knob("lines", "0.03 + kick * 0.05", 0.0, 0.5, "how thick they are"), knob("hue", "0.75", 0.0, 1.0, "around the colour wheel"), knob("rainbow", "0.12", -1.0, 1.0, "how the colour changes along the way")
                 knob("colour", "0.6", 0.0, 1.0, "from grey to vivid"), knob("light", "0.65", 0.0, 1.0, "from black to white")
             ]
@@ -527,21 +543,21 @@ priv fn plain_kinds() -> Vec<Kind> {
             name: "arrange", group: "Arrange", about: "Lays out copies of a drawing, or its own pieces, and glides to another layout", job: .Arrange, drawings: ["drawing"]
             words: ["layout", "then", "feel", "place"]
             knobs: [
-                knob("copies", "24", 1.0, 300.0, "how many, unless it places the pieces"), knob("width", "1500", 0.0, 1920.0, "of the whole layout"), knob("height", "800", 0.0, 1080.0, "of the whole layout"), knob("scale", "1", 0.0, 5.0, "size of each")
+                counted("copies", "24", 1.0, 300.0, "how many, unless it places the pieces"), knob("width", "1500", 0.0, 1920.0, "of the whole layout"), knob("height", "800", 0.0, 1080.0, "of the whole layout"), knob("scale", "1", 0.0, 5.0, "size of each")
                 knob("turn", "0", -10000.0, 10000.0, "full turns of the whole"), knob("trigger", "x", 0.0, 1.0, "glides to the other layout, and back the next time"), knob("beats", "1", 0.1, 32.0, "how long that takes"), knob("stagger", "0.4", 0.0, 1.0, "how far they are apart on the way")
             ]
         }
         Kind {
             name: "echo", group: "Arrange", about: "Leaves copies behind that fade away, in time with the beat", job: .Echo, drawings: ["drawing"]
             knobs: [
-                knob("copies", "5", 1.0, 12.0, "how many there are at once"), knob("gap", "0.25", 0.05, 8.0, "beats from one to the next"), knob("opacity", "0.6", 0.0, 1.0, "how solid they start")
+                counted("copies", "5", 1.0, 12.0, "how many there are at once"), knob("gap", "0.25", 0.05, 8.0, "beats from one to the next"), knob("opacity", "0.6", 0.0, 1.0, "how solid they start")
                 knob("scale", "1", 0.5, 1.5, "how much each grows, or shrinks under 1")
             ]
         }
         Kind {
             name: "shatter", group: "Arrange", about: "Cuts a picture, a video or any drawing into pieces and blows them apart", job: .Shatter, drawings: ["drawing"]
             knobs: [
-                knob("columns", "12", 1.0, 32.0, "how many pieces side by side"), knob("rows", "7", 1.0, 32.0, "how many on top of each other"), knob("burst", "kick * 0.08 + drop * 0.6", 0.0, 2.0, "how far they fly; 0 is whole again")
+                counted("columns", "12", 1.0, 32.0, "how many pieces side by side"), counted("rows", "7", 1.0, 32.0, "how many on top of each other"), knob("burst", "kick * 0.08 + drop * 0.6", 0.0, 2.0, "how far they fly; 0 is whole again")
                 knob("tumble", "1", 0.0, 4.0, "how much they turn on the way"), knob("gap", "0", 0.0, 0.95, "space between them")
             ]
         }
@@ -588,7 +604,7 @@ priv fn plain_kinds() -> Vec<Kind> {
         Kind {
             name: "repeat", group: "Arrange", about: "Copies a drawing around a ring", job: .Repeat, drawings: ["drawing"]
             knobs: [
-                knob("copies", "8", 1.0, 64.0, "how many"), knob("radius", "300", 0.0, 1200.0, "how far out")
+                counted("copies", "8", 1.0, 64.0, "how many"), knob("radius", "300", 0.0, 1200.0, "how far out")
                 knob("turn", "beat / 16", -10000.0, 10000.0, "full turns of the ring"), knob("scale", "1", 0.0, 5.0, "size of each copy")
             ]
         }
@@ -597,7 +613,7 @@ priv fn plain_kinds() -> Vec<Kind> {
             name: "switch", group: "Arrange", about: "Shows one drawing at a time and moves on by itself", job: .Switch
             drawings: ["1", "2"], grows: true, words: ["count", "order"]
             knobs: [
-                knob("every", "16", 1.0, 128.0, "how many until the next"), knob("fade", "0", 0.0, 8.0, "seconds to blend over")
+                counted("every", "16", 1.0, 128.0, "how many until the next"), knob("fade", "0", 0.0, 8.0, "seconds to blend over")
                 knob("trigger", "x", 0.0, 1.0, "counts when it passes half")
             ]
         }
@@ -635,7 +651,7 @@ priv fn plain_kinds() -> Vec<Kind> {
         Kind {
             name: "kaleidoscope", group: "Effects", about: "Mirrored slices around the centre", job: .Kaleidoscope, drawings: ["drawing"]
             knobs: [
-                knob("slices", "8", 1.0, 32.0, "how many"), knob("turn", "0", -10000.0, 10000.0, "full turns of the whole"), knob("zoom", "1", 0.1, 5.0, "how large it is")
+                counted("slices", "8", 1.0, 32.0, "how many"), knob("turn", "0", -10000.0, 10000.0, "full turns of the whole"), knob("zoom", "1", 0.1, 5.0, "how large it is")
                 knob("inside", "beat / 32", -10000.0, 10000.0, "full turns of the drawing in the slices")
             ]
         }
@@ -646,7 +662,7 @@ priv fn plain_kinds() -> Vec<Kind> {
         }
         Kind {
             name: "glitch", group: "Effects", about: "Tears the picture into shifted slices", job: .Glitch, drawings: ["drawing"]
-            knobs: [knob("amount", "snare", 0.0, 1.0, "how torn it is"), knob("slices", "24", 2.0, 100.0, "how many"), knob("speed", "14", 1.0, 60.0, "new tears a second")]
+            knobs: [knob("amount", "snare", 0.0, 1.0, "how torn it is"), counted("slices", "24", 2.0, 100.0, "how many"), knob("speed", "14", 1.0, 60.0, "new tears a second")]
         }
         Kind { name: "vignette", group: "Effects", about: "Darkens the edges", job: .Vignette, drawings: ["drawing"], knobs: [knob("amount", "0.65", 0.0, 1.0, "how dark the edges get")] }
         Kind {
@@ -692,7 +708,7 @@ priv fn plain_kinds() -> Vec<Kind> {
         }
         Kind {
             name: "posterize", group: "Effects", about: "Only a few flat colours", job: .Posterize, drawings: ["drawing"]
-            knobs: [knob("levels", "4", 1.0, 32.0, "how many of each"), knob("soft", "0.05", 0.0, 1.0, "how soft the steps are")]
+            knobs: [counted("levels", "4", 1.0, 32.0, "how many of each"), knob("soft", "0.05", 0.0, 1.0, "how soft the steps are")]
         }
         Kind {
             name: "halftone", group: "Effects", about: "Printed dots or lines", job: .Halftone, drawings: ["drawing"], words: ["print"]

@@ -135,7 +135,7 @@ The list on the left has every node. Type in **Search nodes** to find one by its
 | Do that for many | Select them, or none for all, and click **Minimize** at the bottom right, or use the **View** menu |
 | Put the nodes in order | Click **Tidy up**. With several selected, only those move. **View > Tidy Up** always moves all |
 
-A minimized node or group still takes cables: hold one over it, and it opens to let you choose where it goes. Cables lead around the nodes between their ends where there is room.
+A minimized node or group still takes cables: hold one over it, and it opens to let you choose where it goes.
 
 ## Nodes and cables
 
@@ -158,6 +158,7 @@ Click a node to see its knobs. Each has a slider and a box:
 ![The Size knob of a shape, with the kick on its cable](images/guide/knob.png)
 
 - **Drag the slider** for a fixed value.
+- **Drag the number** in the box to the left or right, which also goes for the small ones such as X, Y and Z. With Shift it goes faster, with Alt (Option on a Mac) finer. A click goes into the box to type. What there is no half of, such as **Copies**, goes in whole numbers, and **Beats** in quarters.
 - **Type a formula** into the box, and the knob moves by itself.
 - **Reset** brings back what it had at first.
 

@@ -82,9 +82,9 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
 }
 
 /// How the pointer looks. The hand points at what a click does something to; it is open over what can be dragged and
-/// closed while it drags.
+/// closed while it drags. A number that can be dragged has arrows to both sides.
 @derive(Copy, Eq)
-pub enum Look { Arrow, Beam, Hand, Open, Closed }
+pub enum Look { Arrow, Beam, Hand, Open, Closed, Sideways }
 
 /// Whether the keys go to a text field.
 pub fn is_typing(scene: ui.Scene<Msg>) -> bool {
@@ -99,7 +99,9 @@ pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
         .Box { .. } => return .Arrow
         _ => return .Closed
     }
+    if d.pull is .Some(_) { return .Sideways }
     let on = scene.hovered()
+    if d.over_number is .Some(id) && id == on { return .Sideways }
     let middle = ui.key("root").child("middle")
     // The canvas and the row of scenes take the mouse as well, but as a floor under their buttons.
     if on.is_none() || on == middle.child("scenes").child("tabs") { return .Arrow }
@@ -115,7 +117,7 @@ pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
 /// there.
 priv fn show_look(mut window: ui.Window, look: Look) needs { Host, ui.WindowHost } {
     if std.os.target() is .MacOs { Host.show_hand(match look { .Open => 1, .Closed => 2, _ => 0 }) }
-    let _ = window.set_cursor(match look { .Beam => .Text, .Hand => .Pointer, _ => .Default })
+    let _ = window.set_cursor(match look { .Beam => .Text, .Hand => .Pointer, .Sideways => .ResizeEW, _ => .Default })
 }
 
 priv fn note(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
@@ -589,6 +591,25 @@ priv fn helper_button(mut v: ui.View<Msg>, id: str, text: str, node: u64, kind: 
     ui.kit.button(mut v, id, text, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .GiveHelper { node, kind: kind.clone(), input: input.clone() })
 }
 
+/// The formula of a knob. While it is a plain number, dragging it to the sides changes it and a click goes into it, as in
+/// other programs for 3D.
+priv fn number_field(d: Desk, n: Node, k: KnobKind, typed: str, look: ui.StyleId, mut v: ui.View<Msg>) {
+    v.stack("number ${n.id} ${k.name}", ui.Box { h: .Fixed { pt: 34.0 } }) { mut v =>
+        let field = v.scope_id().child("maths")
+        v.field("maths", "Formula for ${label(k.name)}", typed, .{ style: look }) { move text => .Maths { knob: k.name.clone(), text: move text, node: n.id } }
+        if !is_number(typed) || d.editing is .Some(e) && e.field == field { return }
+        let over = v.scope_id().child("pull")
+        v.rect("pull", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_input { move ev => match ev.kind {
+            .Down { button: .Left, .. } => .Send(.PullNumber { node: n.id, knob: k.name.clone(), field, x: ev.x })
+            .Move => .Send(if d.pull is .Some(_) { .PullTo { x: ev.x, speed: if ev.mods.shift { 10.0 } else if ev.mods.opt { 0.1 } else { 1.0 } } } else { .OverNumber { over } })
+            .Up { .. } => .Send(.DropNumber)
+            .Cancel => .Send(.LeaveNumber)
+            _ => .Pass
+        } }
+    }
+}
+
 /// Three knobs in one line, to type into, or the way to a node for them.
 priv fn draw_trio(d: Desk, n: Node, kind: Kind, trio: u64, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
@@ -613,7 +634,7 @@ priv fn draw_trio(d: Desk, n: Node, kind: Kind, trio: u64, mut v: ui.View<Msg>) 
                 v.col("one $name", ui.Box { w: .Fixed { pt: (RIGHT - 40.0) / 3.0 }, gap: 4.0 }) { mut v =>
                     note(mut v, "value", "${label(name)}  ${fixed(value.to_f64(), 2)}", t.muted)
                     let look = field_style(mut v, !problem.is_empty())
-                    v.field("${n.id} maths", "Formula for ${label(name)}", typed, .{ style: look }) { move text => .Maths { knob: name.clone(), text: move text, node: n.id } }
+                    number_field(d, n, kind.knobs[k], typed, look, mut v)
                 }
                 if !problem.is_empty() { problems.push(problem) }
             }
@@ -1592,7 +1613,7 @@ priv fn draw_knob(d: Desk, n: Node, k: KnobKind, name: str, value: f32, mut v: u
             }
         }
         let look = field_style(mut v, !problem.is_empty())
-        v.field("${n.id} maths", "Formula for ${label(k.name)}", typed, .{ style: look }) { move text => .Maths { knob: k.name.clone(), text: move text, node: n.id } }
+        number_field(d, n, k, typed, look, mut v)
         if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
         else { draw_smoothing(d, n, k, typed, mut v) }
     }

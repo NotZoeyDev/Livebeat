@@ -242,6 +242,7 @@ test "a node of yours can be placed before it builds, and a broken build keeps t
 
 priv fn on_message(mut d: Desk, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     d.act(move msg)
+    if d.wants_keys() is .Some(field) { cmds.focus(field) }
     cmds
 }
 
@@ -766,6 +767,81 @@ test "the pointer is a hand over buttons and nodes, a beam over text fields and 
         if pointer_look(d, scene) is .Beam { beams += 1 }
     }
     assert beams > 2 && beams < 10
+}
+
+test "a number is dragged to the sides, and a click goes into it" {
+    let d = desk_with(["3d transform"])
+    d.select([1])
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    // Somewhere under the picture on the left is X, and to its right Y.
+    let right = scene.rect_of(ui.key("root").child("right")) ?? ui.Rect.zero()
+    let (x, y) = (right.x + 40.0, right.y)
+    while y < right.y + right.h && !(pointer_look(d, scene) is .Sideways) {
+        y += 6.0
+        scene.input_with(mut d, .Move { x, y }, draw_desk, on_message)
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    }
+    assert pointer_look(d, scene) is .Sideways
+    y += 8.0
+    drag_by_mouse(mut scene, mut d, mut shell, (x, y), (x + 100.0, y))
+    let moved = setting_in(d.graph.nodes[0].knobs, "x")
+    assert moved == .Some("2") || moved == .Some("2.0") || moved == .Some("2.01")
+    assert d.editing is .None && d.pull is .None && !is_typing(scene)
+    // All of it is one step back.
+    d.act(.Undo)
+    // A click without moving.
+    drag_by_mouse(mut scene, mut d, mut shell, (x, y), (x + 1.0, y))
+    d.mind_editing(scene.focused())
+    assert is_typing(scene) && d.editing is .Some(e) && e.there && !(pointer_look(d, scene) is .Sideways)
+    // The keys elsewhere, it can be dragged again.
+    d.mind_editing(ui.Id.none())
+    assert d.editing is .None
+}
+
+test "dragging a number keeps to its limits, goes fast and fine, and leaves formulas alone" {
+    let d = desk_with(["3d transform", "glow"])
+    let pull = ui.key("any")
+    d.act(.PullNumber { node: 1, knob: "size", field: pull, x: 0.0 })
+    d.act(.PullTo { x: 5000.0, speed: 1.0 })
+    assert setting_in(d.graph.nodes[0].knobs, "size") == .Some("5")
+    d.act(.PullTo { x: -9000.0, speed: 10.0 })
+    d.act(.DropNumber)
+    assert setting_in(d.graph.nodes[0].knobs, "size") == .Some("0")
+    d.graph.set_knob(1, "x", .Some("10"))
+    d.act(.PullNumber { node: 1, knob: "x", field: pull, x: 0.0 })
+    d.act(.PullTo { x: 10.0, speed: 0.1 })
+    d.act(.DropNumber)
+    assert setting_in(d.graph.nodes[0].knobs, "x") == .Some("10.063")
+    d.graph.set_knob(1, "x", .Some("beat / 4"))
+    d.act(.PullNumber { node: 1, knob: "x", field: pull, x: 0.0 })
+    assert d.pull is .None
+    // A hue goes all the way around in a few hundred points, not in fifty.
+    assert (pull_step(0.0, 1.0, 0.5) - 1.0 / 300.0).abs() < 0.0001
+}
+
+test "what there is no half of is set in whole numbers, and beats in quarters" {
+    let d = desk_with(["repeat", "animate", "3d animation", "image"])
+    let pull = ui.key("any")
+    // By dragging the number, its slider, finely, and to its lowest.
+    for (node, knob, from, by, speed, wanted) in [
+        (1u64, "copies", "8", 30.0f32, 1.0f32, "12"), (1, "copies", "8", 30.0, 0.1, "8"), (1, "copies", "8.4", 4.0, 1.0, "9"), (1, "copies", "8", -900.0, 1.0, "1")
+        (2, "beats", "4", 16.0, 1.0, "4.75"), (2, "beats", "4", 8.0, 0.1, "4.025"), (3, "movement", "1", 9.0, 1.0, "2"), (3, "movement", "1", 40.0, 0.1, "1.5")
+        (4, "width", "600", 10.0, 1.0, "605")
+    ] {
+        d.graph.set_knob(node, knob, .Some(from.clone()))
+        d.act(.PullNumber { node, knob: knob.clone(), field: pull, x: 0.0 })
+        d.act(.PullTo { x: by, speed })
+        d.act(.DropNumber)
+        assert setting_in(d.graph.nodes[node - 1].knobs, knob) == .Some(wanted.clone())
+    }
+    d.act(.Slide { node: 1, knob: "copies", value: 6.6 })
+    d.act(.Slide { node: 2, knob: "beats", value: 7.9 })
+    assert setting_in(d.graph.nodes[0].knobs, "copies") == .Some("7") && setting_in(d.graph.nodes[1].knobs, "beats") == .Some("8")
+    // A formula or a typed number goes through as it is.
+    d.act(.Maths { node: 1, knob: "copies", text: "4 + kick * 2.5" })
+    assert setting_in(d.graph.nodes[0].knobs, "copies") == .Some("4 + kick * 2.5")
 }
 
 test "a new scene closes at once, one with something in it only after a question" {
