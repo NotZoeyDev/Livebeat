@@ -1,0 +1,135 @@
+/// Pieces that travel along paths without jumps, and pieces that are pushed and come back.
+namespace livebeat
+
+priv fn is_by(a: (f32, f32, f32), x: f32, y: f32) -> bool { (a.0 - x).abs() < 0.5 && (a.1 - y).abs() < 0.5 }
+
+test "a circle goes clockwise from the top, and round again" {
+    let t = Track {}
+    t.draw(0, 400.0, 400.0)
+    let long = t.long()
+    assert (long - 200.0 * stage.TAU).abs() < 1.0
+    assert is_by(t.at(0.0, 0.0, 10.0), 0.0, 200.0) && is_by(t.at(long * 0.25, 0.0, 10.0), 200.0, 0.0) && is_by(t.at(0.0, 0.75, 10.0), -200.0, 0.0)
+    assert is_by(t.at(0.0, -0.25, 10.0), -200.0, 0.0) && is_by(t.at(0.0 - long * 0.25, 1.0, 10.0), -200.0, 0.0) && is_by(t.at(0.0, 7.5, 10.0), 0.0, -200.0)
+    // Letters stand upright on top, and on their side at the right.
+    assert t.at(0.0, 0.0, 10.0).2.abs() < 0.01 && (t.at(0.0, 0.25, 10.0).2 + stage.TAU * 0.25).abs() < 0.01
+}
+
+test "every path is in its bounds, and only the open ones jump" {
+    for path in 0..PATHS.len {
+        let t = Track {}
+        t.draw(path, 800.0, 400.0)
+        let before = t.at(0.0, 0.0, 10.0)
+        let jumps: u64 = 0
+        for i in 1u32..401 {
+            let now = t.at(0.0, i.to_f32() / 400.0, 10.0)
+            assert now.0.abs() < 401.0 && now.1.abs() < 225.0 && now.2.is_finite()
+            if std.f32.sqrt((now.0 - before.0) * (now.0 - before.0) + (now.1 - before.1) * (now.1 - before.1)) > t.long() / 390.0 { jumps += 1 }
+            before = now
+        }
+        assert jumps == (if path < 6 { 0u64 } else { 1 })
+    }
+    // Flat, tiny or nothing at all.
+    for (w, h) in [(0.0f32, 0.0f32), (800.0, 0.0), (0.0, 400.0)] {
+        for path in 0..PATHS.len { let t = Track {}; t.draw(path, w, h); let p = t.at(5.0, 0.3, 10.0); assert p.0.is_finite() && p.1.is_finite() && p.2.is_finite() }
+    }
+    assert Track {}.at(5.0, 0.3, 10.0) == (0.0, 0.0, 0.0)
+}
+
+test "the outline of each kind of shape can be the path, and each piece stays on its own" {
+    let shapes = [stage.disc(0.0, 0.0, 100.0), stage.rect(0.0, 0.0, 200.0, 100.0), stage.polygon(0.0, 0.0, 100.0, 3.0), stage.star(0.0, 0.0, 100.0, 64.0, 0.5), stage.arc(0.0, 0.0, 100.0, 5.0, 0.0, 2.0), stage.line(-50.0, 0.0, 50.0, 0.0, 8.0), stage.Shape { w: 90.0, h: 40.0, kind: .Picture }]
+    for s in shapes {
+        let t = Track {}
+        t.outline(s.place(300.0, 50.0, 1.0, 0.5))
+        assert t.long() > 90.0
+        for i in 0u32..50 { let p = t.at(0.0, i.to_f32() / 50.0, 8.0); assert (p.0 - 300.0).abs() < 115.0 && (p.1 - 50.0).abs() < 115.0 }
+    }
+    let two = Track {}
+    two.outline(stage.disc(-400.0, 0.0, 100.0))
+    two.outline(stage.disc(400.0, 0.0, 100.0))
+    for i in 0u32..50 {
+        assert two.at(10.0, i.to_f32() / 10.0, 8.0).0 < -290.0 && two.at(two.long() * 0.75, i.to_f32() / 10.0, 8.0).0 > 290.0
+    }
+}
+
+test "letters keep their spacing on a path, or spread evenly, or stay together" {
+    let t = Track {}
+    t.draw(0, 1000.0, 1000.0)
+    let (a, b) = (stage.rect(-40.0, 7.0, 20.0, 20.0), stage.rect(40.0, 7.0, 20.0, 20.0))
+    let (p, q) = (t.carry(a, 0, false, 0.0, 1.0, 1.0, 0, 2), t.carry(b, 0, false, 0.0, 1.0, 1.0, 1, 2))
+    assert (p.x + q.x).abs() < 0.5 && (q.x - p.x - 81.0).abs() < 1.0 && p.y > 502.0 && p.turned > 0.0 && q.turned < 0.0
+    let (e, f) = (t.carry(a, 1, false, 0.0, 1.0, 1.0, 0, 2), t.carry(b, 1, false, 0.0, 1.0, 1.0, 1, 2))
+    assert (e.y - 500.0).abs() < 1.0 && (f.y + 500.0).abs() < 1.0
+    let (g, h) = (t.carry(a, 2, true, 0.5, 2.0, 1.0, 0, 2), t.carry(b, 2, true, 0.5, 2.0, 1.0, 1, 2))
+    assert (h.x - g.x - 160.0).abs() < 0.5 && g.turned == 0.0 && g.w == 20.0 && (g.y + 486.0).abs() < 1.0
+}
+
+test "a push moves what is near away and leaves the rest, and a wave passes" {
+    let s = stage.disc(100.0, 0.0, 10.0)
+    let point = Push { wave: false, reach: 400.0, strength: 80.0, grow: 1.0, spin: 0.5 }
+    let near = point.piece(s, 0)
+    assert near.x > 150.0 && near.x < 180.0 && near.y == 0.0 && near.w > 15.0
+    assert point.piece(stage.disc(401.0, 0.0, 10.0), 0).x == 401.0
+    // Pulled hard, it ends in the middle; and one in the middle still goes somewhere.
+    assert Push { strength: -2000.0, ..point }.piece(s, 0).x.abs() < 0.01
+    let middle = point.piece(stage.disc(0.0, 0.0, 10.0), 3)
+    assert (std.f32.sqrt(middle.x * middle.x + middle.y * middle.y) - 80.0).abs() < 0.1
+    let wave = Push { wave: true, reach: 400.0, strength: 80.0 }
+    assert Push { t: 1.0, ..wave }.piece(s, 0).x == 100.0
+    let (close, distant) = (stage.disc(20.0, 0.0, 10.0), stage.disc(300.0, 0.0, 10.0))
+    assert Push { t: 0.02, ..wave }.piece(close, 0).x > 40.0 && Push { t: 0.02, ..wave }.piece(distant, 0).x == 300.0
+    assert Push { t: 0.4, ..wave }.piece(close, 0).x == 20.0 && Push { t: 0.4, ..wave }.piece(distant, 0).x > 310.0
+}
+
+/// A frame as the show has it, which may not ask for memory.
+@budget(max_heap_allocs: 0)
+priv fn strict_frame(mut s: Player, music: stage.Music) needs { Renderer } { work_out(mut s, music, 0.016) }
+
+test "no built-in node asks for memory while it draws" {
+    for kind in built_in_kinds() {
+        if !kind.draws() || kind.job is .Folder | .Video | .Camera | .Receive | .Shader | .Solid | .Model { continue }
+        let g = Graph {}
+        let (words, node, output) = (g.add("text", 0.0, 0.0), g.add(kind.name, 0.0, 0.0), g.add("output", 0.0, 0.0))
+        for input in kind.drawings { g.connect(built_in_kinds(), cable(words, node, input))? }
+        g.connect(built_in_kinds(), cable(node, output, "drawing"))?
+        provide { std.sys.MemFs, Renderer } {
+            let (steps, _) = prepare(g, built_in_kinds())
+            let s = Player.new()
+            s.adopt(move steps)
+            for i in 0u64..20 { strict_frame(mut s, stage.Music { beat: i.to_f32() * 0.4, bpm: 120.0, time: i.to_f32() * 0.2, kick: (i % 2).to_f32() }) }
+        }
+    }
+}
+
+test "a path with more lines than there is room for leaves some out" {
+    let t = Track.ready()
+    for i in 0u32..2000 { t.outline(stage.rect(i.to_f32(), 0.0, 50.0, 50.0)) }
+    let p = t.at(t.long() * 0.9, 0.3, 10.0)
+    assert p.0.is_finite() && p.1.is_finite() && t.long() > 1000.0
+}
+
+priv fn cable(from: u64, to: u64, input: str) -> Cable { Cable { from, output: "drawing", to, input: input.clone() } }
+
+test "both nodes run, and a cabled drawing is the path instead" {
+    let g = Graph {}
+    let (dots, ring, push, follow, output) = (g.add("shape", 0.0, 0.0), g.add("shape", 0.0, 0.0), g.add("push", 0.0, 0.0), g.add("follow path", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.set_knob(ring, "size", .Some("50"))
+    g.set_knob(ring, "sides", .Some("0"))
+    g.set_knob(ring, "x", .Some("-700"))
+    g.set_knob(follow, "move", .Some("0"))
+    g.set_word(follow, "pieces", ON_PATH[1])
+    g.connect(built_in_kinds(), cable(dots, push, "drawing"))?
+    g.connect(built_in_kinds(), cable(push, follow, "drawing"))?
+    g.connect(built_in_kinds(), cable(follow, output, "drawing"))?
+    for cabled in [false, true] {
+        if cabled { g.connect(built_in_kinds(), cable(ring, follow, "path"))? }
+        provide { std.sys.MemFs, Renderer } {
+            let (steps, troubles) = prepare(g, built_in_kinds())
+            assert troubles.is_empty()
+            let s = Player.new()
+            s.adopt(move steps)
+            for i in 0u64..3 { work_out(mut s, stage.Music { beat: 5.0, bpm: 120.0, time: i.to_f32() }, 0.5) }
+            let drawn = s.shapes_view(s.steps[s.step_of(follow) ?? 99].drawn)
+            assert drawn.len == 1 && (if cabled { (drawn[0].x + 700.0).abs() < 1.0 && (drawn[0].y - 50.0).abs() < 1.0 } else { drawn[0].x.abs() < 1.0 && drawn[0].y > 200.0 })
+        }
+    }
+}

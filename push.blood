@@ -1,0 +1,42 @@
+/// The Push node: a place that shoves the pieces of a drawing aside, always or as a wave that runs through them.
+namespace livebeat
+
+/// Its setting, in the order the code numbers it.
+pub const PUSHES: [str; 2] = ["wave", "point"]
+
+/// One frame of a Push. `t` is how far the wave is, and it is gone at 1.
+@derive(Copy)
+pub struct Push {
+    pub wave: bool
+    pub t: f32 = 1.0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub reach: f32 = 1.0
+    pub strength: f32 = 0.0
+    pub grow: f32 = 0.0
+    /// In full turns.
+    pub spin: f32 = 0.0
+}
+
+/// How much something `far` away feels, 0 to 1.
+priv fn Push.felt(p: Push, far: f32) -> f32 {
+    let reach = std.f32.max(p.reach, 1.0)
+    if !p.wave { return 1.0 - stage.ease_in_out(far / reach) }
+    if p.t >= 1.0 { return 0.0 }
+    // A ring that runs out to the reach, a third of it wide, and gets weaker on its way.
+    let near = 1.0 - (far - stage.ease_out(p.t) * reach).abs() / (reach * 0.33)
+    stage.ease_in_out(near) * (1.0 - p.t)
+}
+
+/// Piece number `i`, pushed. Under 0 the strength pulls it in, but never past the middle.
+pub fn Push.piece(p: Push, s: stage.Shape, i: u64) -> stage.Shape {
+    let (dx, dy) = (s.x - p.x, s.y - p.y)
+    let far = std.f32.sqrt(dx * dx + dy * dy)
+    let felt = p.felt(far)
+    if felt <= 0.0 { return s }
+    // One right in the middle goes any way.
+    let (sn, cs) = if far > 0.5 { (dy / far, dx / far) } else { std.f32.sin_cos(stage.random(i.to_u32(), 900) * stage.TAU) }
+    let by = std.f32.max(p.strength * felt, 0.0 - far)
+    let grown = s.grown(std.f32.max(1.0 + p.grow * felt, 0.0)).turn(p.spin * felt * stage.TAU)
+    stage.Shape { x: s.x + by * cs, y: s.y + by * sn, ..grown }
+}

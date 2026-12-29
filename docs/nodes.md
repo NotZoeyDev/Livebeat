@@ -165,6 +165,8 @@ Cable a drawing into one of these and it goes on the faces, the model or the wal
 | **Echo** | Leaves copies behind that fade away, in time with the beat |
 | **Shatter** | Cuts a picture, a video or any drawing into pieces and blows them apart. See [Shatter](#shatter) |
 | **Draw on** | Lines and outlines draw themselves, and draw away again. See [Draw on](#draw-on) |
+| **Push** | Shoves the pieces of a drawing aside, as a wave on every kick or around a point. See [Push](#push) |
+| **Follow path** | Moves letters, copies or shapes along a path. See [Follow path](#follow-path) |
 | **Repeat** | Copies a drawing around a ring, each turned outwards |
 | **Opacity** | Fades a whole drawing |
 
@@ -210,6 +212,24 @@ The letters of the built-in font, pictures and videos have no outline to follow,
 **When**, **Pieces** and **Stagger** work as in [Animate](#animate). **By position** draws as much as the **Position** knob says: with `build` in it, the picture finishes right on the drop.
 
 A trail, glow or other effect makes one picture out of everything, so put those behind Draw on.
+
+### Push
+
+Put it behind a Text, an Arrange, a Repeat or a Shatter with **Burst** at 0. As a **Wave** it runs outwards from **X** and **Y** on every **Trigger** and shoves the pieces on its way, which then go back. As a **Point** it always pushes what is within its **Reach**, so move it through the drawing with an LFO, a Curve or a fader.
+
+**Strength** under 0 pulls the pieces in instead. **Grow** and **Spin** change them where they are pushed.
+
+### Follow path
+
+**Path** is a shape such as a circle, a heart or a wave. Or cable any drawing into the **Path** input: its outline is the path then, and it does not show itself. With a Text that has a **Font** of its own, that is the outline of its letters.
+
+**Pieces** says how they go along it:
+
+- **Keep spacing** puts a text on the path, letter by letter.
+- **Spread evenly** shares the path out among all pieces. **Spread** says how much of it they fill.
+- **As one** carries the whole drawing along.
+
+**Move** counts the rounds: `beat / 16` takes 16 beats for one, and `-beat / 16` goes the other way. A wave and a spiral have two ends, so pieces jump from one to the other there. Make the wave wider than the screen and it does not show.
 
 ## Effects
 

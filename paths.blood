@@ -1,0 +1,196 @@
+/// The Follow path node: the pieces of a drawing travel along a line, which is one of a few shapes or the outline
+/// of another drawing.
+namespace livebeat
+
+/// Its settings, in the order the code numbers them.
+pub const PATHS: [str; 8] = ["circle", "square", "triangle", "star", "heart", "figure eight", "wave", "spiral"]
+pub const ON_PATH: [str; 3] = ["keep spacing", "spread evenly", "as one"]
+pub const FACINGS: [str; 2] = ["along the path", "upright"]
+
+/// Lines to travel on, one after another. A closed one ends with the point it starts from.
+@derive(Default)
+pub struct Track {
+    points: Vec<(f32, f32)> = []
+    /// How far each point is from the very first, along the lines and not between them.
+    along: Vec<f32> = []
+    /// Where each line starts among the points.
+    starts: Vec<u64> = []
+}
+
+/// The most points and lines one can have. A frame may not ask for memory, so all of its room is there from the start,
+/// and what does not fit is left out.
+priv const MOST_ON_TRACK: u64 = 16_384
+priv const MOST_LINES: u64 = 1024
+
+pub fn Track.ready() -> Track { Track { points: Vec.with_capacity(MOST_ON_TRACK), along: Vec.with_capacity(MOST_ON_TRACK), starts: Vec.with_capacity(MOST_LINES) } }
+
+/// Empties it, but keeps its room for the next frame.
+pub fn Track.clear(mut t: Track) { t.points.clear(); t.along.clear(); t.starts.clear() }
+
+pub fn Track.long(t: Track) -> f32 { if t.along.is_empty() { 0.0 } else { t.along[t.along.len() - 1] } }
+
+priv fn Track.begin(mut t: Track, x: f32, y: f32) {
+    if t.points.len() >= MOST_ON_TRACK { return }
+    if t.starts.len() >= MOST_LINES { t.to(x, y); return }
+    let long = t.long()
+    t.starts.push(t.points.len())
+    t.points.push((x, y))
+    t.along.push(long)
+}
+
+priv fn Track.to(mut t: Track, x: f32, y: f32) {
+    if t.points.len() >= MOST_ON_TRACK { return }
+    let last = t.points[t.points.len() - 1]
+    let far = std.f32.sqrt((x - last.0) * (x - last.0) + (y - last.1) * (y - last.1))
+    if far < 0.0001 { return }
+    let long = t.long()
+    t.points.push((x, y))
+    t.along.push(long + far)
+}
+
+/// Starts a line, or goes on with it.
+priv fn Track.step(mut t: Track, first: bool, x: f32, y: f32) { if first { t.begin(x, y) } else { t.to(x, y) } }
+
+/// How many straight lines a round path has.
+priv const ROUND: u64 = 160
+
+/// Puts one of [[PATHS]] on it. The closed ones go clockwise from the top.
+pub fn Track.draw(mut t: Track, path: u64, width: f32, height: f32) {
+    let (w, h) = (std.f32.max(width, 1.0) * 0.5, height * 0.5)
+    if path == 1 {
+        t.begin(0.0, h)
+        for (x, y) in [(w, h), (w, 0.0 - h), (0.0 - w, 0.0 - h), (0.0 - w, h), (0.0, h)] { t.to(x, y) }
+        return
+    }
+    if path == 2 || path == 3 {
+        let corners: u64 = if path == 2 { 3 } else { 10 }
+        for i in 0..corners + 1 {
+            let (sn, cs) = std.f32.sin_cos((i % corners).to_f32() / corners.to_f32() * stage.TAU)
+            let far: f32 = if path == 3 && i % 2 == 1 { 0.45 } else { 1.0 }
+            t.step(i == 0, sn * far * w, cs * far * h)
+        }
+        return
+    }
+    for i in 0..ROUND + 1 {
+        let share = i.to_f32() / ROUND.to_f32()
+        let a = (if i == ROUND && path < 6 { 0.0 } else { share }) * stage.TAU
+        let (sn, cs) = std.f32.sin_cos(a)
+        let (x, y): (f32, f32) = match path {
+            4 => (sn * sn * sn, (13.0 * cs - 5.0 * std.f32.cos(2.0 * a) - 2.0 * std.f32.cos(3.0 * a) - std.f32.cos(4.0 * a) + 2.5) / 14.5)
+            5 => (sn, std.f32.sin(2.0 * a))
+            6 => (share * 2.0 - 1.0, std.f32.sin(2.0 * a))
+            7 => (std.f32.sin(3.0 * a) * (1.0 - 0.85 * share), std.f32.cos(3.0 * a) * (1.0 - 0.85 * share))
+            _ => (sn, cs)
+        }
+        t.step(i == 0, x * w, y * h)
+    }
+}
+
+/// Puts the outline of a shape on it, clockwise from the top. A picture has that of its edge.
+pub fn Track.outline(mut t: Track, s: stage.Shape) {
+    let (sn, cs) = std.f32.sin_cos(s.turned)
+    let at = [(0.0f32, 0.0f32); 65]
+    let count: u64 = 0
+    match s.kind {
+        .Disc => {
+            for i in 0u64..65 { let (a, b) = std.f32.sin_cos((i % 64).to_f32() / 64.0 * stage.TAU); at[i] = (a * s.w, b * s.w) }
+            count = 65
+        }
+        .Arc => {
+            for i in 0u64..65 { let (a, b) = std.f32.sin_cos(s.detail * (1.0 - i.to_f32() / 32.0)); at[i] = (b * s.w, a * s.w) }
+            count = 65
+        }
+        .Polygon | .Star => {
+            let star = s.kind == .Star
+            let corners = std.num.min<u64>(std.f32.max(s.detail, 1.0).to_u64() * (if star { 2 } else { 1 }), 64)
+            for i in 0..corners + 1 {
+                let (a, b) = std.f32.sin_cos((i % corners).to_f32() / corners.to_f32() * stage.TAU)
+                let far = if star && i % 2 == 1 { s.w * s.inner } else { s.w }
+                at[i] = (a * far, b * far)
+            }
+            count = corners + 1
+        }
+        .Box if s.stroke == 0.0 && s.rounded > 0.0 && s.rounded >= s.h - 0.01 && s.w > s.h => {
+            // A line with round ends.
+            at[0] = (s.h - s.w, 0.0)
+            at[1] = (s.w - s.h, 0.0)
+            count = 2
+        }
+        _ => {
+            at[0] = (0.0, s.h); at[1] = (s.w, s.h); at[2] = (s.w, 0.0 - s.h); at[3] = (0.0 - s.w, 0.0 - s.h); at[4] = (0.0 - s.w, s.h); at[5] = (0.0, s.h)
+            count = 6
+        }
+    }
+    for i in 0..count { let (x, y) = at[i]; t.step(i == 0, s.x + x * cs - y * sn, s.y + x * sn + y * cs) }
+}
+
+/// Puts the loops of a letter on it, whose font is `size` large.
+pub fn Track.letter(mut t: Track, s: stage.Shape, loops: Vec<Loop>, size: f32) {
+    let (sn, cs) = std.f32.sin_cos(s.turned)
+    for l in loops {
+        for i in 0..l.points.len() {
+            let (x, y) = (l.points[i].0 * size, l.points[i].1 * size)
+            t.step(i == 0, s.x + x * cs - y * sn, s.y + x * sn + y * cs)
+        }
+    }
+}
+
+/// The last of `list` up to `end` that is not over `value`.
+priv fn last_under(list: [f32], first: u64, end: u64, value: f32) -> u64 {
+    let (low, high) = (first, end)
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if list[middle] <= value { low = middle } else { high = middle }
+    }
+    low
+}
+
+/// Where something is that starts `from` points along and has gone `rounds` of its line since, and which way the line
+/// goes there, for something `reach` long to both sides. It stays on the line it starts on.
+pub fn Track.at(t: Track, from: f32, rounds: f32, reach: f32) -> (f32, f32, f32) {
+    let long = t.long()
+    if long <= 0.0 { return (0.0, 0.0, 0.0) }
+    let start = std.f32.min(std.f32.fract(from / long + 1000.0), 0.99999) * long
+    let line: u64 = 0
+    while line + 1 < t.starts.len() && t.along[t.starts[line + 1]] <= start { line += 1 }
+    let first = t.starts[line]
+    let end = if line + 1 < t.starts.len() { t.starts[line + 1] } else { t.points.len() }
+    let (zero, own) = (t.along[first], t.along[end - 1] - t.along[first])
+    if own <= 0.0 { return (t.points[first].0, t.points[first].1, 0.0) }
+    let place = std.f32.fract((start - zero) / own + std.f32.fract(rounds) + 1.0) * own
+    let (a, b) = (t.points[first], t.points[end - 1])
+    let closed = (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01
+    let (x, y) = t.point(first, end, place)
+    // From a little behind to a little ahead, so it turns smoothly at corners.
+    let near = std.f32.min(std.f32.max(reach, 1.0), own * 0.2)
+    let (behind, ahead) = if closed { (std.f32.fract((place - near) / own + 1.0) * own, std.f32.fract((place + near) / own) * own) }
+        else { (std.f32.max(place - near, 0.0), std.f32.min(place + near, own)) }
+    let (p, q) = (t.point(first, end, behind), t.point(first, end, ahead))
+    (x, y, std.f32.atan2(q.1 - p.1, q.0 - p.0))
+}
+
+/// The point `place` along the line from point `first` to before `end`.
+priv fn Track.point(t: Track, first: u64, end: u64, place: f32) -> (f32, f32) {
+    let wanted = t.along[first] + place
+    let i = std.num.min<u64>(last_under(t.along.view_of(), first, end, wanted), end - 2)
+    let (a, b) = (t.points[i], t.points[i + 1])
+    let share = std.f32.clamp((wanted - t.along[i]) / (t.along[i + 1] - t.along[i]), 0.0, 1.0)
+    (stage.mix(a.0, b.0, share), stage.mix(a.1, b.1, share))
+}
+
+/// Piece `i` of `count` on its way. `how` is a place in [[ON_PATH]], and `spread` the share of the path that pieces
+/// spread evenly take.
+pub fn Track.carry(t: Track, s: stage.Shape, how: u64, upright: bool, rounds: f32, scale: f32, spread: f32, i: u64, count: u64) -> stage.Shape {
+    let from = match how {
+        0 => s.x * scale
+        1 => i.to_f32() / count.to_f32() * spread * t.long()
+        _ => 0.0
+    }
+    let (x, y, angle) = t.at(from, rounds, if how == 2 { 20.0 } else { s.w * scale * 0.6 })
+    let own = match how {
+        0 => stage.Shape { x: 0.0, ..s }
+        1 => stage.Shape { x: 0.0, y: 0.0, ..s }
+        _ => s
+    }
+    own.place(x, y, scale, if upright { 0.0 } else { angle })
+}
