@@ -158,6 +158,57 @@ test "a curved flight bows the same way there and back, and starts and ends in p
     }
 }
 
+priv fn lean(t: f32) -> f32 { flight([stage.disc(-500.0, 0.0, 20.0)], [stage.disc(500.0, 0.0, 20.0)], t, 5).leaning(0.3, 1.0) }
+
+test "a hero leans along its curve and stands as its scenes have it at both ends" {
+    let (left, right) = ([stage.disc(-500.0, 0.0, 20.0)], [stage.disc(500.0, 0.0, 20.0)])
+    // Up on the way up, level on top and down on the way down; the other way round when it flies back.
+    assert lean(0.25) > 0.4 && lean(0.5).abs() < 0.0001 && lean(0.75) < -0.4 && lean(0.0) == 0.0 && lean(1.0) == 0.0 && lean(0.002).abs() < 0.03 && lean(0.998).abs() < 0.03
+    assert flight(right, left, 0.25, 5).leaning(0.3, 1.0) < -0.4 && flight(left, right, 0.25, 5).leaning(-0.3, 1.0) < -0.4
+    // In the middle part it points where the curve goes.
+    let (a, b) = (flight(left, right, 0.39, 5), flight(left, right, 0.41, 5))
+    let way = std.f32.atan2(b.beside(0.3).1 - a.beside(0.3).1, 20.0)
+    assert (flight(left, right, 0.4, 5).leaning(0.3, 1.0) - way).abs() < 0.01
+    assert flight(left, right, 0.25, 5).leaning(0.0, 1.0) == 0.0 && flight(left, right, 0.25, 5).leaning(0.3, 0.0) == 0.0 && flight(left, left, 0.25, 5).leaning(0.3, 1.0) == 0.0
+    for feel in 0..FEELS.len {
+        let before: f32 = 0.0
+        for i in 0u32..1001 { let now = flight(left, right, i.to_f32() / 1000.0, feel).leaning(0.5, 1.0); assert (now - before).abs() < 0.12; before = now }
+    }
+}
+
+test "a leaning hero turns around its middle, all pieces together" {
+    let g = Graph {}
+    let (shape, copies, hero, output) = (g.add("shape", 0.0, 0.0), g.add("repeat", 0.0, 0.0), g.add("hero", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    for (id, knob, text) in [(shape, "size", "20"), (copies, "copies", "2"), (copies, "radius", "100"), (copies, "turn", "0.25")] { g.set_knob(id, knob, .Some(text.clone())) }
+    let place = g.add("move", 0.0, 0.0)
+    g.set_knob(place, "x", .Some("-500"))
+    for (from, to) in [(shape, copies), (copies, place), (place, hero), (hero, output)] { g.connect(built_in_kinds(), cable(from, to, "drawing"))? }
+    let first = g.scene
+    let second = g.copy_scene(first, "Second")
+    let far = [n.id for n in g.nodes if n.scene == second && (n.kind == "move" || n.kind == "hero")]
+    for id in far { if g.nodes[g.at(id) ?? 0].kind == "move" { g.set_knob(id, "x", .Some("500")) } else { g.set_knob(id, "curve", .Some("0.3")); g.set_knob(id, "lean", .Some("1")); g.set_word(id, "feel", "even") } }
+    g.transition.seconds = 1.0
+    provide { std.sys.MemFs, Renderer } {
+        let (steps, _) = prepare(g, built_in_kinds())
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        s.set_transition(g.transition)
+        s.adopt(move steps)
+        s.cut_to(first)
+        for time in [1.0f32, 1.01] { work_out(mut s, stage.Music { time, bpm: 120.0 }, 0.01) }
+        s.show(second)
+        for time in [10.0f32, 10.01, 10.25] { work_out(mut s, stage.Music { time, bpm: 120.0 }, 0.01) }
+        let two = hero_shapes(s, hero)
+        let (dx, dy) = (two[1].x - two[0].x, two[1].y - two[0].y)
+        // As far apart as ever, but no longer above each other, and in the middle where the curve is.
+        assert two.len() == 2 && (std.f32.sqrt(dx * dx + dy * dy) - 200.0).abs() < 0.5 && dx.abs() > 60.0
+        assert ((two[0].x + two[1].x) * 0.5 + 250.0).abs() < 1.0 && ((two[0].y + two[1].y) * 0.5 - 225.0).abs() < 1.0
+        work_out(mut s, stage.Music { time: 11.5, bpm: 120.0 }, 0.01)
+        let there = hero_shapes(s, [n.id for n in g.nodes if n.scene == second && n.kind == "hero"][0])
+        assert there.len() == 2 && (there[0].x - there[1].x).abs() < 0.01
+    }
+}
+
 test "a hero that turns around flies the same way back, whatever the feel" {
     let g = Graph {}
     let (shape, hero, output) = (g.add("shape", 0.0, 0.0), g.add("hero", 0.0, 0.0), g.add("output", 0.0, 0.0))

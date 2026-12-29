@@ -49,6 +49,19 @@ pub fn Flight.beside(f: Flight, curve: f32) -> (f32, f32) {
     (0.0 - dy * out, dx * out)
 }
 
+/// How far the hero is turned now to follow that curve. `lean` is how much, 1 being right along it. At both ends it
+/// is as its scenes have it.
+pub fn Flight.leaning(f: Flight, curve: f32, lean: f32) -> f32 {
+    let (dx, dy) = (f.to.x - f.from.x, f.to.y - f.from.y)
+    if dx == 0.0 && dy == 0.0 || f.t <= 0.0 || f.t >= 1.0 { return 0.0 }
+    let up: f32 = if dx < 0.0 || dx == 0.0 && dy > 0.0 { -1.0 } else { 1.0 }
+    let side = 1.0 - 2.0 * f.t
+    std.f32.atan2(4.0 * curve * up * side, 1.0) * lean * (1.0 - side * side * side * side)
+}
+
+/// Where its middle is now, without a curve.
+pub fn Flight.middle(f: Flight) -> (f32, f32) { (stage.mix(f.from.x, f.to.x, f.t), stage.mix(f.from.y, f.to.y, f.t)) }
+
 /// Shape `i` of its `count` now.
 pub fn Flight.piece(f: Flight, from: [stage.Shape], to: [stage.Shape], i: u64) -> stage.Shape {
     if f.paired { return between(from[i], to[i], f.t) }

@@ -1268,7 +1268,14 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
                 }
                 for j in 0..way.count { let piece = way.piece(s.steps[from].kept.view_of()[0..a], s.steps[to].kept.view_of()[0..b], j); put(mut s, piece) }
                 let (x, y) = way.beside(s.steps[to].values[0])
-                if x != 0.0 || y != 0.0 { for j in first..s.used { s.arena[j].x += x; s.arena[j].y += y } }
+                let turn = way.leaning(s.steps[to].values[0], s.steps[to].values[1])
+                if x != 0.0 || y != 0.0 || turn != 0.0 {
+                    let middle = way.middle()
+                    for j in first..s.used {
+                        let shape = s.arena[j]
+                        s.arena[j] = stage.Shape { x: shape.x - middle.0, y: shape.y - middle.1, ..shape }.place(middle.0 + x, middle.1 + y, 1.0, turn)
+                    }
+                }
             } else { pass_on(mut s, source, 1.0) }
         }
         .Physics => {
