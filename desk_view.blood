@@ -21,6 +21,7 @@ priv fn violet() -> ui.Color { ui.Color.from_rgb(0xa67cff, 1.0) }
 priv fn cyan() -> ui.Color { ui.Color.from_rgb(0x45dcd8, 1.0) }
 priv fn red() -> ui.Color { ui.Color.from_rgb(0xfb9890, 1.0) }
 priv fn green() -> ui.Color { ui.Color.from_rgb(0x7ccd8e, 1.0) }
+priv fn sand() -> ui.Color { ui.Color.from_rgb(0xf2e2a0, 1.0) }
 priv fn amber() -> ui.Color { ui.Color.from_rgb(0xe0ae57, 1.0) }
 
 priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
@@ -585,7 +586,7 @@ priv fn draw_inputs(d: Desk, n: Node, kind: Kind, mut v: ui.View<Msg>) {
         if d.graph.cable_into(n.id, name) is .Some(c) { used.push((name.clone(), if d.graph.at(c.from) is .Some(i) { if kind.gathers { called_in_room(d.graph.nodes[i]) } else { label(d.graph.nodes[i].kind) } } else { "" })) }
     }
     v.col("inputs", ui.Box { gap: 4.0 }) { mut v =>
-        note(mut v, "title", if kind.job == .Layers { "Layers, from the bottom to the top" } else if kind.job == .Blend { "From the bottom to the top, each mixed with what is below" } else if kind.gathers { "Objects and cameras, by their numbers" } else { "Drawings, in their order" }, t.muted)
+        note(mut v, "title", if kind.job == .Layers { "Layers, from the bottom to the top" } else if kind.job == .Blend { "From the bottom to the top, each mixed with what is below" } else if kind.gathers { "Objects, cameras and lights, by their numbers" } else { "Drawings, in their order" }, t.muted)
         if used.is_empty() { note(mut v, "none", if kind.gathers { "Connect the Object output of a 3D shape or 3D model" } else { "Connect a drawing. There is always room for one more" }, t.muted) }
         for i in 0..used.len() {
             v.row_ix(i, ui.Box { align: .Center }) { mut v =>

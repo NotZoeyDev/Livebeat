@@ -17,7 +17,7 @@ pub enum Hold {
 pub struct Room {
     pub node: u64 = 0
     /// Where someone looks from, unless it is through the scene's camera.
-    pub look: Sight = Sight { orbit: 0.08, tilt: 0.07, distance: 9.0, lens: 2.1 }
+    pub look: Sight = Sight { y: 1.8, orbit: 0.08, tilt: 0.06, distance: 14.0, lens: 2.1 }
     pub through: bool = false
     pub hold: Hold = .Nothing
     /// What is in it now, and what the scene's camera sees.
@@ -202,7 +202,8 @@ priv fn draw_space(d: Desk, r: Room, wide: f32, mut v: ui.View<Msg>) {
         if view.line((at, 0.0, 0.0 - end), (at, 0.0, end)) is .Some(l) { lines.push((l.0, l.1, ink)) }
         if view.line((0.0 - end, 0.0, at), (end, 0.0, at)) is .Some(l) { lines.push((l.0, l.1, ink)) }
     }
-    for o in r.things { if view.line((o.x, o.y, o.z), (o.x, 0.0, o.z)) is .Some(l) { lines.push((l.0, l.1, if o.is_eye { t.muted } else { body_ink() })) } }
+    for o in r.things { if view.line((o.x, o.y, o.z), (o.x, 0.0, o.z)) is .Some(l) { lines.push((l.0, l.1, if o.being == .Body { body_ink() } else { t.muted })) } }
+    for o in r.things { if o.to is .Some(to) && view.line((o.x, o.y, o.z), to) is .Some(l) { lines.push((l.0, l.1, sand())) } }
     let floor = v.style(ui.Style { bg: .Some(t.bg), radius: 8.0, clip_children: true, border_w: 1.0, border: .Some(t.border) })
     v.stack("space", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: tall }, style: floor }) { mut v =>
         for part in 0..(lines.len() + LINES_EACH - 1) / LINES_EACH {
@@ -224,11 +225,11 @@ priv fn draw_space(d: Desk, r: Room, wide: f32, mut v: ui.View<Msg>) {
                 let (x, y) = (wide * 0.5 + p.0 * half, half - p.1 * half)
                 if x < -400.0 || y < -400.0 || x > wide + 400.0 || y > tall + 400.0 { continue }
                 let chosen = d.selected.contains(o.id)
-                let ink = if chosen { violet() } else if o.is_eye { cyan() } else { body_ink() }
+                let ink = if chosen { violet() } else { match o.being { .Eye => cyan(), .Lamp => sand(), .Body => body_ink() } }
                 let out = std.f32.clamp(o.reach * view.lens / p.2 * half, 6.0, wide)
-                if !o.is_eye { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - out, y - out, out * 2.0, out * 2.0), fill: ui.Color.clear(), radius: out, border_w: if chosen { 2.0 } else { 1.0 }, border_color: ink }) }
-                let dot: f32 = if o.is_eye { 7.0 } else { 5.0 }
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - dot, y - dot, dot * 2.0, dot * 2.0), fill: ink, radius: if o.is_eye { 2.0 } else { dot } })
+                if o.being == .Body { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - out, y - out, out * 2.0, out * 2.0), fill: ui.Color.clear(), radius: out, border_w: if chosen { 2.0 } else { 1.0 }, border_color: ink }) }
+                let dot: f32 = if o.being == .Body { 5.0 } else { 7.0 }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - dot, y - dot, dot * 2.0, dot * 2.0), fill: ink, radius: if o.being == .Eye { 2.0 } else { dot } })
                 let name = if d.graph.at(o.id) is .Some(i) { called_in_room(d.graph.nodes[i]) } else { "" }
                 let _ = v.paint_text("${o.input}  $name", ui.PaintText { at: ui.Rect.new(x + 11.0, y - 8.0 + below, 160.0, 16.0), color: if chosen { t.text } else { t.muted }, font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
             }

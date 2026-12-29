@@ -52,7 +52,7 @@ pub fn Desk.face(d: Desk, i: u64) -> Face {
 pub fn Desk.group_face(d: Desk, q: u64) -> Face {
     let g = d.graph.groups[q]
     let f = Face { inputs: [], outputs: [] }
-    for sort in [Sort.Drawing, Sort.Object, Sort.Number] {
+    for sort in [Sort.Drawing, Sort.Material, Sort.Object, Sort.Number] {
         for p in g.inputs {
             if d.graph.at(p.node) is .Some(i) && d.takes_sort(i, p.name) == sort { f.inputs.push(Dot { node: p.node, name: p.name.clone(), text: d.port_label(g.inputs, p), sort }) }
         }
@@ -201,7 +201,7 @@ priv fn Desk.free_place_in(d: Desk, height: f32, but: u64, scene: u64, group: u6
 }
 
 /// Drawings, 3D objects and numbers each have a colour, for their dots and cables.
-priv fn flow_color(sort: Sort) -> ui.Color { match sort { .Drawing => violet(), .Object => body_ink(), .Number => cyan() } }
+priv fn flow_color(sort: Sort) -> ui.Color { match sort { .Drawing => violet(), .Object => body_ink(), .Material => sand(), .Number => cyan() } }
 
 pub fn cable_line(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), zoom: f32, color: ui.Color) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1)

@@ -5,8 +5,10 @@
 // `viz_clock_start`, `viz_clock_wait` and `viz_render` belong to one render thread.
 // `viz_set_shader` may run on any thread and never stalls the render thread.
 #pragma once
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #define VIZ_CHANNELS 4
 #define VIZ_UNIFORM_BINDING 4 // iChannel0..3 take bindings 0..3
@@ -62,7 +64,7 @@ typedef struct {
 enum {
     VIZ_DRAW, VIZ_TRAILS, VIZ_GLOW, VIZ_VIGNETTE, VIZ_MASK, VIZ_SHADER, VIZ_FINISH, VIZ_BLEND, VIZ_COLOUR, VIZ_KALEIDOSCOPE,
     VIZ_BLUR, VIZ_SPLIT, VIZ_MIRROR, VIZ_GLITCH, VIZ_GRADIENT,
-    VIZ_STIR, VIZ_SPARKS, VIZ_MORE, VIZ_SPACE, VIZ_SOLID, VIZ_TUNNEL,
+    VIZ_STIR, VIZ_SPARKS, VIZ_MORE, VIZ_SPACE, VIZ_LAMP, VIZ_DARK, VIZ_SHADE, VIZ_SOLID, VIZ_TUNNEL,
     VIZ_PIXELATE, VIZ_HALFTONE, VIZ_ASCII, VIZ_EDGES, VIZ_POSTERIZE, VIZ_RECOLOUR, VIZ_WARP, VIZ_DISPLACE, VIZ_TILES, VIZ_TV, VIZ_RAYS, VIZ_CUT, VIZ_FEEDBACK, VIZ_KINDS
 };
 typedef struct {
@@ -70,8 +72,10 @@ typedef struct {
     uint32_t first, count; // VIZ_DRAW: the shapes. VIZ_SHADER: which one, and whether `source` is a picture for it
     // VIZ_STIR moves the particles of place `first`, born where `count` says, all anew if `second`; VIZ_SPARKS draws them.
     // VIZ_MORE only holds more settings for the 3D pass after it. VIZ_SPACE begins a room for bodies with its camera, and
-    // the air and lamp in the VIZ_MORE before it. Each VIZ_SOLID adds one to it, with its place in the VIZ_MORE before:
-    // which body, how many, and in `second` 1 if `source` goes on it, 2 if it is the last, and its arrangement times 4.
+    // the air in the VIZ_MORE before it. Each VIZ_LAMP lights it, going on in the VIZ_MORE before. VIZ_DARK begins the shadow of
+    // one lamp, which sees the room as its settings say; the two VIZ_MORE before are `shadow_x` and on in the shaders. Each
+    // VIZ_SHADE is a body that throws it, and each VIZ_SOLID one that shows, after its material and its place in two
+    // VIZ_MORE: which body, how many, and in `second` 1 if `source` goes on it, 2 if it is the last, and its arrangement times 4.
     float set[8];          // the effect's settings
 } VizPass;
 // A corner of a triangle of a body, the twin of `Corner` in solid.metal.inc.
@@ -300,6 +304,21 @@ uint64_t viz_body_make(uint32_t which);
 uint64_t viz_model_load(const uint8_t *path, size_t path_len);
 // Lets go of all whose bit is not set.
 void viz_model_keep(uint64_t places);
+
+// Places in `ViewSettings` of the shaders, counted in floats.
+enum { PLACE_AT = 16, MATERIAL_AT = 24, LAMP_COUNT = 31, SHADOW_AT = 32, SHADOW_LAMP = 46, LAMPS = 48, MOST_LAMPS = 8, ROOM_FLOATS = LAMPS + MOST_LAMPS * 16 };
+enum { SHADOW_SIZE = 2048 }; // also in the shaders
+
+// Whether what is behind a body shows through its material: some clearness, glass or a hologram.
+static inline bool is_clear(const float *view) { return view[MATERIAL_AT + 3] > 0 || view[MATERIAL_AT + 5] == 2 || view[MATERIAL_AT + 5] == 4; }
+
+// What the lamp of a VIZ_DARK sees: its settings, a square picture, and whether it is as far as the sun.
+static inline void room_from_lamp(float *dark, const float *set, const float *more) {
+    memset(dark, 0, ROOM_FLOATS * sizeof(float));
+    memcpy(dark, set, 8 * sizeof(float));
+    dark[13] = 1;
+    dark[14] = more[5];
+}
 
 // Internal to native/.
 // The canvas in points, `stage.WIDTH` and `stage.HEIGHT`. The output may have more pixels or fewer.

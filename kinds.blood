@@ -9,8 +9,8 @@ pub enum Job {
     Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Sketch, Strings, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Trace, Push, Follow, Flow, Physics, Hero, Repeat, Layers, Switch
     /// From here to Shader a whole picture on the GPU.
     Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Feedback, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Space, Tunnel, Shader
-    /// A camera for a 3D scene, which draws nothing itself.
-    Eye
+    /// A camera, a light and a material for 3D, which draw nothing themselves.
+    Eye, Lamp, Material
     Output
     /// Built from `nodes/`, by the native layer's handle.
     Custom { handle: u64 }
@@ -22,9 +22,9 @@ pub fn Job.is_effect(j: Job) -> bool {
 
 /// What a cable carries.
 @derive(Copy, Eq, Show)
-pub enum Sort { Drawing, Object, Number }
+pub enum Sort { Drawing, Object, Material, Number }
 
-pub fn Sort.called(s: Sort) -> str { match s { .Drawing => "a drawing", .Object => "a 3D object or camera", .Number => "a number" } }
+pub fn Sort.called(s: Sort) -> str { match s { .Drawing => "a drawing", .Object => "a 3D object, camera or light", .Material => "a 3D material", .Number => "a number" } }
 
 pub struct KnobKind { pub name: str, pub start: str, pub low: f32, pub high: f32, pub about: str }
 
@@ -50,6 +50,9 @@ pub struct Kind {
 /// The other output of a 3D node, and the only one of a 3D camera.
 pub const OBJECT: str = "object"
 pub const CAMERA_OUT: str = "camera"
+pub const LIGHT_OUT: str = "light"
+/// The output of a 3D material, and the input of the bodies made of it.
+pub const MATERIAL: str = "material"
 
 /// The setting every node but the first and last has: over half leaves the node out.
 pub const SKIP: str = "skip"
@@ -74,15 +77,15 @@ pub fn place_of_input(input: str) -> Option<u64> {
 /// The name of the one output of a node that draws.
 pub const DRAWING: str = "drawing"
 
-pub fn Kind.draws(k: Kind) -> bool { k.numbers.is_empty() && k.job != .Output && k.job != .Eye }
+pub fn Kind.draws(k: Kind) -> bool { k.numbers.is_empty() && !(k.job is .Output | .Eye | .Lamp | .Material) }
 
 /// What an input takes. Knobs take numbers.
-pub fn Kind.wants(k: Kind, input: str) -> Sort { if !k.takes(input) { .Number } else if k.gathers { .Object } else { .Drawing } }
+pub fn Kind.wants(k: Kind, input: str) -> Sort { if !k.takes(input) { .Number } else if k.gathers { .Object } else if k.job is .Solid | .Model && input == MATERIAL { .Material } else { .Drawing } }
 
 /// What an output gives.
-pub fn Kind.gives(k: Kind, output: str) -> Sort { if k.job == .Eye || k.job is .Solid | .Model && output == OBJECT { .Object } else if k.draws() { .Drawing } else { .Number } }
+pub fn Kind.gives(k: Kind, output: str) -> Sort { if k.job is .Eye | .Lamp || k.job is .Solid | .Model && output == OBJECT { .Object } else if k.job == .Material { .Material } else if k.draws() { .Drawing } else { .Number } }
 
-pub fn Kind.output_names(k: Kind) -> Vec<str> { if k.job == .Eye { [CAMERA_OUT.clone()] } else if k.job is .Solid | .Model { [DRAWING.clone(), OBJECT.clone()] } else if k.draws() { [DRAWING.clone()] } else { k.numbers.clone() } }
+pub fn Kind.output_names(k: Kind) -> Vec<str> { if k.job == .Eye { [CAMERA_OUT.clone()] } else if k.job == .Lamp { [LIGHT_OUT.clone()] } else if k.job == .Material { [MATERIAL.clone()] } else if k.job is .Solid | .Model { [DRAWING.clone(), OBJECT.clone()] } else if k.draws() { [DRAWING.clone()] } else { k.numbers.clone() } }
 
 pub fn Kind.knob_at(k: Kind, name: str) -> Option<u64> { k.knobs.find_index { n => n.name == name } }
 
@@ -339,19 +342,19 @@ priv fn plain_kinds() -> Vec<Kind> {
         }
         Kind {
             name: "3d shape", group: "3D", about: "Bodies in space, one or hundreds. A drawing goes on their faces", job: .Solid
-            drawings: [DRAWING.clone()], words: ["shape", "arrange", "look"], knobs: in_space("beat / 12")
+            drawings: [DRAWING.clone(), MATERIAL.clone()], words: ["shape", "arrange", "look"], knobs: in_space("beat / 12")
         }
         Kind {
             name: "3d model", group: "3D", about: "A model from a file: $MODEL_FILES. A drawing goes on it", job: .Model
-            drawings: [DRAWING.clone()], words: ["file", "arrange", "look"], knobs: in_space("0")
+            drawings: [DRAWING.clone(), MATERIAL.clone()], words: ["file", "arrange", "look"], knobs: in_space("0")
         }
         Kind {
-            name: "3d scene", group: "3D", about: "One room for many 3D shapes and models, which hide each other. Connect their Object output, and cameras", job: .Space
+            name: "3d scene", group: "3D", about: "One room for many 3D shapes and models, which hide each other. Connect their Object output, cameras and lights", job: .Space
             grows: true, gathers: true, knobs: [
                 knob("camera", "1", 0.0, 64.0, "which one it is seen by; 1.5 is halfway from the first to the second, and 0 is the one below")
                 knob("orbit", "0", -10000.0, 10000.0, "full turns of that around all"), knob("tilt", "0.05", -0.25, 0.25, "how far it looks down"), knob("distance", "7", 0.0, 100.0, "how far away it is")
                 knob("x", "0", -100.0, 100.0, "what it looks at, to the right"), knob("y", "0", -100.0, 100.0, "and up"), knob("z", "0", -100.0, 100.0, "and towards you"), knob("lens", "1", 0.2, 6.0, "zooms in")
-                knob("fog", "0.05", 0.0, 1.0, "how soon things fade in the distance")
+                knob("fog", "0.05", 0.0, 1.0, "how soon things fade in the distance"), knob("ambient", "0.25", 0.0, 2.0, "how bright it is where no light falls, once there is a 3D light or material")
             ]
         }
         Kind {
@@ -359,6 +362,20 @@ priv fn plain_kinds() -> Vec<Kind> {
                 knob("x", "0", -100.0, 100.0, "to the right: the point it circles, or itself if it is free"), knob("y", "0", -100.0, 100.0, "up"), knob("z", "0", -100.0, 100.0, "towards you")
                 knob("orbit", "beat / 32", -10000.0, 10000.0, "full turns around the point, or to the side"), knob("tilt", "0.05", -0.25, 0.25, "how far it looks down"), knob("distance", "7", 0.0, 100.0, "how far it is from the point; a free one ignores this")
                 knob("roll", "0", -10000.0, 10000.0, "full turns to the left"), knob("lens", "1", 0.2, 6.0, "zooms in"), knob("follow", "0", 0.0, 64.0, "the number of the object it looks at; 0 for none"), knob("shake", "0", 0.0, 10.0, "how much it trembles")
+            ]
+        }
+        Kind {
+            name: "3d light", group: "3D", about: "A light for a 3D scene, up to $MOST_LAMPS in one. Connect it there; the first sun or spot throws shadows", job: .Lamp, words: ["kind", "shadow"], knobs: [
+                knob("x", "3", -100.0, 100.0, "where it is, to the right"), knob("y", "5", -100.0, 100.0, "up"), knob("z", "4", -100.0, 100.0, "towards you")
+                knob("to x", "0", -100.0, 100.0, "where a sun or spot shines to, to the right"), knob("to y", "0", -100.0, 100.0, "up"), knob("to z", "0", -100.0, 100.0, "towards you")
+                knob("strength", "1", 0.0, 20.0, "how bright it is"), knob("reach", "20", 0.1, 200.0, "how far a lamp or spot gets"), knob("width", "50", 1.0, 160.0, "how wide a spot opens, in degrees"), knob("softness", "0.4", 0.0, 1.0, "how soft the edge of a spot is")
+                knob("hue", "0.1", 0.0, 1.0, "around the colour wheel"), knob("colour", "0", 0.0, 1.0, "from white to vivid")
+            ]
+        }
+        Kind {
+            name: "3d material", group: "3D", about: "What 3D shapes and models are made of. Connect it to their Material; many can share one", job: .Material, words: ["made of"], knobs: [
+                knob("metal", "0", 0.0, 1.0, "from plastic to metal"), knob("rough", "0.35", 0.0, 1.0, "from a mirror to chalk"), knob("glow", "0", 0.0, 10.0, "shines by itself, in its own colour or picture")
+                knob("clear", "0", 0.0, 1.0, "how much one sees through it"), knob("rim", "0.2", 0.0, 4.0, "light around its edge")
             ]
         }
         Kind {
@@ -647,6 +664,9 @@ pub fn starting_words(kind: str, word: str) -> str {
         ("particles", "from") => "centre"
         ("3d shape", "shape") => "cube"
         ("3d camera", "moves") => "around a point"
+        ("3d light", "kind") => "sun"
+        ("3d light", "shadow") => "on"
+        ("3d material", "made of") => "real"
         (_, "arrange") => "ring"
         (_, "look") => "both"
         ("blend", "mode") => "add"
@@ -705,8 +725,11 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         ("spectrum" | "waveform" | "gradient", "shape") => ["line", "ring"]
         // In the order the GPU numbers them.
         ("blend", "mode") => [MODES[i].clone() for i in 0..MODES.len]
+        ("3d light", "kind") => [LAMP_KINDS[i].clone() for i in 0..LAMP_KINDS.len]
+        ("3d light", "shadow") => ["on", "off"]
+        ("3d material", "made of") => [MADE_OF[i].clone() for i in 0..MADE_OF.len]
         ("3d camera", "moves") => [EYE_WAYS[i].clone() for i in 0..EYE_WAYS.len]
-        ("3d shape", "shape") => ["cube", "ball", "ring", "pyramid", "gem", "card"]
+        ("3d shape", "shape") => ["cube", "ball", "ring", "pyramid", "gem", "card", "floor"]
         (_, "arrange") => ["ring", "ball", "grid", "spiral", "cloud"]
         (_, "look") => ["solid", "lines", "both"]
         ("particles", "from") => ["centre", "ring", "bottom", "everywhere"]

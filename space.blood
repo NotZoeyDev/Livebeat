@@ -24,9 +24,13 @@ pub struct Sight {
     pub lens: f32 = 2.1
 }
 
-/// Something in a 3D scene as the window shows it: a body, or a camera.
+/// Something in a 3D scene as the window shows it.
+@derive(Copy, Show, Eq)
+pub enum Being { Body, Eye, Lamp }
+
+/// `to` is where a light shines.
 @derive(Copy, Show)
-pub struct Thing { pub id: u64, pub input: u64, pub x: f32, pub y: f32, pub z: f32, pub reach: f32, pub is_eye: bool }
+pub struct Thing { pub id: u64, pub input: u64, pub x: f32, pub y: f32, pub z: f32, pub reach: f32, pub being: Being, pub to: Option<(f32, f32, f32)> = .None }
 
 /// The part of a turn between -0.5 and 0.5.
 priv fn short_turn(a: f32) -> f32 { a - std.f32.floor(a + 0.5) }
@@ -130,7 +134,7 @@ pub fn Sight.shaken(v: Sight, much: f32, time: f32) -> Sight {
 priv fn place_of_body(t: Step) -> (f32, f32, f32) { (t.values[14], t.values[15], t.values[16]) }
 
 /// Whether a step puts a body into a room.
-priv fn Step.is_there(t: Step) -> bool { t.job is .Solid | .Model && !t.skipped && t.slot != NONE && t.values[0] > 0.0 && t.values[1] > 0.0 }
+pub fn Step.is_there(t: Step) -> bool { t.job is .Solid | .Model && !t.skipped && t.slot != NONE && t.values[0] > 0.0 && t.values[1] > 0.0 }
 
 /// The view of a 3D camera at step `j`, in the room of step `i`.
 priv fn camera_view(s: Player, i: u64, j: u64, time: f32) -> Sight {
@@ -166,8 +170,15 @@ priv fn room_view(s: Player, i: u64, time: f32) -> Sight {
     if place > from.to_f32() { a.toward(b, place - from.to_f32()) } else { a }
 }
 
-/// The passes of a body in the room begun before: its place, and itself.
-priv fn put_body(mut s: Player, i: u64, target: u64, last: bool) {
+/// The pass that says where a body is.
+priv fn put_place(mut s: Player, i: u64) {
+    let k = s.steps[i].values.view_of()
+    let pass = Pass { kind: .More, a: k[14], b: k[15], c: k[16], d: std.f32.fract(k[3]), e: std.f32.fract(k[4]), f: std.f32.fract(k[17]), g: k[0], h: k[2] }
+    add_pass(mut s, pass)
+}
+
+/// The passes of a body in the room begun before: its material, its place, and itself.
+priv fn put_body(mut s: Player, i: u64, target: u64, last: bool, phase: f32) {
     let k = [0.0f32; 18]
     for n in 0..18 { k[n] = s.steps[i].values[n] }
     let dyed = s.inks.dye(Dye { hue: k[10], spread: k[11], colour: k[12], light: k[13], far_light: k[13] })
@@ -175,16 +186,17 @@ priv fn put_body(mut s: Player, i: u64, target: u64, last: bool) {
     let shapes = incoming(s, i, 0)
     let source = if taken { as_picture(mut s, shapes, GATHER) } else { 0u32 }
     let (arrange, look) = (s.steps[i].picks[1].to_u32(), s.steps[i].picks[2].to_f32())
-    add_pass(mut s, Pass { kind: .More, a: k[14], b: k[15], c: k[16], d: std.f32.fract(k[3]), e: std.f32.fract(k[4]), f: std.f32.fract(k[17]), g: k[0], h: k[2] })
+    put_material(mut s, i, phase)
+    put_place(mut s, i)
     add_pass(mut s, Pass {
         kind: .Solid, target: target.to_u32(), source, second: (if taken { 1u32 } else { 0 }) + (if last { 2u32 } else { 0 }) + arrange * 4, first: s.steps[i].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32()
         a: dyed.hue, b: dyed.spread, c: dyed.colour, d: (dyed.light + dyed.far_light) * 0.5, e: k[9], f: look, g: k[1], h: k[5]
     })
 }
 
-/// Begins a room: its air, its lamp as the camera has it, and the camera.
-priv fn begin_room(mut s: Player, v: Sight, fog: f32, fog_from: f32, lamp: (f32, f32, f32)) {
-    add_pass(mut s, Pass { kind: .More, a: fog, b: fog_from, c: lamp.0, d: lamp.1, e: lamp.2 })
+/// Begins a room: its air, the lamp it has without any other as the camera sees it, and the camera.
+priv fn begin_room(mut s: Player, v: Sight, fog: f32, fog_from: f32, lamp: (f32, f32, f32), ambient: f32) {
+    add_pass(mut s, Pass { kind: .More, a: fog, b: fog_from, c: lamp.0, d: lamp.1, e: lamp.2, f: 9.0 / 16.0, h: ambient })
     add_pass(mut s, Pass { kind: .Space, a: v.x, b: v.y, c: v.z, d: short_turn(v.orbit), e: v.tilt, f: short_turn(v.roll), g: v.distance, h: v.lens })
 }
 
@@ -192,31 +204,47 @@ priv fn begin_room(mut s: Player, v: Sight, fog: f32, fog_from: f32, lamp: (f32,
 priv const LAMP: (f32, f32, f32) = (-0.45, 0.75, 0.6)
 
 /// Draws a 3D node by itself, with a camera and lamp of its own.
-priv fn run_body(mut s: Player, i: u64, target: u64) {
+priv fn run_body(mut s: Player, i: u64, target: u64, beat: f32) {
     if s.steps[i].slot == NONE { return }
     let k = s.steps[i].values.view_of()
     let v = Sight { orbit: k[6], tilt: k[7], distance: k[8] }
     let near = std.f32.max(v.distance, 1.0)
-    begin_room(mut s, v, 0.55 / near, v.distance, LAMP)
-    put_body(mut s, i, target, true)
+    begin_room(mut s, v, 0.55 / near, v.distance, LAMP, 0.25)
+    put_body(mut s, i, target, true, std.f32.fract(beat / 4.0))
     put(mut s, whole(target))
 }
 
-/// Draws all bodies of a 3D scene into one room. Those that are only lines come last, as they hide nothing.
-priv fn run_room(mut s: Player, i: u64, target: u64, time: f32) {
+/// Draws all bodies of a 3D scene into one room. Those one sees through come last, the farthest first.
+priv fn run_room(mut s: Player, i: u64, target: u64, music: stage.Music) {
     let left: u64 = 0
     for d in s.steps[i].drawings { if d is .Some(j) && s.steps[j].is_there() { left += 1 } }
     // Half a room would never show.
-    if left == 0 || s.pass_count + left * 3 + 2 > MAX_PASSES { return }
-    let v = room_view(s, i, time)
-    begin_room(mut s, v, s.steps[i].values[8], v.distance, v.facing(LAMP))
-    for lines in [false, true] {
+    if left == 0 || s.pass_count + left * 6 + MOST_LAMPS * 2 + 5 > MAX_PASSES { return }
+    let v = room_view(s, i, music.time)
+    let phase = std.f32.fract(music.beat / 4.0)
+    let (fog, ambient) = (s.steps[i].values[8], s.steps[i].values[9])
+    begin_room(mut s, v, fog, v.distance, v.facing(LAMP), ambient)
+    light_room(mut s, i, v)
+    for d in 0..s.steps[i].drawings.len() {
+        let .Some(j) = s.steps[i].drawings[d] else { continue }
+        if !s.steps[j].is_there() || is_see_through(s, j) { continue }
+        left -= 1
+        put_body(mut s, j, target, left == 0, phase)
+    }
+    let before: f32 = 1000000.0
+    while left > 0 {
+        let (next, far) = (NONE, -1000000.0f32)
         for d in 0..s.steps[i].drawings.len() {
             let .Some(j) = s.steps[i].drawings[d] else { continue }
-            if !s.steps[j].is_there() || (s.steps[j].picks[2] == 1) != lines { continue }
-            left -= 1
-            put_body(mut s, j, target, left == 0)
+            if !s.steps[j].is_there() || !is_see_through(s, j) { continue }
+            // Those just as far away go by their order.
+            let deep = 0.0 - v.seen(place_of_body(s.steps[j])).2 - d.to_f32() * 0.001
+            if deep < before && deep > far { next = j; far = deep }
         }
+        if next == NONE { break }
+        before = far
+        left -= 1
+        put_body(mut s, next, target, left == 0, phase)
     }
     put(mut s, whole(target))
 }
@@ -231,10 +259,12 @@ pub fn Player.room_of(s: Player, id: u64, time: f32) -> Option<(Sight, Vec<Thing
         let k = s.steps[j].values.view_of()
         if s.steps[j].job == .Eye {
             let at = camera_view(s, i, j, time).eye()
-            all.push(Thing { id: s.steps[j].id, input: d + 1, x: at.0, y: at.1, z: at.2, reach: 0.3, is_eye: true })
+            all.push(Thing { id: s.steps[j].id, input: d + 1, x: at.0, y: at.1, z: at.2, reach: 0.3, being: .Eye })
+        } else if s.steps[j].job == .Lamp {
+            all.push(Thing { id: s.steps[j].id, input: d + 1, x: k[0], y: k[1], z: k[2], reach: 0.3, being: .Lamp, to: if s.steps[j].picks[0] == 1 { .None } else { .Some((k[3], k[4], k[5])) } })
         } else {
             let at = place_of_body(s.steps[j])
-            all.push(Thing { id: s.steps[j].id, input: d + 1, x: at.0, y: at.1, z: at.2, reach: k[0] + (if k[1] > 1.0 { k[2] } else { 0.0 }), is_eye: false })
+            all.push(Thing { id: s.steps[j].id, input: d + 1, x: at.0, y: at.1, z: at.2, reach: k[0] + (if k[1] > 1.0 { k[2] } else { 0.0 }), being: .Body })
         }
     }
     .Some((room_view(s, i, time), all))

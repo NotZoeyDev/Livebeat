@@ -165,10 +165,12 @@ It is a path for other nodes too:
 
 | Node | What it does |
 |---|---|
-| **3D shape** | Cubes, balls, rings, pyramids, gems or cards, one or up to 300, in a ring, ball, grid, spiral or cloud |
+| **3D shape** | Cubes, balls, rings, pyramids, gems, cards or a floor, one or up to 300, in a ring, ball, grid, spiral or cloud |
 | **3D model** | A model from a file: OBJ, STL or PLY, on a Mac also USDZ and Alembic |
 | **3D scene** | One room for many shapes and models, which hide each other. See [3D scenes](#3d-scenes) |
 | **3D camera** | A camera for a 3D scene, with a movement of its own |
+| **3D light** | A sun, lamp or spot for a 3D scene. See [Lights and materials](#lights-and-materials) |
+| **3D material** | What 3D shapes and models are made of: metal, glass, a hologram and more |
 | **Tunnel** | A flight without end |
 
 Cable a drawing into a 3D shape, 3D model or Tunnel and it goes on the faces, the model or the walls. Try a video on a ring of cubes.
@@ -196,6 +198,29 @@ Without a camera, the scene uses its own **Orbit**, **Tilt**, **Distance** and *
 | **Roll**, **Lens** | Leans the camera, and zooms in |
 
 With several cameras, **Camera** in the scene picks one by its place among them: 1 is the first and 2 the second. In between it is on its way from one to the other, so `1 + smooth(floor(fract(beat / 16) * 2), 0.4)` glides between two every 8 beats. For a cut, leave out the `smooth`.
+
+### Lights and materials
+
+Without any, 3D things have a simple light of their own. Connect a **3D light** to the 3D scene, and only what it shines at is bright. A scene takes up to 8.
+
+| Kind | How it shines |
+|---|---|
+| **Sun** | From far away, everywhere in the same direction |
+| **Lamp** | All around from where it is, as far as **Reach** |
+| **Spot** | A cone, as open as **Width** and with an edge as soft as **Softness** |
+
+The first sun or spot throws shadows, unless you switch its **Shadow** off. To see them, add a 3D shape and make it a **Floor**. **Ambient** in the scene is how bright the rest is. Let **Strength** follow the music, such as `1 + kick * 3`. In the view of the scene, drag a light like anything else; the line shows where it points.
+
+A **3D material** goes into the **Material** of a 3D shape or 3D model, and many can share one:
+
+| Made of | How it looks |
+|---|---|
+| **Real** | Plastic to metal with **Metal**, and a mirror to chalk with **Rough** |
+| **Glass** | Clear in the middle, bright at the edges |
+| **Toon** | Even shades and a dark outline |
+| **Hologram** | Light with lines running through it |
+
+**Glow** makes a thing shine by itself. With a drawing or video on it, that is a screen in the room. **Clear** makes any of them see-through. The colours still come from the shape, so one material can have many.
 
 ## Arrange
 

@@ -5,7 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 
-enum { CUBE, BALL, RING, PYRAMID, GEM, CARD, MADE, MOST_TRIANGLES = 600000, MOST_NEIGHBOURS = 256 };
+enum { CUBE, BALL, RING, PYRAMID, GEM, CARD, FLOOR, MADE, MOST_TRIANGLES = 600000, MOST_NEIGHBOURS = 256 };
 static const float SAME_PLANE = 0.9976f; // cosine of 4 degrees: a line between flatter neighbours is no edge
 static const float CREASE = 0.6f; // faces that turn more than this cosine stay apart in the light
 static const float PI = 3.14159265f;
@@ -102,6 +102,11 @@ static V3 card(float u, float v, V3 *normal) {
     return v3(u * 2 - 1, (1 - v * 2) * 9 / 16, 0);
 }
 
+static V3 ground(float u, float v, V3 *normal) {
+    *normal = v3(0, 1, 0);
+    return v3((u * 2 - 1) * 5, 0, (v * 2 - 1) * 5);
+}
+
 static void make_body(List *to, uint32_t which) {
     switch (which) {
         case CUBE:
@@ -135,6 +140,7 @@ static void make_body(List *to, uint32_t which) {
             for (int i = 0; i < 20; i++) add_face(to, (V3[3]){unit(p[faces[i][0]]), unit(p[faces[i][1]]), unit(p[faces[i][2]])}, 3);
             break;
         }
+        case FLOOR: add_surface(to, 10, 10, 1, ground); break;
         default: add_surface(to, 1, 1, 1, card); break;
     }
 }

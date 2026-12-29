@@ -1,0 +1,110 @@
+/// What bodies in 3D are made of, the lights they stand in, and the shadow one of those throws.
+namespace livebeat
+
+pub const LAMP_NODE: str = "3d light"
+/// In the order the GPU numbers them.
+pub const LAMP_KINDS: [str; 3] = ["sun", "lamp", "spot"]
+/// In the order the GPU numbers them, from 1.
+pub const MADE_OF: [str; 4] = ["real", "glass", "toon", "hologram"]
+/// `MOST_LAMPS` in `native/viz.h`.
+pub const MOST_LAMPS: u64 = 8
+priv const SUN: u64 = 0
+priv const SPOT: u64 = 2
+/// The place of the floor among the shapes. It lies under everything, so it only catches shadows.
+priv const GROUND: u64 = 6
+
+/// The material of the body at step `i`, if it has one.
+priv fn material_of(s: Player, i: u64) -> Option<u64> { if s.steps[i].drawings.len() > 1 && s.steps[i].drawings[1] is .Some(j) && s.steps[j].job == .Material && !s.steps[j].skipped { .Some(j) } else { .None } }
+
+/// The pass that says what a body is made of.
+priv fn put_material(mut s: Player, i: u64, phase: f32) {
+    let pass = Pass { kind: .More }
+    if material_of(s, i) is .Some(j) {
+        let k = s.steps[j].values.view_of()
+        pass = Pass { kind: .More, a: k[0], b: k[1], c: k[2], d: k[3], e: k[4], f: (s.steps[j].picks[0] + 1).to_f32(), g: phase }
+    }
+    add_pass(mut s, pass)
+}
+
+/// Whether what is behind a body shows through it, so it has to come after that. The twin of `is_clear` in `native/viz.h`.
+priv fn is_see_through(s: Player, i: u64) -> bool {
+    if s.steps[i].picks[2] == 1 { return true }
+    let .Some(j) = material_of(s, i) else { return false }
+    s.steps[j].values[3] > 0.0 || s.steps[j].picks[0] == 1 || s.steps[j].picks[0] == 3
+}
+
+priv fn scaled(p: (f32, f32, f32), k: f32) -> (f32, f32, f32) { (p.0 * k, p.1 * k, p.2 * k) }
+priv fn long_of(p: (f32, f32, f32)) -> f32 { std.f32.sqrt(p.0 * p.0 + p.1 * p.1 + p.2 * p.2) }
+
+/// The way a light shines. One that shines at itself shines down.
+priv fn aim_of(k: [f32]) -> (f32, f32, f32) {
+    let way = (k[3] - k[0], k[4] - k[1], k[5] - k[2])
+    let long = long_of(way)
+    if long < 0.0001 { (0.0f32, -1.0f32, 0.0f32) } else { scaled(way, 1.0 / long) }
+}
+
+/// Puts the lights of the room at step `i` up, seen by `v`, and then the shadow of the first one that throws one.
+priv fn light_room(mut s: Player, i: u64, v: Sight) {
+    let count: u64 = 0
+    let throws: Option<(u64, u64)> = .None
+    for d in 0..s.steps[i].drawings.len() {
+        let .Some(j) = s.steps[i].drawings[d] else { continue }
+        if s.steps[j].job != .Lamp || s.steps[j].skipped || count == MOST_LAMPS { continue }
+        let k = [0.0f32; 12]
+        for n in 0..12 { k[n] = s.steps[j].values[n] }
+        let (kind, half) = (s.steps[j].picks[0], k[8] * 0.5 / 360.0 * stage.TAU)
+        let (at, way) = (v.seen((k[0], k[1], k[2])), v.facing(aim_of(k)))
+        let ink = s.inks.paint(1.0 - 0.2 * k[11], k[11] * 0.32, k[10])
+        add_pass(mut s, Pass { kind: .More, a: way.0, b: way.1, c: way.2, d: std.f32.cos(half * (1.0 - k[9])), e: std.f32.cos(half) })
+        add_pass(mut s, Pass { kind: .Lamp, a: at.0, b: at.1, c: at.2, d: kind.to_f32(), e: ink.r * k[6], f: ink.g * k[6], g: ink.b * k[6], h: k[7] })
+        // A lamp shines all around, which one picture cannot hold.
+        if throws is .None && kind != 1 && s.steps[j].picks[1] == 0 && k[6] > 0.0 { throws = .Some((j, count)) }
+        count += 1
+    }
+    if throws is .Some((j, place)) { throw_shadow(mut s, i, j, place, v) }
+}
+
+/// Whether a body throws a shadow.
+priv fn throws_shadow(s: Player, j: u64) -> bool { s.steps[j].is_there() && !is_see_through(s, j) && !(s.steps[j].job == .Solid && s.steps[j].picks[0] == GROUND) }
+
+/// What the light at step `j` sees of the room at step `i`: from where a spot is, or for the sun from outside, just
+/// wide enough for all that throws a shadow.
+priv fn light_sight(s: Player, i: u64, j: u64) -> Option<Sight> {
+    let k = s.steps[j].values.view_of()
+    let (low, high) = ((1000.0f32, 1000.0f32, 1000.0f32), (-1000.0f32, -1000.0f32, -1000.0f32))
+    for d in s.steps[i].drawings {
+        let .Some(b) = d else { continue }
+        if !throws_shadow(s, b) { continue }
+        let (p, r) = (place_of_body(s.steps[b]), s.steps[b].values[0] * 1.35 + (if s.steps[b].values[1] > 1.0 { s.steps[b].values[2] * 1.3 } else { 0.0 }))
+        low = (std.f32.min(low.0, p.0 - r), std.f32.min(low.1, p.1 - r), std.f32.min(low.2, p.2 - r))
+        high = (std.f32.max(high.0, p.0 + r), std.f32.max(high.1, p.1 + r), std.f32.max(high.2, p.2 + r))
+    }
+    if low.0 > high.0 { return .None }
+    let aim = aim_of(k)
+    if s.steps[j].picks[0] == SPOT {
+        let half = std.f32.clamp(k[8] * 0.5, 0.5, 80.0) / 360.0 * stage.TAU
+        return .Some(Sight { lens: std.f32.cos(half) / std.f32.sin(half), ..(Sight { x: k[0], y: k[1], z: k[2], distance: 0.0 }).aimed((k[0] + aim.0, k[1] + aim.1, k[2] + aim.2)) })
+    }
+    let middle = ((low.0 + high.0) * 0.5, (low.1 + high.1) * 0.5, (low.2 + high.2) * 0.5)
+    // In whole steps, so a body that pulses does not make the edges of its shadow swim.
+    let round = std.f32.min(std.f32.ceil(long_of((high.0 - low.0, high.1 - low.1, high.2 - low.2)) * 0.5), 90.0)
+    let from = (middle.0 - aim.0 * (round + 1.0), middle.1 - aim.1 * (round + 1.0), middle.2 - aim.2 * (round + 1.0))
+    .Some(Sight { lens: 1.0 / round, ..(Sight { x: from.0, y: from.1, z: from.2, distance: 0.0 }).aimed(middle) })
+}
+
+/// Draws all that throws a shadow as the light sees it. The GPU gets the way from the camera's room to the light's.
+priv fn throw_shadow(mut s: Player, i: u64, j: u64, place: u64, v: Sight) {
+    let .Some(l) = light_sight(s, i, j) else { return }
+    let (a, b, c, o) = (l.facing(v.leaving((1.0, 0.0, 0.0))), l.facing(v.leaving((0.0, 1.0, 0.0))), l.facing(v.leaving((0.0, 0.0, 1.0))), l.seen(v.eye()))
+    add_pass(mut s, Pass { kind: .More, a: a.0, b: b.0, c: c.0, d: o.0, e: a.1, f: b.1, g: c.1, h: o.1 })
+    add_pass(mut s, Pass { kind: .More, a: a.2, b: b.2, c: c.2, d: o.2, e: l.lens, f: if s.steps[j].picks[0] == SUN { 1.0 } else { 0.0 }, g: place.to_f32() })
+    add_pass(mut s, Pass { kind: .Dark, a: l.x, b: l.y, c: l.z, d: short_turn(l.orbit), e: l.tilt, g: 0.0, h: l.lens })
+    for d in 0..s.steps[i].drawings.len() {
+        let .Some(body) = s.steps[i].drawings[d] else { continue }
+        if !throws_shadow(s, body) { continue }
+        put_place(mut s, body)
+        let k = s.steps[body].values.view_of()
+        let pass = Pass { kind: .Shade, first: s.steps[body].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32(), second: s.steps[body].picks[1].to_u32() * 4, g: k[1], h: k[5] }
+        add_pass(mut s, pass)
+    }
+}

@@ -146,7 +146,7 @@ test "things in a room move by hand along the floor or up, but not against a for
     let d = Desk.new(Settings {}, move g, "room.json")
     d.act(.OpenRoom { node: 4 })
     assert d.open_room() is .Some(_) && d.selected == [4u64]
-    d.room.things = [Thing { id: 1, input: 1, x: 2.0, y: 0.0, z: 0.0, reach: 1.0, is_eye: false }, Thing { id: 2, input: 2, x: 0.0, y: 0.0, z: -3.0, reach: 1.0, is_eye: false }]
+    d.room.things = [Thing { id: 1, input: 1, x: 2.0, y: 0.0, z: 0.0, reach: 1.0, being: .Body }, Thing { id: 2, input: 2, x: 0.0, y: 0.0, z: -3.0, reach: 1.0, being: .Body }]
     let .Some(at) = d.room.view().shows((2.0, 0.0, 0.0)) else { assert false; return }
     d.act(.RoomPress { x: at.0, y: at.1, push: false })
     assert d.selected == [1u64]
@@ -185,7 +185,7 @@ test "things in a room move by hand along the floor or up, but not against a for
     d.act(.RoomLetGo)
     assert d.room.look.orbit != was && d.selected == [4u64]
     d.act(.RoomZoom { by: 0.5 })
-    assert d.room.look.distance == 4.5
+    assert d.room.look.distance == 7.0
     d.act(.OpenRoom { node: 4 })
     assert d.open_room() is .None
 }

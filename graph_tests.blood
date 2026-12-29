@@ -671,7 +671,7 @@ test "3d nodes send their view first, take a drawing, and let go of bodies nothi
         let _ = finishing(mut s, 1.0)
         let passes = [p for p in s.passes_view()]
         let at = passes.find_index { p => p.kind == .Solid } ?? 0
-        assert at > 0 && passes[at - 1].kind == .More && passes[at - 1].d == 0.25 && passes[at - 2].kind == .Space && passes[at - 2].g == 3.5 && passes[at - 2].h == 2.1
+        assert at > 0 && passes[at - 1].kind == .More && passes[at - 1].d == 0.25 && passes[at - 2].kind == .More && passes[at - 2].f == 0.0 && passes[at - 3].kind == .Space && passes[at - 3].g == 3.5 && passes[at - 3].h == 2.1
         // The half copy is one that is growing.
         assert passes[at].count == 3 && passes[at].g == 2.5 && passes[at].f == 1.0 && passes[at].first == 4 && passes[at].h == 1.0 && passes[at].second == 2 + 3 * 4
         assert s.bodies() == 16

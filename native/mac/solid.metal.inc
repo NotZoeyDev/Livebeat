@@ -7,11 +7,16 @@ struct Corner {
     packed_float2 uv;
     uint edges;
 };
-// The camera, then the air and the lamp as the camera sees it, then where a body is.
+// The camera, then the air and the lamp of a room without any as the camera sees it, then where a body is, what it is
+// made of, the way from the camera to the light with a shadow, and the lamps: four each, see `lit_by`.
 struct ViewSettings {
     float to_x, to_y, to_z, orbit, tilt, roll, distance, lens;
-    float fog, fog_from, lamp_x, lamp_y, lamp_z, spare_a, spare_b, spare_c;
+    float fog, fog_from, lamp_x, lamp_y, lamp_z, aspect, parallel, ambient;
     float x, y, z, spin, tumble, lean, size, spread;
+    float metal, rough, glow, clear, rim, made, phase, lamp_count;
+    float4 shadow_x, shadow_y, shadow_z;
+    float shadow_lens, shadow_parallel, shadow_lamp, shadow_far;
+    float4 lamps[32];
 };
 struct SolidSettings { float hue, rainbow, colour, light, lines, look, copies, stagger, taken, pixel, arrange; }; // `pixel` in points
 enum Arrange : int { IN_RING, IN_BALL, IN_GRID, IN_SPIRAL, IN_CLOUD };
@@ -76,7 +81,9 @@ vertex SolidVertex solid_vertex(uint v [[vertex_id]], uint i [[instance_id]], co
     at = facing(at + float3(view.x - view.to_x, view.y - view.to_y, view.z - view.to_z), view);
     at.z -= view.distance;
     SolidVertex out;
-    out.position = float4(at.x * view.lens * 9.0 / 16.0, at.y * view.lens, (-at.z - NEAR) * FAR / (FAR - NEAR), -at.z);
+    // The sun shines the same way everywhere, so from there nothing gets smaller.
+    if (view.parallel > 0.5) out.position = float4(at.x * view.lens * view.aspect, at.y * view.lens, (-at.z - NEAR) / (FAR - NEAR), 1.0);
+    else out.position = float4(at.x * view.lens * view.aspect, at.y * view.lens, (-at.z - NEAR) * FAR / (FAR - NEAR), -at.z);
     out.normal = facing(normal, view);
     out.eye = -at;
     out.uv = c.uv;
@@ -91,15 +98,103 @@ static float3 paint(float light, float hue, float colour) {
     return max(from_oklab(float3(light, cos(hue * 2.0 * PI) * colour * 0.32, sin(hue * 2.0 * PI) * colour * 0.32)), 0.0);
 }
 
+// What things are made of, in the order of `MADE_OF` in materials.blood; 0 is without a material.
+enum MadeOf : int { MADE_REAL = 1, MADE_GLASS, MADE_TOON, MADE_HOLOGRAM };
+constant float SHADOW_SIZE = 2048.0;
+
+// A studio to mirror where there is nothing else: a floor, a bright line around, and two large lamps.
+static float3 studio(float3 way, float rough) {
+    float soft = 0.06 + rough * 0.9;
+    float sky = mix(0.03, 0.4, smoothstep(-0.3 - soft, 0.5 + soft, way.y));
+    float around = 0.5 * exp(-abs(way.y + 0.05) * (16.0 - 13.0 * rough));
+    float left = smoothstep(0.75 - soft, 0.75 + soft, dot(way, normalize(float3(-0.7, 0.55, 0.45)))), right = smoothstep(0.86 - soft, 0.86 + soft, dot(way, normalize(float3(0.8, 0.2, 0.3))));
+    return (sky + around + 1.5 * left + 0.8 * right) * float3(1.0, 1.0, 1.0);
+}
+
+// How much of the light with a shadow reaches a place, 0 to 1.
+static float reached(float3 at, float3 normal, constant ViewSettings &view, texture2d<float> shadow) {
+    float4 p = float4(at, 1.0);
+    float deep = -dot(view.shadow_z, p), texel = 2.0 / (view.shadow_lens * SHADOW_SIZE) * (view.shadow_parallel > 0.5 ? 1.0 : max(deep, 0.1));
+    // A little off the surface, or it would shade itself.
+    p.xyz += normal * texel * 2.0;
+    deep = -dot(view.shadow_z, p) - texel - 0.01;
+    float2 way = float2(dot(view.shadow_x, p), dot(view.shadow_y, p)) * view.shadow_lens / (view.shadow_parallel > 0.5 ? 1.0 : max(deep, NEAR));
+    if (abs(way.x) >= 0.995 || abs(way.y) >= 0.995 || deep <= NEAR || deep >= FAR) return 1.0;
+    float depth = view.shadow_parallel > 0.5 ? (deep - NEAR) / (FAR - NEAR) : (deep - NEAR) * FAR / ((FAR - NEAR) * deep);
+    float2 place = float2(way.x * 0.5 + 0.5, 0.5 - way.y * 0.5) * SHADOW_SIZE - 0.5, start = floor(place), part = place - start;
+    float sum = 0.0;
+    for (int y = 0; y < 4; y++) {
+        for (int x = 0; x < 4; x++) {
+            float weight = (x == 0 ? 1.0 - part.x : x == 3 ? part.x : 1.0) * (y == 0 ? 1.0 - part.y : y == 3 ? part.y : 1.0);
+            int2 cell = clamp(int2(start) + int2(x - 1, y - 1), int2(0, 0), int2(2047, 2047));
+            sum += depth <= shadow.read(uint2(cell)).r ? weight : 0.0;
+        }
+    }
+    return sum / 9.0;
+}
+
+// The light of lamp `n` at a place and the way to it. A lamp is its place and kind (0 sun, 1 lamp, 2 spot), its colour
+// and reach, the way it shines and the cosine where its edge begins, and where that ends.
+static float3 lit_by(int n, float3 at, float3 normal, thread float3 &way, constant ViewSettings &view, texture2d<float> shadow) {
+    float4 where = view.lamps[n * 4], shine = view.lamps[n * 4 + 1], aim = view.lamps[n * 4 + 2], edge_ends = view.lamps[n * 4 + 3];
+    way = -aim.xyz;
+    float much = 1.0;
+    if (where.w > 0.5) {
+        float3 to = where.xyz - at;
+        float far = length(to), left = saturate(1.0 - pow(far / max(shine.w, 0.01), 4.0));
+        way = to / max(far, 1e-4);
+        much = left * left / (1.0 + 4.0 * far * far / max(shine.w * shine.w, 0.01));
+        if (where.w > 1.5) much *= smoothstep(edge_ends.x, max(aim.w, edge_ends.x + 1e-4), dot(-way, aim.xyz));
+    }
+    if (much > 0.0 && float(n) == view.shadow_lamp) much *= reached(at, normal, view, shadow);
+    return shine.xyz * much;
+}
+
+// A body in the light of its room. `base` is its colour, `glare` is what lies over it even where it is see-through.
+static float3 lit_body(float3 base, float3 at, float3 normal, float3 eye, float hue, thread float3 &glare, constant ViewSettings &view, texture2d<float> shadow, constant SolidSettings &set) {
+    int made = int(view.made), count = int(view.lamp_count);
+    float across = saturate(dot(normal, eye)), rough = clamp(view.rough, 0.04, 1.0), metal = view.metal;
+    if (made == MADE_GLASS) metal = 0.0;
+    float3 first = mix(float3(0.04, 0.04, 0.04), base, metal), sum = 0.0;
+    float a = rough * rough, a2 = a * a, k = (rough + 1.0) * (rough + 1.0) / 8.0;
+    glare = 0.0;
+    for (int n = 0; n < max(count, 1); n++) {
+        float3 way = normalize(float3(view.lamp_x, view.lamp_y, view.lamp_z)), light = float3(1.0, 1.0, 1.0);
+        if (count > 0) light = lit_by(n, at, normal, way, view, shadow);
+        float falls = saturate(dot(normal, way));
+        float3 between = normalize(way + eye);
+        float face = saturate(dot(normal, between));
+        if (made == MADE_TOON) {
+            // Three even shades and one hard highlight.
+            float peak = max(light.x, max(light.y, light.z)), shade = floor(saturate(falls * min(peak, 1.0)) * 2.99 + 0.35) / 3.0;
+            sum += base * light / max(min(peak, 1.0), 1e-3) * shade;
+            glare += light * smoothstep(0.0, 0.02, pow(face, 8.0 + 180.0 * (1.0 - rough)) - 0.5) * 0.7 * (1.0 - view.rough);
+            continue;
+        }
+        float rounded = face * face * (a2 - 1.0) + 1.0, spread = a2 / (rounded * rounded);
+        float shown = 1.0 / ((across * (1.0 - k) + k) * (falls * (1.0 - k) + k));
+        float3 mirrored = first + (1.0 - first) * pow(1.0 - saturate(dot(between, eye)), 5.0);
+        glare += min(spread * shown * 0.25, 40.0) * mirrored * falls * light * 0.32;
+        sum += base * (1.0 - metal) * falls * light;
+    }
+    sum += base * (made == MADE_TOON ? 1.0 : 1.0 - metal) * view.ambient * (0.75 + 0.25 * normal.y);
+    if (made == MADE_REAL || made == MADE_GLASS) {
+        float3 edge_on = first + (max(float3(1.0 - rough, 1.0 - rough, 1.0 - rough), first) - first) * pow(1.0 - across, 5.0);
+        glare += studio(reflect(-eye, normal), rough) * edge_on * view.ambient * 3.0;
+    }
+    glare += paint(0.7, hue + 0.12, set.colour) * pow(1.0 - across, 3.0) * view.rim + base * view.glow;
+    if (made == MADE_TOON) { float ink = smoothstep(0.2, 0.3, across); sum *= ink; glare *= ink; }
+    return sum;
+}
+
 fragment half4 solid_fragment(SolidVertex in [[stage_in]], bool front [[front_facing]], constant ViewSettings &view [[buffer(1)]], constant SolidSettings &set [[buffer(2)]],
-                              texture2d<half> drawing [[texture(0)]]) {
+                              texture2d<half> drawing [[texture(0)]], texture2d<float> shadow [[texture(1)]]) {
     constexpr sampler tiled(filter::linear, address::repeat);
     float3 base = paint(set.light, in.hue, set.colour);
     float3 normal = normalize(in.normal), eye = normalize(in.eye);
     float2 uv = in.uv;
     // The back of a card shows its picture the right way round too.
     if (dot(normal, eye) < 0.0) { normal = -normal; uv.x = 1.0 - uv.x; }
-    float cover = 1.0;
     float3 own = 0.0; // light of its own
     if (set.taken > 0.5) {
         half4 c = drawing.sample(tiled, uv);
@@ -112,6 +207,22 @@ fragment half4 solid_fragment(SolidVertex in [[stage_in]], bool front [[front_fa
     float shine = pow(saturate(dot(normal, normalize(lamp + eye))), 48.0) * (set.taken > 0.5 ? 0.2 : 0.6), rim = pow(1.0 - saturate(dot(normal, eye)), 3.0);
     float3 color = base * max(lit, 0.05) + own + shine + paint(0.7, in.hue + 0.12, set.colour) * rim * 0.45;
 
+    // Clear bodies let what is behind them through; 0 is light that covers nothing.
+    float cover_now = 1.0;
+    float3 glare = 0.0;
+    int made = int(view.made);
+    if (made == MADE_HOLOGRAM) {
+        float scan = 0.6 + 0.4 * sin(in.position.y * set.pixel * 1.1 + view.phase * 2.0 * PI), edge_on = pow(1.0 - saturate(dot(normal, eye)), 1.6);
+        color = ((base + own) * (0.12 + 0.5 * view.glow) + paint(min(set.light + 0.1, 1.0), in.hue, set.colour) * edge_on * 1.3) * scan * (1.0 - view.clear * 0.8);
+        cover_now = 0.0;
+    } else if (made > 0 || view.lamp_count > 0.5) {
+        color = lit_body(base, -in.eye, normal, eye, in.hue, glare, view, shadow, set);
+        if (made == 0) glare += own;
+        cover_now = 1.0 - view.clear;
+        if (made == MADE_GLASS) cover_now = saturate(cover_now * 0.3 + 0.7 * pow(1.0 - saturate(dot(normal, eye)), 3.0));
+        color = color * cover_now + glare;
+    }
+
     // How far the nearest edge is, in points.
     float3 high = set.pixel / max(fwidth(in.across), 1e-5), far = in.across * high; // `high` is its triangle
     far = mix(float3(1e4), far, in.shows);
@@ -123,10 +234,10 @@ fragment half4 solid_fragment(SolidVertex in [[stage_in]], bool front [[front_fa
     float haze = exp(-view.fog * max(in.depth - view.fog_from, 0.0));
     switch (int(set.look)) {
         case LINES_LOOK: return half4(half3((glow + own) * haze), 0.0h);
-        case BOTH_LOOK: color = color * (set.taken > 0.5 ? 0.9 : 0.22) + glow; break;
+        case BOTH_LOOK: color = color * (set.taken > 0.5 || made > 0 ? 0.9 : 0.22) + glow; break;
         default: break;
     }
-    return half4(half3(color * haze), half(cover));
+    return half4(half3(color * haze), half(cover_now));
 }
 
 struct WaySettings { float travel, turn, twist, bend, sides, rings, lanes, lines; };

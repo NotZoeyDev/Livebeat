@@ -5,7 +5,7 @@
 #import <os/lock.h>
 #import <simd/simd.h>
 
-enum { CUBE, BALL, RING, PYRAMID, GEM, CARD, MADE, MOST_TRIANGLES = 600000 };
+enum { CUBE, BALL, RING, PYRAMID, GEM, CARD, FLOOR, MADE, MOST_TRIANGLES = 600000 };
 static const float SAME_PLANE = 0.9976f; // cosine of 4 degrees: a line between flatter neighbours is no edge
 
 static struct {
@@ -102,6 +102,12 @@ static NSMutableData *make_body(int which) {
             for (int i = 0; i < 20; i++) add_face(to, (simd_float3[3]){simd_normalize(p[faces[i][0]]), simd_normalize(p[faces[i][1]]), simd_normalize(p[faces[i][2]])}, 3);
             break;
         }
+        case FLOOR:
+            add_surface(to, 10, 10, 1, ^(float u, float v, simd_float3 *normal) {
+                *normal = simd_make_float3(0, 1, 0);
+                return simd_make_float3((u * 2 - 1) * 5, 0, (v * 2 - 1) * 5);
+            });
+            break;
         default:
             add_surface(to, 1, 1, 1, ^(float u, float v, simd_float3 *normal) {
                 *normal = simd_make_float3(0, 0, 1);

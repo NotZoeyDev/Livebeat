@@ -89,6 +89,8 @@ static struct {
     Cloud clouds[VIZ_CLOUDS]; // particles, made when a node first has some
     Picture many; // the bodies before their edges are smoothed
     ID3D11DepthStencilView *many_depth;
+    Picture shadow; // how far the light of a lamp gets, made when one first throws a shadow
+    ID3D11DepthStencilView *shadow_depth;
     Picture low; // shaders at less than full size draw here first
     Picture sound, target, black, clear, letters;
     Picture cue; // the scene being prepared, made when there first is one
@@ -466,7 +468,7 @@ static bool make_resources(const char *name, uint32_t width, uint32_t height) {
     bool ok = true;
     // These go by the canvas and not by the output's size, so light spreads as far in any.
     for (int i = 0; i < BLOOM_LEVELS; i++) ok = ok && picture_make(&viz.bloom[i], SCENE_FORMAT, CANVAS_WIDTH >> (i + 1), CANVAS_HEIGHT >> (i + 1), FOR_DRAWING, NULL, 0);
-    for (int i = 0; i < PLACES; i++) ok = ok && (viz.settings[i] = make_buffer(96, 0, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC));
+    for (int i = 0; i < PLACES; i++) ok = ok && (viz.settings[i] = make_buffer(ROOM_FLOATS * sizeof(float), 0, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC));
     ok = ok && (viz.uniforms = make_buffer(sizeof(VizFrame), 0, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC));
     ok = ok && (viz.shapes = make_buffer(viz.max_shapes * sizeof(VizShape), sizeof(VizShape), D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DYNAMIC));
     ok = ok && SUCCEEDED(ID3D11Device_CreateShaderResourceView(win.device, (ID3D11Resource *)viz.shapes, NULL, &viz.shapes_view));
@@ -606,6 +608,8 @@ void viz_close(void) {
     }
     picture_free(&viz.many);
     RELEASE(viz.many_depth);
+    picture_free(&viz.shadow);
+    RELEASE(viz.shadow_depth);
     Picture *rest[] = {&viz.low, &viz.sound, &viz.target, &viz.black, &viz.clear, &viz.letters, &viz.cue};
     for (size_t i = 0; i < COUNT(rest); i++) picture_free(rest[i]);
     for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
@@ -791,8 +795,9 @@ typedef struct {
     ID3D11PixelShader *shaders[VIZ_SHADERS];
     Picture slots[VIZ_SLOTS]; // the images and media held, the others only borrowed
     float screens;
-    float more[8]; // of the last VIZ_MORE
-    float view[24]; // the room bodies are in now, the last 8 for where one is
+    float more[16]; // of the last VIZ_MORE, and of the one before
+    float view[ROOM_FLOATS]; // the room bodies are in now, `ViewSettings` in the shader
+    float dark[ROOM_FLOATS]; // the same room as the lamp with a shadow sees it
     bool in_room; // whether one is in it already
 } Frame;
 
@@ -1009,8 +1014,50 @@ static bool make_many(void) {
     return SUCCEEDED(hr);
 }
 
-// The settings are `ViewSettings` in the shader: 8 of VIZ_SPACE, 8 of the VIZ_MORE before it and 8 of the one before the
-// body. Its own: hue, rainbow, colour, light, width of the lines, look, how many, stagger.
+// Begins the shadow of a lamp anew.
+static void begin_shadow(Frame *frame, const VizPass *pass) {
+    if (!viz.shadow_depth) {
+        ID3D11Texture2D *texture = NULL;
+        const D3D11_TEXTURE2D_DESC wanted = {.Width = SHADOW_SIZE, .Height = SHADOW_SIZE, .MipLevels = 1, .ArraySize = 1, .Format = DXGI_FORMAT_R32_TYPELESS, .SampleDesc.Count = 1, .BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE};
+        const D3D11_DEPTH_STENCIL_VIEW_DESC depth = {.Format = DXGI_FORMAT_D32_FLOAT, .ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D};
+        if (SUCCEEDED(ID3D11Device_CreateTexture2D(win.device, &wanted, NULL, &texture)) && picture_view(&viz.shadow, texture, DXGI_FORMAT_R32_FLOAT))
+            ID3D11Device_CreateDepthStencilView(win.device, (ID3D11Resource *)texture, &depth, &viz.shadow_depth);
+        RELEASE(texture);
+        if (!viz.shadow_depth) {
+            picture_free(&viz.shadow);
+            return;
+        }
+    }
+    room_from_lamp(frame->dark, pass->set, frame->more);
+    memcpy(frame->view + SHADOW_AT, frame->more + 8, 8 * sizeof(float));
+    memcpy(frame->view + SHADOW_AT + 8, frame->more, 8 * sizeof(float));
+    ID3D11DeviceContext_ClearDepthStencilView(DC, viz.shadow_depth, D3D11_CLEAR_DEPTH, 1.0f, 0);
+}
+
+// Draws how far a body is from the lamp, and nothing else.
+static void draw_shadow(Frame *frame, const VizPass *pass) {
+    if (frame->view[SHADOW_LAMP] < 0) return;
+    uint32_t corners = 0;
+    ID3D11ShaderResourceView *body = body_corners(pass->first, &corners);
+    if (body && pass->count > 0) {
+        float set[11] = {0};
+        memcpy(set, pass->set, sizeof pass->set);
+        set[10] = (float)(pass->second >> 2);
+        memcpy(frame->dark + PLACE_AT, frame->more, sizeof pass->set);
+        begin_pass(NULL, viz.shadow_depth, SHADOW_SIZE, SHADOW_SIZE, false);
+        set_constants(viz.settings[SET_PLACE], set, sizeof set);
+        set_constants(viz.settings[MORE_PLACE], frame->dark, sizeof frame->dark);
+        ID3D11DeviceContext_VSSetShaderResources(DC, AT_SHAPES, 1, &body);
+        ID3D11DeviceContext_OMSetDepthStencilState(DC, viz.nearest, 0);
+        set_state(SOLID_VERTEX, NULL, false, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11DeviceContext_DrawInstanced(DC, corners, pass->count, 0, 0);
+        ID3D11DeviceContext_OMSetDepthStencilState(DC, viz.no_depth, 0);
+        ID3D11DeviceContext_OMSetRenderTargets(DC, 0, NULL, NULL);
+    }
+    RELEASE(body);
+}
+
+// The settings are `ViewSettings` in the shader, gathered from the passes before. Its own: hue, rainbow, colour, light, width of the lines, look, how many, stagger.
 static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target) {
     uint32_t corners = 0;
     ID3D11ShaderResourceView *body = body_corners(pass->first, &corners);
@@ -1024,8 +1071,10 @@ static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target
     set[8] = (float)(pass->second & 1);
     set[9] = (float)CANVAS_HEIGHT / (float)viz.height;
     set[10] = (float)(pass->second >> 2);
-    memcpy(frame->view + 16, frame->more, sizeof frame->more);
-    const bool lines_only = pass->set[5] == 1.0f;
+    memcpy(frame->view + PLACE_AT, frame->more, sizeof pass->set);
+    memcpy(frame->view + MATERIAL_AT, frame->more + 8, 7 * sizeof(float));
+    // Lines and clear bodies hide nothing behind them.
+    const bool lines_only = pass->set[5] == 1.0f || is_clear(frame->view);
     begin_pass(viz.many.target, viz.many_depth, viz.width, viz.height, !frame->in_room);
     if (!frame->in_room) ID3D11DeviceContext_ClearDepthStencilView(DC, viz.many_depth, D3D11_CLEAR_DEPTH, 1.0f, 0);
     frame->in_room = true;
@@ -1033,6 +1082,7 @@ static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target
     set_constants(viz.settings[MORE_PLACE], frame->view, sizeof frame->view);
     ID3D11DeviceContext_VSSetShaderResources(DC, AT_SHAPES, 1, &body);
     read_picture(0, &frame->slots[pass->source]);
+    read_picture(1, &viz.shadow);
     ID3D11DeviceContext_OMSetDepthStencilState(DC, lines_only ? viz.all : viz.nearest, 0);
     set_state(SOLID_VERTEX, viz.fragments[SOLID], lines_only, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     if (body && pass->count > 0) ID3D11DeviceContext_DrawInstanced(DC, corners, pass->count, 0, 0);
@@ -1048,15 +1098,28 @@ static void run_pass(Frame *frame, const VizPass *pass) {
     if (finishing && pass->target && !viz.cue.view) return;
     if (pass->kind == VIZ_STIR) return stir(frame, pass);
     if (pass->kind == VIZ_MORE) {
-        memcpy(frame->more, pass->set, sizeof frame->more);
+        memcpy(frame->more + 8, frame->more, sizeof pass->set);
+        memcpy(frame->more, pass->set, sizeof pass->set);
         return;
     }
     if (pass->kind == VIZ_SPACE) {
         memcpy(frame->view, pass->set, sizeof pass->set);
-        memcpy(frame->view + 8, frame->more, sizeof frame->more);
+        memcpy(frame->view + 8, frame->more, sizeof pass->set);
+        frame->view[LAMP_COUNT] = 0;
+        frame->view[SHADOW_LAMP] = -1;
         frame->in_room = false;
         return;
     }
+    if (pass->kind == VIZ_LAMP) {
+        const int n = (int)frame->view[LAMP_COUNT];
+        if (n >= MOST_LAMPS) return;
+        memcpy(frame->view + LAMPS + n * 16, pass->set, sizeof pass->set);
+        memcpy(frame->view + LAMPS + n * 16 + 8, frame->more, sizeof pass->set);
+        frame->view[LAMP_COUNT] = (float)(n + 1);
+        return;
+    }
+    if (pass->kind == VIZ_DARK) return begin_shadow(frame, pass);
+    if (pass->kind == VIZ_SHADE) return draw_shadow(frame, pass);
     if (!finishing && (pass->target < VIZ_FIRST_PICTURE || pass->target >= VIZ_SLOTS)) return;
     const Picture *target = finishing ? (pass->target ? &viz.cue : &viz.target) : &viz.pictures[pass->target - VIZ_FIRST_PICTURE];
     if (pass->kind == VIZ_DRAW) return draw_shapes(frame, pass, target);

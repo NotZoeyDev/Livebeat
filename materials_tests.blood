@@ -1,0 +1,113 @@
+/// Lights, shadows and materials in the rooms of 3D scenes.
+namespace livebeat
+
+/// Three bodies on a floor in a 3D scene on the output: 1 to 3, the floor 4, the scene 5 and the output 6.
+priv fn lit_room(kinds: [Kind]) -> Graph fails { GraphError } {
+    let g = Graph {}
+    for kind in ["3d shape", "3d shape", "3d shape", "3d shape", "3d scene", "output"] { let _ = g.add(kind, 0.0, 0.0) }
+    for i in 1u64..5 { g.set_word(i, "look", "solid"); wire(mut g, kinds, i, OBJECT, 5, "$i")? }
+    g.set_word(4, "shape", "floor")
+    g.set_knob(1, "z", .Some("-4"))
+    g.set_knob(2, "x", .Some("2"))
+    g.set_knob(3, "z", .Some("3"))
+    g.set_knob(5, "orbit", .Some("0.1"))
+    wire(mut g, kinds, 5, DRAWING, 6, "drawing")?
+    g
+}
+
+test "lights come after the camera, the first sun or spot throws a shadow, and the floor throws none" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let g = lit_room(kinds)?
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        run_with_bodies(mut s, g)
+        assert passes_like(mut s, .Lamp).is_empty() && passes_like(mut s, .Shade).is_empty()
+        let (lamp, sun) = (g.add(LAMP_NODE, 0.0, 0.0), g.add(LAMP_NODE, 0.0, 0.0))
+        g.set_word(lamp, "kind", "lamp")
+        wire(mut g, kinds, lamp, LIGHT_OUT, 5, "5")?
+        wire(mut g, kinds, sun, LIGHT_OUT, 5, "6")?
+        run_with_bodies(mut s, g)
+        let all = passes_of(mut s, 1.0)
+        let order = [p.kind for p in all if p.kind is .Space | .Lamp | .Dark | .Shade | .Solid]
+        assert order == [PassKind.Space, .Lamp, .Lamp, .Dark, .Shade, .Shade, .Shade, .Solid, .Solid, .Solid, .Solid]
+        // The sun is the second light, and sees everything the same size.
+        let dark = all.find_index { p => p.kind == .Dark } ?? 0
+        assert all[dark - 1].kind == .More && all[dark - 1].f == 1.0 && all[dark - 1].g == 1.0
+        // The way from the camera to the light is the same as going through the room.
+        let i = s.step_of(5) ?? 0
+        let v = room_view(s, i, 1.0)
+        let .Some(l) = light_sight(s, i, s.step_of(sun) ?? 0) else { assert false; return }
+        for p in [(0.0f32, 0.0f32, 0.0f32), (2.0, 1.0, -4.0), (-3.0, 0.5, 2.0)] {
+            let (c, there) = (v.seen(p), l.seen(p))
+            let (one, two) = (all[dark - 2], all[dark - 1])
+            assert near3((one.a * c.0 + one.b * c.1 + one.c * c.2 + one.d, one.e * c.0 + one.f * c.1 + one.g * c.2 + one.h, two.a * c.0 + two.b * c.1 + two.c * c.2 + two.d), there)
+            // All of it is in the picture, in front of the light.
+            assert (there.0 * l.lens).abs() <= 1.0 && (there.1 * l.lens).abs() <= 1.0 && there.2 < 0.0
+        }
+        g.set_word(sun, "shadow", "off")
+        run_with_bodies(mut s, g)
+        assert passes_like(mut s, .Lamp).len() == 2 && passes_like(mut s, .Dark).is_empty()
+        // A skipped light is dark, and no more than eight shine.
+        g.set_knob(sun, SKIP, .Some("1"))
+        run_with_bodies(mut s, g)
+        assert passes_like(mut s, .Lamp).len() == 1
+        for n in 7u64..20 { let more = g.add(LAMP_NODE, 0.0, 0.0); wire(mut g, kinds, more, LIGHT_OUT, 5, "$n")? }
+        run_with_bodies(mut s, g)
+        assert passes_like(mut s, .Lamp).len() == MOST_LAMPS && passes_like(mut s, .Dark).len() == 1
+        for i in 0u64..5 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
+    }
+}
+
+test "clear bodies come after the solid ones, the farthest first, and throw no shadow" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let g = lit_room(kinds)?
+        let (glass, sun) = (g.add("3d material", 0.0, 0.0), g.add(LAMP_NODE, 0.0, 0.0))
+        g.set_word(glass, "made of", "glass")
+        for body in [3u64, 1] { wire(mut g, kinds, glass, MATERIAL, body, MATERIAL)? }
+        wire(mut g, kinds, sun, LIGHT_OUT, 5, "5")?
+        g.set_knob(5, "orbit", .Some("0"))
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        run_with_bodies(mut s, g)
+        let all = passes_of(mut s, 1.0)
+        // Each has its material and its place in the two passes before.
+        let depths = [(all[i - 1].c, all[i - 2].f) for i in 2..all.len() if all[i].kind == .Solid]
+        assert depths == [(0.0f32, 0.0f32), (0.0, 0.0), (-4.0, 2.0), (3.0, 2.0)]
+        assert [p for p in all if p.kind == .Shade].len() == 1 && all[all.len() - 1].kind == .Finish
+        let bodies = [p for p in all if p.kind == .Solid]
+        assert [p for p in bodies if p.second & 2 == 2].len() == 1 && bodies[3].second & 2 == 2
+        // Real again, but half clear.
+        g.set_word(glass, "made of", "real")
+        g.set_knob(glass, "clear", .Some("0.5"))
+        run_with_bodies(mut s, g)
+        assert passes_like(mut s, .Shade).len() == 1
+        g.set_knob(glass, "clear", .Some("0"))
+        run_with_bodies(mut s, g)
+        assert passes_like(mut s, .Shade).len() == 3
+        // Left out, a material leaves its bodies as they are without one.
+        g.set_knob(glass, SKIP, .Some("1"))
+        run_with_bodies(mut s, g)
+        let plain = passes_of(mut s, 1.0)
+        assert [plain[i - 2].f for i in 2..plain.len() if plain[i].kind == .Solid].all { made => made == 0.0 }
+    }
+}
+
+test "a spot sees what it shines at, and one that shines at itself shines down" {
+    let v = (Sight { x: 3.0, y: 5.0, z: 4.0, distance: 0.0 }).aimed((0.0, 0.0, 0.0))
+    let .Some(p) = v.shows((0.0, 0.0, 0.0)) else { assert false; return }
+    assert p.0.abs() < 0.001 && p.1.abs() < 0.001
+    assert near3(aim_of([3.0, 5.0, 4.0, 3.0, 5.0, 4.0]), (0.0, -1.0, 0.0)) && near3(aim_of([0.0, 5.0, 0.0, 0.0, 0.0, 0.0]), (0.0, -1.0, 0.0))
+}
+
+test "materials and lights only go where they fit, and an agent need not name their inputs" {
+    let kinds = built_in_kinds()
+    let g = lit_room(kinds)?
+    let (stuff, sun, text) = (g.add("3d material", 0.0, 0.0), g.add(LAMP_NODE, 0.0, 0.0), g.add("text", 0.0, 0.0))
+    for (from, output, to, input) in [(stuff, MATERIAL, 5u64, "5"), (stuff, MATERIAL, 1, "drawing"), (text, DRAWING, 1, MATERIAL), (sun, LIGHT_OUT, 1, MATERIAL), (sun, LIGHT_OUT, 6, "drawing")] {
+        assert try { wire(mut g, kinds, from, output, to, input)?; false } catch { GraphError { .. } => true }
+    }
+    let shape = kind_named(kinds, "3d shape")
+    assert shape is .Some(k) && input_of(g, k, 1, "")? == DRAWING
+}

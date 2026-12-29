@@ -5,7 +5,7 @@ namespace livebeat
 
 /// The twin of `VizPass` in `native/viz.h`.
 @repr(u32) @derive(Copy, Show, Eq)
-pub enum PassKind { Draw, Trails, Glow, Vignette, Mask, Shader, Finish, Blend, Colour, Kaleidoscope, Blur, Split, Mirror, Glitch, Gradient, Stir, Sparks, More, Space, Solid, Tunnel, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Feedback }
+pub enum PassKind { Draw, Trails, Glow, Vignette, Mask, Shader, Finish, Blend, Colour, Kaleidoscope, Blur, Split, Mirror, Glitch, Gradient, Stir, Sparks, More, Space, Lamp, Dark, Shade, Solid, Tunnel, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Feedback }
 
 @repr(C) @derive(Copy, Show)
 pub struct Pass {
@@ -38,7 +38,7 @@ priv const CLOUDS: u64 = 8
 /// Where particles are born when a drawing comes in, after the choices of "from".
 priv const FROM_DRAWING: u32 = 4
 priv const NONE: u64 = std.u64.MAX
-priv const MAX_PASSES: u64 = 512
+priv const MAX_PASSES: u64 = 1024
 /// Long enough for a frame that is far too heavy to hold up the ones after it.
 priv const TRIAL: u64 = 10
 /// How long the cue stands still after costing the show a frame, in frames: at first and at most.
@@ -956,7 +956,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
 }
 
 /// Whether a step only shows in the room of a 3D scene.
-priv fn Step.is_apart(t: Step) -> bool { t.job == .Eye || t.job is .Solid | .Model && !t.flat }
+priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material || t.job is .Solid | .Model && !t.flat }
 
 /// Draws the steps of the show, or all the others.
 priv fn draw_steps(mut s: Player, live: bool, music: stage.Music, seconds: f32) needs { Renderer } {
@@ -1563,8 +1563,8 @@ priv fn run_effect(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
         if s.steps[i].slot == NONE { return }
     }
     if job == .Particles { return run_particles(mut s, i, shapes, target, seconds) }
-    if job is .Solid | .Model { return run_body(mut s, i, target) }
-    if job == .Space { return run_room(mut s, i, target, music.time) }
+    if job is .Solid | .Model { return run_body(mut s, i, target, music.beat) }
+    if job == .Space { return run_room(mut s, i, target, music) }
     if job == .Tunnel { return run_tunnel(mut s, i, shapes, target) }
     let has_input = shapes.count > 0
     let source = if job == .Gradient || (job == .Shader && !has_input) { 0u32 } else { as_picture(mut s, shapes, GATHER) }
