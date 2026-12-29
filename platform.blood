@@ -14,7 +14,7 @@ pub const COMMAND: str = if ON_MAC { "Command" } else { "Ctrl" }
 /// `native/win/audio.c` and `native/linux/audio.c`); a Mac needs a virtual cable for that.
 pub const FIRST_INPUT: str = if ON_MAC { "BlackHole 2ch" } else { "What this PC plays" }
 /// The models `native/mac/mesh.m`, `native/win/mesh.c` and `native/linux/mesh.c` read.
-pub const MODEL_FILES: str = if ON_MAC { "obj, stl, ply, usdz or abc" } else { "obj, stl or ply" }
+pub const MODEL_FILES: str = if ON_MAC { "fbx, gltf, glb, obj, stl, ply, usdz or abc" } else { "fbx, gltf, glb, obj, stl or ply" }
 /// How the libraries of nodes end.
 pub const LIBRARY_END: str = if ON_WINDOWS { ".dll" } else if ON_LINUX { ".so" } else { ".dylib" }
 

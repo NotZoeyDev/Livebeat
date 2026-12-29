@@ -93,6 +93,7 @@ vendor=native/vendor
 place $vendor/include/glslang/LICENSE.txt "$inside/licenses/glslang.txt"
 place $vendor/include/spirv_cross/LICENSE "$inside/licenses/SPIRV-Cross.txt"
 place $vendor/syphon/License.txt "$inside/licenses/Syphon.txt"
+place native/model/LICENSES.txt "$inside/licenses/3D models.txt"
 home_of_blood=$(dirname "$(realpath "$BLOOD")")
 for name in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
   if [ -f "$home_of_blood/$name" ]; then place "$home_of_blood/$name" "$inside/licenses/Blood ${name%.*}.txt"; fi

@@ -36,7 +36,7 @@ enum { PREVIEWS = 4, FRAMES_IN_FLIGHT = 3, GPU_SAMPLES = 4096, SOUND_WIDTH = 512
 enum { SCENE_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT, SCREEN_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM };
 // The places in scene.hlsl.
 enum { AT_SHAPES = 8, AT_LETTERS, AT_SHOWN, VIEWS };
-enum { SET_PLACE, MORE_PLACE, DRAW_PLACE, PLACES };
+enum { SET_PLACE, MORE_PLACE, DRAW_PLACE, BONE_PLACE, PLACES };
 
 static const float FRAME_BUDGET = 0.93f; // of the time a frame lasts
 
@@ -468,7 +468,7 @@ static bool make_resources(const char *name, uint32_t width, uint32_t height) {
     bool ok = true;
     // These go by the canvas and not by the output's size, so light spreads as far in any.
     for (int i = 0; i < BLOOM_LEVELS; i++) ok = ok && picture_make(&viz.bloom[i], SCENE_FORMAT, CANVAS_WIDTH >> (i + 1), CANVAS_HEIGHT >> (i + 1), FOR_DRAWING, NULL, 0);
-    for (int i = 0; i < PLACES; i++) ok = ok && (viz.settings[i] = make_buffer(ROOM_FLOATS * sizeof(float), 0, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC));
+    for (int i = 0; i < PLACES; i++) ok = ok && (viz.settings[i] = make_buffer((i == BONE_PLACE ? MOST_BONES * BONE_FLOATS : ROOM_FLOATS) * sizeof(float), 0, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC));
     ok = ok && (viz.uniforms = make_buffer(sizeof(VizFrame), 0, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC));
     ok = ok && (viz.shapes = make_buffer(viz.max_shapes * sizeof(VizShape), sizeof(VizShape), D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DYNAMIC));
     ok = ok && SUCCEEDED(ID3D11Device_CreateShaderResourceView(win.device, (ID3D11Resource *)viz.shapes, NULL, &viz.shapes_view));
@@ -795,7 +795,7 @@ typedef struct {
     ID3D11PixelShader *shaders[VIZ_SHADERS];
     Picture slots[VIZ_SLOTS]; // the images and media held, the others only borrowed
     float screens;
-    float more[16]; // of the last VIZ_MORE, and of the one before
+    float more[24]; // of the last VIZ_MORE, and of the two before
     float view[ROOM_FLOATS]; // the room bodies are in now, `ViewSettings` in the shader
     float dark[ROOM_FLOATS]; // the same room as the lamp with a shadow sees it
     bool in_room; // whether one is in it already
@@ -1014,6 +1014,18 @@ static bool make_many(void) {
     return SUCCEEDED(hr);
 }
 
+// Hands the bones of a model at this moment to the shader, and says whether it has any. The pose is `at` floats into
+// what came before.
+static bool put_bones(Frame *frame, const Body *body, const VizPass *pass, int at) {
+    static const float still[8] = {-1, 0, -1};
+    const Model *model = body ? body->model : NULL;
+    if (!model || model->bone_count == 0) return false;
+    float bones[MOST_BONES * BONE_FLOATS] = {0};
+    model_pose(model, pass->second & HAS_POSE ? frame->more + at : still, bones);
+    set_constants(viz.settings[BONE_PLACE], bones, sizeof bones);
+    return true;
+}
+
 // Begins the shadow of a lamp anew.
 static void begin_shadow(Frame *frame, const VizPass *pass) {
     if (!viz.shadow_depth) {
@@ -1037,40 +1049,40 @@ static void begin_shadow(Frame *frame, const VizPass *pass) {
 // Draws how far a body is from the lamp, and nothing else.
 static void draw_shadow(Frame *frame, const VizPass *pass) {
     if (frame->view[SHADOW_LAMP] < 0) return;
-    uint32_t corners = 0;
-    ID3D11ShaderResourceView *body = body_corners(pass->first, &corners);
+    Body *body = body_hold(pass->first);
     if (body && pass->count > 0) {
-        float set[11] = {0};
+        float set[BODY_FLOATS] = {0};
         memcpy(set, pass->set, sizeof pass->set);
-        set[10] = (float)(pass->second >> 2);
+        set[ARRANGED] = (float)(pass->second >> 2 & 7);
+        set[IS_POSED] = (float)put_bones(frame, body, pass, 8);
         memcpy(frame->dark + PLACE_AT, frame->more, sizeof pass->set);
         begin_pass(NULL, viz.shadow_depth, SHADOW_SIZE, SHADOW_SIZE, false);
         set_constants(viz.settings[SET_PLACE], set, sizeof set);
         set_constants(viz.settings[MORE_PLACE], frame->dark, sizeof frame->dark);
-        ID3D11DeviceContext_VSSetShaderResources(DC, AT_SHAPES, 1, &body);
+        set_draw(0, 0, 0);
+        ID3D11DeviceContext_VSSetShaderResources(DC, AT_SHAPES, 1, &body->view);
         ID3D11DeviceContext_OMSetDepthStencilState(DC, viz.nearest, 0);
         set_state(SOLID_VERTEX, NULL, false, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        ID3D11DeviceContext_DrawInstanced(DC, corners, pass->count, 0, 0);
+        ID3D11DeviceContext_DrawInstanced(DC, body->corners, pass->count, 0, 0);
         ID3D11DeviceContext_OMSetDepthStencilState(DC, viz.no_depth, 0);
         ID3D11DeviceContext_OMSetRenderTargets(DC, 0, NULL, NULL);
     }
-    RELEASE(body);
+    body_drop(body);
 }
 
 // The settings are `ViewSettings` in the shader, gathered from the passes before. Its own: hue, rainbow, colour, light, width of the lines, look, how many, stagger.
 static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target) {
-    uint32_t corners = 0;
-    ID3D11ShaderResourceView *body = body_corners(pass->first, &corners);
+    Body *body = body_hold(pass->first);
     if (!make_many()) {
         begin_on(target, true);
-        RELEASE(body);
+        body_drop(body);
         return;
     }
-    float set[11];
+    float set[BODY_FLOATS] = {0};
     memcpy(set, pass->set, sizeof pass->set);
-    set[8] = (float)(pass->second & 1);
-    set[9] = (float)CANVAS_HEIGHT / (float)viz.height;
-    set[10] = (float)(pass->second >> 2);
+    set[IS_TAKEN] = (float)(pass->second & 1);
+    set[PIXEL_IN_POINTS] = (float)CANVAS_HEIGHT / (float)viz.height;
+    set[ARRANGED] = (float)(pass->second >> 2 & 7);
     memcpy(frame->view + PLACE_AT, frame->more, sizeof pass->set);
     memcpy(frame->view + MATERIAL_AT, frame->more + 8, 7 * sizeof(float));
     // Lines and clear bodies hide nothing behind them.
@@ -1078,18 +1090,35 @@ static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target
     begin_pass(viz.many.target, viz.many_depth, viz.width, viz.height, !frame->in_room);
     if (!frame->in_room) ID3D11DeviceContext_ClearDepthStencilView(DC, viz.many_depth, D3D11_CLEAR_DEPTH, 1.0f, 0);
     frame->in_room = true;
-    set_constants(viz.settings[SET_PLACE], set, sizeof set);
-    set_constants(viz.settings[MORE_PLACE], frame->view, sizeof frame->view);
-    ID3D11DeviceContext_VSSetShaderResources(DC, AT_SHAPES, 1, &body);
-    read_picture(0, &frame->slots[pass->source]);
-    read_picture(1, &viz.shadow);
-    ID3D11DeviceContext_OMSetDepthStencilState(DC, lines_only ? viz.all : viz.nearest, 0);
-    set_state(SOLID_VERTEX, viz.fragments[SOLID], lines_only, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    if (body && pass->count > 0) ID3D11DeviceContext_DrawInstanced(DC, corners, pass->count, 0, 0);
+    if (body && pass->count > 0) {
+        set[IS_POSED] = (float)put_bones(frame, body, pass, 16);
+        set_constants(viz.settings[MORE_PLACE], frame->view, sizeof frame->view);
+        ID3D11DeviceContext_VSSetShaderResources(DC, AT_SHAPES, 1, &body->view);
+        read_picture(0, &frame->slots[pass->source]);
+        read_picture(1, &viz.shadow);
+        const Model *model = pass->second & IN_KNOB_COLOURS ? NULL : body->model;
+        // Glass and the like after what one sees through it.
+        for (int clear = 0; clear < (model ? 2 : 1); clear++) {
+            const bool over = lines_only || clear;
+            ID3D11DeviceContext_OMSetDepthStencilState(DC, over ? viz.all : viz.nearest, 0);
+            set_state(SOLID_VERTEX, viz.fragments[SOLID], over, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            for (uint32_t i = 0; i < (model ? model->part_count : 1); i++) {
+                const ModelPart *part = model ? &model->parts[i] : NULL;
+                if (part && part->clear != (clear == 1)) continue;
+                if (part) {
+                    set_part(set, part, set[IS_TAKEN] > 0);
+                    for (int k = 0; k < KINDS_OF_TEXTURE; k++) if (part->textures[k] >= 0 && (k != OF_COLOR || set[IS_TAKEN] == 0)) read_picture(k == OF_COLOR ? 0 : (uint32_t)k + 1, &body->textures[part->textures[k]]);
+                }
+                set_constants(viz.settings[SET_PLACE], set, sizeof set);
+                set_draw(part ? part->first : 0, 0, 0);
+                ID3D11DeviceContext_DrawInstanced(DC, part ? part->count : body->corners, pass->count, 0, 0);
+            }
+        }
+    }
     ID3D11DeviceContext_OMSetDepthStencilState(DC, viz.no_depth, 0);
     ID3D11DeviceContext_OMSetRenderTargets(DC, 0, NULL, NULL);
     if (pass->second & 2) ID3D11DeviceContext_ResolveSubresource(DC, (ID3D11Resource *)target->texture, 0, (ID3D11Resource *)viz.many.texture, 0, SCENE_FORMAT);
-    RELEASE(body);
+    body_drop(body);
 }
 
 static void run_pass(Frame *frame, const VizPass *pass) {
@@ -1098,7 +1127,7 @@ static void run_pass(Frame *frame, const VizPass *pass) {
     if (finishing && pass->target && !viz.cue.view) return;
     if (pass->kind == VIZ_STIR) return stir(frame, pass);
     if (pass->kind == VIZ_MORE) {
-        memcpy(frame->more + 8, frame->more, sizeof pass->set);
+        memmove(frame->more + 8, frame->more, 2 * sizeof pass->set);
         memcpy(frame->more, pass->set, sizeof pass->set);
         return;
     }

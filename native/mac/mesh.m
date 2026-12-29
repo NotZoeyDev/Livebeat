@@ -1,5 +1,6 @@
-// The bodies 3D nodes show: a few made here, and models read from files by Model I/O.
+// The bodies 3D nodes show: a few made here, and models read from files by ../model.c or Model I/O.
 #import "../viz.h"
+#import "../model.h"
 
 #import <ModelIO/ModelIO.h>
 #import <os/lock.h>
@@ -10,9 +11,15 @@ static const float SAME_PLANE = 0.9976f; // cosine of 4 degrees: a line between 
 
 static struct {
     os_unfair_lock lock;
-    id<MTLBuffer> corners[VIZ_MESHES];
+    VizBody *all[VIZ_MESHES];
     NSString *paths[VIZ_MESHES];
 } bodies = {.lock = OS_UNFAIR_LOCK_INIT};
+
+@implementation VizBody
+- (void)dealloc {
+    model_free(_model);
+}
+@end
 
 // --- Making -------------------------------------------------------------------------------
 
@@ -186,7 +193,7 @@ static NSMutableData *read_model(NSString *file) {
         return nil;
     }
     if (![MDLAsset canImportFileExtension:file.pathExtension.lowercaseString]) {
-        viz_fail("%s is no model macOS can read; use obj, stl, ply, usdz or abc", file.lastPathComponent.UTF8String);
+        viz_fail("%s is no model macOS can read; use fbx, gltf, glb, obj, stl, ply, usdz or abc", file.lastPathComponent.UTF8String);
         return nil;
     }
     MDLVertexDescriptor *layout = [MDLVertexDescriptor new];
@@ -237,15 +244,34 @@ static NSMutableData *read_model(NSString *file) {
     return to;
 }
 
-static uint64_t keep(int place, NSMutableData *data, NSString *path) {
+// Puts the pictures of a model where the GPU has them.
+static NSArray<id<MTLTexture>> *keep_pictures(Model *m) {
+    NSMutableArray *all = [NSMutableArray array];
+    for (uint32_t i = 0; i < m->texture_count; i++) {
+        const ModelTexture *t = &m->textures[i];
+        id<MTLTexture> made = viz_make_texture(t->is_color ? MTLPixelFormatRGBA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm, t->width, t->height, MTLStorageModeShared, true);
+        if (!made) return nil;
+        [made replaceRegion:MTLRegionMake2D(0, 0, t->width, t->height) mipmapLevel:0 withBytes:t->pixels bytesPerRow:t->width * 4];
+        if (made.mipmapLevelCount > 1) viz_fill_mips(made);
+        [all addObject:made];
+    }
+    model_let_go_of_pixels(m);
+    return all;
+}
+
+// Takes over `model`.
+static uint64_t keep(int place, NSMutableData *data, NSString *path, Model *model) {
     find_edges(data);
-    id<MTLBuffer> made = [viz_device() newBufferWithBytes:data.bytes length:data.length options:MTLResourceStorageModeShared];
-    if (!made) {
+    VizBody *made = [VizBody new];
+    made.model = model;
+    made.corners = [viz_device() newBufferWithBytes:data.bytes length:data.length options:MTLResourceStorageModeShared];
+    if (model) made.textures = keep_pictures(model);
+    if (!made.corners || (model && !made.textures)) {
         viz_fail("not enough memory for the model");
         return UINT64_MAX;
     }
     os_unfair_lock_lock(&bodies.lock);
-    bodies.corners[place] = made;
+    bodies.all[place] = made;
     bodies.paths[place] = path;
     os_unfair_lock_unlock(&bodies.lock);
     return (uint64_t)place;
@@ -254,7 +280,7 @@ static uint64_t keep(int place, NSMutableData *data, NSString *path) {
 uint64_t viz_body_make(uint32_t which) {
     @autoreleasepool {
         if (which >= MADE) return UINT64_MAX;
-        return bodies.corners[which] ? which : keep((int)which, make_body((int)which), @"");
+        return bodies.all[which] ? which : keep((int)which, make_body((int)which), @"", NULL);
     }
 }
 
@@ -275,8 +301,15 @@ uint64_t viz_model_load(const uint8_t *path, size_t path_len) {
             viz_fail("%d models are loaded already; remove one first", VIZ_MESHES - MADE);
             return UINT64_MAX;
         }
+        if (model_reads(file.fileSystemRepresentation)) {
+            Model *model = model_read(file.fileSystemRepresentation, MOST_TRIANGLES);
+            if (!model) return UINT64_MAX;
+            NSMutableData *data = [NSMutableData dataWithBytesNoCopy:model->corners length:model->count * sizeof(VizCorner) freeWhenDone:YES];
+            model->corners = NULL;
+            return keep(place, data, file, model);
+        }
         NSMutableData *data = read_model(file);
-        return data ? keep(place, data, file) : UINT64_MAX;
+        return data ? keep(place, data, file, NULL) : UINT64_MAX;
     }
 }
 
@@ -284,16 +317,21 @@ void viz_model_keep(uint64_t places) {
     os_unfair_lock_lock(&bodies.lock);
     for (int i = 0; i < VIZ_MESHES; i++) {
         if (places >> i & 1) continue;
-        bodies.corners[i] = nil;
+        bodies.all[i] = nil;
         bodies.paths[i] = nil;
     }
     os_unfair_lock_unlock(&bodies.lock);
 }
 
-id<MTLBuffer> viz_body(uint32_t place) {
+uint64_t viz_model_about(uint64_t place, uint8_t *out, size_t cap) {
+    VizBody *body = place < VIZ_MESHES ? viz_body((uint32_t)place) : nil;
+    return body ? model_about(body.model, out, cap) : 0;
+}
+
+VizBody *viz_body(uint32_t place) {
     if (place >= VIZ_MESHES) return nil;
     os_unfair_lock_lock(&bodies.lock);
-    id<MTLBuffer> body = bodies.corners[place];
+    VizBody *body = bodies.all[place];
     os_unfair_lock_unlock(&bodies.lock);
     return body;
 }

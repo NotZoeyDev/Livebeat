@@ -54,6 +54,7 @@ pub shareable extern service Renderer {
     fn shader_keep(places: u64) = "viz_shader_keep"
     fn body_make(which: u32) -> u64 = "viz_body_make"
     fn model_load(path: [u8]) -> u64 = "viz_model_load"
+    fn model_about(place: u64, mut out: [u8]) -> u64 = "viz_model_about"
     fn model_keep(places: u64) = "viz_model_keep"
     fn image_keep(slots: u64) = "viz_image_keep"
     fn image_aspect(slot: u64) -> f32 = "viz_image_aspect"

@@ -153,7 +153,10 @@ pub fn Graph.set_knob(mut g: Graph, id: u64, knob: str, formula: Option<str>) {
 }
 
 pub fn Graph.set_word(mut g: Graph, id: u64, word: str, value: str) {
-    if g.at(id) is .Some(i) { put_setting(mut g.nodes[i].words, word, .Some(value.clone())) }
+    let .Some(i) = g.at(id) else { return }
+    put_setting(mut g.nodes[i].words, word, .Some(value.clone()))
+    // Lines would hide the colours and pictures such a model comes with.
+    if g.nodes[i].kind == MODEL_NODE && word == "file" && brings_colours(value) && setting_in(g.nodes[i].words, "look") is .None { put_setting(mut g.nodes[i].words, "look", .Some("solid")) }
 }
 
 /// The formula of a knob: the one set, or the kind's own.

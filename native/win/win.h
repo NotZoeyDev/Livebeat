@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "../viz.h"
+#include "../model.h"
 
 #undef small // a type in the headers of remote calls
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -64,7 +65,9 @@ void media_receive(void); // render thread, with the context held: fetches new S
 
 // --- Models (mesh.c) ---
 // The corners of a body, held for the caller, and how many there are.
-ID3D11ShaderResourceView *body_corners(uint32_t place, uint32_t *count);
+typedef struct { LONG held; ID3D11Buffer *buffer; ID3D11ShaderResourceView *view; uint32_t corners; Model *model; Picture *textures; } Body; // `model` only for those that bring more than corners
+Body *body_hold(uint32_t place); // NULL when there is none
+void body_drop(Body *b);
 
 // --- Renderer (engine.c) ---
 const char *output_name(void); // what the Spout output is really called, empty without one

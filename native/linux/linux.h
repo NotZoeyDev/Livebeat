@@ -11,6 +11,7 @@
 #include <vulkan/vulkan.h>
 
 #include "../viz.h"
+#include "../model.h"
 
 #ifndef MIN
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -118,7 +119,7 @@ void share_submitted(void);
 bool share_has_clients(void);
 
 // --- Models (mesh.c) ---
-typedef struct { atomic_int held; Buffer buffer; uint32_t corners; } Body;
+typedef struct { atomic_int held; Buffer buffer; uint32_t corners; Model *model; Picture **textures; } Body; // `model` only for those that bring more than corners
 Body *body_hold(uint32_t place); // NULL when there is none
 void body_drop(Body *b);
 

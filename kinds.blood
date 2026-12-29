@@ -171,6 +171,15 @@ priv fn in_space(tumble: str) -> Vec<KnobKind> {
     ]
 }
 
+/// The same for a model, which may move.
+priv fn moving_body() -> Vec<KnobKind> {
+    let all = in_space("0")
+    all.push(knob("movement", "1", 0.0, 64.0, "which of its movements it makes; 1.5 is halfway from the first to the second, and 0 stands still"))
+    all.push(knob("beats", "0", 0.0, 256.0, "how long a movement takes; 0 is as long as it was made for"))
+    all.push(knob("position", "0", -10000.0, 10000.0, "how far on it is, in whole movements"))
+    all
+}
+
 priv fn anything(name: str, start: str, about: str) -> KnobKind { knob(name, start, -10000.0, 10000.0, about) }
 
 priv fn plain_kinds() -> Vec<Kind> {
@@ -346,7 +355,7 @@ priv fn plain_kinds() -> Vec<Kind> {
         }
         Kind {
             name: "3d model", group: "3D", about: "A model from a file: $MODEL_FILES. A drawing goes on it", job: .Model
-            drawings: [DRAWING.clone(), MATERIAL.clone()], words: ["file", "arrange", "look"], knobs: in_space("0")
+            drawings: [DRAWING.clone(), MATERIAL.clone()], words: ["file", "arrange", "look", "colours", "plays"], knobs: moving_body()
         }
         Kind {
             name: "3d scene", group: "3D", about: "One room for many 3D shapes and models, which hide each other. Connect their Object output, cameras and lights", job: .Space
@@ -669,6 +678,8 @@ pub fn starting_words(kind: str, word: str) -> str {
         ("3d material", "made of") => "real"
         (_, "arrange") => "ring"
         (_, "look") => "both"
+        ("3d model", "colours") => "its own"
+        ("3d model", "plays") => "on and on"
         ("blend", "mode") => "add"
         ("blur", "kind") => "soft"
         ("mirror", "keep") => "left"
@@ -732,6 +743,8 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         ("3d shape", "shape") => ["cube", "ball", "ring", "pyramid", "gem", "card", "floor"]
         (_, "arrange") => ["ring", "ball", "grid", "spiral", "cloud"]
         (_, "look") => ["solid", "lines", "both"]
+        ("3d model", "colours") => [COLOURS_FROM[i].clone() for i in 0..COLOURS_FROM.len]
+        ("3d model", "plays") => [GOES_ON[i].clone() for i in 0..GOES_ON.len]
         ("particles", "from") => ["centre", "ring", "bottom", "everywhere"]
         ("blur", "kind") => ["soft", "zoom", "spin"]
         ("mirror", "keep") => ["left", "right", "top", "bottom", "a quarter"]

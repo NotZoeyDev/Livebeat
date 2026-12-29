@@ -1,0 +1,54 @@
+/// Models that bring their own colours and movements.
+namespace livebeat
+
+test "a movement takes its own time or some beats, and by position it stops at its end" {
+    assert second_of(2.0, 0.0, 0.0, true, 9.0, 5.0) == 1.0 && second_of(2.0, 8.0, 0.0, true, 4.0, 77.0) == 1.0
+    assert second_of(2.0, 8.0, 0.25, true, 4.0, 0.0) == 1.5 && second_of(2.0, 8.0, -0.25, true, 0.0, 0.0) == 1.5
+    // By position nothing goes by itself, and a whole round is the end of it.
+    assert second_of(2.0, 8.0, 0.5, false, 3.0, 3.0) == 1.0 && second_of(2.0, 0.0, 1.0, false, 3.0, 3.0) == 2.0 && second_of(2.0, 0.0, 0.0, false, 3.0, 3.0) == 0.0
+    assert second_of(0.0, 0.0, 0.3, true, 3.0, 3.0) == 0.0
+}
+
+test "movements blend from one to the next, and no number asks for one that is not there" {
+    assert between_clips(1.0, 3) == (0.0f32, 1.0f32, 0.0f32) && between_clips(0.0, 3) == (-1.0f32, 0.0f32, 0.0f32)
+    let half = between_clips(1.5, 3)
+    assert half == (0.0f32, 1.0f32, 0.5f32)
+    for knob in [0.0f32, 0.3, 2.9, 3.0, 3.7, 64.0] { let (a, b, mix) = between_clips(knob, 3); assert a >= -1.0 && a <= 2.0 && b >= -1.0 && b <= 2.0 && mix >= 0.0 && mix < 1.0 }
+}
+
+test "what a model says is read line by line, and a new one shows its own colours" {
+    let info = read_info("clip\tWalk\t0.7083\nclip\tRun\t1.5\nnote\tMissing picture: skin.png\nnonsense\n")
+    assert info.clips.len() == 2 && info.clips[1].name == "Run" && info.clips[1].seconds == 1.5 && info.notes == ["Missing picture: skin.png"]
+    let g = Graph {}
+    let (a, b, c) = (g.add(MODEL_NODE, 0.0, 0.0), g.add(MODEL_NODE, 0.0, 0.0), g.add(MODEL_NODE, 0.0, 0.0))
+    g.set_word(a, "file", "C:/Models/Fox.GLB")
+    g.set_word(b, "file", "statue.obj")
+    g.set_word(c, "look", "both")
+    g.set_word(c, "file", "dancer.fbx")
+    assert word_of(g.nodes[0], "look") == "solid" && word_of(g.nodes[1], "look") == "both" && word_of(g.nodes[2], "look") == "both"
+}
+
+test "a model that moves sends its pose before its material and its place, for its shadow too" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = Graph {}
+        for kind in [MODEL_NODE, "3d scene", LAMP_NODE, "output"] { let _ = g.add(kind, 0.0, 0.0) }
+        let kinds = built_in_kinds()
+        wire(mut g, kinds, 1, OBJECT, 2, "1")?
+        wire(mut g, kinds, 3, LIGHT_OUT, 2, "2")?
+        wire(mut g, kinds, 2, DRAWING, 4, "drawing")?
+        g.set_word(1, "look", "solid")
+        g.set_knob(1, "movement", .Some("1.25"))
+        g.set_knob(1, "beats", .Some("4"))
+        g.set_knob(1, "position", .Some("0.5"))
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        let (steps, _) = prepare(g, kinds)
+        for i in 0..steps.len() { if steps[i].job == .Model { steps[i].slot = 20; steps[i].clips = [2.0f32, 4.0] } }
+        s.adopt(move steps)
+        let all = passes_of(mut s, 1.0)
+        let (shade, body) = (all.find_index { p => p.kind == .Shade } ?? 0, all.find_index { p => p.kind == .Solid } ?? 0)
+        assert all[shade].second & HAS_POSE != 0 && all[body].second & HAS_POSE != 0 && all[body].second & IN_KNOB_COLOURS == 0
+        for at in [shade - 2, body - 3] { assert all[at].kind == .More && all[at].a == 0.0 && all[at].b == 1.0 && all[at].c == 1.0 && all[at].d == 2.0 && all[at].e == 0.25 }
+        for i in 0u64..5 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
+    }
+}

@@ -166,7 +166,7 @@ It is a path for other nodes too:
 | Node | What it does |
 |---|---|
 | **3D shape** | Cubes, balls, rings, pyramids, gems, cards or a floor, one or up to 300, in a ring, ball, grid, spiral or cloud |
-| **3D model** | A model from a file: OBJ, STL or PLY, on a Mac also USDZ and Alembic |
+| **3D model** | A model from a file: FBX, glTF, GLB, OBJ, STL or PLY, on a Mac also USDZ and Alembic. See [Models that move](#models-that-move) |
 | **3D scene** | One room for many shapes and models, which hide each other. See [3D scenes](#3d-scenes) |
 | **3D camera** | A camera for a 3D scene, with a movement of its own |
 | **3D light** | A sun, lamp or spot for a 3D scene. See [Lights and materials](#lights-and-materials) |
@@ -221,6 +221,25 @@ A **3D material** goes into the **Material** of a 3D shape or 3D model, and many
 | **Hologram** | Light with lines running through it |
 
 **Glow** makes a thing shine by itself. With a drawing or video on it, that is a screen in the room. **Clear** makes any of them see-through. The colours still come from the shape, so one material can have many.
+
+### Models that move
+
+FBX, glTF and GLB files bring their own colours, pictures and movements. Choose one in a **3D model**, and it looks the way it was made. Set **Colours** to **The knobs** to paint it yourself, or connect a 3D material to make it glass or a hologram.
+
+The movements in the file are listed in the panel. Click one, or use the knobs:
+
+| Knob | What it does |
+|---|---|
+| **Movement** | The number of the movement. In between two it blends them, so `1 + smooth(floor(fract(beat / 16) * 2), 0.5)` goes from a walk into a run and back. 0 stands still |
+| **Beats** | How long a movement takes. A dance of 4 bars is 16. With 0 it goes as fast as it was made |
+| **Position** | Moves it on. With **Plays** on **By position** nothing else does, so a fader or `kick` can lead it |
+
+For one that dances in time, find out how many beats its loop has and put that into **Beats**.
+
+- If a picture is missing, the panel says which. Put it beside the model, or in a folder called `textures`.
+- PNG and JPG pictures work. Files packed with Draco, and faces that move by shape keys, do not.
+- A model may have 600,000 triangles and 256 moving parts.
+- The project remembers where the file is, so take the models along when you move it.
 
 ## Arrange
 

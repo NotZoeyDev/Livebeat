@@ -5,7 +5,7 @@ R"msl(
 struct Corner {
     packed_float3 at, normal;
     packed_float2 uv;
-    uint edges;
+    uint edges, bones, weights;
 };
 // The camera, then the air and the lamp of a room without any as the camera sees it, then where a body is, what it is
 // made of, the way from the camera to the light with a shadow, and the lamps: four each, see `lit_by`.
@@ -18,7 +18,11 @@ struct ViewSettings {
     float shadow_lens, shadow_parallel, shadow_lamp, shadow_far;
     float4 lamps[32];
 };
-struct SolidSettings { float hue, rainbow, colour, light, lines, look, copies, stagger, taken, pixel, arrange; }; // `pixel` in points
+// `pixel` in points. From `part` on it is what a model brings along: `ModelPart` in native/model.h.
+struct SolidSettings {
+    float hue, rainbow, colour, light, lines, look, copies, stagger, taken, pixel, arrange, posed;
+    float part, part_metal, part_rough, cutoff, part_r, part_g, part_b, part_a, glow_r, glow_g, glow_b, pictures;
+};
 enum Arrange : int { IN_RING, IN_BALL, IN_GRID, IN_SPIRAL, IN_CLOUD };
 enum Look : int { SOLID_LOOK, LINES_LOOK, BOTH_LOOK };
 
@@ -69,15 +73,29 @@ static float3 arranged(int how, uint i, float count) {
     }
 }
 
+// Where up to four bones move a corner: each is three rows of a matrix.
+static void move_by_bones(thread float3 &at, thread float3 &normal, uint which, uint shares, constant float4 *bones) {
+    float4 rows[3] = {float4(0.0), float4(0.0), float4(0.0)};
+    for (uint n = 0; n < 4; n++) {
+        float share = float(shares >> (n * 8) & 255) / 255.0;
+        for (uint r = 0; r < 3; r++) rows[r] += bones[(which >> (n * 8) & 255) * 3 + r] * share;
+    }
+    float4 p = float4(at, 1.0);
+    at = float3(dot(rows[0], p), dot(rows[1], p), dot(rows[2], p));
+    normal = float3(dot(rows[0].xyz, normal), dot(rows[1].xyz, normal), dot(rows[2].xyz, normal));
+}
+
 vertex SolidVertex solid_vertex(uint v [[vertex_id]], uint i [[instance_id]], const device Corner *corners [[buffer(0)]],
-                                constant ViewSettings &view [[buffer(1)]], constant SolidSettings &set [[buffer(2)]]) {
+                                constant ViewSettings &view [[buffer(1)]], constant SolidSettings &set [[buffer(2)]], constant float4 *bones [[buffer(3)]]) {
     const device Corner &c = corners[v];
+    float3 rests = c.at, way = c.normal;
+    if (set.posed > 0.5 && c.weights != 0) move_by_bones(rests, way, c.bones, c.weights, bones);
     // Each a little ahead of the one before unless they go alike, and the last one grows as it comes.
     float own = float(i) * 0.137 * set.stagger, grown = saturate(set.copies - float(i));
     float spin = (view.spin + own) * 2.0 * PI, tumble = (view.tumble + own * 0.7) * 2.0 * PI;
     float lean = view.lean * 2.0 * PI;
-    float3 at = around_z(around_x(around_y(float3(c.at) * view.size * grown, spin), tumble), lean) + arranged(int(set.arrange), i, set.copies) * view.spread;
-    float3 normal = around_z(around_x(around_y(float3(c.normal), spin), tumble), lean);
+    float3 at = around_z(around_x(around_y(rests * view.size * grown, spin), tumble), lean) + arranged(int(set.arrange), i, set.copies) * view.spread;
+    float3 normal = around_z(around_x(around_y(way, spin), tumble), lean);
     at = facing(at + float3(view.x - view.to_x, view.y - view.to_y, view.z - view.to_z), view);
     at.z -= view.distance;
     SolidVertex out;
@@ -150,10 +168,12 @@ static float3 lit_by(int n, float3 at, float3 normal, thread float3 &way, consta
     return shine.xyz * much;
 }
 
+struct Stuff { float metal, rough, glow, rim; int made; };
+
 // A body in the light of its room. `base` is its colour, `glare` is what lies over it even where it is see-through.
-static float3 lit_body(float3 base, float3 at, float3 normal, float3 eye, float hue, thread float3 &glare, constant ViewSettings &view, texture2d<float> shadow, constant SolidSettings &set) {
-    int made = int(view.made), count = int(view.lamp_count);
-    float across = saturate(dot(normal, eye)), rough = clamp(view.rough, 0.04, 1.0), metal = view.metal;
+static float3 lit_body(Stuff stuff, float3 base, float3 at, float3 normal, float3 eye, float hue, thread float3 &glare, constant ViewSettings &view, texture2d<float> shadow, constant SolidSettings &set) {
+    int made = stuff.made, count = int(view.lamp_count);
+    float across = saturate(dot(normal, eye)), rough = clamp(stuff.rough, 0.04, 1.0), metal = stuff.metal;
     if (made == MADE_GLASS) metal = 0.0;
     float3 first = mix(float3(0.04, 0.04, 0.04), base, metal), sum = 0.0;
     float a = rough * rough, a2 = a * a, k = (rough + 1.0) * (rough + 1.0) / 8.0;
@@ -168,7 +188,7 @@ static float3 lit_body(float3 base, float3 at, float3 normal, float3 eye, float 
             // Three even shades and one hard highlight.
             float peak = max(light.x, max(light.y, light.z)), shade = floor(saturate(falls * min(peak, 1.0)) * 2.99 + 0.35) / 3.0;
             sum += base * light / max(min(peak, 1.0), 1e-3) * shade;
-            glare += light * smoothstep(0.0, 0.02, pow(face, 8.0 + 180.0 * (1.0 - rough)) - 0.5) * 0.7 * (1.0 - view.rough);
+            glare += light * smoothstep(0.0, 0.02, pow(face, 8.0 + 180.0 * (1.0 - rough)) - 0.5) * 0.7 * (1.0 - stuff.rough);
             continue;
         }
         float rounded = face * face * (a2 - 1.0) + 1.0, spread = a2 / (rounded * rounded);
@@ -182,19 +202,53 @@ static float3 lit_body(float3 base, float3 at, float3 normal, float3 eye, float 
         float3 edge_on = first + (max(float3(1.0 - rough, 1.0 - rough, 1.0 - rough), first) - first) * pow(1.0 - across, 5.0);
         glare += studio(reflect(-eye, normal), rough) * edge_on * view.ambient * 3.0;
     }
-    glare += paint(0.7, hue + 0.12, set.colour) * pow(1.0 - across, 3.0) * view.rim + base * view.glow;
+    glare += paint(0.7, hue + 0.12, set.colour) * pow(1.0 - across, 3.0) * stuff.rim + base * stuff.glow;
     if (made == MADE_TOON) { float ink = smoothstep(0.2, 0.3, across); sum *= ink; glare *= ink; }
     return sum;
 }
 
 fragment half4 solid_fragment(SolidVertex in [[stage_in]], bool front [[front_facing]], constant ViewSettings &view [[buffer(1)]], constant SolidSettings &set [[buffer(2)]],
-                              texture2d<half> drawing [[texture(0)]], texture2d<float> shadow [[texture(1)]]) {
-    constexpr sampler tiled(filter::linear, address::repeat);
+                              texture2d<half> drawing [[texture(0)]], texture2d<float> shadow [[texture(1)]],
+                              texture2d<half> bumps [[texture(2)]], texture2d<half> surface [[texture(3)]], texture2d<half> shine_on [[texture(4)]]) {
+    constexpr sampler tiled(filter::linear, address::repeat), fine(filter::linear, mip_filter::linear, address::repeat);
     float3 base = paint(set.light, in.hue, set.colour);
     float3 normal = normalize(in.normal), eye = normalize(in.eye);
     float2 uv = in.uv;
     // The back of a card shows its picture the right way round too.
     if (dot(normal, eye) < 0.0) { normal = -normal; uv.x = 1.0 - uv.x; }
+    // A model brings its own colours and pictures. A material from a cable goes over the rest of it.
+    Stuff stuff = {view.metal, view.rough, view.glow, view.rim, int(view.made)};
+    float alpha = 1.0;
+    float3 shines = 0.0;
+    if (set.part > 0.5) {
+        int pictures = int(set.pictures);
+        bool plain = stuff.made == 0;
+        base = float3(set.part_r, set.part_g, set.part_b);
+        alpha = set.part_a;
+        if (plain) { stuff.made = MADE_REAL; stuff.metal = set.part_metal; stuff.rough = set.part_rough; stuff.glow = 0.0; stuff.rim = 0.0; }
+        if ((pictures & 1) != 0) {
+            float4 c = float4(drawing.sample(fine, in.uv));
+            base *= c.rgb;
+            alpha *= c.a;
+        }
+        if (set.cutoff > 0.0 && alpha < set.cutoff) discard_fragment();
+        if ((pictures & 16) == 0) alpha = 1.0;
+        if ((pictures & 2) != 0) {
+            // How the picture lies on the surface follows from how both change from pixel to pixel.
+            float3 bump = float4(bumps.sample(fine, in.uv)).xyz * 2.0 - 1.0;
+            float3 a = dfdx(-in.eye), b = dfdy(-in.eye), u = cross(b, normal), v = cross(normal, a);
+            float2 du = dfdx(in.uv), dv = dfdy(in.uv);
+            // Rows of pixels may count either way.
+            float side = dot(cross(a, b), normal) < 0.0 ? -1.0 : 1.0;
+            float3 right = (u * du.x + v * dv.x) * side, up = (u * du.y + v * dv.y) * side;
+            float size = max(dot(right, right), dot(up, up));
+            // Pictures count down where bumps count up.
+            if (size > 0.0) normal = normalize((right * bump.x - up * bump.y) / sqrt(size) + normal * max(bump.z, 0.05));
+        }
+        if (plain && (pictures & 4) != 0) { float4 s = float4(surface.sample(fine, in.uv)); stuff.rough *= s.g; stuff.metal *= s.b; }
+        shines = float3(set.glow_r, set.glow_g, set.glow_b);
+        if ((pictures & 8) != 0) shines *= float4(shine_on.sample(fine, in.uv)).rgb;
+    }
     float3 own = 0.0; // light of its own
     if (set.taken > 0.5) {
         half4 c = drawing.sample(tiled, uv);
@@ -210,15 +264,16 @@ fragment half4 solid_fragment(SolidVertex in [[stage_in]], bool front [[front_fa
     // Clear bodies let what is behind them through; 0 is light that covers nothing.
     float cover_now = 1.0;
     float3 glare = 0.0;
-    int made = int(view.made);
+    int made = stuff.made;
     if (made == MADE_HOLOGRAM) {
         float scan = 0.6 + 0.4 * sin(in.position.y * set.pixel * 1.1 + view.phase * 2.0 * PI), edge_on = pow(1.0 - saturate(dot(normal, eye)), 1.6);
         color = ((base + own) * (0.12 + 0.5 * view.glow) + paint(min(set.light + 0.1, 1.0), in.hue, set.colour) * edge_on * 1.3) * scan * (1.0 - view.clear * 0.8);
         cover_now = 0.0;
     } else if (made > 0 || view.lamp_count > 0.5) {
-        color = lit_body(base, -in.eye, normal, eye, in.hue, glare, view, shadow, set);
+        color = lit_body(stuff, base, -in.eye, normal, eye, in.hue, glare, view, shadow, set);
         if (made == 0) glare += own;
-        cover_now = 1.0 - view.clear;
+        glare += shines;
+        cover_now = (1.0 - view.clear) * alpha;
         if (made == MADE_GLASS) cover_now = saturate(cover_now * 0.3 + 0.7 * pow(1.0 - saturate(dot(normal, eye)), 3.0));
         color = color * cover_now + glare;
     }

@@ -1,5 +1,6 @@
 // Metal renderer, frame clock and Syphon output.
 #import "../viz.h"
+#import "../model.h"
 
 #import <Cocoa/Cocoa.h>
 #import <CoreText/CoreText.h>
@@ -656,7 +657,7 @@ typedef struct {
     __unsafe_unretained id<MTLRenderPipelineState> shaders[VIZ_SHADERS];
     __unsafe_unretained id<MTLTexture> slots[VIZ_SLOTS];
     float screens;
-    float more[16]; // of the last VIZ_MORE, and of the one before
+    float more[24]; // of the last VIZ_MORE, and of the two before
     float view[ROOM_FLOATS]; // the room bodies are in now, `ViewSettings` in the shader
     float dark[ROOM_FLOATS]; // the same room as the lamp with a shadow sees it
     bool in_room, shadow_begun; // whether one is in it already, and in the shadow
@@ -780,6 +781,16 @@ static void draw_sparks(Frame *frame, const VizPass *pass, id<MTLTexture> target
     [encoder endEncoding];
 }
 
+// The bones of a model at this moment, or nil when it has none. The pose is `at` floats into what came before.
+static id<MTLBuffer> bones_of(Frame *frame, VizBody *body, const VizPass *pass, int at) {
+    static const float still[8] = {-1, 0, -1};
+    const Model *model = body.model;
+    if (!model || model->bone_count == 0) return nil;
+    id<MTLBuffer> bones = [viz.device newBufferWithLength:model->bone_count * BONE_FLOATS * sizeof(float) options:MTLResourceStorageModeShared];
+    if (bones) model_pose(model, pass->second & HAS_POSE ? frame->more + at : still, bones.contents);
+    return bones;
+}
+
 // Begins the shadow of a lamp anew.
 static void begin_shadow(Frame *frame, const VizPass *pass) {
     if (!viz.shadow) {
@@ -798,7 +809,7 @@ static void begin_shadow(Frame *frame, const VizPass *pass) {
 // Draws how far a body is from the lamp, and nothing else.
 static void draw_shadow(Frame *frame, const VizPass *pass) {
     if (frame->view[SHADOW_LAMP] < 0) return;
-    id<MTLBuffer> body = viz_body(pass->first);
+    VizBody *body = viz_body(pass->first);
     MTLRenderPassDescriptor *descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
     descriptor.depthAttachment.texture = viz.shadow;
     descriptor.depthAttachment.loadAction = frame->shadow_begun ? MTLLoadActionLoad : MTLLoadActionClear;
@@ -807,28 +818,31 @@ static void draw_shadow(Frame *frame, const VizPass *pass) {
     frame->shadow_begun = true;
     id<MTLRenderCommandEncoder> encoder = [frame->commands renderCommandEncoderWithDescriptor:descriptor];
     if (body && pass->count > 0) {
-        float set[11] = {0};
+        float set[BODY_FLOATS] = {0};
         memcpy(set, pass->set, sizeof pass->set);
-        set[10] = (float)(pass->second >> 2);
+        set[ARRANGED] = (float)(pass->second >> 2 & 7);
+        id<MTLBuffer> bones = bones_of(frame, body, pass, 8);
+        set[IS_POSED] = bones != nil;
         memcpy(frame->dark + PLACE_AT, frame->more, sizeof pass->set);
         [encoder setRenderPipelineState:viz.shades];
         [encoder setDepthStencilState:viz.nearest];
-        [encoder setVertexBuffer:body offset:0 atIndex:0];
+        [encoder setVertexBuffer:body.corners offset:0 atIndex:0];
+        [encoder setVertexBuffer:bones ? bones : body.corners offset:0 atIndex:3];
         [encoder setVertexBytes:frame->dark length:sizeof frame->dark atIndex:1];
         [encoder setVertexBytes:set length:sizeof set atIndex:2];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:body.length / sizeof(VizCorner) instanceCount:pass->count];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:body.corners.length / sizeof(VizCorner) instanceCount:pass->count];
     }
     [encoder endEncoding];
 }
 
 // The settings are `ViewSettings` in the shader, gathered from the passes before. Its own: hue, rainbow, colour, light, width of the lines, look, how many, stagger.
 static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target) {
-    id<MTLBuffer> body = viz_body(pass->first);
-    float set[11];
+    VizBody *body = viz_body(pass->first);
+    float set[BODY_FLOATS] = {0};
     memcpy(set, pass->set, sizeof pass->set);
-    set[8] = (float)(pass->second & 1);
-    set[9] = (float)CANVAS_HEIGHT / (float)target.height;
-    set[10] = (float)(pass->second >> 2);
+    set[IS_TAKEN] = (float)(pass->second & 1);
+    set[PIXEL_IN_POINTS] = (float)CANVAS_HEIGHT / (float)target.height;
+    set[ARRANGED] = (float)(pass->second >> 2 & 7);
     memcpy(frame->view + PLACE_AT, frame->more, sizeof pass->set);
     memcpy(frame->view + MATERIAL_AT, frame->more + 8, 7 * sizeof(float));
     const bool goes_on = frame->in_room, last = pass->second & 2;
@@ -861,16 +875,33 @@ static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target
     descriptor.depthAttachment.storeAction = last ? MTLStoreActionDontCare : MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder = [frame->commands renderCommandEncoderWithDescriptor:descriptor];
     if (body && pass->count > 0) {
-        [encoder setRenderPipelineState:lines_only ? viz.solid_lines : viz.solids];
-        [encoder setDepthStencilState:lines_only ? viz.all : viz.nearest];
-        [encoder setVertexBuffer:body offset:0 atIndex:0];
+        id<MTLBuffer> bones = bones_of(frame, body, pass, 16);
+        set[IS_POSED] = bones != nil;
+        [encoder setVertexBuffer:body.corners offset:0 atIndex:0];
+        [encoder setVertexBuffer:bones ? bones : body.corners offset:0 atIndex:3];
         [encoder setVertexBytes:frame->view length:sizeof frame->view atIndex:1];
-        [encoder setVertexBytes:set length:sizeof set atIndex:2];
         [encoder setFragmentBytes:frame->view length:sizeof frame->view atIndex:1];
-        [encoder setFragmentBytes:set length:sizeof set atIndex:2];
         [encoder setFragmentTexture:frame->slots[pass->source] atIndex:0];
         [encoder setFragmentTexture:viz.shadow ? viz.shadow : viz.black atIndex:1];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:body.length / sizeof(VizCorner) instanceCount:pass->count];
+        for (NSUInteger k = 2; k < 5; k++) [encoder setFragmentTexture:viz.black atIndex:k];
+        const Model *model = pass->second & IN_KNOB_COLOURS ? NULL : body.model;
+        // Glass and the like after what one sees through it.
+        for (int clear = 0; clear < (model ? 2 : 1); clear++) {
+            const bool over = lines_only || clear;
+            [encoder setRenderPipelineState:over ? viz.solid_lines : viz.solids];
+            [encoder setDepthStencilState:over ? viz.all : viz.nearest];
+            for (uint32_t i = 0; i < (model ? model->part_count : 1); i++) {
+                const ModelPart *part = model ? &model->parts[i] : NULL;
+                if (part && part->clear != (clear == 1)) continue;
+                if (part) {
+                    set_part(set, part, set[IS_TAKEN] > 0);
+                    for (int k = 0; k < KINDS_OF_TEXTURE; k++) if (part->textures[k] >= 0 && (k != OF_COLOR || set[IS_TAKEN] == 0)) [encoder setFragmentTexture:body.textures[(NSUInteger)part->textures[k]] atIndex:k == OF_COLOR ? 0 : (NSUInteger)k + 1];
+                }
+                [encoder setVertexBytes:set length:sizeof set atIndex:2];
+                [encoder setFragmentBytes:set length:sizeof set atIndex:2];
+                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:part ? part->first : 0 vertexCount:part ? part->count : body.corners.length / sizeof(VizCorner) instanceCount:pass->count];
+            }
+        }
     }
     [encoder endEncoding];
 }
@@ -881,7 +912,7 @@ static void run_pass(Frame *frame, const VizPass *pass) {
     if (finishing && pass->target && !viz.cue) return;
     if (pass->kind == VIZ_STIR) return stir(frame, pass);
     if (pass->kind == VIZ_MORE) {
-        memcpy(frame->more + 8, frame->more, sizeof pass->set);
+        memmove(frame->more + 8, frame->more, 2 * sizeof pass->set);
         memcpy(frame->more, pass->set, sizeof pass->set);
         return;
     }
@@ -1216,7 +1247,7 @@ uint64_t viz_ask_file(uint32_t what, const uint8_t *title, size_t title_len, con
             case VIZ_PICK_VIDEO: panel.allowedContentTypes = @[ UTTypeMovie ]; break;
             case VIZ_PICK_MODEL: {
                 NSMutableArray *types = [NSMutableArray array];
-                for (NSString *end in @[ @"obj", @"stl", @"ply", @"usdz", @"usda", @"usdc", @"usd", @"abc" ]) {
+                for (NSString *end in @[ @"fbx", @"gltf", @"glb", @"obj", @"stl", @"ply", @"usdz", @"usda", @"usdc", @"usd", @"abc" ]) {
                     UTType *type = [UTType typeWithFilenameExtension:end];
                     if (type) [types addObject:type];
                 }

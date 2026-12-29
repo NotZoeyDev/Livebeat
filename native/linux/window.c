@@ -253,7 +253,7 @@ static void ask_file(Order *o) {
         [VIZ_PICK_VIDEO] = {"Videos", "mp4;m4v;mov;mkv;webm;avi;wmv;mpg;mpeg;ts;m2ts;3gp;ogv;gif"},
         [VIZ_PICK_FOLDER] = {0},
         [VIZ_PICK_SHADER] = {"All files", "*"}, // people save them under any extension
-        [VIZ_PICK_MODEL] = {"3D models", "obj;stl;ply"},
+        [VIZ_PICK_MODEL] = {"3D models", "fbx;gltf;glb;obj;stl;ply"},
         [VIZ_PICK_FONT] = {"Fonts", "ttf;otf;ttc"},
     };
     const SDL_PropertiesID about = SDL_CreateProperties();

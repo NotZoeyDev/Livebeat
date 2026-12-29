@@ -1,4 +1,4 @@
-// The bodies 3D nodes show: a few made here, and models read from obj, stl and ply files. The twin of ../mac/mesh.m,
+// The bodies 3D nodes show: a few made here, and models read from obj, stl and ply files here and others in ../model.c. The twin of ../mac/mesh.m,
 // which leaves reading files to Model I/O.
 #include "win.h"
 
@@ -10,10 +10,9 @@ static const float SAME_PLANE = 0.9976f; // cosine of 4 degrees: a line between 
 static const float CREASE = 0.6f; // faces that turn more than this cosine stay apart in the light
 static const float PI = 3.14159265f;
 
-typedef struct { ID3D11Buffer *buffer; ID3D11ShaderResourceView *view; uint32_t corners; } Body;
 static struct {
     SRWLOCK lock;
-    Body all[VIZ_MESHES];
+    Body *all[VIZ_MESHES];
     wchar_t *paths[VIZ_MESHES];
 } bodies = {.lock = SRWLOCK_INIT};
 
@@ -461,7 +460,7 @@ static bool read_model(const wchar_t *file, List *to) {
     char *data = NULL;
     bool ok = false;
     if (GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES) viz_fail("there is no model at %s", name);
-    else if (kind == UNKNOWN) viz_fail("%s is no model Livebeat can read on Windows; use obj, stl or ply", name);
+    else if (kind == UNKNOWN) viz_fail("%s is no model Livebeat can read on Windows; use fbx, gltf, glb, obj, stl or ply", name);
     else if (!(data = read_file(file, &len))) viz_fail("could not read %s", name);
     else {
         if (kind == OBJ) read_obj(data, to);
@@ -491,16 +490,31 @@ static bool read_model(const wchar_t *file, List *to) {
     return ok;
 }
 
-static uint64_t keep(uint32_t place, List *data, wchar_t *path) {
+// Puts the pictures of a model on the graphics card.
+static bool keep_pictures(Body *b) {
+    Model *m = b->model;
+    if (!m) return true;
+    b->textures = calloc(m->texture_count + 1, sizeof *b->textures);
+    for (uint32_t i = 0; b->textures && i < m->texture_count; i++) {
+        const ModelTexture *t = &m->textures[i];
+        if (!picture_make(&b->textures[i], t->is_color ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM, t->width, t->height, WITH_MIPS, t->pixels, t->width * 4)) return false;
+    }
+    model_let_go_of_pixels(m);
+    return b->textures;
+}
+
+// Takes over `path` and `model`.
+static uint64_t keep(uint32_t place, List *data, wchar_t *path, Model *model) {
     const uint32_t bytes = (uint32_t)(data->count * sizeof(VizCorner));
     D3D11_BUFFER_DESC wanted = {.ByteWidth = bytes, .Usage = D3D11_USAGE_IMMUTABLE, .BindFlags = D3D11_BIND_SHADER_RESOURCE, .MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, .StructureByteStride = sizeof(VizCorner)};
-    Body made = {.corners = (uint32_t)data->count};
-    const bool ok = win.device && !data->failed && data->count > 0 && find_edges(data->data, made.corners)
-                 && SUCCEEDED(ID3D11Device_CreateBuffer(win.device, &wanted, &(D3D11_SUBRESOURCE_DATA){.pSysMem = data->data}, &made.buffer))
-                 && SUCCEEDED(ID3D11Device_CreateShaderResourceView(win.device, (ID3D11Resource *)made.buffer, NULL, &made.view));
+    Body *made = calloc(1, sizeof *made);
+    if (made) *made = (Body){.held = 1, .corners = (uint32_t)data->count, .model = model};
+    const bool ok = made && win.device && !data->failed && data->count > 0 && find_edges(data->data, made->corners)
+                 && SUCCEEDED(ID3D11Device_CreateBuffer(win.device, &wanted, &(D3D11_SUBRESOURCE_DATA){.pSysMem = data->data}, &made->buffer))
+                 && SUCCEEDED(ID3D11Device_CreateShaderResourceView(win.device, (ID3D11Resource *)made->buffer, NULL, &made->view)) && keep_pictures(made);
     free(data->data);
     if (!ok) {
-        RELEASE(made.buffer);
+        if (made) body_drop(made); else model_free(model);
         free(path);
         viz_fail("not enough memory for the model");
         return UINT64_MAX;
@@ -514,10 +528,10 @@ static uint64_t keep(uint32_t place, List *data, wchar_t *path) {
 
 uint64_t viz_body_make(uint32_t which) {
     if (which >= MADE) return UINT64_MAX;
-    if (bodies.all[which].view) return which;
+    if (bodies.all[which]) return which;
     List made = {0};
     make_body(&made, which);
-    return keep(which, &made, NULL);
+    return keep(which, &made, NULL, NULL);
 }
 
 uint64_t viz_model_load(const uint8_t *path, size_t path_len) {
@@ -537,33 +551,63 @@ uint64_t viz_model_load(const uint8_t *path, size_t path_len) {
         if (!bodies.paths[i]) place = i;
     }
     List data = {0};
+    char *plain = narrow(file);
+    const bool brings_more = plain && model_reads(plain);
+    if (place < VIZ_MESHES && brings_more) {
+        Model *model = model_read(plain, MOST_TRIANGLES);
+        free(plain);
+        if (!model) {
+            free(file);
+            return UINT64_MAX;
+        }
+        data = (List){.data = model->corners, .count = model->count};
+        model->corners = NULL;
+        return keep(place, &data, file, model);
+    }
+    free(plain);
     if (place == VIZ_MESHES) viz_fail("%d models are loaded already; remove one first", VIZ_MESHES - MADE);
     if (place == VIZ_MESHES || !read_model(file, &data)) {
         free(data.data);
         free(file);
         return UINT64_MAX;
     }
-    return keep(place, &data, file);
+    return keep(place, &data, file, NULL);
 }
 
 void viz_model_keep(uint64_t places) {
     AcquireSRWLockExclusive(&bodies.lock);
     for (int i = 0; i < VIZ_MESHES; i++) {
         if (places >> i & 1) continue;
-        RELEASE(bodies.all[i].view);
-        RELEASE(bodies.all[i].buffer);
+        body_drop(bodies.all[i]); // a frame being drawn holds on to it itself
+        bodies.all[i] = NULL;
         free(bodies.paths[i]);
         bodies.paths[i] = NULL;
     }
     ReleaseSRWLockExclusive(&bodies.lock);
 }
 
-ID3D11ShaderResourceView *body_corners(uint32_t place, uint32_t *count) {
+uint64_t viz_model_about(uint64_t place, uint8_t *out, size_t cap) {
+    Body *b = place < VIZ_MESHES ? body_hold((uint32_t)place) : NULL;
+    const uint64_t len = b ? model_about(b->model, out, cap) : 0;
+    body_drop(b);
+    return len;
+}
+
+Body *body_hold(uint32_t place) {
     if (place >= VIZ_MESHES) return NULL;
     AcquireSRWLockShared(&bodies.lock);
-    ID3D11ShaderResourceView *view = bodies.all[place].view;
-    if (view) ID3D11ShaderResourceView_AddRef(view);
-    *count = bodies.all[place].corners;
+    Body *b = bodies.all[place];
+    if (b) InterlockedIncrement(&b->held);
     ReleaseSRWLockShared(&bodies.lock);
-    return view;
+    return b;
+}
+
+void body_drop(Body *b) {
+    if (!b || InterlockedDecrement(&b->held) > 0) return;
+    for (uint32_t i = 0; b->textures && i < b->model->texture_count; i++) picture_free(&b->textures[i]);
+    RELEASE(b->view);
+    RELEASE(b->buffer);
+    free(b->textures);
+    model_free(b->model);
+    free(b);
 }

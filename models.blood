@@ -1,0 +1,68 @@
+/// Models that bring their own colours, pictures and movements: fbx, gltf and glb. `native/model.c` reads them.
+namespace livebeat
+
+pub const MODEL_NODE: str = "3d model"
+/// Where a 3D model has its colours from.
+pub const COLOURS_FROM: [str; 2] = ["its own", "the knobs"]
+/// How a movement goes on.
+pub const GOES_ON: [str; 2] = ["on and on", "by position"]
+
+/// One movement of a model.
+pub struct Clip { pub name: str, pub seconds: f32 }
+
+/// What a model has to say for itself: its movements, and what is missing.
+pub struct ModelInfo { pub clips: Vec<Clip> = [], pub notes: Vec<str> = [] }
+
+/// Whether a file of this name brings its own colours.
+pub fn brings_colours(file: str) -> bool { let name = file.lower(); [".fbx", ".gltf", ".glb"].any { end => name.ends_with(end) } }
+
+pub fn read_info(text: str) -> ModelInfo {
+    let info = ModelInfo {}
+    for line in text.lines() {
+        let part = line.split("\t")
+        if part.len() == 3 && part[0] == "clip" { info.clips.push(Clip { name: part[1].clone(), seconds: (std.num.parse_f64(part[2]) ?? 0.0).to_f32() }) }
+        if part.len() == 2 && part[0] == "note" { info.notes.push(part[1].clone()) }
+    }
+    info
+}
+
+/// What the model in this place has.
+pub fn model_info(place: u64) -> ModelInfo needs { Renderer } {
+    let buffer: Vec<u8> = Vec.filled(8192, 0u8)
+    let len = Renderer.model_about(place, mut buffer)
+    read_info(native_text(buffer, len))
+}
+
+/// The movement `knob` asks for, from 1, the one it is on the way to, and how far. 0 is to stand still. Both count
+/// from 0 here, with -1 for none.
+pub fn between_clips(knob: f32, count: u64) -> (f32, f32, f32) {
+    let at = std.f32.clamp(knob, 0.0, count.to_f32())
+    let from = std.f32.floor(at)
+    (from - 1.0, std.f32.min(from, count.to_f32() - 1.0), at - from)
+}
+
+/// The second a movement of `seconds` is at. It takes `beats`, or as long as it was made for with 0 of them.
+/// `position` moves it on by whole rounds, and is all that does if it does not go by itself.
+pub fn second_of(seconds: f32, beats: f32, position: f32, goes: bool, beat: f32, time: f32) -> f32 {
+    let round = if !goes { 0.0 } else if beats > 0.0 { std.f32.fract(beat / beats) } else if seconds > 0.0 { std.f32.fract(time / seconds) } else { 0.0 }
+    // The end of the last round is its end, not the start of the next.
+    let at = round + position
+    let part = at - std.f32.floor(at)
+    if !goes && part == 0.0 && at > 0.0 { seconds } else { part * seconds }
+}
+
+/// Adds the pass with where a model is in its movements, and says whether it has any.
+priv fn put_pose(mut s: Player, i: u64, music: stage.Music) -> bool {
+    let count = s.steps[i].clips.len()
+    if s.steps[i].job != .Model || count == 0 { return false }
+    let k = [s.steps[i].values[18], s.steps[i].values[19], s.steps[i].values[20]]
+    let (a, b, mix) = between_clips(k[0], count)
+    let goes = s.steps[i].choice == 0
+    let (one, two) = (if a < 0.0 { 0.0 } else { s.steps[i].clips[a.to_u64()] }, if b < 0.0 { 0.0 } else { s.steps[i].clips[b.to_u64()] })
+    add_pass(mut s, Pass { kind: .More, a, b: second_of(one, k[1], k[2], goes, music.beat, music.time), c: b, d: second_of(two, k[1], k[2], goes, music.beat, music.time), e: mix })
+    true
+}
+
+/// Has a pose in the pass before, and colours from the knobs: `HAS_POSE` and `IN_KNOB_COLOURS` in `native/viz.h`.
+priv const HAS_POSE: u32 = 32
+priv const IN_KNOB_COLOURS: u32 = 64

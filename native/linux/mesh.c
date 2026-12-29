@@ -18,8 +18,8 @@ static struct {
     char *paths[VIZ_MESHES];
 } bodies = {.lock = PTHREAD_MUTEX_INITIALIZER};
 // `Corner` as glslang lays it out: three numbers in a row start at every fourth.
-typedef struct { float at[3], gap, normal[3], other_gap, uv[2]; uint32_t edges, last_gap; } LaidOut;
-_Static_assert(sizeof(LaidOut) == 48, "LaidOut must match Corner in scene.hlsl");
+typedef struct { float at[3], gap, normal[3], other_gap, uv[2]; uint32_t edges, bones, weights, last_gap[3]; } LaidOut;
+_Static_assert(sizeof(LaidOut) == 64, "LaidOut must match Corner in scene.hlsl");
 
 typedef struct { float x, y, z; } V3;
 static V3 v3(float x, float y, float z) { return (V3){x, y, z}; }
@@ -467,7 +467,7 @@ static bool read_model(const char *file, List *to) {
     char *data = NULL;
     bool ok = false;
     if (access(file, F_OK) != 0) viz_fail("there is no model at %s", name);
-    else if (kind == UNKNOWN) viz_fail("%s is no model Livebeat can read on Linux; use obj, stl or ply", name);
+    else if (kind == UNKNOWN) viz_fail("%s is no model Livebeat can read on Linux; use fbx, gltf, glb, obj, stl or ply", name);
     else if (!(data = read_file(file, &len))) viz_fail("could not read %s", name);
     else {
         if (kind == OBJ) read_obj(data, to);
@@ -496,23 +496,43 @@ static bool read_model(const char *file, List *to) {
     return ok;
 }
 
-static uint64_t keep(uint32_t place, List *data, char *path) {
+// Puts the pictures of a model on the graphics card.
+static bool keep_pictures(Body *b) {
+    Model *m = b->model;
+    if (!m) return true;
+    b->textures = calloc(m->texture_count + 1, sizeof *b->textures);
+    for (uint32_t i = 0; b->textures && i < m->texture_count; i++) {
+        const ModelTexture *t = &m->textures[i];
+        b->textures[i] = picture_make(t->is_color ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, t->width, t->height, WITH_MIPS, t->pixels, (size_t)t->width * 4);
+        if (!b->textures[i]) return false;
+    }
+    model_let_go_of_pixels(m);
+    return b->textures;
+}
+
+// Takes over `path` and `model`.
+static uint64_t keep(uint32_t place, List *data, char *path, Model *model) {
     Body *made = calloc(1, sizeof *made);
+    if (made) {
+        atomic_init(&made->held, 1);
+        made->model = model;
+    }
     bool ok = made && gpu.device && !data->failed && data->count > 0 && find_edges(data->data, (uint32_t)data->count)
-           && buffer_make(&made->buffer, data->count * sizeof(LaidOut), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, TO_CARD);
+           && buffer_make(&made->buffer, data->count * sizeof(LaidOut), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, TO_CARD) && keep_pictures(made);
     if (ok) {
         const VizCorner *from = data->data;
         LaidOut *to = made->buffer.mapped;
         for (size_t i = 0; i < data->count; i++) {
             const VizCorner *c = &from[i];
             to[i] = (LaidOut){.at = {c->at[0], c->at[1], c->at[2]}, .normal = {c->normal[0], c->normal[1], c->normal[2]}, .uv = {c->uv[0], c->uv[1]}, .edges = c->edges};
+            memcpy(&to[i].bones, c->bones, 4);
+            memcpy(&to[i].weights, c->weights, 4);
         }
-        atomic_init(&made->held, 1);
         made->corners = (uint32_t)data->count;
     }
     free(data->data);
     if (!ok) {
-        free(made);
+        if (made) body_drop(made); else model_free(model);
         free(path);
         viz_fail("not enough memory for the model");
         return UINT64_MAX;
@@ -529,7 +549,7 @@ uint64_t viz_body_make(uint32_t which) {
     if (bodies.all[which]) return which;
     List made = {0};
     make_body(&made, which);
-    return keep(which, &made, NULL);
+    return keep(which, &made, NULL, NULL);
 }
 
 uint64_t viz_model_load(const uint8_t *path, size_t path_len) {
@@ -549,13 +569,23 @@ uint64_t viz_model_load(const uint8_t *path, size_t path_len) {
         if (!bodies.paths[i]) place = i;
     }
     List data = {0};
+    if (place < VIZ_MESHES && model_reads(file)) {
+        Model *model = model_read(file, MOST_TRIANGLES);
+        if (!model) {
+            free(file);
+            return UINT64_MAX;
+        }
+        data = (List){.data = model->corners, .count = model->count};
+        model->corners = NULL;
+        return keep(place, &data, file, model);
+    }
     if (place == VIZ_MESHES) viz_fail("%d models are loaded already; remove one first", VIZ_MESHES - MADE);
     if (place == VIZ_MESHES || !read_model(file, &data)) {
         free(data.data);
         free(file);
         return UINT64_MAX;
     }
-    return keep(place, &data, file);
+    return keep(place, &data, file, NULL);
 }
 
 void viz_model_keep(uint64_t places) {
@@ -570,6 +600,13 @@ void viz_model_keep(uint64_t places) {
     pthread_mutex_unlock(&bodies.lock);
 }
 
+uint64_t viz_model_about(uint64_t place, uint8_t *out, size_t cap) {
+    Body *b = place < VIZ_MESHES ? body_hold((uint32_t)place) : NULL;
+    const uint64_t len = b ? model_about(b->model, out, cap) : 0;
+    body_drop(b);
+    return len;
+}
+
 Body *body_hold(uint32_t place) {
     if (place >= VIZ_MESHES) return NULL;
     pthread_mutex_lock(&bodies.lock);
@@ -581,6 +618,9 @@ Body *body_hold(uint32_t place) {
 
 void body_drop(Body *b) {
     if (!b || atomic_fetch_sub(&b->held, 1) > 1) return;
+    for (uint32_t i = 0; b->textures && i < b->model->texture_count; i++) picture_drop(b->textures[i]);
     buffer_free(&b->buffer);
+    free(b->textures);
+    model_free(b->model);
     free(b);
 }

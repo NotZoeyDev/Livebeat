@@ -178,7 +178,7 @@ priv fn put_place(mut s: Player, i: u64) {
 }
 
 /// The passes of a body in the room begun before: its material, its place, and itself.
-priv fn put_body(mut s: Player, i: u64, target: u64, last: bool, phase: f32) {
+priv fn put_body(mut s: Player, i: u64, target: u64, last: bool, music: stage.Music) {
     let k = [0.0f32; 18]
     for n in 0..18 { k[n] = s.steps[i].values[n] }
     let dyed = s.inks.dye(Dye { hue: k[10], spread: k[11], colour: k[12], light: k[13], far_light: k[13] })
@@ -186,10 +186,12 @@ priv fn put_body(mut s: Player, i: u64, target: u64, last: bool, phase: f32) {
     let shapes = incoming(s, i, 0)
     let source = if taken { as_picture(mut s, shapes, GATHER) } else { 0u32 }
     let (arrange, look) = (s.steps[i].picks[1].to_u32(), s.steps[i].picks[2].to_f32())
-    put_material(mut s, i, phase)
+    let posed = put_pose(mut s, i, music)
+    let dyed_by_knobs = s.steps[i].job == .Model && s.steps[i].picks[3] == 1
+    put_material(mut s, i, std.f32.fract(music.beat / 4.0))
     put_place(mut s, i)
     add_pass(mut s, Pass {
-        kind: .Solid, target: target.to_u32(), source, second: (if taken { 1u32 } else { 0 }) + (if last { 2u32 } else { 0 }) + arrange * 4, first: s.steps[i].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32()
+        kind: .Solid, target: target.to_u32(), source, second: (if taken { 1u32 } else { 0 }) + (if last { 2u32 } else { 0 }) + arrange * 4 + (if posed { HAS_POSE } else { 0 }) + (if dyed_by_knobs { IN_KNOB_COLOURS } else { 0 }), first: s.steps[i].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32()
         a: dyed.hue, b: dyed.spread, c: dyed.colour, d: (dyed.light + dyed.far_light) * 0.5, e: k[9], f: look, g: k[1], h: k[5]
     })
 }
@@ -204,13 +206,13 @@ priv fn begin_room(mut s: Player, v: Sight, fog: f32, fog_from: f32, lamp: (f32,
 priv const LAMP: (f32, f32, f32) = (-0.45, 0.75, 0.6)
 
 /// Draws a 3D node by itself, with a camera and lamp of its own.
-priv fn run_body(mut s: Player, i: u64, target: u64, beat: f32) {
+priv fn run_body(mut s: Player, i: u64, target: u64, music: stage.Music) {
     if s.steps[i].slot == NONE { return }
     let k = s.steps[i].values.view_of()
     let v = Sight { orbit: k[6], tilt: k[7], distance: k[8] }
     let near = std.f32.max(v.distance, 1.0)
     begin_room(mut s, v, 0.55 / near, v.distance, LAMP, 0.25)
-    put_body(mut s, i, target, true, std.f32.fract(beat / 4.0))
+    put_body(mut s, i, target, true, music)
     put(mut s, whole(target))
 }
 
@@ -219,17 +221,16 @@ priv fn run_room(mut s: Player, i: u64, target: u64, music: stage.Music) {
     let left: u64 = 0
     for d in s.steps[i].drawings { if d is .Some(j) && s.steps[j].is_there() { left += 1 } }
     // Half a room would never show.
-    if left == 0 || s.pass_count + left * 6 + MOST_LAMPS * 2 + 5 > MAX_PASSES { return }
+    if left == 0 || s.pass_count + left * 8 + MOST_LAMPS * 2 + 5 > MAX_PASSES { return }
     let v = room_view(s, i, music.time)
-    let phase = std.f32.fract(music.beat / 4.0)
     let (fog, ambient) = (s.steps[i].values[8], s.steps[i].values[9])
     begin_room(mut s, v, fog, v.distance, v.facing(LAMP), ambient)
-    light_room(mut s, i, v)
+    light_room(mut s, i, v, music)
     for d in 0..s.steps[i].drawings.len() {
         let .Some(j) = s.steps[i].drawings[d] else { continue }
         if !s.steps[j].is_there() || is_see_through(s, j) { continue }
         left -= 1
-        put_body(mut s, j, target, left == 0, phase)
+        put_body(mut s, j, target, left == 0, music)
     }
     let before: f32 = 1000000.0
     while left > 0 {
@@ -244,7 +245,7 @@ priv fn run_room(mut s: Player, i: u64, target: u64, music: stage.Music) {
         if next == NONE { break }
         before = far
         left -= 1
-        put_body(mut s, next, target, left == 0, phase)
+        put_body(mut s, next, target, left == 0, music)
     }
     put(mut s, whole(target))
 }

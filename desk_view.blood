@@ -535,6 +535,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             let there = d.graph.hero_scenes(n)
             note(mut v, "there", if there.is_empty() { "No other scene has a hero of this name yet" } else { "Flies to and from ${std.text.join(there, ", ")}" }, if there.is_empty() { t.muted } else { cyan() })
         }
+        if kind.job == .Model { draw_clips(d, n, mut v) }
         if kind.job == .Video && d.reading.length > 0.0 { draw_film(d, n, mut v) }
         if kind.job == .Space {
             let open = d.open_room() is .Some(_)
@@ -550,6 +551,23 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
                 note(mut v, "name", label(kind.numbers[k]), t.muted)
                 v.space()
                 note(mut v, "value", fixed(d.reading.numbers[k].to_f64(), 2), t.text)
+            }
+        }
+    }
+}
+
+/// The movements a model came with, to pick one, and what it is missing.
+priv fn draw_clips(d: Desk, n: Node, mut v: ui.View<Msg>) {
+    let m = d.reading.model
+    for i in 0..m.notes.len() { note(mut v, "note $i", m.notes[i], amber()) }
+    if m.clips.is_empty() { return }
+    let now = d.reading.values.len() > 18 && !d.is_fed(n.id, "movement")
+    let at = if now { d.reading.values[18] } else { -1.0 }
+    v.col("clips", ui.Box { gap: 6.0 }) { mut v =>
+        note(mut v, "title", "Its movements", ui.Theme.dark().muted)
+        for row in 0..(m.clips.len() + 1) / 2 {
+            v.row_ix(row, ui.Box { gap: 6.0 }) { mut v =>
+                for i in row * 2..std.num.min<u64>(row * 2 + 2, m.clips.len()) { chip(mut v, "clip $i", "${i + 1}  ${m.clips[i].name}", at == (i + 1).to_f32(), HALF, .Maths { knob: "movement", text: "${i + 1}", node: n.id }) }
             }
         }
     }
@@ -1383,6 +1401,7 @@ priv fn draw_shared(d: Desk, mut v: ui.View<Msg>) {
 
 /// Three buttons fit in a row this wide each.
 priv const THIRD: f32 = (RIGHT - 12.0) / 3.0
+priv const HALF: f32 = (RIGHT - 6.0) / 2.0
 
 /// A button to pick one of several, lit while `on`.
 priv fn chip(mut v: ui.View<Msg>, key: str, text: str, on: bool, width: f32, move msg: Msg) {

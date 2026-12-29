@@ -44,7 +44,7 @@ priv fn aim_of(k: [f32]) -> (f32, f32, f32) {
 }
 
 /// Puts the lights of the room at step `i` up, seen by `v`, and then the shadow of the first one that throws one.
-priv fn light_room(mut s: Player, i: u64, v: Sight) {
+priv fn light_room(mut s: Player, i: u64, v: Sight, music: stage.Music) {
     let count: u64 = 0
     let throws: Option<(u64, u64)> = .None
     for d in 0..s.steps[i].drawings.len() {
@@ -61,7 +61,7 @@ priv fn light_room(mut s: Player, i: u64, v: Sight) {
         if throws is .None && kind != 1 && s.steps[j].picks[1] == 0 && k[6] > 0.0 { throws = .Some((j, count)) }
         count += 1
     }
-    if throws is .Some((j, place)) { throw_shadow(mut s, i, j, place, v) }
+    if throws is .Some((j, place)) { throw_shadow(mut s, i, j, place, v, music) }
 }
 
 /// Whether a body throws a shadow.
@@ -93,7 +93,7 @@ priv fn light_sight(s: Player, i: u64, j: u64) -> Option<Sight> {
 }
 
 /// Draws all that throws a shadow as the light sees it. The GPU gets the way from the camera's room to the light's.
-priv fn throw_shadow(mut s: Player, i: u64, j: u64, place: u64, v: Sight) {
+priv fn throw_shadow(mut s: Player, i: u64, j: u64, place: u64, v: Sight, music: stage.Music) {
     let .Some(l) = light_sight(s, i, j) else { return }
     let (a, b, c, o) = (l.facing(v.leaving((1.0, 0.0, 0.0))), l.facing(v.leaving((0.0, 1.0, 0.0))), l.facing(v.leaving((0.0, 0.0, 1.0))), l.seen(v.eye()))
     add_pass(mut s, Pass { kind: .More, a: a.0, b: b.0, c: c.0, d: o.0, e: a.1, f: b.1, g: c.1, h: o.1 })
@@ -102,9 +102,10 @@ priv fn throw_shadow(mut s: Player, i: u64, j: u64, place: u64, v: Sight) {
     for d in 0..s.steps[i].drawings.len() {
         let .Some(body) = s.steps[i].drawings[d] else { continue }
         if !throws_shadow(s, body) { continue }
+        let posed = put_pose(mut s, body, music)
         put_place(mut s, body)
         let k = s.steps[body].values.view_of()
-        let pass = Pass { kind: .Shade, first: s.steps[body].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32(), second: s.steps[body].picks[1].to_u32() * 4, g: k[1], h: k[5] }
+        let pass = Pass { kind: .Shade, first: s.steps[body].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32(), second: s.steps[body].picks[1].to_u32() * 4 + (if posed { HAS_POSE } else { 0 }), g: k[1], h: k[5] }
         add_pass(mut s, pass)
     }
 }

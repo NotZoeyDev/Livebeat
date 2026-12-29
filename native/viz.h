@@ -76,11 +76,13 @@ typedef struct {
     // one lamp, which sees the room as its settings say; the two VIZ_MORE before are `shadow_x` and on in the shaders. Each
     // VIZ_SHADE is a body that throws it, and each VIZ_SOLID one that shows, after its material and its place in two
     // VIZ_MORE: which body, how many, and in `second` 1 if `source` goes on it, 2 if it is the last, and its arrangement times 4.
+    // With HAS_POSE there is one more VIZ_MORE before those, `pose` in native/model.h.
     float set[8];          // the effect's settings
 } VizPass;
 // A corner of a triangle of a body, the twin of `Corner` in solid.metal.inc.
-typedef struct { float at[3], normal[3], uv[2]; uint32_t edges; } VizCorner;
-_Static_assert(sizeof(VizCorner) == 36, "VizCorner must match Corner in solid.metal.inc");
+// One that moves with bones has up to four of them, with shares that add up to 255.
+typedef struct { float at[3], normal[3], uv[2]; uint32_t edges; uint8_t bones[4], weights[4]; } VizCorner;
+_Static_assert(sizeof(VizCorner) == 44, "VizCorner must match Corner in solid.metal.inc");
 // One particle, only ever read and written on the GPU.
 typedef struct { float at[2], speed[2], age, life; uint16_t tint[4]; } VizSpark;
 _Static_assert(sizeof(VizSpark) == 32, "VizSpark must match Spark in scene.metal.inc");
@@ -302,12 +304,16 @@ uint64_t viz_probe(const uint8_t *name, size_t name_len, double seconds, const u
 // The place of a body, UINT64_MAX when there is none: one of those made here, or read from a file. Window thread only.
 uint64_t viz_body_make(uint32_t which);
 uint64_t viz_model_load(const uint8_t *path, size_t path_len);
+// The movements of a model, as lines of `clip`, its name and its seconds, and `note` with what is missing. Tabs between.
+uint64_t viz_model_about(uint64_t place, uint8_t *out, size_t cap);
 // Lets go of all whose bit is not set.
 void viz_model_keep(uint64_t places);
 
 // Places in `ViewSettings` of the shaders, counted in floats.
 enum { PLACE_AT = 16, MATERIAL_AT = 24, LAMP_COUNT = 31, SHADOW_AT = 32, SHADOW_LAMP = 46, LAMPS = 48, MOST_LAMPS = 8, ROOM_FLOATS = LAMPS + MOST_LAMPS * 16 };
 enum { SHADOW_SIZE = 2048 }; // also in the shaders
+// Places in `SolidSettings` of the shaders, and what `second` of a VIZ_SOLID or VIZ_SHADE says besides.
+enum { IS_TAKEN = 8, PIXEL_IN_POINTS, ARRANGED, IS_POSED, PART_AT, BODY_FLOATS = 24, HAS_POSE = 32, IN_KNOB_COLOURS = 64 };
 
 // Whether what is behind a body shows through its material: some clearness, glass or a hologram.
 static inline bool is_clear(const float *view) { return view[MATERIAL_AT + 3] > 0 || view[MATERIAL_AT + 5] == 2 || view[MATERIAL_AT + 5] == 4; }
@@ -333,7 +339,14 @@ bool viz_is_preview(void);
 // The output itself, nil without one.
 NSString *viz_server_uuid(void);
 // The corners of a body, three to a triangle.
-id<MTLBuffer> viz_body(uint32_t place);
+typedef struct Model Model;
+// A body on the graphics card. `model` is only there for those that bring more than corners.
+@interface VizBody : NSObject
+@property(nonatomic) id<MTLBuffer> corners;
+@property(nonatomic) Model *model; // its own to free
+@property(nonatomic) NSArray<id<MTLTexture>> *textures;
+@end
+VizBody *viz_body(uint32_t place);
 id<MTLTexture> viz_make_texture(MTLPixelFormat format, NSUInteger width, NSUInteger height, MTLStorageMode storage, bool mips);
 void viz_fill_mips(id<MTLTexture> texture);
 // `largest` limits both sides; 0 does not. Leaves the reason in viz_last_error when it fails.

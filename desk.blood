@@ -260,7 +260,7 @@ pub struct Draft { pub node: u64, pub knob: str, pub text: str, pub problem: str
 
 /// The one selected node's numbers in the last frame. Of a group, `values` are those of the inputs it shows.
 /// `second` is where a Video is and `length` how long it is, in seconds.
-pub struct Reading { pub values: Vec<f32> = [], pub numbers: Vec<f32> = [], pub shapes: u64 = 0, pub screens: f32 = 0.0, pub second: f32 = 0.0, pub length: f32 = 0.0 }
+pub struct Reading { pub values: Vec<f32> = [], pub numbers: Vec<f32> = [], pub shapes: u64 = 0, pub screens: f32 = 0.0, pub second: f32 = 0.0, pub length: f32 = 0.0, pub model: ModelInfo = ModelInfo {} }
 
 pub struct Desk {
     pub settings: Settings
@@ -605,6 +605,10 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
         .Some(i) => Reading { values: p.steps[i].values.clone(), numbers: p.steps[i].numbers.clone(), shapes: p.steps[i].drawn.count, screens: p.screens(p.steps[i].drawn), second: p.steps[i].film_now().0, length: p.steps[i].film_now().1 }
         .None => Reading {}
     } }
+    if d.selected_node() is .Some(i) && d.graph.nodes[i].kind == MODEL_NODE {
+        let place = e.player.with { mut p => p.place_of(wanted) }
+        if place is .Some(at) { d.reading.model = model_info(at) }
+    }
     if d.open_room() is .None { d.room.node = 0 } else {
         let (node, time) = (d.room.node, d.music.time)
         let now = e.player.with { mut p => p.room_of(node, time) }

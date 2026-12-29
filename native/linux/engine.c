@@ -37,7 +37,7 @@ static const VkFormat SCENE_FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT, SCREEN_FORMA
 static const VkFormat DEPTH_FORMAT = VK_FORMAT_D32_SFLOAT;
 static const VkSampleCountFlagBits SOLID_SAMPLES = VK_SAMPLE_COUNT_4_BIT;
 // The bindings scene.hlsl gets from `viz_spirv`.
-enum { SET_PLACE, MORE_PLACE, DRAW_PLACE, PLACES, AT_MOVING = VIZ_AT_BUFFERS, AT_SHAPES = VIZ_AT_BUFFERS + 8, AT_SIZES = VIZ_AT_TEXTURES, SIZES = 7, AT_LETTERS = VIZ_AT_TEXTURES + 9, AT_SHOWN };
+enum { SET_PLACE, MORE_PLACE, DRAW_PLACE, BONE_PLACE, PLACES, AT_MOVING = VIZ_AT_BUFFERS, AT_SHAPES = VIZ_AT_BUFFERS + 8, AT_SIZES = VIZ_AT_TEXTURES, SIZES = 7, AT_LETTERS = VIZ_AT_TEXTURES + 9, AT_SHOWN };
 enum { SLOT = 48 }; // smaller blocks of settings are filled up to this
 
 static const float FRAME_BUDGET = 0.93f; // of the time a frame lasts
@@ -713,7 +713,7 @@ static bool make_states(void) {
         ok = ok && vkCreateQueryPool(gpu.device, &(VkQueryPoolCreateInfo){VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 2}, NULL, &f->clock) == VK_SUCCESS;
         ok = ok && buffer_make(&f->shapes, MAX(viz.max_shapes, 1u) * sizeof(VizShape), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, TO_CARD);
         // One for each run of shapes at worst, and some for the passes.
-        ok = ok && buffer_make(&f->constants, (viz.max_shapes + 8192) * viz.slot, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, TO_CARD);
+        ok = ok && buffer_make(&f->constants, (viz.max_shapes + 8192) * viz.slot + 256 * MOST_BONES * BONE_FLOATS * sizeof(float), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, TO_CARD);
         ok = ok && buffer_make(&f->sound, SOUND_WIDTH * 2, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, TO_CARD);
     }
     return ok;
@@ -1050,7 +1050,7 @@ typedef struct {
     VkCommandBuffer to;
     Picture *slots[VIZ_SLOTS]; // held by the flight
     float screens;
-    float more[16]; // of the last VIZ_MORE, and of the one before
+    float more[24]; // of the last VIZ_MORE, and of the two before
     float view[ROOM_FLOATS]; // the room bodies are in now, `ViewSettings` in the shader
     float dark[ROOM_FLOATS]; // the same room as the lamp with a shadow sees it
     bool in_room, shadow_begun; // whether one is in it already, and in the shadow
@@ -1301,6 +1301,18 @@ static bool make_many(void) {
     return ok;
 }
 
+// Hands the bones of a model at this moment to the shader, and says whether it has any. The pose is `at` floats into
+// what came before.
+static bool put_bones(Frame *f, const Body *body, const VizPass *pass, int at) {
+    static const float still[8] = {-1, 0, -1};
+    const Model *model = body ? body->model : NULL;
+    if (!model || model->bone_count == 0) return false;
+    float bones[MOST_BONES * BONE_FLOATS] = {0};
+    model_pose(model, pass->second & HAS_POSE ? f->more + at : still, bones);
+    set_constants(f, BONE_PLACE, bones, sizeof bones);
+    return true;
+}
+
 // Begins the shadow of a lamp anew.
 static void begin_shadow(Frame *f, const VizPass *pass) {
     if (!viz.shadow.view) {
@@ -1328,14 +1340,16 @@ static void draw_shadow(Frame *f, const VizPass *pass) {
     };
     vkCmdBeginRendering(f->to, &(VkRenderingInfo){VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea.extent = {SHADOW_SIZE, SHADOW_SIZE}, .layerCount = 1, .pDepthAttachment = &depth});
     if (body && pass->count > 0) {
-        float set[11] = {0};
+        float set[BODY_FLOATS] = {0};
         memcpy(set, pass->set, sizeof pass->set);
-        set[10] = (float)(pass->second >> 2);
+        set[ARRANGED] = (float)(pass->second >> 2 & 7);
+        set[IS_POSED] = (float)put_bones(f, body, pass, 8);
         memcpy(f->dark + PLACE_AT, f->more, sizeof pass->set);
         set_viewport(f->to, 0, 0, SHADOW_SIZE, SHADOW_SIZE);
         vkCmdSetScissor(f->to, 0, 1, &(VkRect2D){.extent = {SHADOW_SIZE, SHADOW_SIZE}});
         set_constants(f, SET_PLACE, set, sizeof set);
         set_constants(f, MORE_PLACE, f->dark, sizeof f->dark);
+        set_draw(f, 0, 0, 0);
         const VkDescriptorBufferInfo shapes = f->shapes;
         f->shapes = (VkDescriptorBufferInfo){body->buffer.buffer, 0, VK_WHOLE_SIZE};
         draw(f, DRAW_SHADOW, body->corners, pass->count);
@@ -1354,11 +1368,11 @@ static void draw_solids(Frame *f, const VizPass *pass, Picture *target) {
         end_on(f);
         return;
     }
-    float set[11];
+    float set[BODY_FLOATS] = {0};
     memcpy(set, pass->set, sizeof pass->set);
-    set[8] = (float)(pass->second & 1);
-    set[9] = (float)CANVAS_HEIGHT / (float)viz.height;
-    set[10] = (float)(pass->second >> 2);
+    set[IS_TAKEN] = (float)(pass->second & 1);
+    set[PIXEL_IN_POINTS] = (float)CANVAS_HEIGHT / (float)viz.height;
+    set[ARRANGED] = (float)(pass->second >> 2 & 7);
     memcpy(f->view + PLACE_AT, f->more, sizeof pass->set);
     memcpy(f->view + MATERIAL_AT, f->more + 8, 7 * sizeof(float));
     const bool goes_on = f->in_room, last = pass->second & 2;
@@ -1382,14 +1396,30 @@ static void draw_solids(Frame *f, const VizPass *pass, Picture *target) {
     vkCmdBeginRendering(f->to, &(VkRenderingInfo){VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea.extent = {viz.width, viz.height}, .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &color, .pDepthAttachment = &depth});
     set_viewport(f->to, 0, 0, (float)viz.width, (float)viz.height);
     vkCmdSetScissor(f->to, 0, 1, &(VkRect2D){.extent = {viz.width, viz.height}});
-    set_constants(f, SET_PLACE, set, sizeof set);
     set_constants(f, MORE_PLACE, f->view, sizeof f->view);
     read_picture(f, 0, f->slots[pass->source]);
     if (f->view[SHADOW_LAMP] >= 0) read_picture(f, 1, &viz.shadow);
     const VkDescriptorBufferInfo shapes = f->shapes;
     if (body && pass->count > 0) {
         f->shapes = (VkDescriptorBufferInfo){body->buffer.buffer, 0, VK_WHOLE_SIZE};
-        draw(f, lines_only ? DRAW_LINES : DRAW_SOLIDS, body->corners, pass->count);
+        set[IS_POSED] = (float)put_bones(f, body, pass, 16);
+        const Model *model = pass->second & IN_KNOB_COLOURS ? NULL : body->model;
+        // Glass and the like after what one sees through it.
+        for (int clear = 0; clear < (model ? 2 : 1); clear++) {
+            for (uint32_t i = 0; i < (model ? model->part_count : 1); i++) {
+                const ModelPart *part = model ? &model->parts[i] : NULL;
+                if (part && part->clear != (clear == 1)) continue;
+                if (part) {
+                    set_part(set, part, set[IS_TAKEN] > 0);
+                    for (int k = 0; k < KINDS_OF_TEXTURE; k++) if (part->textures[k] >= 0 && (k != OF_COLOR || set[IS_TAKEN] == 0)) read_picture(f, k == OF_COLOR ? 0 : (uint32_t)k + 1, body->textures[part->textures[k]]);
+                }
+                set_constants(f, SET_PLACE, set, sizeof set);
+                set_draw(f, part ? part->first : 0, 0, 0);
+                draw(f, lines_only || clear ? DRAW_LINES : DRAW_SOLIDS, part ? part->count : body->corners, pass->count);
+            }
+        }
+        // The pictures of a model may be gone before the next pass.
+        for (uint32_t i = 2; i < 5; i++) read_picture(f, i, viz.clear);
         f->shapes = shapes;
     }
     read_picture(f, 1, viz.clear);
@@ -1402,7 +1432,7 @@ static void run_pass(Frame *f, const VizPass *pass, const VizShape *shapes) {
     if (finishing && pass->target && !viz.cue) return;
     if (pass->kind == VIZ_STIR) return stir(f, pass);
     if (pass->kind == VIZ_MORE) {
-        memcpy(f->more + 8, f->more, sizeof pass->set);
+        memmove(f->more + 8, f->more, 2 * sizeof pass->set);
         memcpy(f->more, pass->set, sizeof pass->set);
         return;
     }
