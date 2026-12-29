@@ -150,6 +150,8 @@ pub struct Step {
     priv tracks: [u32; 4]
     /// The path of a Follow path, worked out every frame.
     priv track: Track
+    /// The outlines of a Morph shapes, worked out every frame.
+    priv flow: Flow
     /// The points of a Curve.
     priv curve: Vec<CurvePoint>
     /// The points of a Drawn line, and whether a stroke starts at each.
@@ -284,7 +286,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
         }
         let s = Step {
             id, scene: n.scene, job: kind.job, formulas: [], from: [Formula.zero() for _ in kind.knobs], glides_on: Vec.filled(kind.knobs.len(), false), looks: g.looks_of(n, kind), lows: [k.low for k in kind.knobs], highs: [k.high for k in kind.knobs], wires: [], drawings: []
-            lines: [], face: Typeface {}, tracks: [0; 4], curve: [], sketch: [], modes: [], glides: if kind.job == .Push { Vec.filled(MOST_GLIDES, Glide {}) } else { [] }, track: if kind.job == .Follow { Track.ready() } else { Track {} }, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
+            lines: [], face: Typeface {}, tracks: [0; 4], curve: [], sketch: [], modes: [], glides: if kind.job == .Push { Vec.filled(MOST_GLIDES, Glide {}) } else { [] }, track: if kind.job == .Follow { Track.ready() } else { Track {} }, flow: if kind.job == .Flow { Flow.ready() } else { Flow.none() }, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
             values: Vec.filled(kind.knobs.len(), 0.0f32), numbers: Vec.filled(kind.numbers.len(), 0.0f32), drawn: Range { first: 0, count: 0 }
         }
         for k in kind.knobs {
@@ -338,7 +340,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
                 s.lines = plain_lines(words)
                 if !font.is_empty() {
                     let style = STYLES_OF_FONT.find_index { x => x == word_of(n, "style") } ?? 0
-                    let made = try lettered(font, style, words, s.picks[1] == 2, g.nodes.any({ other => other.kind == "draw on" || other.kind == "follow path" }))
+                    let made = try lettered(font, style, words, s.picks[1] == 2, g.nodes.any({ other => other.kind == "draw on" || other.kind == "follow path" || other.kind == "morph shapes" }))
                     match made {
                         .Ok((face, lines)) => {
                             s.slot = face.slot ?? NONE
@@ -1211,6 +1213,51 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
                 put(mut s, moved.place(k[3], k[4], 1.0, std.f32.fract(k[5]) * stage.TAU))
             }
             s.steps[i].track = move track
+        }
+        .Flow => {
+            // Only inputs with something in them count.
+            let count: u64 = 0
+            for q in 0..s.steps[i].drawings.len() { if s.steps[i].drawings[q] is .Some(_) { count += 1 } }
+            if count == 0 { return }
+            let (one, two, t) = between_drawings(s.steps[i].values[0], count, s.steps[i].values[1])
+            let ends = [Range { first: 0, count: 0 }; 2]
+            let nth: u64 = 0
+            for q in 0..s.steps[i].drawings.len() {
+                if s.steps[i].drawings[q] is .None { continue }
+                if nth == one { ends[0] = incoming(s, i, q) }
+                if nth == two { ends[1] = incoming(s, i, q) }
+                nth += 1
+            }
+            if t <= 0.0 || count == 1 { pass_on(mut s, ends[0], 1.0) }
+            else if t >= 1.0 { pass_on(mut s, ends[1], 1.0) }
+            else if ends[0].count == 0 || ends[1].count == 0 {
+                // From nothing, or to nothing, there is only fading.
+                pass_on(mut s, ends[0], 1.0 - t)
+                pass_on(mut s, ends[1], t)
+            } else {
+                let how = Flowing { t, stagger: s.steps[i].values[2], feel: s.steps[i].picks[0], thick: s.steps[i].values[3] }
+                let flow = std.mem.take(mut s.steps[i].flow)
+                flow.clear()
+                for e in 0u64..2 {
+                    for j in 0..ends[e].count {
+                        let at = ends[e].first + j
+                        let shape = s.arena[at]
+                        let track = if e == 0 { std.mem.take(mut flow.one) } else { std.mem.take(mut flow.two) }
+                        let line = track.starts.len()
+                        if letter_shown(s, shape) is .Some((f, cell, size)) {
+                            track.letter(shape, s.steps[f].face.outlines[cell], size)
+                            track.from_top(line, shape.turned)
+                        } else { track.outline(shape) }
+                        if e == 0 { flow.one = move track } else { flow.two = move track }
+                        flow.belong(e == 1, at)
+                        if how.fill(shape, e == 1, j, ends[e].count) is .Some(solid) { put(mut s, solid) }
+                    }
+                }
+                let (used, room) = (s.used, s.arena.len())
+                flow.draw(how, mut s.arena.items.slice_mut(0, room), mut used)
+                s.used = used
+                s.steps[i].flow = move flow
+            }
         }
         .Echo => {
             let source = incoming(s, i, 0)

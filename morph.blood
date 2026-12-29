@@ -1,0 +1,158 @@
+/// The Morph shapes node: the outlines of one drawing flow into those of the next. Filled shapes thin out into their
+/// outline on the way and fill up again when they arrive.
+namespace livebeat
+
+/// The lines of two drawings and, for every point of them, the shape it belongs to.
+@derive(Default)
+pub struct Flow { one: Track, two: Track, of_one: Vec<u64>, of_two: Vec<u64> }
+
+/// Without room, for all other nodes.
+pub fn Flow.none() -> Flow { Flow { one: Track {}, two: Track {}, of_one: [], of_two: [] } }
+
+pub fn Flow.ready() -> Flow { Flow { one: Track.ready(), two: Track.ready(), of_one: Vec.with_capacity(MOST_ON_TRACK), of_two: Vec.with_capacity(MOST_ON_TRACK) } }
+
+pub fn Flow.clear(mut f: Flow) { f.one.clear(); f.two.clear(); f.of_one.clear(); f.of_two.clear() }
+
+/// Says that all points added to a side since the last time belong to `shape`.
+pub fn Flow.belong(mut f: Flow, second: bool, shape: u64) {
+    if second { while f.of_two.len() < f.two.points.len() { f.of_two.push(shape) } }
+    else { while f.of_one.len() < f.one.points.len() { f.of_one.push(shape) } }
+}
+
+/// How far it is: `t` from 0 to 1, how far the lines are apart, the feel, and how thick filled shapes are drawn.
+@derive(Copy)
+pub struct Flowing { pub t: f32, pub stagger: f32 = 0.0, pub feel: u64 = 0, pub thick: f32 = 8.0 }
+
+/// Which of `count` drawings a position is at, the next one, and how far it is on the way there. `hold` is the
+/// share of the time it rests.
+pub fn between_drawings(position: f32, count: u64, hold: f32) -> (u64, u64, f32) {
+    let many = count.to_f32()
+    let place = position - (position / many).floor() * many
+    let at = std.num.min<u64>(place.floor().to_u64(), count - 1)
+    (at, (at + 1) % count, std.f32.clamp((place - at.to_f32() - hold) / (1.0 - hold), 0.0, 1.0))
+}
+
+/// The share of the way in which a filled shape goes or comes.
+priv const FILLING: f32 = 0.25
+/// And that in which lines and outlines do. Theirs on the way are made of many short ones, whose glow adds up, so it
+/// must not change all at once.
+priv const CHANGING: f32 = 0.12
+
+priv fn is_filled(s: stage.Shape) -> bool { s.kind != .Arc && s.stroke == 0.0 && ends_of(s) is .None }
+
+/// How far piece `i` of `count` is. One alone has no others to wait for, so it takes all the time there is.
+priv fn Flowing.turn(how: Flowing, i: u64, count: u64) -> f32 { share_of(how.t, rank_in(0, i, count, 0), if count < 2 { 0.0 } else { how.stagger }) }
+
+/// The shape itself while it goes, or while it comes with `coming`. None when only its lines are there.
+pub fn Flowing.fill(how: Flowing, s: stage.Shape, coming: bool, i: u64, count: u64) -> Option<stage.Shape> {
+    let t = how.turn(i, count)
+    let there = 1.0 - (if coming { 1.0 - t } else { t }) / (if is_filled(s) { FILLING } else { CHANGING })
+    if there <= 0.0 { .None } else { .Some(s.fade(there)) }
+}
+
+/// Goes along a line from corner to corner.
+@derive(Copy)
+priv struct Walk { first: u64, end: u64, at: u64, zero: f32, own: f32 }
+
+priv fn Track.walk(t: Track, line: u64) -> Walk {
+    let first = t.starts[line]
+    let end = if line + 1 < t.starts.len() { t.starts[line + 1] } else { t.points.len() }
+    Walk { first, end, at: std.num.min<u64>(first + 1, end - 1), zero: t.along[first], own: t.along[end - 1] - t.along[first] }
+}
+
+/// Where the next corner is, as a share of the line.
+priv fn Walk.next(w: Walk, t: Track) -> f32 { if w.own <= 0.0 || w.at + 1 >= w.end { 1.0 } else { (t.along[w.at] - w.zero) / w.own } }
+
+/// The point at `share`, which is not past the next corner.
+priv fn Walk.point(w: Walk, t: Track, share: f32) -> (f32, f32) {
+    if w.own <= 0.0 { return t.points[w.first] }
+    let (a, b) = (t.points[w.at - 1], t.points[w.at])
+    let part = std.f32.clamp((w.zero + share * w.own - t.along[w.at - 1]) / std.f32.max(t.along[w.at] - t.along[w.at - 1], 0.0001), 0.0, 1.0)
+    (stage.mix(a.0, b.0, part), stage.mix(a.1, b.1, part))
+}
+
+/// How a side's line looks: its colour and how thick it is, `away` from 0 at rest to 1. An `extra` one lies on another
+/// at rest, so it only shows once it comes away from it.
+priv fn side(s: stage.Shape, thick: f32, away: f32, extra: bool) -> (stage.Color, f32) {
+    let there = std.f32.min(away / FILLING, 1.0)
+    let width = if is_filled(s) { thick * there } else if ends_of(s) is .Some(_) { s.h * 2.0 } else { s.stroke }
+    let solid = if extra || is_filled(s) { there } else { std.f32.min(away / CHANGING, 1.0) }
+    (stage.Color { a: s.color.a * solid, ..s.color }, width)
+}
+
+/// Whether line `i` of `count` comes from the same one of `own` as the line before.
+priv fn is_extra(i: u64, own: u64, count: u64) -> bool { i > 0 && i * own / count == (i - 1) * own / count }
+
+/// Draws the lines on their way behind the `n` shapes that are there already, among which are those they belong to.
+pub fn Flow.draw(f: Flow, how: Flowing, mut shapes: [stage.Shape], mut n: u64) {
+    let (ones, twos) = (f.one.starts.len(), f.two.starts.len())
+    if ones == 0 || twos == 0 { return }
+    let count = std.num.max<u64>(ones, twos)
+    for i in 0..count {
+        let t = how.turn(i, count)
+        let share = eased(how.feel, t)
+        let (a, b) = (f.one.walk(i * ones / count), f.two.walk(i * twos / count))
+        let (extra_a, extra_b) = (is_extra(i, ones, count), is_extra(i, twos, count))
+        let (p, q) = (f.one.points[a.first], f.two.points[b.first])
+        let last = (stage.mix(p.0, q.0, share), stage.mix(p.1, q.1, share))
+        // Every corner of both lines, so each is exactly itself at its end of the way.
+        while true {
+            let (next_a, next_b) = (a.next(f.one), b.next(f.two))
+            let next = std.f32.min(next_a, next_b)
+            let (v, w) = (a.point(f.one, next), b.point(f.two, next))
+            let now = (stage.mix(v.0, w.0, share), stage.mix(v.1, w.1, share))
+            if (now.0 - last.0).abs() + (now.1 - last.1).abs() > 0.05 {
+                let (one, two) = (shapes[f.of_one[a.at]], shapes[f.of_two[b.at]])
+                let ((ink_a, wide_a), (ink_b, wide_b)) = (side(one, how.thick, t, extra_a), side(two, how.thick, 1.0 - t, extra_b))
+                let width = stage.mix(wide_a, wide_b, t)
+                if width > 0.05 {
+                    let line = stage.line(last.0, last.1, now.0, now.1, width).glow(stage.mix(one.glowing, two.glowing, t)).paint(ink_a.mix(ink_b, t))
+                    stage.put(mut shapes, mut n, stage.Shape { light: stage.mix(one.light, two.light, t), ..line })
+                }
+                last = now
+            }
+            if next >= 1.0 { break }
+            if next_a <= next { a.at += 1 }
+            if next_b <= next { b.at += 1 }
+        }
+    }
+}
+
+/// Lets the closed lines from `line` on start at their top and go clockwise, as shapes do. `turned` is how far what
+/// they belong to is turned, so they start at the same place whichever way it turns.
+pub fn Track.from_top(mut t: Track, line: u64, turned: f32) {
+    let (sn, cs) = std.f32.sin_cos(turned)
+    for l in line..t.starts.len() {
+        let first = t.starts[l]
+        let last = (if l + 1 < t.starts.len() { t.starts[l + 1] } else { t.points.len() }) - 1
+        if last < first + 3 { continue }
+        let (a, z) = (t.points[first], t.points[last])
+        if (a.0 - z.0).abs() > 0.01 || (a.1 - z.1).abs() > 0.01 { continue }
+        let (area, middle) = (0.0f32, 0.0f32)
+        for i in first..last {
+            let (p, q) = (t.points[i], t.points[i + 1])
+            area += (p.0 - a.0) * (q.1 - a.1) - (q.0 - a.0) * (p.1 - a.1)
+            middle += (p.0 * cs + p.1 * sn) / (last - first).to_f32()
+        }
+        if area > 0.0 { t.reverse(first, last + 1) }
+        let (top, best) = (first, -1.0e9f32)
+        for i in first..last {
+            let p = t.points[i]
+            let high = p.1 * cs - p.0 * sn - (p.0 * cs + p.1 * sn - middle).abs() * 0.3
+            if high > best { best = high; top = i }
+        }
+        // Turns the points around in their place, without asking for memory.
+        t.reverse(first, top)
+        t.reverse(top, last)
+        t.reverse(first, last)
+        t.points[last] = t.points[first]
+        for i in first..last {
+            let (p, q) = (t.points[i], t.points[i + 1])
+            t.along[i + 1] = t.along[i] + std.f32.sqrt((q.0 - p.0) * (q.0 - p.0) + (q.1 - p.1) * (q.1 - p.1))
+        }
+    }
+}
+
+priv fn Track.reverse(mut t: Track, first: u64, end: u64) {
+    for i in 0..(end - first) / 2 { t.points.swap(first + i, end - 1 - i) }
+}

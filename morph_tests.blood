@@ -1,0 +1,120 @@
+/// Drawings that flow into each other without jumps.
+namespace livebeat
+
+test "a position goes through the drawings, rests on each and begins again" {
+    assert between_drawings(0.0, 2, 0.4) == (0u64, 1u64, 0.0f32) && between_drawings(0.3, 2, 0.4).2 == 0.0
+    assert (between_drawings(0.7, 2, 0.4).2 - 0.5).abs() < 0.001 && between_drawings(1.0, 2, 0.4) == (1u64, 0u64, 0.0f32)
+    assert between_drawings(5.2, 3, 0.4).0 == 2 && between_drawings(-0.5, 3, 0.0) == (2u64, 0u64, 0.5f32)
+    for p in [-100000.0f32, -0.0000001, 0.0, 1.9999999, 99999.99] { let b = between_drawings(p, 3, 0.95); assert b.0 < 3 && b.1 < 3 && b.2 >= 0.0 && b.2 <= 1.0 }
+}
+
+/// What is drawn between two drawings, without the fillings.
+priv fn flowed(one: [stage.Shape], two: [stage.Shape], how: Flowing) -> Vec<stage.Shape> {
+    let all = Vec.filled(8000, stage.Shape {})
+    let f = Flow.none()
+    let n: u64 = 0
+    for s in one { f.one.outline(s); f.belong(false, n); stage.put(mut all.slice_mut(0, 8000), mut n, s) }
+    for s in two { f.two.outline(s); f.belong(true, n); stage.put(mut all.slice_mut(0, 8000), mut n, s) }
+    let before = n
+    f.draw(how, mut all.slice_mut(0, 8000), mut n)
+    [all[i] for i in before..n]
+}
+
+priv fn reach_of(shapes: Vec<stage.Shape>) -> (f32, f32) {
+    let (left, right) = (1.0e9f32, -1.0e9f32)
+    for s in shapes { let e = ends_of(s) ?? ((s.x, s.y), (s.x, s.y)); left = std.f32.min(left, std.f32.min(e.0.0, e.1.0)); right = std.f32.max(right, std.f32.max(e.0.0, e.1.0)) }
+    (left, right)
+}
+
+test "the lines are one drawing at the start, the other at the end, and halfway in between" {
+    let (ring, square) = (stage.disc(-300.0, 0.0, 100.0).outline(6.0), stage.rect(300.0, 0.0, 400.0, 400.0).outline(10.0))
+    let (a, b, c) = (reach_of(flowed([ring], [square], Flowing { t: 0.001 })), reach_of(flowed([ring], [square], Flowing { t: 0.5 })), reach_of(flowed([ring], [square], Flowing { t: 0.999 })))
+    assert (a.0 + 400.0).abs() < 1.0 && (a.1 + 200.0).abs() < 1.0 && (c.0 - 100.0).abs() < 1.0 && (c.1 - 500.0).abs() < 1.0
+    assert (b.0 + 150.0).abs() < 2.0 && (b.1 - 150.0).abs() < 2.0
+    for s in flowed([ring], [square], Flowing { t: 0.5 }) { assert (s.h * 2.0 - 8.0).abs() < 0.01 }
+}
+
+test "one shape splits up into many, and they come together again" {
+    let one = [stage.disc(0.0, 0.0, 100.0).outline(4.0).add()]
+    let many = [stage.polygon(i.to_f32() * 200.0 - 700.0, 0.0, 50.0, 3.0).outline(4.0).add() for i in 0u32..8]
+    for back in [false, true] {
+        let near = if back { flowed(many.view_of(), one, Flowing { t: 0.999 }) } else { flowed(one, many.view_of(), Flowing { t: 0.001 }) }
+        let far = if back { flowed(many.view_of(), one, Flowing { t: 0.001 }) } else { flowed(one, many.view_of(), Flowing { t: 0.999 }) }
+        assert (reach_of(near).0 + 100.0).abs() < 1.5 && (reach_of(far).1 - 743.0).abs() < 3.0
+        // The shapes themselves are there at both ends, so their lines are not.
+        for s in near { assert s.color.a < 0.01 }
+        for s in far { assert s.color.a < 0.01 }
+        // Of eight circles that still lie on each other, one shows more than the others.
+        let early = if back { flowed(many.view_of(), one, Flowing { t: 0.88 }) } else { flowed(one, many.view_of(), Flowing { t: 0.12 }) }
+        let bright: u64 = 0
+        for s in early { if s.color.a > 0.8 { bright += 1 } }
+        assert bright > 0 && bright * 8 == early.len()
+    }
+}
+
+test "a shape gives way to its lines and comes back at the end, a filled one slower" {
+    let solid = stage.star(0.0, 0.0, 100.0, 5.0, 0.5)
+    let how = Flowing { t: 0.0 }
+    assert how.fill(solid, false, 0, 1) is .Some(s) && s.color.a == 1.0
+    assert Flowing { t: 0.5 }.fill(solid, false, 0, 1) is .None && Flowing { t: 0.5 }.fill(solid, true, 0, 1) is .None
+    assert Flowing { t: 0.9 }.fill(solid, true, 0, 1) is .Some(s) && (s.color.a - 0.6).abs() < 0.01
+    assert Flowing { t: 0.2 }.fill(solid, false, 0, 1) is .Some(_) && Flowing { t: 0.2 }.fill(solid.outline(5.0), false, 0, 1) is .None
+    assert how.fill(stage.line(0.0, 0.0, 50.0, 0.0, 4.0), false, 0, 1) is .Some(_)
+    // Its line comes as it goes.
+    assert flowed([solid], [solid], Flowing { t: 0.0001 }).is_empty() && !flowed([solid], [solid], Flowing { t: 0.5 }).is_empty()
+}
+
+test "a closed line starts at its top and goes clockwise however it was drawn and turned" {
+    for turned in [0.0f32, 1.0, 4.0] {
+        for clockwise in [false, true] {
+            let t = Track {}
+            let corners = [(-100.0f32, -100.0f32), (100.0, -100.0), (0.0, 100.0)]
+            let (sn, cs) = std.f32.sin_cos(turned)
+            let points = [corners[(if clockwise { 3 - i } else { i }) % 3] for i in 0u64..4]
+            t.letter(stage.Shape { turned }, [Loop { points }], 1.0)
+            let long = t.long()
+            t.from_top(0, turned)
+            let (top, second) = (t.points[0], t.points[1])
+            assert (top.0 + 100.0 * sn).abs() < 0.1 && (top.1 - 100.0 * cs).abs() < 0.1 && (t.long() - long).abs() < 0.1 && t.points[3] == t.points[0]
+            assert second.0 * cs + second.1 * sn > 90.0
+        }
+    }
+}
+
+test "strange drawings and every feel stay finite" {
+    let odd = [stage.disc(0.0, 0.0, 0.0), stage.rect(0.0, 0.0, 0.0, 50.0), stage.line(5.0, 5.0, 5.0, 5.0, 2.0), stage.arc(0.0, 0.0, 80.0, 5.0, 1.0, 2.0)]
+    let star = [stage.star(0.0, 0.0, 100.0, 64.0, 0.5)]
+    for feel in 0..FEELS.len {
+        for i in 1u32..20 {
+            let how = Flowing { t: i.to_f32() / 20.0, stagger: 1.0, feel }
+            for s in flowed(odd, star, how) { assert s.x.is_finite() && s.y.is_finite() && s.w.is_finite() && s.color.a >= 0.0 && s.color.a <= 1.0 }
+            for s in flowed(star, odd, how) { assert s.x.is_finite() && s.w.is_finite() }
+        }
+    }
+}
+
+test "the node passes on what it rests on, skips free inputs and fades from nothing" {
+    let g = Graph {}
+    let (a, b, morph, output) = (g.add("shape", 0.0, 0.0), g.add("shape", 0.0, 0.0), g.add("morph shapes", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.set_knob(a, "x", .Some("-500"))
+    g.set_knob(b, "x", .Some("500"))
+    g.set_knob(morph, "hold", .Some("0"))
+    g.connect(built_in_kinds(), cable(a, morph, "1"))?
+    g.connect(built_in_kinds(), cable(morph, output, "drawing"))?
+    for (position, both, x) in [("0.5", false, -500.0f32), ("0", true, -500.0), ("1", true, 500.0), ("0.5", true, 0.0)] {
+        g.set_knob(morph, "position", .Some(position.clone()))
+        if both && g.cable_into(morph, "2") is .None { g.connect(built_in_kinds(), cable(b, morph, "2"))? }
+        provide { std.sys.MemFs, Renderer } {
+            let (steps, troubles) = prepare(g, built_in_kinds())
+            assert troubles.is_empty()
+            let s = Player.new()
+            s.adopt(move steps)
+            for i in 0u64..3 { work_out(mut s, stage.Music { beat: 5.0, bpm: 120.0, time: i.to_f32() }, 0.5) }
+            let drawn = s.shapes_view(s.steps[s.step_of(morph) ?? 99].drawn)
+            assert drawn.len > 0
+            let middle: f32 = 0.0
+            for d in drawn { middle += d.x / drawn.len.to_f32() }
+            assert (middle - x).abs() < 8.0
+        }
+    }
+}

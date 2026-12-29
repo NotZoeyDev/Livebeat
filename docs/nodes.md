@@ -179,10 +179,11 @@ Cable a drawing into one of these and it goes on the faces, the model or the wal
 | **Draw on** | Lines and outlines draw themselves, and draw away again. See [Draw on](#draw-on) |
 | **Push** | Shoves the pieces of a drawing aside, as a wave on every kick or around a point. See [Push](#push) |
 | **Follow path** | Moves letters, copies or shapes along a path. See [Follow path](#follow-path) |
+| **Morph shapes** | One drawing turns into the next: a shape into a word, a word into what you drew. See [Morph shapes](#morph-shapes) |
 | **Repeat** | Copies a drawing around a ring, each turned outwards |
 | **Opacity** | Fades a whole drawing |
 
-**Layers**, **Blend** and **Switch** grow as you connect: there is always a free input below the last one, up to 64. You can also drop a cable on the node's name. Click the node to move its drawings **Up** and **Down** or remove one.
+**Layers**, **Blend**, **Switch** and **Morph shapes** grow as you connect: there is always a free input below the last one, up to 64. You can also drop a cable on the node's name. Click the node to move its drawings **Up** and **Down** or remove one.
 
 **Blend** mixes each drawing with all that is below it. **Mode** counts for all of them. To give one its own, click the mode under its name; it stays with the drawing when you move it. For less of only one drawing, put an **Opacity** before it.
 
@@ -244,6 +245,16 @@ Put it behind a Text, an Arrange, a Repeat or a Shatter with **Burst** at 0. As 
 - **As one** carries the whole drawing along.
 
 **Move** counts the rounds: `beat / 16` takes 16 beats for one, and `-beat / 16` goes the other way. A wave and a spiral have two ends, so pieces jump from one to the other there. Make the wave wider than the screen and it does not show.
+
+### Morph shapes
+
+Cable two or more drawings into it: shapes, a Text, a Drawn line, a Repeat. Their outlines flow from one into the next, and after the last comes the first again. Filled shapes and letters thin out into their outline on the way and fill up again when they arrive.
+
+**Position** says where it is: 0 is the first drawing, 1 the second. `beat / 4` goes on every four beats. With `kick` in it and **Hold** at 0, the first jumps towards the second on every kick, and with `build` it arrives right on the drop.
+
+**Stagger** lets the lines leave one after another instead of all at once. **Feel** is how they move: try **Overshoot** or **Elastic**.
+
+A Text needs a **Font** of its own to flow letter by letter. Without one, and for pictures and videos, it is the edge that flows. A drawing with another number of lines works too: one circle splits up into eight.
 
 ## Effects
 
