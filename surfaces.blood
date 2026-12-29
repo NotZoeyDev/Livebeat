@@ -110,15 +110,15 @@ priv fn has_function(source: str, name: str) -> bool {
 }
 
 /// Whether a shader paints the body at step `i`, so its passes come before.
-priv fn is_painted(s: Player, i: u64) -> bool { material_of(s, i) is .Some(j) && s.steps[j].slot != NONE && s.steps[i].picks[2] != 1 }
+priv fn is_painted(s: Player, i: u64, coat: u64) -> bool { material_of(s, i, coat) is .Some(j) && s.steps[j].slot != NONE && s.steps[i].picks[2] != 1 }
 
 /// The passes in which a shader paints a body: its pose, the music and the material in three, its place, and `body` drawn by it.
-priv fn put_skin(mut s: Player, i: u64, music: stage.Music, body: Pass) {
-    let .Some(j) = material_of(s, i) else { return }
+priv fn put_skin(mut s: Player, i: u64, coat: u64, music: stage.Music, body: Pass) {
+    let .Some(j) = material_of(s, i, coat) else { return }
     let k = [0.0f32; 8]
     for n in 0..8 { k[n] = s.steps[j].values[n] }
     let _ = put_pose(mut s, i, music)
-    add_pass(mut s, Pass { kind: .More, a: k[0], b: k[1], c: k[2], d: if is_see_through(s, i) { 1.0 } else { 0.0 } })
+    add_pass(mut s, Pass { kind: .More, a: k[0], b: k[1], c: k[2], d: if is_clear(s, i, coat) || s.steps[i].picks[2] == 1 { 1.0 } else { 0.0 } })
     add_pass(mut s, Pass { kind: .More, a: music.highs, b: music.drop, c: music.build, d: music.breakdown, e: music.energy, f: k[5], g: k[6], h: k[7] })
     add_pass(mut s, Pass { kind: .More, a: music.time, b: music.beat, c: music.kick, d: music.snare, e: music.hat, f: music.volume, g: music.lows, h: music.mids })
     put_place(mut s, i)

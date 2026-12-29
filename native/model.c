@@ -1,4 +1,4 @@
-#include "model.h"
+#include "moves.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -27,17 +27,8 @@
 enum { MOST_PARTS = 512, MOST_TEXTURES = 128, MOST_CLIPS = 64, LARGEST_TEXTURE = 2048, MOST_SECONDS = 600 };
 static const size_t MOST_MOVEMENT = 256u << 20; // bytes of bones a movement may take
 
-// A matrix as three rows of four; the last one is always 0 0 0 1.
-typedef struct { float m[12]; } Place;
 static const Place STILL = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}};
 
-static Place then(const Place *a, const Place *b) { // first b, then a
-    Place out;
-    for (int r = 0; r < 3; r++)
-        for (int c = 0; c < 4; c++)
-            out.m[r * 4 + c] = a->m[r * 4] * b->m[c] + a->m[r * 4 + 1] * b->m[4 + c] + a->m[r * 4 + 2] * b->m[8 + c] + (c == 3 ? a->m[r * 4 + 3] : 0);
-    return out;
-}
 static void put_at(const Place *p, const float *in, float *out) {
     for (int r = 0; r < 3; r++) out[r] = p->m[r * 4] * in[0] + p->m[r * 4 + 1] * in[1] + p->m[r * 4 + 2] * in[2] + p->m[r * 4 + 3];
 }
@@ -60,8 +51,14 @@ static void turn_normal(const Place *p, const float *in, float *out) {
 // A corner before it is known which bones move at all.
 typedef struct { VizCorner c; uint32_t bones[4]; float weights[4]; } Loose;
 
+// Whatever hangs on a node, and how it lies there.
+typedef struct { uint32_t node; Place place; } Hung;
+
 typedef struct {
     Model *model;
+    Skeleton skeleton;
+    Hung *hung; // of every bone
+    const void *materials[MOST_MATERIALS]; // where each came from
     Loose *loose;
     size_t count, room, most;
     uint32_t bone_count; // of the file, all of them
@@ -115,6 +112,26 @@ static ModelPart *add_part(Maker *k) {
     ModelPart *p = &m->parts[m->part_count++];
     *p = (ModelPart){.first = (uint32_t)k->count, .color = {1, 1, 1, 1}, .rough = 0.6f, .textures = {-1, -1, -1, -1}};
     return p;
+}
+
+// Which material of the model this is. Those without a name get a number.
+static uint32_t add_material(Maker *k, const void *source, const char *name) {
+    Model *m = k->model;
+    for (uint32_t i = 0; i < m->material_count; i++) if (k->materials[i] == source) return i;
+    // The last one stands for all there is no room for.
+    if (m->material_count == MOST_MATERIALS) return MOST_MATERIALS - 1;
+    k->materials[m->material_count] = source;
+    char *to = m->materials[m->material_count];
+    if (name && *name) snprintf(to, sizeof *m->materials, "%s", name); else snprintf(to, sizeof *m->materials, "Material %u", m->material_count + 1);
+    for (char *c = to; *c; c++) if (*c == '\t' || *c == '\n' || *c == '=') *c = ' ';
+    // Two may be called the same.
+    for (uint32_t i = 0; i < m->material_count; i++) {
+        if (strcmp(m->materials[i], to) != 0) continue;
+        const size_t len = strlen(to) < sizeof *m->materials - 5 ? strlen(to) : sizeof *m->materials - 5;
+        snprintf(to + len, 5, " %u", m->material_count + 1);
+        break;
+    }
+    return m->material_count++;
 }
 
 // A flat normal for triangles that came without.
@@ -326,13 +343,29 @@ static void fbx_material(Maker *k, const ufbx_material *mat, ModelPart *p) {
     p->clear = p->color[3] < 0.99f;
 }
 
-static bool read_fbx(Maker *k, const void *data, size_t len, const char *name) {
+static bool fbx_skeleton(const ufbx_scene *scene, Skeleton *s) {
+    if (!skeleton_make(s, (uint32_t)scene->nodes.count)) return false;
+    for (uint32_t i = 0; i < s->count; i++) {
+        const ufbx_node *n = scene->nodes.data[i];
+        snprintf(s->nodes[i].name, sizeof s->nodes[i].name, "%s", n->name.data);
+        s->nodes[i].parent = n->parent ? (int)n->parent->typed_id : -1;
+        s->nodes[i].world = place_of(&n->node_to_world);
+    }
+    skeleton_ready(s);
+    return true;
+}
+
+static ufbx_scene *open_fbx(const void *data, size_t len, ufbx_error *error) {
     const ufbx_load_opts opts = {
         .target_axes = ufbx_axes_right_handed_y_up, .target_unit_meters = 1, .space_conversion = UFBX_SPACE_CONVERSION_ADJUST_TRANSFORMS,
         .generate_missing_normals = true, .ignore_missing_external_files = true, .clean_skin_weights = true,
     };
+    return ufbx_load_memory(data, len, &opts, error);
+}
+
+static bool read_fbx(Maker *k, const void *data, size_t len, const char *name) {
     ufbx_error error;
-    ufbx_scene *scene = ufbx_load_memory(data, len, &opts, &error);
+    ufbx_scene *scene = open_fbx(data, len, &error);
     if (!scene) {
         viz_fail("%s could not be read: %.*s", name, (int)error.description.length, error.description.data);
         return false;
@@ -345,6 +378,13 @@ static bool read_fbx(Maker *k, const void *data, size_t len, const char *name) {
     if (!rest) k->failed = true;
     for (uint32_t i = 0; rest && i < nodes; i++) rest[i] = place_of(&scene->nodes.data[i]->geometry_to_world);
     for (uint32_t i = 0; rest && i < clusters; i++) rest[nodes + i] = place_of(&scene->skin_clusters.data[i]->geometry_to_world);
+
+    k->hung = malloc((k->bone_count + 1) * sizeof *k->hung);
+    if (!k->hung || !fbx_skeleton(scene, &k->skeleton)) k->failed = true;
+    for (uint32_t i = 0; !k->failed && i < k->bone_count; i++) {
+        const ufbx_skin_cluster *held = i < nodes ? NULL : scene->skin_clusters.data[i - nodes];
+        k->hung[i] = held ? (Hung){held->bone_node ? held->bone_node->typed_id : 0, place_of(&held->geometry_to_bone)} : (Hung){i, place_of(&scene->nodes.data[i]->geometry_to_node)};
+    }
 
     for (uint32_t n = 0; n < nodes && !k->failed && !k->too_many; n++) {
         const ufbx_node *node = scene->nodes.data[n];
@@ -360,7 +400,9 @@ static bool read_fbx(Maker *k, const void *data, size_t len, const char *name) {
             ModelPart *made = add_part(k);
             if (!made) break;
             const ufbx_material_list *materials = node->materials.count > 0 ? &node->materials : &mesh->materials;
-            fbx_material(k, part->index < materials->count ? materials->data[part->index] : NULL, made);
+            const ufbx_material *mat = part->index < materials->count ? materials->data[part->index] : NULL;
+            fbx_material(k, mat, made);
+            made->material = add_material(k, mat, mat ? mat->name.data : NULL);
             for (size_t f = 0; f < part->num_faces; f++) {
                 const uint32_t count = ufbx_triangulate_face(triangles, mesh->max_face_triangles * 3 + 3, mesh, mesh->faces.data[part->face_indices.data[f]]) * 3;
                 for (uint32_t i = 0; i < count; i++) {
@@ -511,7 +553,7 @@ static void gltf_places(const cgltf_data *g, Place *to) {
             float w[16];
             if (skin->inverse_bind_matrices && cgltf_accessor_read_float(skin->inverse_bind_matrices, j, w, 16)) {
                 const Place back = {{w[0], w[4], w[8], w[12], w[1], w[5], w[9], w[13], w[2], w[6], w[10], w[14]}};
-                place = then(&place, &back);
+                place = place_then(&place, &back);
             }
             *to++ = place;
         }
@@ -564,6 +606,28 @@ static void gltf_move(const cgltf_animation_channel *ch, float second) {
     }
 }
 
+static bool gltf_skeleton(const cgltf_data *g, Skeleton *s) {
+    if (!skeleton_make(s, (uint32_t)g->nodes_count)) return false;
+    for (uint32_t i = 0; i < s->count; i++) {
+        const cgltf_node *n = &g->nodes[i];
+        snprintf(s->nodes[i].name, sizeof s->nodes[i].name, "%s", n->name ? n->name : "");
+        s->nodes[i].parent = n->parent ? (int)(n->parent - g->nodes) : -1;
+        s->nodes[i].world = world_of(n);
+    }
+    skeleton_ready(s);
+    return true;
+}
+
+static float gltf_seconds(const cgltf_animation *anim) {
+    float end = 0;
+    for (size_t c = 0; c < anim->samplers_count; c++) {
+        const cgltf_accessor *in = anim->samplers[c].input;
+        float last = 0;
+        if (in && in->count > 0 && cgltf_accessor_read_float(in, in->count - 1, &last, 1) && last > end) end = last;
+    }
+    return fminf(end, MOST_SECONDS);
+}
+
 static bool read_gltf(Maker *k, const void *data, size_t len, const char *path, const char *name) {
     const cgltf_options options = {.file = {.read = read_beside, .release = free_beside}};
     cgltf_data *g = NULL;
@@ -581,6 +645,16 @@ static bool read_gltf(Maker *k, const void *data, size_t len, const char *path, 
     k->bone_count = (uint32_t)bones;
     k->rest = malloc(bones * sizeof(Place) + 1);
     if (k->rest) gltf_places(g, (Place *)k->rest); else k->failed = true;
+    k->hung = malloc((bones + 1) * sizeof *k->hung);
+    if (!k->hung || !gltf_skeleton(g, &k->skeleton)) k->failed = true;
+    for (size_t i = 0; !k->failed && i < g->nodes_count; i++) k->hung[i] = (Hung){(uint32_t)i, STILL};
+    for (size_t s = 0, b = g->nodes_count; !k->failed && s < g->skins_count; s++) {
+        for (size_t j = 0; j < g->skins[s].joints_count; j++, b++) {
+            float w[16];
+            const bool there = g->skins[s].inverse_bind_matrices && cgltf_accessor_read_float(g->skins[s].inverse_bind_matrices, j, w, 16);
+            k->hung[b] = (Hung){(uint32_t)(g->skins[s].joints[j] - g->nodes), there ? (Place){{w[0], w[4], w[8], w[12], w[1], w[5], w[9], w[13], w[2], w[6], w[10], w[14]}} : STILL};
+        }
+    }
     bool packed = false;
     for (size_t n = 0; n < g->nodes_count && !k->failed && !k->too_many; n++) {
         const cgltf_node *node = &g->nodes[n];
@@ -605,6 +679,7 @@ static bool read_gltf(Maker *k, const void *data, size_t len, const char *path, 
             ModelPart *made = add_part(k);
             if (!made) break;
             gltf_material(k, prim->material, made, &options);
+            made->material = add_material(k, prim->material, prim->material ? prim->material->name : NULL);
             const size_t count = prim->indices ? prim->indices->count : at->count;
             const size_t corners = prim->type == cgltf_primitive_type_triangles ? count / 3 * 3 : count >= 3 ? (count - 2) * 3 : 0;
             for (size_t i = 0; i < corners; i++) {
@@ -685,6 +760,212 @@ static bool read_gltf(Maker *k, const void *data, size_t len, const char *path, 
     free(was);
     cgltf_free(g);
     return true;
+}
+
+// --- Movements from other files -----------------------------------------------------------
+
+static bool ends_with(const char *path, const char *end) {
+    const char *dot = strrchr(last_part(path), '.');
+    if (!dot) return false;
+    for (; *dot && *end; dot++, end++) if ((*dot >= 'A' && *dot <= 'Z' ? *dot + 32 : *dot) != *end) return false;
+    return !*dot && !*end;
+}
+
+// Room for a movement of so many frames, fewer if it is very long. NULL without any.
+static ModelClip *begin_clip(Maker *k, const char *name, float seconds) {
+    Model *m = k->model;
+    if (!m->clips) m->clips = calloc(MOST_CLIPS, sizeof *m->clips);
+    if (!m->clips || m->clip_count == MOST_CLIPS) {
+        add_note(m, "It has %d movements already; the rest is left out", MOST_CLIPS);
+        return NULL;
+    }
+    ModelClip *clip = &m->clips[m->clip_count];
+    const size_t each = (size_t)k->bone_count * sizeof(Place);
+    *clip = (ModelClip){.seconds = seconds, .frames = (uint32_t)ceilf(seconds * FRAMES_A_SECOND) + 1};
+    if (each * clip->frames > MOST_MOVEMENT) clip->frames = (uint32_t)(MOST_MOVEMENT / each) > 2 ? (uint32_t)(MOST_MOVEMENT / each) : 2;
+    snprintf(clip->name, sizeof clip->name, "%s", name);
+    clip->bones = malloc(each * clip->frames);
+    if (!clip->bones) return NULL;
+    m->clip_count++;
+    return clip;
+}
+
+// What hangs on the nodes, where they are in one frame.
+static void hang(const Maker *k, const Place *worlds, ModelClip *clip, uint32_t frame) {
+    Place *to = (Place *)clip->bones + (size_t)frame * k->bone_count;
+    for (uint32_t b = 0; b < k->bone_count; b++) to[b] = place_then(&worlds[k->hung[b].node], &k->hung[b].place);
+}
+
+static bool sampled_make(Sampled *s, const char *name, float seconds, uint32_t nodes) {
+    *s = (Sampled){.seconds = seconds, .frames = (uint32_t)ceilf(seconds * FRAMES_A_SECOND) + 1};
+    snprintf(s->name, sizeof s->name, "%s", name);
+    if ((size_t)s->frames * nodes * (sizeof *s->turns + sizeof *s->places) > MOST_MOVEMENT) return false;
+    s->turns = malloc((size_t)s->frames * (nodes + 1) * sizeof *s->turns);
+    s->places = malloc((size_t)s->frames * (nodes + 1) * sizeof *s->places);
+    return s->turns && s->places;
+}
+static void sample(Sampled *s, uint32_t frame, uint32_t count, uint32_t i, const Place *world) {
+    s->turns[(size_t)frame * count + i] = turn_of_place(world);
+    s->places[(size_t)frame * count + i] = (Vec){world->m[3], world->m[7], world->m[11]};
+}
+
+// Whether anything moves in it. Files often have an empty one besides.
+static bool is_moving(const Sampled *s, uint32_t nodes) {
+    for (uint32_t f = 1; f < s->frames; f++) {
+        for (uint32_t i = 0; i < nodes; i++) {
+            const Turn a = s->turns[i], b = s->turns[(size_t)f * nodes + i];
+            const Vec p = s->places[i], q = s->places[(size_t)f * nodes + i];
+            if (fabsf(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w) < 0.99999f || fabsf(p.x - q.x) + fabsf(p.y - q.y) + fabsf(p.z - q.z) > 1e-3f) return true;
+        }
+    }
+    return false;
+}
+
+// Puts a movement on this model, called after its file and, when that has several, by its own name as well.
+static void follow(Maker *k, const Follows *how, const Sampled *s, const char *file, bool one_of_many) {
+    char name[160], stem[80];
+    snprintf(stem, sizeof stem, "%s", file);
+    char *end = strrchr(stem, '.');
+    if (end) *end = 0;
+    snprintf(name, sizeof name, one_of_many ? "%s %s" : "%s", stem, s->name);
+    ModelClip *clip = begin_clip(k, name, s->seconds);
+    Place *worlds = malloc((k->skeleton.count + 1) * sizeof *worlds);
+    for (uint32_t f = 0; clip && worlds && f < clip->frames; f++) {
+        follows_pose(how, s, clip->frames > 1 ? (uint32_t)((uint64_t)f * (s->frames - 1) / (clip->frames - 1)) : 0, worlds);
+        hang(k, worlds, clip, f);
+    }
+    if (clip && !worlds) k->failed = true;
+    free(worlds);
+}
+
+static void follow_all(Maker *k, const Skeleton *from, Sampled *all, uint32_t count, const char *file) {
+    Follows *how = follows_make(&k->skeleton, from);
+    uint32_t moving = 0;
+    for (uint32_t i = 0; i < count; i++) moving += all[i].turns && all[i].places && is_moving(&all[i], from->count);
+    if (!how) k->failed = true;
+    else if (moving == 0) add_note(k->model, "%s has no movement", file);
+    else if (follows_count(how) == 0) add_note(k->model, "%s moves no bone this model has", file);
+    else for (uint32_t i = 0; i < count; i++) if (all[i].turns && all[i].places && is_moving(&all[i], from->count)) follow(k, how, &all[i], file, moving > 1);
+    follows_free(how);
+    for (uint32_t i = 0; i < count; i++) {
+        free(all[i].turns);
+        free(all[i].places);
+    }
+    free(all);
+}
+
+static void fbx_moves(Maker *k, const void *data, size_t len, const char *name) {
+    ufbx_error error;
+    ufbx_scene *scene = open_fbx(data, len, &error);
+    Skeleton from = {0};
+    if (!scene || !fbx_skeleton(scene, &from)) {
+        add_note(k->model, "%s could not be read", name);
+        if (scene) ufbx_free_scene(scene);
+        return;
+    }
+    Sampled *all = calloc(scene->anim_stacks.count + 1, sizeof *all);
+    uint32_t count = 0;
+    for (size_t a = 0; all && a < scene->anim_stacks.count && count < MOST_CLIPS; a++) {
+        const ufbx_anim_stack *stack = scene->anim_stacks.data[a];
+        const double seconds = fmin(stack->time_end - stack->time_begin, MOST_SECONDS);
+        const char *plain = strrchr(stack->name.data, '|');
+        if (!(seconds > 0.01) || !sampled_make(&all[count++], plain ? plain + 1 : stack->name.data, (float)seconds, from.count)) continue;
+        Sampled *s = &all[count - 1];
+        for (uint32_t f = 0; f < s->frames; f++) {
+            ufbx_scene *now = ufbx_evaluate_scene(scene, stack->anim, stack->time_begin + seconds * f / (s->frames - 1), NULL, NULL);
+            for (uint32_t i = 0; i < from.count; i++) {
+                const Place world = now ? place_of(&now->nodes.data[i]->node_to_world) : from.nodes[i].world;
+                sample(s, f, from.count, i, &world);
+            }
+            if (now) ufbx_free_scene(now);
+        }
+    }
+    if (all) follow_all(k, &from, all, count, name); else k->failed = true;
+    skeleton_free(&from);
+    ufbx_free_scene(scene);
+}
+
+static void gltf_moves(Maker *k, const void *data, size_t len, const char *path, const char *name) {
+    const cgltf_options options = {.file = {.read = read_beside, .release = free_beside}};
+    cgltf_data *g = NULL;
+    Skeleton from = {0};
+    if (cgltf_parse(&options, data, len, &g) != cgltf_result_success || cgltf_load_buffers(&options, g, path) != cgltf_result_success || cgltf_validate(g) != cgltf_result_success || !gltf_skeleton(g, &from)) {
+        add_note(k->model, "%s could not be read", name);
+        cgltf_free(g);
+        return;
+    }
+    Sampled *all = calloc(g->animations_count + 1, sizeof *all);
+    typedef struct { float t[3], r[4], s[3]; } Was;
+    Was *was = malloc((g->nodes_count + 1) * sizeof *was);
+    uint32_t count = 0;
+    for (size_t i = 0; was && i < g->nodes_count; i++) {
+        memcpy(was[i].t, g->nodes[i].translation, sizeof was[i].t);
+        memcpy(was[i].r, g->nodes[i].rotation, sizeof was[i].r);
+        memcpy(was[i].s, g->nodes[i].scale, sizeof was[i].s);
+    }
+    for (size_t a = 0; all && was && a < g->animations_count && count < MOST_CLIPS; a++) {
+        const cgltf_animation *anim = &g->animations[a];
+        const float seconds = gltf_seconds(anim);
+        if (!(seconds > 0.01f) || !sampled_make(&all[count++], anim->name && *anim->name ? anim->name : "Movement", seconds, from.count)) continue;
+        Sampled *s = &all[count - 1];
+        for (uint32_t f = 0; f < s->frames; f++) {
+            for (size_t c = 0; c < anim->channels_count; c++) gltf_move(&anim->channels[c], seconds * (float)f / (float)(s->frames - 1));
+            for (uint32_t i = 0; i < from.count; i++) {
+                const Place world = world_of(&g->nodes[i]);
+                sample(s, f, from.count, i, &world);
+            }
+        }
+        for (size_t i = 0; i < g->nodes_count; i++) {
+            memcpy(g->nodes[i].translation, was[i].t, sizeof was[i].t);
+            memcpy(g->nodes[i].rotation, was[i].r, sizeof was[i].r);
+            memcpy(g->nodes[i].scale, was[i].s, sizeof was[i].s);
+        }
+    }
+    if (all && was) follow_all(k, &from, all, count, name); else {
+        free(all);
+        k->failed = true;
+    }
+    free(was);
+    skeleton_free(&from);
+    cgltf_free(g);
+}
+
+static void unity_moves(Maker *k, const void *data, size_t len, const char *name) {
+    char why[200] = {0}, *text = malloc(len + 1);
+    UnityClip made;
+    if (!text) {
+        k->failed = true;
+        return;
+    }
+    memcpy(text, data, len);
+    text[len] = 0;
+    if (unity_read(&k->skeleton, text, name, MOST_SECONDS, &made, why, sizeof why)) {
+        ModelClip *clip = begin_clip(k, made.name, made.seconds);
+        for (uint32_t f = 0; clip && f < clip->frames; f++) hang(k, made.worlds + (size_t)((uint64_t)f * (made.frames - 1) / (clip->frames - 1)) * k->skeleton.count, clip, f);
+    } else add_note(k->model, "%s", why);
+    free(made.worlds);
+    free(text);
+}
+
+// `files` are paths, one on each line.
+static void add_moves(Maker *k, const char *files) {
+    for (const char *line = files; line && *line && !k->failed;) {
+        char path[2048];
+        const size_t size = strcspn(line, "\n");
+        snprintf(path, sizeof path, "%.*s", (int)(size < sizeof path ? size : 0), line);
+        line += size + (line[size] == '\n');
+        if (!*path) continue;
+        const char *name = last_part(path);
+        size_t len = 0;
+        void *data = read_whole(path, &len);
+        if (!data) add_note(k->model, "Missing movement: %s", name);
+        else if (k->skeleton.count == 0) add_note(k->model, "This model has nothing that could move");
+        else if (ends_with(path, ".fbx")) fbx_moves(k, data, len, name);
+        else if (ends_with(path, ".glb") || ends_with(path, ".gltf")) gltf_moves(k, data, len, path, name);
+        else if (ends_with(path, ".anim")) unity_moves(k, data, len, name);
+        else add_note(k->model, "%s is no movement; use fbx, glb, gltf or anim", name);
+        free(data);
+    }
 }
 
 // --- Finishing ----------------------------------------------------------------------------
@@ -790,7 +1071,7 @@ static bool finish(Maker *k, const char *name) {
         // Then the bones that are left, into the same room.
         m->rest = malloc((m->bone_count + 1) * sizeof(Place));
         ok = m->rest != NULL;
-        for (uint32_t b = 0; ok && b < bones; b++) if (place[b] >= 0) ((Place *)m->rest)[place[b]] = then(&fit, &rest[b]);
+        for (uint32_t b = 0; ok && b < bones; b++) if (place[b] >= 0) ((Place *)m->rest)[place[b]] = place_then(&fit, &rest[b]);
         for (uint32_t c = 0; ok && c < m->clip_count; c++) {
             ModelClip *clip = &m->clips[c];
             Place *less = malloc(((size_t)clip->frames * m->bone_count + 1) * sizeof(Place));
@@ -799,7 +1080,7 @@ static bool finish(Maker *k, const char *name) {
                 break;
             }
             for (uint32_t f = 0; f < clip->frames; f++)
-                for (uint32_t b = 0; b < bones; b++) if (place[b] >= 0) less[(size_t)f * m->bone_count + (size_t)place[b]] = then(&fit, (const Place *)clip->bones + (size_t)f * bones + b);
+                for (uint32_t b = 0; b < bones; b++) if (place[b] >= 0) less[(size_t)f * m->bone_count + (size_t)place[b]] = place_then(&fit, (const Place *)clip->bones + (size_t)f * bones + b);
             free(clip->bones);
             clip->bones = (float *)less;
         }
@@ -820,7 +1101,7 @@ bool model_reads(const char *path) {
     return strcmp(low, ".fbx") == 0 || strcmp(low, ".gltf") == 0 || strcmp(low, ".glb") == 0;
 }
 
-Model *model_read(const char *path, uint32_t most) {
+Model *model_read(const char *path, const char *moves, uint32_t most) {
     const char *name = last_part(path);
     size_t len = 0;
     void *data = read_whole(path, &len);
@@ -839,12 +1120,18 @@ Model *model_read(const char *path, uint32_t most) {
         ok = end[1] == 'f' || end[1] == 'F' ? read_fbx(k, data, len, name) : read_gltf(k, data, len, path, name);
         if (ok && k->too_many) viz_fail("%s is too detailed for a show: it has more than %u triangles", name, most);
         else if (ok && k->failed) viz_fail("not enough memory for the model");
+        if (ok && !k->too_many && !k->failed) {
+            add_moves(k, moves);
+            if (k->failed) viz_fail("not enough memory for the movements");
+        }
         ok = ok && !k->too_many && !k->failed && finish(k, name);
     }
     free(data);
     Model *made = k ? k->model : NULL;
     if (k) {
         free(k->loose);
+        free(k->hung);
+        skeleton_free(&k->skeleton);
         free(k->rest);
         free(k);
     }
@@ -906,7 +1193,7 @@ void model_pose(const Model *m, const float *pose, float *bones) {
 }
 
 uint64_t model_about(const Model *m, uint8_t *out, size_t cap) {
-    char text[8192] = {0};
+    char text[16384] = {0};
     size_t used = m && m->reach > 0 ? (size_t)snprintf(text, sizeof text, "reach\t%.3f\n", (double)m->reach) : 0;
     for (uint32_t i = 0; m && i < m->clip_count && used < sizeof text - 100; i++) {
         char name[64];
@@ -914,6 +1201,7 @@ uint64_t model_about(const Model *m, uint8_t *out, size_t cap) {
         for (char *c = name; *c; c++) if (*c == '\t' || *c == '\n') *c = ' ';
         used += (size_t)snprintf(text + used, sizeof text - used, "clip\t%s\t%.4f\n", name, (double)m->clips[i].seconds);
     }
+    for (uint32_t i = 0; m && i < m->material_count && used < sizeof text - 100; i++) used += (size_t)snprintf(text + used, sizeof text - used, "material\t%s\n", m->materials[i]);
     for (const char *line = m ? m->notes : ""; *line && used < sizeof text - 220;) {
         const size_t len = strcspn(line, "\n");
         used += (size_t)snprintf(text + used, sizeof text - used, "note\t%.*s\n", (int)len, line);

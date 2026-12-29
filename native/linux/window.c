@@ -255,6 +255,7 @@ static void ask_file(Order *o) {
         [VIZ_PICK_SHADER] = {"All files", "*"}, // people save them under any extension
         [VIZ_PICK_MODEL] = {"3D models", "fbx;gltf;glb;obj;stl;ply"},
         [VIZ_PICK_FONT] = {"Fonts", "ttf;otf;ttc"},
+        [VIZ_PICK_MOVES] = {"Movements", "anim;fbx;glb;gltf"},
     };
     const SDL_PropertiesID about = SDL_CreateProperties();
     SDL_SetStringProperty(about, SDL_PROP_FILE_DIALOG_TITLE_STRING, o->title);
@@ -426,7 +427,7 @@ void viz_screen_show(uint32_t open) {
 }
 
 uint64_t viz_ask_file(uint32_t what, const uint8_t *title, size_t title_len, const uint8_t *folder, size_t folder_len, uint8_t *out, size_t cap) {
-    if (what > VIZ_PICK_FONT) return 0;
+    if (what > VIZ_PICK_MOVES) return 0;
     char *words = text_of(title, title_len), *start = folder_len ? whole_path(folder, folder_len) : NULL;
     // A name after the folder is what a new file is called at first.
     char *with_name = NULL;

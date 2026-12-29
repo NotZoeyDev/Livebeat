@@ -80,12 +80,23 @@ pub const DRAWING: str = "drawing"
 pub fn Kind.draws(k: Kind) -> bool { k.numbers.is_empty() && !(k.job is .Output | .Eye | .Lamp | .Material | .Deform) }
 
 /// What an input takes. Knobs take numbers.
-pub fn Kind.wants(k: Kind, input: str) -> Sort { if !k.takes(input) { .Number } else if k.gathers || k.job == .Deform { .Object } else if input == DEFORM { .Deform } else if k.job is .Solid | .Model | .Letters | .Board && input == MATERIAL { .Material } else { .Drawing } }
+pub fn Kind.wants(k: Kind, input: str) -> Sort { if !k.takes(input) { .Number } else if k.gathers || k.job == .Deform { .Object } else if input == DEFORM { .Deform } else if k.job is .Solid | .Model | .Letters | .Board && input.starts_with(MATERIAL) { .Material } else { .Drawing } }
 
 /// What an output gives.
 pub fn Kind.gives(k: Kind, output: str) -> Sort { if k.job is .Eye | .Lamp || k.job is .Solid | .Model | .Letters | .Board && output == OBJECT { .Object } else if k.job == .Material { .Material } else if k.job == .Deform { .Deform } else if k.draws() { .Drawing } else { .Number } }
 
 pub fn Kind.output_names(k: Kind) -> Vec<str> { if k.job == .Eye { [CAMERA_OUT.clone()] } else if k.job == .Lamp { [LIGHT_OUT.clone()] } else if k.job == .Material { [MATERIAL.clone()] } else if k.job == .Deform { [DEFORM.clone()] } else if k.job is .Solid | .Model | .Letters | .Board { [DRAWING.clone(), OBJECT.clone()] } else if k.draws() { [DRAWING.clone()] } else { k.numbers.clone() } }
+
+/// What someone sets first on a 3D thing: where it is, how large, and how it is turned.
+priv const FIRST_KNOBS: [str; 10] = ["x", "y", "z", "size", "width", "height", "depth", "spin", "tumble", "lean"]
+
+/// The places of its knobs in the order to show them.
+pub fn Kind.knob_order(k: Kind) -> Vec<u64> {
+    let all: Vec<u64> = []
+    if k.job is .Solid | .Model | .Letters | .Board { for name in FIRST_KNOBS { if k.knob_at(name) is .Some(i) { all.push(i) } } }
+    for i in 0..k.knobs.len() { if !all.contains(i) { all.push(i) } }
+    all
+}
 
 pub fn Kind.knob_at(k: Kind, name: str) -> Option<u64> { k.knobs.find_index { n => n.name == name } }
 
@@ -171,6 +182,14 @@ priv fn in_space(tumble: str) -> Vec<KnobKind> {
     ]
 }
 
+/// How a body is stretched, on top of its size. Letters have a depth of their own, and a picture has none.
+priv fn stretching(mut all: Vec<KnobKind>, deep: bool) {
+    all.push(knob("width", "1", 0.0, 20.0, "stretches it sideways, on top of the size"))
+    all.push(knob("height", "1", 0.0, 20.0, "stretches it upwards"))
+    if deep { all.push(knob("depth", "1", 0.0, 20.0, "stretches it from the front to the back")) }
+}
+priv fn standing_shape() -> Vec<KnobKind> { let all = in_space("beat / 12"); stretching(mut all, true); all }
+
 /// The same for a flat picture, which has its own colours where a body has some to choose.
 priv fn standing_picture() -> Vec<KnobKind> {
     let all = in_space("0")
@@ -182,6 +201,7 @@ priv fn standing_picture() -> Vec<KnobKind> {
     all[11] = knob("rainbow", "0", -1.0, 1.0, "how the tint changes from copy to copy")
     all[12] = knob("tint", "0", 0.0, 1.0, "how much it takes on that hue")
     all[13] = knob("brightness", "1", 0.0, 4.0, "how bright it is")
+    stretching(mut all, false)
     all
 }
 
@@ -194,6 +214,7 @@ priv fn standing_letters() -> Vec<KnobKind> {
     all.push(knob("letters turn", "0", -10000.0, 10000.0, "full turns of each letter"))
     all.push(knob("delay", "0.08", -1.0, 1.0, "how much later each letter does all that"))
     all.push(knob("apart", "0", -1.0, 10.0, "moves the letters away from each other"))
+    stretching(mut all, false)
     all
 }
 
@@ -203,6 +224,7 @@ priv fn moving_body() -> Vec<KnobKind> {
     all.push(knob("movement", "1", 0.0, 64.0, "which of its movements it makes; 1.5 is halfway from the first to the second, and 0 stands still"))
     all.push(knob("beats", "0", 0.0, 256.0, "how long a movement takes; 0 is as long as it was made for"))
     all.push(knob("position", "0", -10000.0, 10000.0, "how far on it is, in whole movements"))
+    stretching(mut all, true)
     all
 }
 
@@ -377,11 +399,11 @@ priv fn plain_kinds() -> Vec<Kind> {
         }
         Kind {
             name: "3d shape", group: "3D", about: "Bodies in space, one or hundreds. A drawing goes on their faces", job: .Solid
-            drawings: [DRAWING.clone(), MATERIAL.clone(), DEFORM.clone()], words: ["shape", "arrange", "look"], knobs: in_space("beat / 12")
+            drawings: [DRAWING.clone(), MATERIAL.clone(), DEFORM.clone()], words: ["shape", "arrange", "look"], knobs: standing_shape()
         }
         Kind {
             name: "3d model", group: "3D", about: "A model from a file: $MODEL_FILES. A drawing goes on it", job: .Model
-            drawings: [DRAWING.clone(), MATERIAL.clone(), DEFORM.clone()], words: ["file", "arrange", "look", "colours", "plays"], knobs: moving_body()
+            drawings: [DRAWING.clone(), COATS[0].clone(), COATS[1].clone(), COATS[2].clone(), COATS[3].clone(), DEFORM.clone()], words: ["file", "arrange", "look", "colours", "plays", MOVES_WORD.clone(), PARTS_WORD.clone()], knobs: moving_body()
         }
         Kind {
             name: "3d text", group: "3D", about: "Words with a depth, in any font. A drawing goes on them", job: .Letters

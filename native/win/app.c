@@ -374,6 +374,7 @@ uint64_t viz_ask_file(uint32_t what, const uint8_t *title, size_t title_len, con
         [VIZ_PICK_SHADER] = {L"All files", L"*.*"}, // people save them under any extension
         [VIZ_PICK_MODEL] = {L"3D models", L"*.fbx;*.gltf;*.glb;*.obj;*.stl;*.ply"},
         [VIZ_PICK_FONT] = {L"Fonts", L"*.ttf;*.otf;*.ttc"},
+        [VIZ_PICK_MOVES] = {L"Movements", L"*.anim;*.fbx;*.glb;*.gltf"},
     };
     const bool saving = what == VIZ_SAVE_PROJECT;
     IFileDialog *dialog = NULL;

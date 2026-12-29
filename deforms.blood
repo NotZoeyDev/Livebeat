@@ -60,9 +60,11 @@ priv fn put_deform(mut s: Player, i: u64, music: stage.Music) -> bool {
 
 /// How far a body goes from its middle at size 1, with what a deform adds.
 priv fn body_reach(s: Player, i: u64) -> f32 {
-    let own = s.steps[i].reach
+    let wide = stretch_of(s.steps[i])
+    let most = std.f32.max(wide.0, std.f32.max(wide.1, wide.2))
+    let own = s.steps[i].reach * most
     let .Some(j) = deform_of(s, i) else { return own }
     let k = s.steps[j].values.view_of()
-    let into = if turns_into(s, j) is .Some(t) { s.steps[t].reach } else { 0.0 }
+    let into = if turns_into(s, j) is .Some(t) { s.steps[t].reach * most } else { 0.0 }
     std.f32.max(own, into) * (1.0 + std.f32.min(k[2].abs() + k[1].abs() + k[14] * 0.5, 2.0)) + k[3].abs() + k[6].abs() + std.f32.max(k[8], 0.0) + k[9].abs() * 1.9 + k[13]
 }

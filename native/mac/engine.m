@@ -667,6 +667,8 @@ typedef struct {
     __unsafe_unretained id<MTLTexture> slots[VIZ_SLOTS];
     float screens;
     float more[MORE_FLOATS]; // of the last VIZ_MORE, and of those before
+    uint64_t parts; // of the last VIZ_PARTS
+    float stretch[8]; // of the last VIZ_STRETCH
     Deforming deform; // of the last VIZ_DEFORM
     float view[ROOM_FLOATS]; // the room bodies are in now, `ViewSettings` in the shader
     float dark[ROOM_FLOATS]; // the same room as the lamp with a shadow sees it
@@ -850,6 +852,7 @@ static void draw_shadow(Frame *frame, const VizPass *pass) {
         float set[BODY_FLOATS] = {0};
         memcpy(set, pass->set, sizeof pass->set);
         set[ARRANGED] = (float)(pass->second >> 2 & 7);
+        set_stretch(set, pass->second, frame->stretch);
         VizBody *other = deform_of(frame, pass, set);
         id<MTLBuffer> bones = bones_of(frame, body, pass, 8, other);
         set[IS_POSED] = bones != nil;
@@ -901,6 +904,7 @@ static void draw_skin(Frame *frame, const VizPass *pass) {
         float set[BODY_FLOATS] = {0}, skin[SKIN_FLOATS];
         memcpy(set, pass->set, sizeof pass->set);
         set[ARRANGED] = (float)(pass->second >> 2 & 7);
+        set_stretch(set, pass->second, frame->stretch);
         VizBody *other = deform_of(frame, pass, set);
         id<MTLBuffer> bones = bones_of(frame, body, pass, SKIN_POSE, other);
         set[IS_POSED] = bones != nil;
@@ -916,6 +920,7 @@ static void draw_skin(Frame *frame, const VizPass *pass) {
         const Model *model = !body.model || body.model->part_count == 0 || pass->second & IN_KNOB_COLOURS ? NULL : body.model;
         for (uint32_t i = 0; i < (model ? model->part_count : 1); i++) {
             const ModelPart *part = model ? &model->parts[i] : NULL;
+            if (part && pass->second & SOME_PARTS && !(frame->parts >> part->material & 1)) continue;
             set_skin(skin, body.model, part, set, frame->more + 8, taken);
             [encoder setFragmentBytes:skin length:sizeof skin atIndex:SKIN_BINDING];
             [encoder setFragmentTexture:taken ? frame->slots[pass->source] : skin[SKIN_HAS] > 0 ? body.textures[(NSUInteger)part->textures[OF_COLOR]] : viz.black atIndex:SKIN_BINDING + 1];
@@ -932,6 +937,7 @@ static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target
     set[IS_TAKEN] = (float)(pass->second & 1);
     set[PIXEL_IN_POINTS] = (float)CANVAS_HEIGHT / (float)target.height;
     set[ARRANGED] = (float)(pass->second >> 2 & 7);
+    set_stretch(set, pass->second, frame->stretch);
     set_picture(set, pass->second, frame->view);
     set[PAINTED] = pass->second & IS_PAINTED && viz.skin_depth ? 1 : 0;
     memcpy(frame->view + PLACE_AT, frame->more, sizeof pass->set);
@@ -986,7 +992,8 @@ static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target
             [encoder setDepthStencilState:over ? viz.all : viz.nearest];
             for (uint32_t i = 0; i < (model ? model->part_count : 1); i++) {
                 const ModelPart *part = model ? &model->parts[i] : NULL;
-                if (part && part->clear != (clear == 1)) continue;
+            if (part && pass->second & SOME_PARTS && !(frame->parts >> part->material & 1)) continue;
+                if (part && (part->clear != (clear == 1) || (pass->second & SOME_PARTS && !(frame->parts >> part->material & 1)))) continue;
                 if (part) {
                     set_part(set, part, set[IS_TAKEN] > 0);
                     for (int k = 0; k < KINDS_OF_TEXTURE; k++) if (part->textures[k] >= 0 && (k != OF_COLOR || set[IS_TAKEN] == 0)) [encoder setFragmentTexture:body.textures[(NSUInteger)part->textures[k]] atIndex:k == OF_COLOR ? 0 : (NSUInteger)k + 1];
@@ -1026,6 +1033,14 @@ static void run_pass(Frame *frame, const VizPass *pass) {
         return;
     }
     if (pass->kind == VIZ_DARK) return begin_shadow(frame, pass);
+    if (pass->kind == VIZ_PARTS) {
+        frame->parts = pass->first | (uint64_t)pass->count << 32;
+        return;
+    }
+    if (pass->kind == VIZ_STRETCH) {
+        memcpy(frame->stretch, pass->set, sizeof pass->set);
+        return;
+    }
     if (pass->kind == VIZ_DEFORM) {
         take_deform(&frame->deform, pass, frame->more);
         return;
@@ -1356,6 +1371,7 @@ uint64_t viz_ask_file(uint32_t what, const uint8_t *title, size_t title_len, con
                 break;
             }
             case VIZ_PICK_FONT: panel.allowedContentTypes = @[ UTTypeFont ]; break;
+            case VIZ_PICK_MOVES: break; // macOS does not know what an .anim is
             case VIZ_PICK_SHADER: break; // people save them under any extension
             case VIZ_PICK_FOLDER:
                 ((NSOpenPanel *)panel).canChooseDirectories = YES;

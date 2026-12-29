@@ -115,14 +115,20 @@ priv fn Desk.offset_at(d: Desk, node: u64, name: str) -> f32 { if d.free_knob(no
 
 priv fn Desk.take_handle(mut d: Desk, t: Thing, tool: u64, axis: u64, x: f32, y: f32) {
     let (v, at) = (d.room.view(), (t.x, t.y, t.z))
-    let name = if tool == SIZING { "size" } else if tool == TURNING { TURNED_BY[axis].clone() } else { place_knob(axis, t.being == .Aim) }
+    let name = if tool == SIZING { SIZED_BY[axis].clone() } else if tool == TURNING { TURNED_BY[axis].clone() } else { place_knob(axis, t.being == .Aim) }
     let .Some(formula) = d.free_knob(t.id, name) else {
         d.notice = "A cable moves ${label(name)}, so it stays"
         return d.hold_room(.Nothing)
     }
-    let last = if tool == TURNING { on_ring(t, v, axis, x, y, .None).0 } else if tool == MOVING { v.along(at, axis_of(axis), x, y) ?? 0.0 } else { from_middle(v, at, x, y) }
+    let last = if tool == TURNING { on_ring(t, v, axis, x, y, .None).0 } else if tool == MOVING { v.along(at, axis_of(axis), x, y) ?? 0.0 } else { pulled(t, v, axis, x, y) }
     d.notice = ""
     d.hold_room(.Handle { thing: t, tool, axis, start: if tool == SIZING { factor_of(formula).1 } else { offset_of(formula).1 }, last, total: 0.0 })
+}
+
+/// How far out the pointer pulls a handle for the size.
+priv fn pulled(t: Thing, v: Sight, axis: u64, x: f32, y: f32) -> f32 {
+    let at = (t.x, t.y, t.z)
+    if axis == ALL_OF_IT { from_middle(v, at, x, y) } else { std.f32.max(v.along(at, side_of(t, v, axis), x, y) ?? 1.0, 0.02) }
 }
 
 priv fn from_middle(v: Sight, at: (f32, f32, f32), x: f32, y: f32) -> f32 {
@@ -160,7 +166,7 @@ pub fn Desk.room_drag(mut d: Desk, x: f32, y: f32, up: bool) {
             } else if tool == MOVING {
                 let .Some(far) = view.along(at, axis_of(axis), x, y) else { return }
                 (place_knob(axis, thing.being == .Aim), std.f32.clamp(start + far - last, 0.0 - ROOM_ENDS, ROOM_ENDS))
-            } else { ("size", std.f32.clamp(start * from_middle(view, at, x, y) / last, 0.0, 5.0)) }
+            } else { (SIZED_BY[axis].clone(), std.f32.clamp(start * pulled(thing, view, axis, x, y) / last, 0.0, if axis == ALL_OF_IT { 5.0 } else { 20.0 })) }
             let step = if tool == TURNING { 1.0f32 / 24.0 } else { 0.25 }
             let value = if up { std.f32.round(goes / step) * step } else { goes }
             let .Some(formula) = d.free_knob(thing.id, name) else { return }

@@ -52,3 +52,34 @@ test "a model that moves sends its pose before its material and its place, for i
         for i in 0u64..5 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
     }
 }
+
+test "each part of a model takes the material someone chose for it, and what one sees through comes last" {
+    assert coat_of("", "Body") == 1 && coat_of("Body=0\nVisor=3", "Visor") == 3 && coat_of("Body=0", "Body") == 0 && coat_of("Body=9", "Body") == 1 && coat_of("Body=x", "Body") == 1
+    assert with_coat("Body=0\nVisor=3", "Body", 2) == "Visor=3\nBody=2" && with_coat("", "a b", 1) == "a b=1"
+    assert read_info("material\tBody\nmaterial\tVisor\n").materials == ["Body", "Visor"]
+    provide { std.sys.MemFs, Renderer } {
+        let g = Graph {}
+        for kind in [MODEL_NODE, "3d material", "3d material", "3d scene", "output"] { let _ = g.add(kind, 0.0, 0.0) }
+        let kinds = built_in_kinds()
+        wire(mut g, kinds, 1, OBJECT, 4, "1")?
+        wire(mut g, kinds, 2, MATERIAL, 1, COATS[0])?
+        wire(mut g, kinds, 3, MATERIAL, 1, COATS[2])?
+        wire(mut g, kinds, 4, DRAWING, 5, "drawing")?
+        g.set_word(1, "look", "solid")
+        g.set_word(2, "made of", "glass")
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        let names: Vec<str> = ["Body", "Visor", "Belt", "Shoes"]
+        // Glass on the visor, the third material on the belt, its own on the shoes, and one that is not connected on the body.
+        for (parts, wanted) in [("", 1u64), ("Body=2\nVisor=1\nBelt=3\nShoes=0", 3)] {
+            let (steps, _) = prepare(g, kinds)
+            for i in 0..steps.len() { if steps[i].job == .Model { steps[i].slot = 40; steps[i].masks = masks_of(names, parts) } }
+            s.adopt(move steps)
+            let bodies = passes_like(mut s, .Solid)
+            assert bodies.len() == wanted && [b for b in bodies if b.second & 2 != 0].len() == 1 && bodies[bodies.len() - 1].second & 2 == 2
+            let shown = [p.first for p in passes_like(mut s, .Parts)]
+            if wanted == 1 { assert shown.is_empty() } else { assert shown == [9u32, 4, 2] }
+            for i in 0u64..5 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
+        }
+    }
+}

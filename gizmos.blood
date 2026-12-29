@@ -66,20 +66,34 @@ priv fn from_segment(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
     std.f32.sqrt(fx * fx + fy * fy)
 }
 
+/// The way a side of a body looks, however it is turned: width, height and depth.
+pub fn side_of(t: Thing, v: Sight, n: u64) -> (f32, f32, f32) {
+    let p = turned_z(turned_x(turned_y(axis_of(n), t.turns[0]), t.turns[1]), t.turns[2])
+    if t.faces { v.leaving(p) } else { p }
+}
+/// The knobs the handles for size turn, the last one all of it.
+pub const SIZED_BY: [str; 4] = ["width", "height", "depth", "size"]
+pub const ALL_OF_IT: u64 = 3
+
 /// What a tool does for a thing: only bodies turn and have a size.
 pub fn tool_for(t: Thing, tool: u64) -> u64 { if t.being == .Body { tool } else { MOVING } }
 
-/// The handle under the pointer: 0 to 2 for x, y and z.
+/// The handle under the pointer: 0 to 2 for x, y and z, and for the size as in [[SIZED_BY]].
 pub fn handle_at(t: Thing, v: Sight, tool: u64, x: f32, y: f32) -> Option<u64> {
     let at = (t.x, t.y, t.z)
     let .Some(p) = v.shows(at) else { return .None }
     let (best, least): (Option<u64>, f32) = (.None, NEARBY)
-    if tool == SIZING { return if from_segment(x, y, (p.0 + ARM * 0.2, p.1 + ARM * 0.2), size_end((p.0, p.1))) < NEARBY { .Some(0) } else { .None } }
+    if tool == SIZING {
+        let far = from_segment(x, y, (p.0 + ARM * 0.2, p.1 + ARM * 0.2), size_end((p.0, p.1)))
+        if far < least { best = .Some(ALL_OF_IT); least = far }
+    }
     for n in 0u64..3 {
+        if tool == SIZING && n == 2 && t.is_flat { continue }
+        let way = if tool == SIZING { side_of(t, v, n) } else { axis_of(n) }
         let far = if tool == TURNING { on_ring(t, v, n, x, y, .None).1 } else {
             // The middle stays free, to move it along the floor.
             let arm = v.arm(at)
-            match (v.shows(added(at, axis_of(n), arm * 0.25)), v.shows(added(at, axis_of(n), arm))) { (.Some(a), .Some(b)) => from_segment(x, y, (a.0, a.1), (b.0, b.1)), _ => 1000.0 }
+            match (v.shows(added(at, way, arm * 0.25)), v.shows(added(at, way, arm))) { (.Some(a), .Some(b)) => from_segment(x, y, (a.0, a.1), (b.0, b.1)), _ => 1000.0 }
         }
         if far < least { best = .Some(n); least = far }
     }
@@ -158,15 +172,15 @@ pub fn handles_of(on: Option<Thing>, v: Sight, asked: u64, held: Option<u64>) ->
     let .Some(p) = v.shows(at) else { return (move lines, move tips) }
     let arm = v.arm(at)
     if tool == SIZING {
-        let (end, ink) = (size_end((p.0, p.1)), if held is .Some(_) { axis_ink(0, true) } else { ui.Color.from_rgb(0xffffff, 1.0) })
+        let (end, ink) = (size_end((p.0, p.1)), if held == .Some(ALL_OF_IT) { axis_ink(0, true) } else { ui.Color.from_rgb(0xffffff, 1.0) })
         lines.push(((p.0, p.1), end, ink))
         tips.push((end, ink))
-        return (move lines, move tips)
     }
     for n in 0u64..3 {
         let ink = axis_ink(n, held == .Some(n))
-        if tool == MOVING {
-            if v.line(at, added(at, axis_of(n), arm)) is .Some(l) { lines.push((l.0, l.1, ink)); tips.push((l.1, ink)) }
+        if tool != TURNING {
+            if tool == SIZING && n == 2 && t.is_flat { continue }
+            if v.line(at, added(at, if tool == SIZING { side_of(t, v, n) } else { axis_of(n) }, arm)) is .Some(l) { lines.push((l.0, l.1, ink)); tips.push((l.1, ink)) }
             continue
         }
         for i in 0..AROUND {

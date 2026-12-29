@@ -14,7 +14,7 @@ Package {
     ffi: Ffi {
         symbols: ["viz_*"]
         macos: Link {
-            c_sources: ["native/mac/agent.m", "native/mac/audio.m", "native/mac/control.m", "native/mac/media.m", "native/mac/engine.m", "native/mac/screen.m", "native/mac/mesh.m", "native/mac/menu.m", "native/mac/probe.m", "native/mac/syphon_unity.m", "native/mac/fonts.m", "native/vendor/syphon/Syphon/SyphonDispatch.c", "native/translate.c", "native/node.c", "native/font.c", "native/model.c", "native/shapes.c", "native/model/ufbx.c"]
+            c_sources: ["native/mac/agent.m", "native/mac/audio.m", "native/mac/control.m", "native/mac/media.m", "native/mac/engine.m", "native/mac/screen.m", "native/mac/mesh.m", "native/mac/menu.m", "native/mac/probe.m", "native/mac/syphon_unity.m", "native/mac/fonts.m", "native/vendor/syphon/Syphon/SyphonDispatch.c", "native/translate.c", "native/node.c", "native/font.c", "native/model.c", "native/moves.c", "native/shapes.c", "native/model/ufbx.c"]
             include_dirs: ["native/vendor/syphon", "native/vendor/include"]
             c_flags: ["-std=gnu23", "-fobjc-arc"]
             libs: ["glslang", "glslang-default-resource-limits", "spirv-cross-c", "spirv-cross-msl", "spirv-cross-glsl", "spirv-cross-core", "c++"]
@@ -22,7 +22,7 @@ Package {
             frameworks: ["AVFoundation", "Cocoa", "CoreAudio", "CoreMedia", "CoreMIDI", "CoreVideo", "CoreText", "IOSurface", "ImageIO", "Metal", "ModelIO", "QuartzCore", "UniformTypeIdentifiers", "VideoToolbox"]
         }
         windows: Link {
-            c_sources: ["native/win/agent.c", "native/win/app.c", "native/win/audio.c", "native/win/control.c", "native/win/engine.c", "native/win/files.c", "native/win/media.c", "native/win/mesh.c", "native/win/probe.c", "native/win/screen.c", "native/translate.c", "native/node.c", "native/font.c", "native/model.c", "native/shapes.c", "native/model/ufbx.c"]
+            c_sources: ["native/win/agent.c", "native/win/app.c", "native/win/audio.c", "native/win/control.c", "native/win/engine.c", "native/win/files.c", "native/win/media.c", "native/win/mesh.c", "native/win/probe.c", "native/win/screen.c", "native/translate.c", "native/node.c", "native/font.c", "native/model.c", "native/moves.c", "native/shapes.c", "native/model/ufbx.c"]
             include_dirs: ["native/vendor/include"]
             c_flags: ["-std=gnu23", "-O2"]
             libs: [
@@ -34,7 +34,7 @@ Package {
             ld_flags: ["-Lnative/vendor/lib", "-Wl,/DELAYLOAD:comctl32.dll"]
         }
         linux: Link {
-            c_sources: ["native/linux/agent.c", "native/linux/audio.c", "native/linux/control.c", "native/linux/engine.c", "native/linux/files.c", "native/linux/media.c", "native/linux/mesh.c", "native/linux/pipe.c", "native/linux/probe.c", "native/linux/share.c", "native/linux/window.c", "native/translate.c", "native/node.c", "native/font.c", "native/model.c", "native/shapes.c", "native/model/ufbx.c"]
+            c_sources: ["native/linux/agent.c", "native/linux/audio.c", "native/linux/control.c", "native/linux/engine.c", "native/linux/files.c", "native/linux/media.c", "native/linux/mesh.c", "native/linux/pipe.c", "native/linux/probe.c", "native/linux/share.c", "native/linux/window.c", "native/translate.c", "native/node.c", "native/font.c", "native/model.c", "native/moves.c", "native/shapes.c", "native/model/ufbx.c"]
             include_dirs: ["native/vendor/include"]
             // `scripts/linux-clang` adds where the system's own headers are.
             c_flags: ["-std=gnu23", "-O2", "-D_GNU_SOURCE", "-D_REENTRANT"]

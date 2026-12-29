@@ -537,7 +537,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             let there = d.graph.hero_scenes(n)
             note(mut v, "there", if there.is_empty() { "No other scene has a hero of this name yet" } else { "Flies to and from ${std.text.join(there, ", ")}" }, if there.is_empty() { t.muted } else { cyan() })
         }
-        if kind.job == .Model { draw_clips(d, n, mut v) }
+        if kind.job == .Model { draw_clips(d, n, mut v); draw_coats(d, n, mut v) }
         if kind.job == .Video && d.reading.length > 0.0 { draw_film(d, n, mut v) }
         if kind.job == .Space {
             let open = d.open_room() is .Some(_)
@@ -545,8 +545,8 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         }
         if kind.grows { draw_inputs(d, n, kind, mut v) }
         // The modes of a Blend are beside its drawings.
-        for word in kind.words { if word != "modes" { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else { label(word) }, mut v) } }
-        for k in 0..kind.knobs.len() { draw_knob(d, n, kind.knobs[k], label(kind.knobs[k].name), if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v) }
+        for word in kind.words { if word != "modes" && !(kind.job == .Model && (word == MOVES_WORD || word == PARTS_WORD)) { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else { label(word) }, mut v) } }
+        for k in kind.knob_order() { draw_knob(d, n, kind.knobs[k], label(kind.knobs[k].name), if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v) }
         if !kind.knobs.is_empty() { note(mut v, "osc", "OSC: /livebeat/${osc_name(n.kind)}-${n.id}/${kind.knobs[0].name}, 0 to 1", t.muted) }
         for k in 0..std.num.min<u64>(kind.numbers.len(), d.reading.numbers.len()) {
             v.row("number $k", ui.Box { align: .Center }) { mut v =>
@@ -562,14 +562,46 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
 priv fn draw_clips(d: Desk, n: Node, mut v: ui.View<Msg>) {
     let m = d.reading.model
     for i in 0..m.notes.len() { note(mut v, "note $i", m.notes[i], amber()) }
-    if m.clips.is_empty() { return }
+    let files = [l.clone() for l in word_of(n, MOVES_WORD).lines() if !l.is_empty()]
     let now = d.reading.values.len() > 18 && !d.is_fed(n.id, "movement")
     let at = if now { d.reading.values[18] } else { -1.0 }
     v.col("clips", ui.Box { gap: 6.0 }) { mut v =>
-        note(mut v, "title", "Its movements", ui.Theme.dark().muted)
+        v.row("title", ui.Box { align: .Center }) { mut v =>
+            note(mut v, "name", "Its movements", ui.Theme.dark().muted)
+            v.space()
+            ui.kit.button(mut v, "add", "Add from a file...", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .PickFile { word: MOVES_WORD.clone(), node: n.id })
+        }
+        for i in 0..files.len() {
+            v.row("file $i", ui.Box { align: .Center }) { mut v =>
+                let parts = files[i].replace("\\", "/").split("/")
+                note(mut v, "name", parts[parts.len() - 1], ui.Theme.dark().text)
+                v.space()
+                ui.kit.button(mut v, "out", "Remove", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Word { word: MOVES_WORD.clone(), text: std.text.join([files[k].clone() for k in 0..files.len() if k != i], "\n"), node: n.id })
+            }
+        }
         for row in 0..(m.clips.len() + 1) / 2 {
             v.row_ix(row, ui.Box { gap: 6.0 }) { mut v =>
                 for i in row * 2..std.num.min<u64>(row * 2 + 2, m.clips.len()) { chip(mut v, "clip $i", "${i + 1}  ${m.clips[i].name}", at == (i + 1).to_f32(), HALF, .Maths { knob: "movement", text: "${i + 1}", node: n.id }) }
+            }
+        }
+    }
+}
+
+/// Which of the materials connected each part of a model has, as soon as there is one.
+priv fn draw_coats(d: Desk, n: Node, mut v: ui.View<Msg>) {
+    let names = d.reading.model.materials
+    let there = [i for i in 0..COATS.len if d.graph.cable_into(n.id, COATS[i]) is .Some(_)]
+    if names.is_empty() || there.is_empty() || word_of(n, "colours") == COLOURS_FROM[1] { return }
+    let parts = word_of(n, PARTS_WORD)
+    v.col("coats", ui.Box { gap: 6.0 }) { mut v =>
+        note(mut v, "title", "Its materials, and which one connected they take", ui.Theme.dark().muted)
+        for i in 0..names.len() {
+            let now = coat_of(parts, names[i])
+            v.row("part $i", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                note(mut v, "name", names[i], ui.Theme.dark().text)
+                v.space()
+                chip(mut v, "own", "Own", now == 0 || !there.contains(now - 1), 48.0, .Word { word: PARTS_WORD.clone(), text: with_coat(parts, names[i], 0), node: n.id })
+                for c in there { chip(mut v, "coat $c", "${c + 1}", now == c + 1, 32.0, .Word { word: PARTS_WORD.clone(), text: with_coat(parts, names[i], c + 1), node: n.id }) }
             }
         }
     }

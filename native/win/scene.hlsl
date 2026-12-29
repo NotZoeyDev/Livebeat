@@ -28,7 +28,8 @@ struct SolidSettings {
     float painted, picture, faces, part_shown, seen_orbit, seen_tilt, seen_roll, spare;
     // What a 3D deform does, see `shaped`, and what the body turns into.
     float twist, bend, taper, wave, wave_size, moved, noise, noise_size, inflate, explode, shrink, turn, blocky, jitter, melt, morph;
-    float deformed, along, way, all_lines, own_tris, other_first, other_tris, other_bones; // a 3D picture: 1 in its own colours or 2 lit, and 1 for its solid part or 2 for the rest
+    float deformed, along, way, all_lines, own_tris, other_first, other_tris, other_bones;
+    float wide, high, deep, spare_end; // a 3D picture: 1 in its own colours or 2 lit, and 1 for its solid part or 2 for the rest
 };
 struct WaySettings { float travel, turn, twist, bend, sides, rings, lanes, lines; };
 struct TunnelSettings { float hue, rainbow, colour, light, taken; };
@@ -1131,8 +1132,8 @@ float3 placed(uint v, uint i, out float3 normal) {
     float own = float(i) * 0.137 * solid_set.stagger, grown = saturate(solid_set.copies - float(i));
     float spin = (view.spin + own) * 2.0 * PI, tumble = (view.tumble + own * 0.7) * 2.0 * PI;
     float lean = view.lean * 2.0 * PI;
-    float3 at = around_z(around_x(around_y(rests * view.size * grown, spin), tumble), lean);
-    normal = around_z(around_x(around_y(way, spin), tumble), lean);
+    float3 at = around_z(around_x(around_y(rests * float3(solid_set.wide, solid_set.high, solid_set.deep) * view.size * grown, spin), tumble), lean);
+    normal = around_z(around_x(around_y(way * float3(solid_set.high * solid_set.deep, solid_set.wide * solid_set.deep, solid_set.wide * solid_set.high), spin), tumble), lean);
     if (solid_set.faces > 0.5) { at = leaving(at); normal = leaving(normal); }
     at += arranged(int(solid_set.arrange), i, solid_set.copies) * view.spread;
     return at + float3(view.x, view.y, view.z);

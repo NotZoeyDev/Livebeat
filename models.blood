@@ -11,7 +11,40 @@ pub const GOES_ON: [str; 2] = ["on and on", "by position"]
 pub struct Clip { pub name: str, pub seconds: f32 }
 
 /// What a model has to say for itself: its movements, and what is missing.
-pub struct ModelInfo { pub clips: Vec<Clip> = [], pub notes: Vec<str> = [], pub reach: f32 = 1.35 }
+pub struct ModelInfo { pub clips: Vec<Clip> = [], pub notes: Vec<str> = [], pub reach: f32 = 1.35, pub materials: Vec<str> = [] }
+
+/// The settings with the files of more movements, one on each line, and with which part has which material.
+pub const MOVES_WORD: str = "moves"
+pub const PARTS_WORD: str = "parts"
+/// The inputs of a model for materials.
+pub const COATS: [str; 4] = ["material", "material 2", "material 3", "material 4"]
+/// `SOME_PARTS` in `native/viz.h`.
+priv const HAS_PARTS: u32 = 8192
+/// Every part has the first material connected.
+priv const ALL_THE_FIRST: [u64; 5] = [0, std.u64.MAX, 0, 0, 0]
+
+/// Which material a part of a model has: 0 for its own, or else the number of the input. The first one, unless someone chose.
+pub fn coat_of(parts: str, name: str) -> u64 {
+    for line in parts.lines() {
+        let pair = line.split("=")
+        if pair.len() == 2 && pair[0] == name { let n: Option<u64> = try std.num.parse_u64(pair[1]); if n is .Some(place) && place <= COATS.len { return place } }
+    }
+    1
+}
+
+/// The same setting with another material for one part.
+pub fn with_coat(parts: str, name: str, coat: u64) -> str {
+    let kept = [l.clone() for l in parts.lines() if !l.starts_with("$name=")]
+    kept.push("$name=$coat")
+    std.text.join(kept, "\n")
+}
+
+priv fn masks_of(materials: Vec<str>, parts: str) -> [u64; 5] {
+    if parts.is_empty() || materials.is_empty() { return ALL_THE_FIRST }
+    let all = [0u64; 5]
+    for i in 0..std.num.min<u64>(materials.len(), 64) { all[coat_of(parts, materials[i])] |= 1u64 << i }
+    all
+}
 
 /// Whether a file of this name brings its own colours.
 pub fn brings_colours(file: str) -> bool { let name = file.lower(); [".fbx", ".gltf", ".glb"].any { end => name.ends_with(end) } }
@@ -22,6 +55,7 @@ pub fn read_info(text: str) -> ModelInfo {
         let part = line.split("\t")
         if part.len() == 3 && part[0] == "clip" { info.clips.push(Clip { name: part[1].clone(), seconds: (std.num.parse_f64(part[2]) ?? 0.0).to_f32() }) }
         if part.len() == 2 && part[0] == "reach" { info.reach = (std.num.parse_f64(part[1]) ?? 1.35).to_f32() }
+        if part.len() == 2 && part[0] == "material" { info.materials.push(part[1].clone()) }
         if part.len() == 2 && part[0] == "note" { info.notes.push(part[1].clone()) }
     }
     info
@@ -29,7 +63,7 @@ pub fn read_info(text: str) -> ModelInfo {
 
 /// What the model in this place has.
 pub fn model_info(place: u64) -> ModelInfo needs { Renderer } {
-    let buffer: Vec<u8> = Vec.filled(8192, 0u8)
+    let buffer: Vec<u8> = Vec.filled(16384, 0u8)
     let len = Renderer.model_about(place, mut buffer)
     read_info(native_text(buffer, len))
 }

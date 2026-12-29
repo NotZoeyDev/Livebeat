@@ -537,27 +537,48 @@ uint64_t viz_body_make(uint32_t which) {
     return keep(which, &made, NULL, NULL);
 }
 
-uint64_t viz_model_load(const uint8_t *path, size_t path_len) {
+// The name a model is known by: its file, and those of its movements on lines below that. Takes over `file`.
+static wchar_t *with_moves(wchar_t *file, const uint8_t *moves, size_t moves_len) {
+    wchar_t *more = moves_len ? wide(moves, moves_len) : NULL;
+    if (!more) return file;
+    const size_t room = wcslen(file) + wcslen(more) + 2;
+    wchar_t *both = malloc(room * sizeof *both);
+    if (both) swprintf(both, room, L"%ls\n%ls", file, more);
+    free(more);
+    if (!both) return file;
+    free(file);
+    return both;
+}
+
+uint64_t viz_model_load(const uint8_t *path, size_t path_len, const uint8_t *moves, size_t moves_len) {
     if (path_len == 0) {
         viz_fail("no model chosen");
         return UINT64_MAX;
     }
     wchar_t *file = whole_path(path, path_len);
     if (!file) return UINT64_MAX;
+    char *plain = narrow(file);
+    const bool brings_more = plain && model_reads(plain);
+    if (brings_more) file = with_moves(file, moves, moves_len);
     // Only the window thread loads, so a free place stays free until it is filled.
     uint32_t place = VIZ_MESHES;
     for (uint32_t i = VIZ_MESHES; i-- > MADE;) {
         if (bodies.paths[i] && _wcsicmp(bodies.paths[i], file) == 0) {
+            free(plain);
             free(file);
             return i;
         }
         if (!bodies.paths[i]) place = i;
     }
     List data = {0};
-    char *plain = narrow(file);
-    const bool brings_more = plain && model_reads(plain);
     if (place < VIZ_MESHES && brings_more) {
-        Model *model = model_read(plain, MOST_TRIANGLES);
+        char *more = malloc(moves_len + 1);
+        if (more) {
+            memcpy(more, moves, moves_len);
+            more[moves_len] = 0;
+        }
+        Model *model = model_read(plain, more, MOST_TRIANGLES);
+        free(more);
         free(plain);
         if (!model) {
             free(file);

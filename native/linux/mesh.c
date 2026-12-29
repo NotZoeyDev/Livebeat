@@ -555,13 +555,28 @@ uint64_t viz_body_make(uint32_t which) {
     return keep(which, &made, NULL, NULL);
 }
 
-uint64_t viz_model_load(const uint8_t *path, size_t path_len) {
+uint64_t viz_model_load(const uint8_t *path, size_t path_len, const uint8_t *moves, size_t moves_len) {
     if (path_len == 0) {
         viz_fail("no model chosen");
         return UINT64_MAX;
     }
     char *file = whole_path(path, path_len);
     if (!file) return UINT64_MAX;
+    // It is known by its file, and those of its movements on lines below that.
+    const size_t name = strlen(file);
+    const bool brings_more = model_reads(file);
+    if (brings_more && moves_len) {
+        char *both = realloc(file, name + moves_len + 2);
+        if (!both) {
+            free(file);
+            viz_fail("not enough memory for the model");
+            return UINT64_MAX;
+        }
+        file = both;
+        file[name] = '\n';
+        memcpy(file + name + 1, moves, moves_len);
+        file[name + 1 + moves_len] = 0;
+    }
     // Only the window thread loads, so a free place stays free until it is filled.
     uint32_t place = VIZ_MESHES;
     for (uint32_t i = VIZ_MESHES; i-- > MADE;) {
@@ -572,8 +587,11 @@ uint64_t viz_model_load(const uint8_t *path, size_t path_len) {
         if (!bodies.paths[i]) place = i;
     }
     List data = {0};
-    if (place < VIZ_MESHES && model_reads(file)) {
-        Model *model = model_read(file, MOST_TRIANGLES);
+    if (place < VIZ_MESHES && brings_more) {
+        const bool has_moves = file[name] != 0;
+        file[name] = 0;
+        Model *model = model_read(file, has_moves ? file + name + 1 : NULL, MOST_TRIANGLES);
+        if (has_moves) file[name] = '\n';
         if (!model) {
             free(file);
             return UINT64_MAX;

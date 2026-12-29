@@ -182,9 +182,11 @@ Cable a drawing into a 3D shape, 3D model or Tunnel and it goes on the faces, th
 
 A 3D shape or 3D model has two outputs. **Drawing** is a picture of just that one. **Object** is the thing itself, for a **3D scene**, which puts up to 64 of them into one room and takes one picture of all.
 
+**X**, **Y** and **Z** say where it is, and **Size** how large. **Width**, **Height** and **Depth** stretch it on top of that, so a cube can be a wall or a pillar. The **Depth** of a 3D text is how thick its letters are.
+
 Double-click the 3D scene, or click **Arrange in 3D**, to see the room from the outside:
 
-- Click a thing to get its handles. **Move** has an arrow for each direction, **Turn** a ring for **Tumble**, **Spin** and **Lean**, and **Size** one to pull. W, E and R switch between them. With Shift they go in steps.
+- Click a thing to get its handles. **Move** has an arrow for each direction, **Turn** a ring for **Tumble**, **Spin** and **Lean**, and **Size** one for **Width**, **Height** and **Depth** each and a white one for all of it. W, E and R switch between them. With Shift they go in steps.
 - Drag the thing itself to move it along the floor. Hold Shift to move it up and down.
 - A sun or spot has a second dot where it shines to, which moves the same way.
 - Drag anywhere else to look around, use the wheel to go closer, and the right button to push the view aside.
@@ -231,7 +233,7 @@ A **3D material** goes into the **Material** of a 3D shape or 3D model, and many
 
 FBX, glTF and GLB files bring their own colours, pictures and movements. Choose one in a **3D model**, and it looks the way it was made. Set **Colours** to **The knobs** to paint it yourself, or connect a 3D material to make it glass or a hologram.
 
-The movements in the file are listed in the panel. Click one, or use the knobs:
+The movements in the file are listed in the panel. **Add from a file** brings in more, see [below](#movements-from-other-files). Click one, or use the knobs:
 
 | Knob | What it does |
 |---|---|
@@ -254,6 +256,25 @@ Connect a drawing to a **3D picture**, and its **Object** to a **3D scene**. It 
 - **Faces** set to **The camera** turns it towards whoever looks, wherever the camera goes. **Spin** and the others then turn it from there.
 - **Opacity**, **Brightness** and **Tint** change how it looks. With several copies and **Rainbow**, each gets another tint.
 - Solid parts hide each other wherever they cross. Glows and soft edges are sorted as a whole picture, the farthest first.
+
+### Movements from other files
+
+**Add from a file** in the panel of a 3D model takes movements from another file and puts them on this model:
+
+- **FBX, glTF and GLB**, also those without a body in them, such as a dance from Mixamo.
+- **.anim** from Unity: humanoid clips, as VRChat uses them, and clips that move bones by name.
+
+The two need not be the same character. Livebeat matches bones by their names, or by what they are in a body: hips, arms, legs and fingers as Mixamo, VRoid, Blender, Unreal and Unity call them. Other models need the same names in both.
+
+- An .anim has to be saved as text. That is usual in Unity; if not, set **Asset Serialization** to **Force Text** in the project settings.
+- A humanoid clip comes out very close but not exact, as Unity also knows how far the joints of each avatar may bend. Hands and feet can be a few centimetres off, and foot IK is left out.
+- Blend shapes, toggles and compressed clips do not work. If a file has nothing for this model, the panel says why.
+
+### Several materials on one model
+
+A 3D model takes up to four materials: **Material** to **Material 4**. As soon as one is connected, the panel lists the materials of the file, such as body, hair and eyes. Choose for each whether it keeps its **Own** or takes one of those connected. Without a choice, all take the first.
+
+Each further material in use costs one more pass over the picture.
 
 ### Changing shapes
 

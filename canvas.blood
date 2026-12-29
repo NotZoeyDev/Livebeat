@@ -34,7 +34,7 @@ pub fn Desk.face(d: Desk, i: u64) -> Face {
     let (inputs, outputs): (Vec<str>, Vec<str>) = ([], [])
     if kind_named(d.kinds, n.kind) is .Some(k) {
         inputs = d.graph.inputs_of(k, n.id)
-        for knob in k.knobs { if knob.name != SKIP { inputs.push(knob.name.clone()) } }
+        for q in k.knob_order() { if k.knobs[q].name != SKIP { inputs.push(k.knobs[q].name.clone()) } }
         if k.job != .Output { outputs = k.output_names() }
     } else {
         for c in d.graph.cables {

@@ -3,11 +3,11 @@
 #pragma once
 #include "viz.h"
 
-enum { MOST_BONES = 256, ALL_BONES = 2 * MOST_BONES, BONE_FLOATS = 12, FRAMES_A_SECOND = 30, OF_COLOR = 0, OF_NORMAL, OF_SURFACE, OF_GLOW, KINDS_OF_TEXTURE }; // the shaders count the same way
+enum { MOST_BONES = 256, ALL_BONES = 2 * MOST_BONES, BONE_FLOATS = 12, FRAMES_A_SECOND = 30, OF_COLOR = 0, OF_NORMAL, OF_SURFACE, OF_GLOW, KINDS_OF_TEXTURE, MOST_MATERIALS = 64 }; // the shaders count the same way
 
 // Corners that share a material. `textures` are places among those of the model, -1 for none.
 typedef struct {
-    uint32_t first, count;
+    uint32_t first, count, material; // `material` counts among those of the model
     float color[4], glow[3];
     float metal, rough, cutoff; // `cutoff` is the least of alpha that shows, 0 for all of it
     bool clear; // whether alpha lets what is behind through
@@ -32,13 +32,16 @@ typedef struct Model {
     float *letters; // of words: where the middle of each is, which has a bone of its own
     float middle[3], scale; // brings its corners as they are in the file about as far as 1 from the middle
     float reach; // how far it goes from the middle, 0 for about 1
+    char materials[MOST_MATERIALS][64]; // their names
+    uint32_t material_count;
     char notes[1024]; // what is missing, a line each
 } Model;
 
 // Whether a file is for this reader, by its ending.
 bool model_reads(const char *path);
 // NULL and an error when it cannot be read. `path` is UTF-8. Takes at most `most` triangles.
-Model *model_read(const char *path, uint32_t most);
+// `moves` are files with more movements for it, a path on each line, or NULL.
+Model *model_read(const char *path, const char *moves, uint32_t most);
 // The bones at a moment: `pose` is a movement and its second, another one, and how far it is on the way there. Movements
 // count from 0, and -1 is to stand still.
 void model_pose(const Model *m, const float *pose, float *bones);

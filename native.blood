@@ -53,7 +53,7 @@ pub shareable extern service Renderer {
     fn shader_load(glsl: [u8], on_body: u32) -> u64 = "viz_shader_load"
     fn shader_keep(places: u64) = "viz_shader_keep"
     fn body_make(which: u32) -> u64 = "viz_body_make"
-    fn model_load(path: [u8]) -> u64 = "viz_model_load"
+    fn model_load(path: [u8], moves: [u8]) -> u64 = "viz_model_load"
     fn words_load(font: [u8], style: u32, words: [u8], fine: u32) -> u64 = "viz_words_load"
     fn model_about(place: u64, mut out: [u8]) -> u64 = "viz_model_about"
     fn model_keep(places: u64) = "viz_model_keep"
@@ -130,9 +130,9 @@ pub fn input_names() -> Vec<str> needs { Host } {
 
 /// What the system's own window should let the user pick, as numbered in `native/viz.h`.
 @derive(Copy, Eq)
-pub enum Pick { OpenProject, SaveProject, Image, Video, Folder, Shader, Model, Font }
+pub enum Pick { OpenProject, SaveProject, Image, Video, Folder, Shader, Model, Font, Moves }
 
-priv fn what_number(p: Pick) -> u32 { match p { .OpenProject => 0, .SaveProject => 1, .Image => 2, .Video => 3, .Folder => 4, .Shader => 5, .Model => 6, .Font => 7 } }
+priv fn what_number(p: Pick) -> u32 { match p { .OpenProject => 0, .SaveProject => 1, .Image => 2, .Video => 3, .Folder => 4, .Shader => 5, .Model => 6, .Font => 7, .Moves => 8 } }
 
 /// The file picked, or none when it was cancelled. An empty `folder` starts where the last one was.
 pub fn ask_file(what: Pick, title: str, folder: str) -> Option<str> needs { Host } {

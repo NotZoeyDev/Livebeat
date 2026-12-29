@@ -64,7 +64,7 @@ typedef struct {
 enum {
     VIZ_DRAW, VIZ_TRAILS, VIZ_GLOW, VIZ_VIGNETTE, VIZ_MASK, VIZ_SHADER, VIZ_FINISH, VIZ_BLEND, VIZ_COLOUR, VIZ_KALEIDOSCOPE,
     VIZ_BLUR, VIZ_SPLIT, VIZ_MIRROR, VIZ_GLITCH, VIZ_GRADIENT,
-    VIZ_STIR, VIZ_SPARKS, VIZ_MORE, VIZ_SPACE, VIZ_LAMP, VIZ_DARK, VIZ_DEFORM, VIZ_SHADE, VIZ_SKIN, VIZ_SOLID, VIZ_TUNNEL,
+    VIZ_STIR, VIZ_SPARKS, VIZ_MORE, VIZ_SPACE, VIZ_LAMP, VIZ_DARK, VIZ_PARTS, VIZ_STRETCH, VIZ_DEFORM, VIZ_SHADE, VIZ_SKIN, VIZ_SOLID, VIZ_TUNNEL,
     VIZ_PIXELATE, VIZ_HALFTONE, VIZ_ASCII, VIZ_EDGES, VIZ_POSTERIZE, VIZ_RECOLOUR, VIZ_WARP, VIZ_DISPLACE, VIZ_TILES, VIZ_TV, VIZ_RAYS, VIZ_CUT, VIZ_FEEDBACK, VIZ_KINDS
 };
 typedef struct {
@@ -77,6 +77,9 @@ typedef struct {
     // VIZ_SHADE is a body that throws it, and each VIZ_SOLID one that shows, after its material and its place in two
     // VIZ_MORE: which body, how many, and in `second` 1 if `source` goes on it, 2 if it is the last, and its arrangement times 4.
     // VIZ_SKIN lets a shader, by its place in `target`, paint the body of the VIZ_SOLID right after it.
+    // VIZ_PARTS says which materials of a model the bodies with SOME_PARTS after it show: a bit for each, 32 in `first` and 32
+    // in `count`.
+    // VIZ_STRETCH is how wide, high and deep the bodies with STRETCHED after it are, besides their size.
     // VIZ_DEFORM says how the bodies with DEFORMED after it change their shape: half of its settings are in the VIZ_MORE
     // before, `target` counts how and `count` is 1 if they turn into body `first`, whose pose is the VIZ_MORE before that.
     // With HAS_POSE there is one more VIZ_MORE before those, `pose` in native/model.h.
@@ -282,7 +285,7 @@ uint64_t viz_enter_folder(const uint8_t *path, size_t path_len);
 void viz_pump(uint32_t milliseconds);
 // Main thread: lets the user pick a file, starting in `folder` unless that is empty. Blocks this
 // thread only. Copies the path and returns its length, 0 when cancelled.
-enum { VIZ_OPEN_PROJECT, VIZ_SAVE_PROJECT, VIZ_PICK_IMAGE, VIZ_PICK_VIDEO, VIZ_PICK_FOLDER, VIZ_PICK_SHADER, VIZ_PICK_MODEL, VIZ_PICK_FONT };
+enum { VIZ_OPEN_PROJECT, VIZ_SAVE_PROJECT, VIZ_PICK_IMAGE, VIZ_PICK_VIDEO, VIZ_PICK_FOLDER, VIZ_PICK_SHADER, VIZ_PICK_MODEL, VIZ_PICK_FONT, VIZ_PICK_MOVES };
 uint64_t viz_ask_file(uint32_t what, const uint8_t *title, size_t title_len, const uint8_t *folder, size_t folder_len, uint8_t *out, size_t cap);
 // Main thread: a question over the app's window, with `more` in small below it. Returns 1 for yes, 2 for no and 0 for
 // neither. `yes` and `no` name the buttons beside Cancel. Without `no` it can only be done or cancelled.
@@ -306,7 +309,8 @@ uint64_t viz_probe(const uint8_t *name, size_t name_len, double seconds, const u
 
 // The place of a body, UINT64_MAX when there is none: one of those made here, or read from a file. Window thread only.
 uint64_t viz_body_make(uint32_t which);
-uint64_t viz_model_load(const uint8_t *path, size_t path_len);
+// `moves` are files with movements for it, a path on each line.
+uint64_t viz_model_load(const uint8_t *path, size_t path_len, const uint8_t *moves, size_t moves_len);
 // The same for words in a font, letters with a depth. Lines are apart by a line break.
 // `fine` cuts them into small triangles, to be deformed.
 uint64_t viz_words_load(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *words, size_t words_len, uint32_t fine);
@@ -320,7 +324,8 @@ void viz_model_keep(uint64_t places);
 enum { PLACE_AT = 16, MATERIAL_AT = 24, LAMP_COUNT = 31, SHADOW_AT = 32, SHADOW_LAMP = 46, LAMPS = 48, MOST_LAMPS = 8, ROOM_FLOATS = LAMPS + MOST_LAMPS * 16 };
 enum { SHADOW_SIZE = 2048 }; // also in the shaders
 // Places in `SolidSettings` of the shaders, and what `second` of a VIZ_SOLID or VIZ_SHADE says besides.
-enum { IS_TAKEN = 8, PIXEL_IN_POINTS, ARRANGED, IS_POSED, PART_AT, PAINTED = 24, AS_PICTURE, FACES_CAMERA, PART_OF_PICTURE, CAMERA_TURNS, DEFORM_AT = 32, IS_DEFORMED = 48, ALONG, WAY, ALL_LINES, OWN_TRIS, OTHER_FIRST, OTHER_TRIS, OTHER_BONES, BODY_FLOATS, HAS_POSE = 32, IN_KNOB_COLOURS = 64, IS_PAINTED = 128, IS_PICTURE = 256, IS_LIT = 512, TO_CAMERA = 1024, DEFORMED = 2048 };
+enum { IS_TAKEN = 8, PIXEL_IN_POINTS, ARRANGED, IS_POSED, PART_AT, PAINTED = 24, AS_PICTURE, FACES_CAMERA, PART_OF_PICTURE, CAMERA_TURNS, DEFORM_AT = 32, IS_DEFORMED = 48, ALONG, WAY, ALL_LINES, OWN_TRIS, OTHER_FIRST, OTHER_TRIS, OTHER_BONES, STRETCH_AT, BODY_FLOATS = STRETCH_AT + 4, HAS_POSE = 32, IN_KNOB_COLOURS = 64, IS_PAINTED = 128, IS_PICTURE = 256, IS_LIT = 512, TO_CAMERA = 1024, DEFORMED = 2048, STRETCHED = 4096, SOME_PARTS = 8192 };
+static inline void set_stretch(float *set, uint32_t second, const float *stretch) { for (int i = 0; i < 3; i++) set[STRETCH_AT + i] = second & STRETCHED ? stretch[i] : 1; }
 // What a 3D picture adds to the settings of its body.
 static inline void set_picture(float *set, uint32_t second, const float *view) {
     set[AS_PICTURE] = second & IS_PICTURE ? second & IS_LIT ? 2 : 1 : 0;

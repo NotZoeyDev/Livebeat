@@ -303,29 +303,32 @@ uint64_t viz_body_make(uint32_t which) {
     }
 }
 
-uint64_t viz_model_load(const uint8_t *path, size_t path_len) {
+uint64_t viz_model_load(const uint8_t *path, size_t path_len, const uint8_t *moves, size_t moves_len) {
     @autoreleasepool {
         NSString *file = viz_string(path, path_len).stringByExpandingTildeInPath;
         if (file.length == 0) {
             viz_fail("no model chosen");
             return UINT64_MAX;
         }
+        // It is known by its file, and those of its movements on lines below that.
+        const bool brings_more = model_reads(file.fileSystemRepresentation);
+        NSString *more = brings_more && moves_len ? viz_string(moves, moves_len) : nil, *known = more ? [NSString stringWithFormat:@"%@\n%@", file, more] : file;
         // Only the window thread loads, so a free place stays free until it is filled.
         int place = -1;
         for (int i = VIZ_MESHES - 1; i >= MADE; i--) {
-            if ([bodies.paths[i] isEqualToString:file]) return (uint64_t)i;
+            if ([bodies.paths[i] isEqualToString:known]) return (uint64_t)i;
             if (!bodies.paths[i]) place = i;
         }
         if (place < 0) {
             viz_fail("%d models are loaded already; remove one first", VIZ_MESHES - MADE);
             return UINT64_MAX;
         }
-        if (model_reads(file.fileSystemRepresentation)) {
-            Model *model = model_read(file.fileSystemRepresentation, MOST_TRIANGLES);
+        if (brings_more) {
+            Model *model = model_read(file.fileSystemRepresentation, more.UTF8String, MOST_TRIANGLES);
             if (!model) return UINT64_MAX;
             NSMutableData *data = [NSMutableData dataWithBytesNoCopy:model->corners length:model->count * sizeof(VizCorner) freeWhenDone:YES];
             model->corners = NULL;
-            return keep(place, data, file, model);
+            return keep(place, data, known, model);
         }
         NSMutableData *data = read_model(file);
         return data ? keep(place, data, file, NULL) : UINT64_MAX;

@@ -1092,6 +1092,8 @@ typedef struct {
     Picture *slots[VIZ_SLOTS]; // held by the flight
     float screens;
     float more[MORE_FLOATS]; // of the last VIZ_MORE, and of those before
+    uint64_t parts; // of the last VIZ_PARTS
+    float stretch[8]; // of the last VIZ_STRETCH
     Deforming deform; // of the last VIZ_DEFORM
     float view[ROOM_FLOATS]; // the room bodies are in now, `ViewSettings` in the shader
     float dark[ROOM_FLOATS]; // the same room as the lamp with a shadow sees it
@@ -1396,6 +1398,7 @@ static void draw_shadow(Frame *f, const VizPass *pass) {
         float set[BODY_FLOATS] = {0};
         memcpy(set, pass->set, sizeof pass->set);
         set[ARRANGED] = (float)(pass->second >> 2 & 7);
+        set_stretch(set, pass->second, f->stretch);
         const Body *other = put_deform(f, pass, set);
         set[IS_POSED] = (float)put_bones(f, body, pass, 8, other);
         const uint32_t corners = set_share(set, 0, body->corners, body->corners, other ? other->corners : 0);
@@ -1451,6 +1454,7 @@ static void draw_skin(Frame *f, const VizPass *pass) {
         float set[BODY_FLOATS] = {0}, skin[SKIN_FLOATS];
         memcpy(set, pass->set, sizeof pass->set);
         set[ARRANGED] = (float)(pass->second >> 2 & 7);
+        set_stretch(set, pass->second, f->stretch);
         const Body *other = put_deform(f, pass, set);
         set[IS_POSED] = (float)put_bones(f, body, pass, SKIN_POSE, other);
         memcpy(f->view + PLACE_AT, f->more, sizeof pass->set);
@@ -1463,6 +1467,7 @@ static void draw_skin(Frame *f, const VizPass *pass) {
         const Model *model = !body->model || body->model->part_count == 0 || pass->second & IN_KNOB_COLOURS ? NULL : body->model;
         for (uint32_t i = 0; i < (model ? model->part_count : 1); i++) {
             const ModelPart *part = model ? &model->parts[i] : NULL;
+            if (part && pass->second & SOME_PARTS && !(f->parts >> part->material & 1)) continue;
             set_skin(skin, body->model, part, set, f->more + 8, taken);
             const uint32_t drawn = set_share(set, part ? part->first : 0, part ? part->count : body->corners, body->corners, other ? other->corners : 0);
             set_constants(f, SET_PLACE, set, sizeof set);
@@ -1498,6 +1503,7 @@ static void draw_solids(Frame *f, const VizPass *pass, Picture *target) {
     set[IS_TAKEN] = (float)(pass->second & 1);
     set[PIXEL_IN_POINTS] = (float)CANVAS_HEIGHT / (float)viz.height;
     set[ARRANGED] = (float)(pass->second >> 2 & 7);
+    set_stretch(set, pass->second, f->stretch);
     set_picture(set, pass->second, f->view);
     set[PAINTED] = pass->second & IS_PAINTED && viz.skin_depth.view ? 1 : 0;
     memcpy(f->view + PLACE_AT, f->more, sizeof pass->set);
@@ -1538,7 +1544,8 @@ static void draw_solids(Frame *f, const VizPass *pass, Picture *target) {
             set[PART_OF_PICTURE] = (float)(clear + 1);
             for (uint32_t i = 0; i < (model ? model->part_count : 1); i++) {
                 const ModelPart *part = model ? &model->parts[i] : NULL;
-                if (part && part->clear != (clear == 1)) continue;
+            if (part && pass->second & SOME_PARTS && !(f->parts >> part->material & 1)) continue;
+                if (part && (part->clear != (clear == 1) || (pass->second & SOME_PARTS && !(f->parts >> part->material & 1)))) continue;
                 if (part) {
                     set_part(set, part, set[IS_TAKEN] > 0);
                     for (int k = 0; k < KINDS_OF_TEXTURE; k++) if (part->textures[k] >= 0 && (k != OF_COLOR || set[IS_TAKEN] == 0)) read_picture(f, k == OF_COLOR ? 0 : (uint32_t)k + 1, body->textures[part->textures[k]]);
@@ -1584,6 +1591,14 @@ static void run_pass(Frame *f, const VizPass *pass, const VizShape *shapes) {
         return;
     }
     if (pass->kind == VIZ_DARK) return begin_shadow(f, pass);
+    if (pass->kind == VIZ_PARTS) {
+        f->parts = pass->first | (uint64_t)pass->count << 32;
+        return;
+    }
+    if (pass->kind == VIZ_STRETCH) {
+        memcpy(f->stretch, pass->set, sizeof pass->set);
+        return;
+    }
     if (pass->kind == VIZ_DEFORM) {
         take_deform(&f->deform, pass, f->more);
         return;

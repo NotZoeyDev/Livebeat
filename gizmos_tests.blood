@@ -75,3 +75,51 @@ test "looking around draws the room again for the window, with its floor, even o
         for i in 0u64..5 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
     }
 }
+
+test "a 3D thing lists its place first, then its size and how it is turned" {
+    for kind in built_in_kinds() {
+        let names = [kind.knobs[i].name.clone() for i in kind.knob_order()]
+        assert names.len() == kind.knobs.len()
+        if !(kind.job is .Solid | .Model | .Letters | .Board) { assert names == [k.name.clone() for k in kind.knobs]; continue }
+        let first: Vec<str> = if kind.job == .Board { ["x", "y", "z", "size", "width", "height", "spin", "tumble", "lean"] } else { ["x", "y", "z", "size", "width", "height", "depth", "spin", "tumble", "lean"] }
+        for i in 0..first.len() { assert names[i] == first[i] }
+        assert names[names.len() - 1] == SKIP
+    }
+}
+
+test "width, height and depth stretch a body and its shadow, each by the handle along its own side" {
+    let g = small_room()?
+    g.set_word(1, "look", "solid")
+    g.set_knob(1, "spin", .Some("0.25"))
+    let lamp = g.add("3d light", 0.0, 0.0)
+    wire(mut g, built_in_kinds(), lamp, LIGHT_OUT, 4, "4")?
+    provide { std.sys.MemFs, Renderer } {
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        run_with_bodies(mut s, g)
+        assert passes_like(mut s, .Stretch).is_empty()
+        g.set_knob(1, "width", .Some("3"))
+        g.set_knob(1, "depth", .Some("0"))
+        run_with_bodies(mut s, g)
+        let wide = passes_like(mut s, .Stretch)
+        assert wide.len() == 2 && wide[0].a == 3.0 && wide[0].b == 1.0 && wide[0].c == 0.001
+        assert [p for p in passes_of(mut s, 1.0) if p.second & IS_STRETCHED != 0 && (p.kind == .Solid || p.kind == .Shade)].len() == 2
+        for i in 0u64..5 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
+    }
+    g.set_knob(1, "depth", .Some("1"))
+    let d = Desk.new(Settings {}, move g, "room.json")
+    d.act(.OpenRoom { node: 4 })
+    // Turned by a quarter its width goes along z.
+    d.room.things = [Thing { id: 1, input: 1, x: 2.0, y: 0.0, z: 0.0, reach: 1.0, being: .Body, turns: [0.25f32, 0.0, 0.0] }]
+    d.select([1])
+    d.act(.RoomTool { place: SIZING })
+    let (v, .Some(t)) = (d.room.view(), d.handled()) else { assert false; return }
+    let side = side_of(t, v, 0)
+    assert side.0.abs() < 0.001 && (side.2.abs() - 1.0).abs() < 0.001
+    let arm = v.arm((2.0, 0.0, 0.0))
+    let (.Some(a), .Some(b)) = (v.shows((2.0, 0.0, side.2 * arm * 0.8)), v.shows((2.0, 0.0, side.2 * arm * 1.6))) else { assert false; return }
+    d.act(.RoomPress { x: a.0, y: a.1, push: false })
+    d.act(.RoomDrag { x: b.0, y: b.1, up: false })
+    d.act(.RoomLetGo)
+    assert setting_in(d.graph.nodes[0].knobs, "width") == .Some("6") && setting_in(d.graph.nodes[0].knobs, "size") is .None
+}

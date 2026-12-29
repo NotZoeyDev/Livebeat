@@ -512,8 +512,12 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         let word = asked.clone()
         d.errands.pick = .None
         let kind = if d.graph.at(node) is .Some(i) { d.graph.nodes[i].kind.clone() } else { "" }
-        let what: Pick = match kind { "video" => .Video, "image folder" => .Folder, "shader" | "3d material" => .Shader, "3d model" => .Model, "text" | "3d text" => .Font, _ => .Image }
-        if ask_file(what, "Choose the $word for ${label(kind)}", "") is .Some(path) { d.act(.Word { word, text: path, node }) }
+        let what: Pick = if word == MOVES_WORD { .Moves } else { match kind { "video" => .Video, "image folder" => .Folder, "shader" | "3d material" => .Shader, "3d model" => .Model, "text" | "3d text" => .Font, _ => .Image } }
+        if ask_file(what, "Choose the $word for ${label(kind)}", "") is .Some(path) {
+            let before = if word == MOVES_WORD && d.graph.at(node) is .Some(i) { word_of(d.graph.nodes[i], word) } else { "" }
+            // More movements go below those there are.
+            d.act(.Word { word, text: if before.is_empty() { path } else { "$before\n$path" }, node })
+        }
     }
     if d.errands.copy is .Some(text) {
         Host.clipboard_write(text)
