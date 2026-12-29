@@ -103,6 +103,67 @@ test "projects and reusable nodes with the six inputs of old open as they were" 
     }
 }
 
+/// The passes of a Blend, as mode and amount.
+priv fn blends(g: Graph) -> Vec<(f32, f32)> needs { Renderer, std.sys.Fs } {
+    let (steps, _) = prepare(g, built_in_kinds())
+    let s = Player.new()
+    s.adopt(move steps)
+    work_out(mut s, stage.Music {}, 0.1)
+    // Each reads what the one before made, and none reads the picture it draws.
+    let last: u32 = 0
+    for p in s.passes_view() {
+        if p.kind != .Blend { continue }
+        assert p.source != p.target && p.second != p.target && p.second != p.source && (last == 0 || p.source == last)
+        last = p.target
+    }
+    [(p.a, p.b) for p in s.passes_view() if p.kind == .Blend]
+}
+
+test "a blend mixes any number of drawings, each by its own mode, which stays with it" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = many("blend", 4)?
+        g.set_word(1, "mode", "screen")
+        assert blends(g) == [(1.0, 1.0), (1.0, 1.0), (1.0, 1.0)]
+        g.set_word(1, "modes", with_mode(with_mode("", "3", "multiply"), "4", "cover"))
+        g.set_knob(1, "amount", .Some("0.5"))
+        assert blends(g) == [(1.0, 0.5), (3.0, 0.5), (7.0, 0.5)]
+        g.swap_inputs(1, "2", "3")
+        assert blends(g) == [(3.0, 0.5), (1.0, 0.5), (7.0, 0.5)]
+        g.pull_input(1, "2")
+        assert blends(g) == [(1.0, 0.5), (7.0, 0.5)] && word_of(g.nodes[0], "modes") == "3 cover"
+        // A free input costs nothing, one drawing passes through, and so does none.
+        g.unplug(1, "2")
+        assert blends(g) == [(7.0, 0.5)]
+        assert blends(many("blend", 1)?).is_empty() && sizes(many("blend", 1)?) == [1.0] && sizes(many("blend", 0)?).is_empty()
+        assert blends(many("blend", MOST_INPUTS)?).len() == MOST_INPUTS - 1
+        assert own_mode("3 cover, 9, x add, 4 nonsense, 5  add", "5") == .Some("add") && own_mode("3 cover, 4 nonsense", "4") is .None
+    }
+}
+
+test "a blend from before keeps its back and its front, also alone" {
+    provide { std.sys.MemFs, Renderer } {
+        for alone in [false, true] {
+            let g = many("blend", 2)?
+            g.rename_inputs(1, [("1", "back"), ("2", "front")])
+            if alone { g.unplug(1, "back") }
+            g.set_word(1, "mode", "multiply")
+            g.save("old.json")?
+            let now = Graph.load("old.json")?
+            assert now.cable_into(1, "2") is .Some(_) && now.cable_into(1, "1") is .None == alone && blends(now) == [(3.0, 1.0)]
+        }
+    }
+}
+
+test "the window gives a drawing its own mode and takes it back" {
+    let d = Desk.new(Settings {}, many("blend", 3)?, "graph.json")
+    d.act(.ShowModes { node: 1, input: "3" })
+    assert d.mixing == .Some((1, "3"))
+    d.act(.Mix { node: 1, input: "3", mode: "difference" })
+    assert d.mixing is .None && word_of(d.graph.nodes[0], "modes") == "3 difference"
+    d.act(.Mix { node: 1, input: "3", mode: "" })
+    assert word_of(d.graph.nodes[0], "modes").is_empty()
+}
+
 test "a cable dropped on the name takes the next free input, and agents may leave the input out" {
     let d = Desk.new(Settings {}, many("layers", 2)?, "graph.json")
     let shape = d.graph.add("shape", 400.0, 300.0)

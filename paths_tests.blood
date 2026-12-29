@@ -80,6 +80,43 @@ test "a push moves what is near away and leaves the rest, and a wave passes" {
     assert Push { t: 0.4, ..wave }.piece(close, 0).x == 20.0 && Push { t: 0.4, ..wave }.piece(distant, 0).x > 310.0
 }
 
+test "a smooth push sets off gently, gets there, never swings past, and is the same at any frame rate" {
+    let goal = Shove { x: 100.0, y: -50.0, felt: 1.0 }
+    let at = [0.0f32; 2]
+    for rate in 0u64..2 {
+        let g = Glide {}
+        let frames = 30 * (rate + 1)
+        let (before, first) = (0.0f32, 0.0f32)
+        for i in 0..frames {
+            let now = g.to(goal, 0.3, 0.5 / frames.to_f32())
+            if i == 0 { first = now.x }
+            assert now.x >= before && now.x <= 100.01 && (now.y + now.x * 0.5).abs() < 0.01
+            before = now.x
+        }
+        assert first < 3.0 && before > 80.0
+        at[rate] = before
+    }
+    assert (at[0] - at[1]).abs() < 1.0
+    let g = Glide {}
+    assert g.to(goal, 0.0, 0.016).x == 100.0
+    // A frame that took very long does not throw it anywhere.
+    assert g.to(Shove {}, 0.1, 5.0).x.abs() < 5.0
+}
+
+test "a knob is smoothed and rough again with its formula as it was" {
+    for (text, soft) in [("kick * 2", "smooth(kick * 2, 0.15)"), ("a = lows * 2; min(a, 1)", "a = lows * 2; smooth(min(a, 1), 0.15)"), ("a = kick\na", "a = kick\nsmooth(a, 0.15)"), ("smooth(a, 1) + (kick)", "smooth(smooth(a, 1) + (kick), 0.15)")] {
+        assert smoothing_of(text) == 0.0 && with_smoothing(text, 0.15) == soft && with_smoothing(soft, 0.0) == text
+        assert (smoothing_of(soft) - 0.15).abs() < 0.0001 && smoothing_of(with_smoothing(soft, 1.2)) > 1.19
+    }
+    // One with a time that is worked out is left as it is, and so is what is only half typed.
+    assert smoothing_of("smooth(kick, lows)") == 0.0 && smoothing_of("smooth(kick)") == 0.0 && smoothing_of("smooth(") == 0.0 && smoothing_of("smooth()))") == 0.0 && smoothing_of("") == 0.0
+    let d = Desk.new(Settings {}, Graph {}, "graph.json")
+    let id = d.graph.add("shatter", 0.0, 0.0)
+    let start = formula_of(d.graph.nodes[0], built_in_kinds()[built_in_kinds().find_index({ k => k.name == "shatter" }) ?? 0].knobs[2])
+    d.act(.Soften { node: id, knob: "burst", seconds: 0.3 })
+    assert setting_in(d.graph.nodes[0].knobs, "burst") == .Some("smooth($start, 0.3)")
+}
+
 /// A frame as the show has it, which may not ask for memory.
 @budget(max_heap_allocs: 0)
 priv fn strict_frame(mut s: Player, music: stage.Music) needs { Renderer } { work_out(mut s, music, 0.016) }

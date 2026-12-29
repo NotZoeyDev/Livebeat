@@ -28,15 +28,52 @@ priv fn Push.felt(p: Push, far: f32) -> f32 {
     stage.ease_in_out(near) * (1.0 - p.t)
 }
 
-/// Piece number `i`, pushed. Under 0 the strength pulls it in, but never past the middle.
-pub fn Push.piece(p: Push, s: stage.Shape, i: u64) -> stage.Shape {
+/// What a push does to one piece: how far it goes, and how much of the growing and turning it feels.
+@derive(Copy, Show)
+pub struct Shove { pub x: f32 = 0.0, pub y: f32 = 0.0, pub felt: f32 = 0.0 }
+
+/// Where a piece is on its way to where it is pushed, and how fast it goes.
+@derive(Copy)
+pub struct Glide { at: Shove = Shove {}, pace: Shove = Shove {} }
+
+/// How many pieces of a node can glide. The rest jump.
+pub const MOST_GLIDES: u64 = 4096
+
+/// One frame closer to `goal`, like on a spring that never swings past it. It takes about `smooth` seconds.
+pub fn Glide.to(mut g: Glide, goal: Shove, smooth: f32, seconds: f32) -> Shove {
+    if smooth <= 0.0 { g.at = goal; g.pace = Shove {}; return goal }
+    let stiff = 2.0 / smooth
+    let step = stiff * seconds
+    let left = 1.0 / (1.0 + step + 0.48 * step * step + 0.235 * step * step * step)
+    let (x, y, felt) = (glided(g.at.x, goal.x, g.pace.x, stiff, left, seconds), glided(g.at.y, goal.y, g.pace.y, stiff, left, seconds), glided(g.at.felt, goal.felt, g.pace.felt, stiff, left, seconds))
+    g.at = Shove { x: x.0, y: y.0, felt: felt.0 }
+    g.pace = Shove { x: x.1, y: y.1, felt: felt.1 }
+    g.at
+}
+
+/// Where one number is a frame later, and its pace.
+priv fn glided(at: f32, goal: f32, pace: f32, stiff: f32, left: f32, seconds: f32) -> (f32, f32) {
+    let off = at - goal
+    let gone = (pace + stiff * off) * seconds
+    (goal + (off + gone) * left, (pace - stiff * gone) * left)
+}
+
+/// Piece number `i`, pushed at once.
+pub fn Push.piece(p: Push, s: stage.Shape, i: u64) -> stage.Shape { p.moved(s, p.shove(s, i)) }
+
+/// Where piece number `i` is pushed. Under 0 the strength pulls it in, but never past the middle.
+pub fn Push.shove(p: Push, s: stage.Shape, i: u64) -> Shove {
     let (dx, dy) = (s.x - p.x, s.y - p.y)
     let far = std.f32.sqrt(dx * dx + dy * dy)
     let felt = p.felt(far)
-    if felt <= 0.0 { return s }
+    if felt <= 0.0 { return Shove {} }
     // One right in the middle goes any way.
     let (sn, cs) = if far > 0.5 { (dy / far, dx / far) } else { std.f32.sin_cos(stage.random(i.to_u32(), 900) * stage.TAU) }
     let by = std.f32.max(p.strength * felt, 0.0 - far)
-    let grown = s.grown(std.f32.max(1.0 + p.grow * felt, 0.0)).turn(p.spin * felt * stage.TAU)
-    stage.Shape { x: s.x + by * cs, y: s.y + by * sn, ..grown }
+    Shove { x: by * cs, y: by * sn, felt }
+}
+
+pub fn Push.moved(p: Push, s: stage.Shape, by: Shove) -> stage.Shape {
+    let grown = s.grown(std.f32.max(1.0 + p.grow * by.felt, 0.0)).turn(p.spin * by.felt * stage.TAU)
+    stage.Shape { x: s.x + by.x, y: s.y + by.y, ..grown }
 }

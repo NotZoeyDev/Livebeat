@@ -140,6 +140,10 @@ pub struct Step {
     priv track: Track
     /// The points of a Curve.
     priv curve: Vec<CurvePoint>
+    /// The mode of each drawing of a Blend, as a place in [[MODES]].
+    priv modes: Vec<u64>
+    /// Where the pieces of a Push are on their way.
+    priv glides: Vec<Glide>
     /// The formula of a Maths node.
     priv maths: Formula
     /// The slot of an image, video or folder, or the place of a shader.
@@ -255,7 +259,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
         }
         let s = Step {
             id, scene: n.scene, job: kind.job, formulas: [], lows: [k.low for k in kind.knobs], highs: [k.high for k in kind.knobs], wires: [], drawings: []
-            lines: [], face: Typeface {}, tracks: [0; 4], curve: [], track: if kind.job == .Follow { Track.ready() } else { Track {} }, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
+            lines: [], face: Typeface {}, tracks: [0; 4], curve: [], modes: [], glides: if kind.job == .Push { Vec.filled(MOST_GLIDES, Glide {}) } else { [] }, track: if kind.job == .Follow { Track.ready() } else { Track {} }, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
             values: Vec.filled(kind.knobs.len(), 0.0f32), numbers: Vec.filled(kind.numbers.len(), 0.0f32), drawn: Range { first: 0, count: 0 }
         }
         for k in kind.knobs {
@@ -322,6 +326,10 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
             }
             .Sequencer => { for t in 0..TRACKS.len { s.tracks[t] = steps_of(word_of(n, TRACKS[t])) } }
             .Curve => s.curve = curve_of(word_of(n, "curve"))
+            .Blend => {
+                let own = word_of(n, "modes")
+                s.modes = [ if own_mode(own, name) is .Some(mode) { MODES.find_index({ m => m == mode }) ?? 0 } else { s.picks[0] } for name in g.inputs_of(kind, id)]
+            }
             .Maths => {
                 s.maths = try { g.parse(word_of(n, "formula"))? } catch { FormulaError { message } => {
                     troubles.push(Trouble { node: id, message })
@@ -454,6 +462,7 @@ priv fn begin_with_scene(mut s: Step, live: bool) {
         if s.job == .Video { s.memory.reel.fresh = true }
         // A trigger that is still held does not count again.
         if s.job is .Animate | .Paint | .Arrange | .Moving | .Trace | .Curve | .Push { s.memory.stand.at = 0.0; s.memory.stand.way = 0.0 }
+        for g in 0..s.glides.len() { s.glides[g] = Glide {} }
     }
     s.memory.on_screen = live
 }
@@ -528,6 +537,7 @@ pub fn Player.adopt(mut s: Player, move steps: Vec<Step>) {
             if old.id == steps[i].id && old.job == steps[i].job {
                 steps[i].memory = old.memory.clone()
                 steps[i].warm = old.warm
+                if old.job == .Push { steps[i].glides = old.glides.clone() }
                 // The input a Switch showed may be gone.
                 if steps[i].job == .Switch {
                     let count = steps[i].drawings.len()
@@ -1019,7 +1029,13 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
             let source = incoming(s, i, 0)
             let k = s.steps[i].values.view_of()
             let push = Push { wave: s.steps[i].picks[0] == 0, t: s.steps[i].memory.stand.at, x: k[0], y: k[1], reach: k[2], strength: k[3], grow: k[4], spin: k[5] }
-            for j in 0..source.count { let pushed = push.piece(s.arena[source.first + j], j); put(mut s, pushed) }
+            let smooth = k[8]
+            for j in 0..source.count {
+                let shape = s.arena[source.first + j]
+                let shove = push.shove(shape, j)
+                if j < s.steps[i].glides.len() { shove = s.steps[i].glides[j].to(shove, smooth, seconds) }
+                put(mut s, push.moved(shape, shove))
+            }
         }
         .Follow => {
             let (source, path) = (incoming(s, i, 0), incoming(s, i, 1))
@@ -1183,6 +1199,7 @@ priv fn run_effect(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
     let k = [0.0f32; 8]
     for n in 0..std.num.min<u64>(s.steps[i].values.len(), 8) { k[n] = s.steps[i].values[n] }
     if job == .Opacity && shapes.count <= 1 { return pass_on(mut s, shapes, k[0]) }
+    if job == .Blend { return run_blend(mut s, i, shapes, k[0]) }
     if !claim_pictures(mut s, i, if job == .Trails { 2 } else { 1 }) {
         s.crowded = true
         return pass_on(mut s, shapes, 1.0)
@@ -1213,7 +1230,6 @@ priv fn run_effect(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
             target = now
         }
         .Mask => pass = Pass { kind: .Mask, second: as_picture(mut s, incoming(s, i, 1), GATHER + 1), ..pass }
-        .Blend => pass = Pass { kind: .Blend, second: as_picture(mut s, incoming(s, i, 1), GATHER + 1), a: choice, b: k[0], ..pass }
         .Colour => pass = Pass { kind: .Colour, ..pass }
         .Blur => pass = Pass { kind: .Blur, b: choice, ..pass }
         .Kaleidoscope => pass = Pass { kind: .Kaleidoscope, b: std.f32.fract(k[1]) * stage.TAU, d: std.f32.fract(k[3]) * stage.TAU, ..pass }
@@ -1240,6 +1256,30 @@ priv fn run_effect(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
     }
     add_pass(mut s, pass)
     put(mut s, whole(target))
+}
+
+/// Mixes the drawings of a Blend from the first up, one pass for each. An empty one changes nothing and costs nothing.
+priv fn run_blend(mut s: Player, i: u64, first: Range, amount: f32) {
+    let count: u64 = 0
+    for input in 1..s.steps[i].drawings.len() { if incoming(s, i, input).count > 0 { count += 1 } }
+    if count == 0 || amount <= 0.0 { return pass_on(mut s, first, 1.0) }
+    // The result so far is read while the next is drawn, so more than one pass takes two pictures in turns.
+    if !claim_pictures(mut s, i, if count > 1 { 2 } else { 1 }) {
+        s.crowded = true
+        return pass_on(mut s, first, 1.0)
+    }
+    let below = as_picture(mut s, first, GATHER)
+    let turn: u64 = 0
+    for input in 1..s.steps[i].drawings.len() {
+        let shapes = incoming(s, i, input)
+        if shapes.count == 0 { continue }
+        let target = s.steps[i].pictures[turn % 2].to_u32()
+        let second = as_picture(mut s, shapes, GATHER + 1)
+        add_pass(mut s, Pass { kind: .Blend, target, source: below, second, a: s.steps[i].modes[input].to_f32(), b: amount })
+        below = target
+        turn += 1
+    }
+    put(mut s, whole(below.to_u64()))
 }
 
 /// Moves the particles of a node on and draws them.

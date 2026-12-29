@@ -122,7 +122,7 @@ There are two kinds of dots:
 Drawings go in on the left of a node and come out on the right. One output can feed as many nodes as you like, but an input takes one cable.
 
 - **Take a cable off** by dragging its end away from the dot and letting go.
-- **Put things on top of each other** with **Layers**: Back is behind everything, Front is on top. **Blend** mixes two pictures by their light instead.
+- **Put things on top of each other** with **Layers**: 1 is behind everything, the last is on top. **Blend** mixes them by their light instead.
 - **Try without a node** by selecting it and clicking **Skip**. What comes in goes straight through.
 - **Order matters.** Trails before Glow is not the same as Glow before Trails. Try both.
 
@@ -143,7 +143,7 @@ In a formula, `x` is what comes in through the cable. You do not even need a cab
 | `200 + kick * 150` | 200, with a jump on every kick |
 | `lows` | Follows the bass |
 | `beat / 16` | One full turn every 16 beats, for a knob that turns |
-| `smooth(volume, 0.5)` | Follows the volume, but softly |
+| `smooth(volume, 0.5)` | Follows the volume, but softly. The **Smooth** button under a formula writes this for you |
 | `if(drop > 0.5, 1, 0)` | On at a drop, off again after it |
 | `mix(0.2, 0.9, breakdown)` | One value normally, another in a breakdown |
 | `every(4)` | A flash every 4 beats |

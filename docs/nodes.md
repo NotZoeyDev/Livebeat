@@ -155,7 +155,7 @@ Cable a drawing into one of these and it goes on the faces, the model or the wal
 | Node | What it does |
 |---|---|
 | **Layers** | Puts as many drawings as you like on top of each other |
-| **Blend** | Mixes two drawings by their light: add, screen, multiply, difference and more |
+| **Blend** | Mixes as many drawings as you like by their light: add, screen, multiply, difference and more |
 | **Mask** | Shows a drawing only where another one is bright |
 | **Switch** | Shows one of as many drawings as you like, and moves on by beats, seconds or hits |
 | **Move** | Shifts, grows and turns a drawing |
@@ -170,7 +170,9 @@ Cable a drawing into one of these and it goes on the faces, the model or the wal
 | **Repeat** | Copies a drawing around a ring, each turned outwards |
 | **Opacity** | Fades a whole drawing |
 
-**Layers** and **Switch** grow as you connect: there is always a free input below the last one, up to 64. You can also drop a cable on the node's name. Click the node to move its drawings **Up** and **Down** or remove one.
+**Layers**, **Blend** and **Switch** grow as you connect: there is always a free input below the last one, up to 64. You can also drop a cable on the node's name. Click the node to move its drawings **Up** and **Down** or remove one.
+
+**Blend** mixes each drawing with all that is below it. **Mode** counts for all of them. To give one its own, click the mode under its name; it stays with the drawing when you move it. For less of only one drawing, put an **Opacity** before it.
 
 ### Animate
 
@@ -217,7 +219,7 @@ A trail, glow or other effect makes one picture out of everything, so put those 
 
 Put it behind a Text, an Arrange, a Repeat or a Shatter with **Burst** at 0. As a **Wave** it runs outwards from **X** and **Y** on every **Trigger** and shoves the pieces on its way, which then go back. As a **Point** it always pushes what is within its **Reach**, so move it through the drawing with an LFO, a Curve or a fader.
 
-**Strength** under 0 pulls the pieces in instead. **Grow** and **Spin** change them where they are pushed.
+**Strength** under 0 pulls the pieces in instead. **Grow** and **Spin** change them where they are pushed. **Smooth** lets the pieces glide there and back instead of jumping: try 0.1 for a soft hit and 0.5 for something that floats.
 
 ### Follow path
 

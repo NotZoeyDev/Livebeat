@@ -180,9 +180,10 @@ pub fn Graph.free_input(g: Graph, kind: Kind, id: u64) -> Option<str> {
 pub fn Graph.rename_inputs(mut g: Graph, id: u64, names: [(str, str)]) {
     for i in 0..g.cables.len() { if g.cables[i].to == id { g.cables[i].input = renamed(g.cables[i].input, names) } }
     for q in 0..g.groups.len() { for p in 0..g.groups[q].inputs.len() { if g.groups[q].inputs[p].node == id { g.groups[q].inputs[p].name = renamed(g.groups[q].inputs[p].name, names) } } }
+    if g.at(id) is .Some(i) && setting_in(g.nodes[i].words, "modes") is .Some(modes) { g.set_word(id, "modes", modes_renamed(modes, names)) }
 }
 
-priv fn renamed(name: str, names: [(str, str)]) -> str {
+pub fn renamed(name: str, names: [(str, str)]) -> str {
     for i in 0..names.len { if names[i].0 == name { return names[i].1.clone() } }
     name.clone()
 }
@@ -194,6 +195,7 @@ pub fn Graph.swap_inputs(mut g: Graph, id: u64, a: str, b: str) { g.rename_input
 pub fn Graph.pull_input(mut g: Graph, id: u64, input: str) {
     let .Some(place) = place_of_input(input) else { return }
     g.unplug(id, input)
+    if g.at(id) is .Some(i) && setting_in(g.nodes[i].words, "modes") is .Some(modes) { g.set_word(id, "modes", with_mode(modes, input, "")) }
     // The group would show the freed place twice otherwise.
     for q in 0..g.groups.len() { g.groups[q].inputs.retain { p => p.node != id || p.name != input } }
     g.rename_inputs(id, [("${i + 1}", "$i") for i in place..MOST_INPUTS])
@@ -219,6 +221,8 @@ priv fn Graph.update_inputs(mut g: Graph) {
         let names = old_layers(g.cables, g.groups, id)
         if !names.is_empty() { g.rename_inputs(id, names) }
     }
+    // Blend had two.
+    for id in [n.id for n in g.nodes if n.kind == "blend"] { g.rename_inputs(id, [("back", "1"), ("front", "2")]) }
     for id in same { if g.group_at(id) is .Some(q) { let print = g.library_part(id, 1).print(); g.groups[q].print = print } }
 }
 

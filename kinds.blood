@@ -371,7 +371,7 @@ priv fn plain_kinds() -> Vec<Kind> {
             knobs: [
                 knob("x", "0", -960.0, 960.0, "where it comes from, right of the centre"), knob("y", "0", -540.0, 540.0, "above the centre"), knob("reach", "900", 1.0, 2400.0, "how far away it is felt")
                 knob("strength", "140", -2000.0, 2000.0, "how far pieces go; under 0 it pulls them in"), knob("grow", "0.3", -1.0, 5.0, "how much larger they get, or smaller under 0"), knob("spin", "0", -4.0, 4.0, "full turns they make")
-                knob("trigger", "kick", 0.0, 1.0, "sends a wave when it passes half"), knob("beats", "1", 0.1, 32.0, "how long the wave takes")
+                knob("trigger", "kick", 0.0, 1.0, "sends a wave when it passes half"), knob("beats", "1", 0.1, 32.0, "how long the wave takes"), knob("smooth", "0", 0.0, 2.0, "seconds the pieces take to give way and to come back")
             ]
         }
         Kind {
@@ -404,8 +404,8 @@ priv fn plain_kinds() -> Vec<Kind> {
         }
         Kind { name: "opacity", group: "Arrange", about: "Fades a drawing as a whole", job: .Opacity, drawings: ["drawing"], knobs: [knob("amount", "1", 0.0, 1.0, "how solid it is")] }
         Kind {
-            name: "blend", group: "Arrange", about: "Mixes two drawings by their light", job: .Blend, drawings: ["back", "front"], words: ["mode"]
-            knobs: [knob("amount", "1", 0.0, 1.0, "how much of the front")]
+            name: "blend", group: "Arrange", about: "Mixes as many drawings as you like by their light, each with what is below", job: .Blend, drawings: ["1", "2"], grows: true, words: ["mode", "modes"]
+            knobs: [knob("amount", "1", 0.0, 1.0, "how much of all but the first")]
         }
         Kind {
             name: "colour", group: "Effects", about: "Changes the colours of a drawing", job: .Colour, drawings: ["drawing"]
@@ -604,7 +604,7 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         ("video", "repeat") => [REPEATS[i].clone() for i in 0..REPEATS.len]
         ("spectrum" | "waveform" | "gradient", "shape") => ["line", "ring"]
         // In the order the GPU numbers them.
-        ("blend", "mode") => ["add", "screen", "lighten", "multiply", "darken", "overlay", "difference", "cover"]
+        ("blend", "mode") => [MODES[i].clone() for i in 0..MODES.len]
         ("3d shape", "shape") => ["cube", "ball", "ring", "pyramid", "gem", "card"]
         (_, "arrange") => ["ring", "ball", "grid", "spiral", "cloud"]
         (_, "look") => ["solid", "lines", "both"]

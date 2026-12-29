@@ -140,6 +140,42 @@ pub fn approach(from: f32, to: f32, time: f32, seconds: f32) -> f32 {
     if from == UNSET || !(time > 0.0) { to } else { to + (from - to) * std.f32.exp(0.0 - seconds / time) }
 }
 
+/// A formula in three: its named steps, what its last one says, and the seconds that one is smoothed over, 0 when not.
+priv fn smooth_parts(text: str) -> (str, str, f32) {
+    let start: u64 = 0
+    let whole = text.trim()
+    for i in 0..whole.len() { if whole.byte(i) == 59 || whole.byte(i) == 10 { start = i + 1 } }
+    let (steps, last) = (whole[0..start].clone(), whole[start..].trim())
+    if !last.starts_with("smooth(") || !last.ends_with(")") { return (steps, last, 0.0) }
+    // Only when the last bracket closes the first one, and not in `smooth(a, 1) + (b)`.
+    let depth: u64 = 0
+    let comma: u64 = 0
+    for i in 6..last.len() {
+        match last.byte(i) {
+            40 => depth += 1
+            41 => {
+                depth -= 1
+                if depth == 0 && i + 1 < last.len() { return (steps, last, 0.0) }
+            }
+            44 if depth == 1 => comma = i
+            _ => ()
+        }
+    }
+    if comma == 0 { return (steps, last, 0.0) }
+    let over: Option<f64> = try std.num.parse_f64(last[comma + 1..last.len() - 1].trim())
+    if over is .Some(seconds) { (steps, last[7..comma].trim(), seconds.to_f32()) } else { (steps, last, 0.0) }
+}
+
+/// Over how many seconds all of a formula is smoothed, 0 when it is not.
+pub fn smoothing_of(text: str) -> f32 { smooth_parts(text).2 }
+
+/// The formula smoothed over that many seconds instead, or no longer with 0.
+pub fn with_smoothing(text: str, seconds: f32) -> str {
+    let (steps, last, _) = smooth_parts(text)
+    let gap = if steps.is_empty() || steps.ends_with("\n") { "" } else { " " }
+    if seconds < 0.01 { "$steps$gap$last" } else { "$steps${gap}smooth($last, ${short(seconds, 2)})" }
+}
+
 priv fn Call.inputs(c: Call) -> u64 {
     match c {
         .Abs | .Sin | .Cos | .Sqrt | .Floor | .Round | .Fract | .Random | .Every | .Toggle => 1

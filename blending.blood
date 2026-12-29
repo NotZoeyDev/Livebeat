@@ -1,0 +1,37 @@
+/// How a Blend mixes each of its drawings with what is below. Those with a mode of their own are kept as text,
+/// `2 multiply, 4 screen`: the input and its mode. The others take the node's Mode.
+namespace livebeat
+
+/// In the order the GPU numbers them.
+pub const MODES: [str; 8] = ["add", "screen", "lighten", "multiply", "darken", "overlay", "difference", "cover"]
+
+/// The inputs with a mode of their own. What cannot be read is left out.
+priv fn own_modes(text: str) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = []
+    for part in text.split(",") {
+        let words = [w.clone() for w in part.trim().split(" ") if !w.is_empty()]
+        if words.len() == 2 && place_of_input(words[0]) is .Some(_) && MODES.find_index({ m => m == words[1] }) is .Some(_) { all.push((words[0].clone(), words[1].clone())) }
+    }
+    all
+}
+
+priv fn modes_text(all: Vec<(str, str)>) -> str { std.text.join(["${m.0} ${m.1}" for m in all], ", ") }
+
+/// The mode of its own that `input` has, or nothing.
+pub fn own_mode(text: str, input: str) -> Option<str> { setting_in_pairs(own_modes(text), input) }
+
+priv fn setting_in_pairs(all: Vec<(str, str)>, name: str) -> Option<str> {
+    for m in all { if m.0 == name { return .Some(m.1.clone()) } }
+    .None
+}
+
+/// The text after `input` got a mode, or with an empty one goes by the node's again.
+pub fn with_mode(text: str, input: str, mode: str) -> str {
+    let all = own_modes(text)
+    all.retain { m => m.0 != input }
+    if !mode.is_empty() { all.push((input.clone(), mode.clone())) }
+    modes_text(all)
+}
+
+/// The text after inputs got other names, so a mode stays with its drawing.
+pub fn modes_renamed(text: str, names: [(str, str)]) -> str { modes_text([(renamed(m.0, names), m.1.clone()) for m in own_modes(text)]) }

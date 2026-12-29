@@ -11,6 +11,12 @@ pub struct WindowError {}
 
 pub enum Msg {
     ToggleInputs
+    /// How one drawing of a Blend is mixed; an empty mode is the node's own.
+    Mix { node: u64, input: str, mode: str }
+    /// Opens or closes the modes of one drawing of a Blend.
+    ShowModes { node: u64, input: str }
+    /// Smooths what a knob says over that many seconds, or no longer with 0.
+    Soften { node: u64, knob: str, seconds: f32 }
     /// Takes the point of a Curve under the pointer, or puts one there. Both from 0 to 1, `y` upwards.
     BendPress { node: u64, x: f32, y: f32 }
     BendDrag { x: f32, y: f32 }
@@ -237,6 +243,8 @@ pub struct Desk {
     /// The groups in the library.
     pub saved: Vec<Saved> = []
     pub grab: Grab = .Nothing
+    /// The drawing of a Blend whose modes show, as node and input.
+    pub mixing: Option<(u64, str)> = .None
     /// The chosen point of a Curve, as node and place, and whether the pointer holds it.
     pub point: Option<(u64, u64)> = .None
     pub bending: bool = false
@@ -1106,6 +1114,17 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
                 d.changed("")
             }
         }
+        .Mix { node, input, mode } => {
+            if d.graph.at(node) is .Some(i) {
+                d.graph.set_word(node, "modes", with_mode(word_of(d.graph.nodes[i], "modes"), input, mode))
+                d.mixing = .None
+                d.changed("")
+            }
+        }
+        .ShowModes { node, input } => { let same = d.mixing == .Some((node, input.clone())); d.mixing = if same { .None } else { .Some((node, input)) } }
+        .Soften { node, knob, seconds } => {
+            if d.meaning(node) is .Some(id) && d.graph.at(id) is .Some(i) && d.knob_of(node, knob) is .Some(k) { d.type_formula(node, knob, with_smoothing(formula_of(d.graph.nodes[i], k), seconds)) }
+        }
         .BendPress { node, x, y } => {
             let points = d.points_of(node)
             d.point = .None
@@ -1158,8 +1177,8 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
                 d.changed("word $node font")
             } else { d.draft = .Some(Draft { node, knob: "font", text: move text, problem: "" }) }
         }
-        .SwapInputs { node, a, b } => { d.graph.swap_inputs(node, a, b); d.changed("") }
-        .PullInput { node, input } => { d.graph.pull_input(node, input); d.changed("") }
+        .SwapInputs { node, a, b } => { d.mixing = .None; d.graph.swap_inputs(node, a, b); d.changed("") }
+        .PullInput { node, input } => { d.mixing = .None; d.graph.pull_input(node, input); d.changed("") }
         .Word { word, text, node } => {
             if d.meaning(node) is .Some(id) {
                 d.graph.set_word(id, word, text)

@@ -420,7 +420,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             return
         }
         note(mut v, "about", sentence(kind.about), t.muted)
-        if kind.job.is_effect() { note(mut v, "cost", "Costs one pass over the whole picture", t.muted) }
+        if kind.job.is_effect() { note(mut v, "cost", if kind.job == .Blend { "Costs one pass over the whole picture for each drawing after the first" } else { "Costs one pass over the whole picture" }, t.muted) }
         else if d.reading.shapes > 0 { note(mut v, "cost", "${d.reading.shapes} shapes covering ${fixed(d.reading.screens.to_f64(), 1)} screens", t.muted) }
         if n.group != 0 && kind.draws() {
             let leaves = d.graph.group_at(n.group) is .Some(q) && d.graph.groups[q].outputs.contains(Port { node: n.id, name: DRAWING.clone() })
@@ -430,7 +430,8 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         if kind.job == .Switch || kind.job == .Text && lines_of(word_of(n, "words")).len() > 1 { ui.kit.button(mut v, "next", "Show the next one now", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Next) }
         if kind.job == .Video && d.reading.length > 0.0 { draw_film(d, n, mut v) }
         if kind.grows { draw_inputs(d, n, kind, mut v) }
-        for word in kind.words { draw_word(d, n, word, label(word), mut v) }
+        // The modes of a Blend are beside its drawings.
+        for word in kind.words { if word != "modes" { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else { label(word) }, mut v) } }
         for k in 0..kind.knobs.len() { draw_knob(d, n, kind.knobs[k], label(kind.knobs[k].name), if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v) }
         if !kind.knobs.is_empty() { note(mut v, "osc", "OSC: /livebeat/${osc_name(n.kind)}-${n.id}/${kind.knobs[0].name}, 0 to 1", t.muted) }
         for k in 0..std.num.min<u64>(kind.numbers.len(), d.reading.numbers.len()) {
@@ -473,7 +474,7 @@ priv fn draw_inputs(d: Desk, n: Node, kind: Kind, mut v: ui.View<Msg>) {
         if d.graph.cable_into(n.id, name) is .Some(c) { used.push((name.clone(), if d.graph.at(c.from) is .Some(i) { label(d.graph.nodes[i].kind) } else { "" })) }
     }
     v.col("inputs", ui.Box { gap: 4.0 }) { mut v =>
-        note(mut v, "title", if kind.job == .Layers { "Layers, from the bottom to the top" } else { "Drawings, in their order" }, t.muted)
+        note(mut v, "title", if kind.job == .Layers { "Layers, from the bottom to the top" } else if kind.job == .Blend { "From the bottom to the top, each mixed with what is below" } else { "Drawings, in their order" }, t.muted)
         if used.is_empty() { note(mut v, "none", "Connect a drawing. There is always room for one more", t.muted) }
         for i in 0..used.len() {
             v.row_ix(i, ui.Box { align: .Center }) { mut v =>
@@ -483,6 +484,39 @@ priv fn draw_inputs(d: Desk, n: Node, kind: Kind, mut v: ui.View<Msg>) {
                 if i + 1 < used.len() { ui.kit.button(mut v, "down", "Down", ghost, .Dark, .SwapInputs { node: n.id, a: used[i].0.clone(), b: used[i + 1].0.clone() }) }
                 ui.kit.button(mut v, "out", "Remove", ghost, .Dark, .PullInput { node: n.id, input: used[i].0.clone() })
             }
+            if kind.job == .Blend && used[i].0 != "1" { draw_mode(d, n, used[i].0, mut v) }
+        }
+    }
+}
+
+/// The mode of one drawing of a Blend, and all there are once it is clicked.
+priv fn draw_mode(d: Desk, n: Node, input: str, mut v: ui.View<Msg>) {
+    let own = own_mode(word_of(n, "modes"), input)
+    v.col("mode $input", ui.Box { gap: 6.0 }) { mut v =>
+        chip(mut v, "now", if own is .Some(mode) { label(mode) } else { "${label(word_of(n, "mode"))}, as Mode says" }, own is .Some(_), RIGHT, .ShowModes { node: n.id, input: input.clone() })
+        if d.mixing != .Some((n.id, input.clone())) { return }
+        for row in 0u64..3 {
+            v.row_ix(row, ui.Box { gap: 6.0 }) { mut v =>
+                for i in row * 3..row * 3 + 3 {
+                    if i == 0 { chip(mut v, "same", "As Mode", own is .None, THIRD, .Mix { node: n.id, input: input.clone(), mode: "" }) }
+                    else { chip(mut v, MODES[i - 1], label(MODES[i - 1]), own == .Some(MODES[i - 1].clone()), THIRD, .Mix { node: n.id, input: input.clone(), mode: MODES[i - 1].clone() }) }
+                }
+            }
+        }
+    }
+}
+
+/// Knobs that wait for a hit, which smoothing would only make late.
+priv const HITS: [str; 3] = ["trigger", "jump", "play"]
+
+/// Switches the smoothing of a knob on, and says how much.
+priv fn draw_smoothing(n: Node, k: KnobKind, formula: str, mut v: ui.View<Msg>) {
+    let over = smoothing_of(formula)
+    v.row("smoothing", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        violet_button(mut v, "smooth", "Smooth", over > 0.0, .Soften { node: n.id, knob: k.name.clone(), seconds: if over > 0.0 { 0.0 } else { 0.15 } })
+        if over > 0.0 {
+            drag_bar(mut v, "over", "Seconds of smoothing", over / 2.0, 160.0) { r => .Soften { node: n.id, knob: k.name.clone(), seconds: std.f32.max(r * 2.0, 0.02) } }
+            note(mut v, "seconds", "${fixed(over.to_f64(), 2)} s", ui.Theme.dark().muted)
         }
     }
 }
@@ -1047,5 +1081,6 @@ priv fn draw_knob(d: Desk, n: Node, k: KnobKind, name: str, value: f32, mut v: u
         let look = field_style(mut v, !problem.is_empty())
         v.field("${n.id} maths", "Formula for ${label(k.name)}", typed, .{ style: look }) { move text => .Maths { knob: k.name.clone(), text: move text, node: n.id } }
         if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
+        else if !is_number(typed) && k.name != SKIP && !HITS.any({ h => h == k.name }) { draw_smoothing(n, k, typed, mut v) }
     }
 }
