@@ -78,3 +78,52 @@ test "menus only offer what can be done" {
     if line_of(d, .Kind { name: "3d light" }, "Open Documentation") is .Some(msg) { d.act(msg) }
     assert d.errands.link is .Some(link) && link.ends_with("docs/nodes.md#lights-and-materials")
 }
+
+test "with nodes selected, the canvas offers what can be done with them" {
+    let d = desk_with(["shape", "glow", "blur"])
+    assert line_of(d, .Canvas, "Group") is .None && line_of(d, .Canvas, "Paste") is .Some(_)
+    d.select([1, 2])
+    assert line_of(d, .Canvas, "Group") is .Some(.Fold) && line_of(d, .Canvas, "Tidy Up Selection") is .Some(_) && line_of(d, .Canvas, "Select All") is .Some(_)
+    // It stays that way through the click.
+    d.act(.RightPress { x: 900.0, y: 600.0, left: 0.0, top: 0.0 })
+    d.act(.Release { x: 900.0, y: 600.0 })
+    assert d.popup is .Some(p) && p.on is .Canvas && d.selected == [1, 2]
+}
+
+test "the menu of a scene works on that one and leaves the show alone" {
+    let d = desk_with(["shape"])
+    let first = d.graph.scene
+    d.act(.AddScene { copy: false })
+    d.act(.AddScene { copy: false })
+    d.act(.Show { scene: first })
+    let last = d.graph.scenes[2].id
+    let on = MenuOn.Tab { scene: last }
+    for name in ["Copy Scene", "Move Left"] { if line_of(d, on, name) is .Some(msg) { d.act(msg) } }
+    assert d.graph.scenes.len() == 4 && d.graph.scenes[1].id == last && d.graph.scene == first && d.live == first
+    if line_of(d, on, "Learn a Pad or Button") is .Some(msg) { d.act(msg) }
+    assert d.learning == .Some(Learner.Scene { scene: last })
+    assert line_of(d, .Tab { scene: first }, "Show") is .None && line_of(d, .Tab { scene: first }, "Move Left") is .None
+    if line_of(d, on, "Delete Scene") is .Some(msg) { d.act(msg) }
+    assert d.graph.scenes.len() == 3 && d.graph.scene == first
+}
+
+test "a dot can be unplugged and leads to what is connected to it" {
+    let d = desk_with(["audio in", "shape", "layers", "glow"])
+    d.graph.connect(d.kinds, Cable { from: 1, output: "kick", to: 2, input: "size" })?
+    d.graph.connect(d.kinds, Cable { from: 2, output: DRAWING.clone(), to: 3, input: "1" })?
+    d.graph.connect(d.kinds, Cable { from: 4, output: DRAWING.clone(), to: 3, input: "2" })?
+    if line_of(d, .Dot { node: 2, input: "size" }, "Go to Audio in") is .Some(msg) { d.act(msg) }
+    assert d.selected == [1]
+    if line_of(d, .Dot { node: 2, input: "size" }, "Unplug") is .Some(msg) { d.act(msg) }
+    assert d.graph.cable_into(2, "size") is .None && line_of(d, .Dot { node: 2, input: "size" }, "Learn a Control") is .Some(_)
+    assert line_of(d, .Listed { node: 3, input: "1" }, "Move Up") is .None
+    if line_of(d, .Listed { node: 3, input: "1" }, "Move Down") is .Some(msg) { d.act(msg) }
+    assert d.graph.cable_into(3, "2") is .Some(c) && c.from == 2
+}
+
+test "a menu is as wide as what is written in it" {
+    let d = desk_with(["shape"])
+    d.select([1])
+    let (value, node) = (popup_width(d.popup_items(.Value { node: 1, knob: "size" }, 900.0, 700.0)), popup_width(d.popup_items(.Node { id: 1 }, 900.0, 700.0)))
+    assert value < 150.0 && node > value && node < 260.0
+}

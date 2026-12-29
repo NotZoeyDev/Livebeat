@@ -180,6 +180,8 @@ In a formula, `x` is what comes in through the cable. You do not even need a cab
 - **Reset Values** puts back all defaults.
 - **Open Documentation** shows what the node does, in your browser. Nodes in the list on the left have this in their menu too.
 
+Most other things have such a menu as well: the empty canvas, dots with a cable, the tabs of the scenes, snapshots, shared values, your palettes, the live picture and whatever stands in a 3D room. With nodes selected, the one of the empty canvas is for all of them.
+
 All the names and functions are in the [node reference](nodes.md#formulas).
 
 > **Tip:** take movement from `beat` rather than `time`. Then it stays in step with the music, whatever its tempo.

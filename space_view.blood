@@ -316,6 +316,7 @@ priv fn draw_space(d: Desk, r: Room, wide: f32, mut v: ui.View<Msg>) {
         let (x, y) = ((ev.x - wide * 0.5) / half, (half - ev.y) / half)
         match ev.kind {
             .Down { button: .Left, .. } => .Send(.RoomPress { x, y, push: false })
+            .Down { button: .Right, .. } => .Send(.RoomRight { x, y, left: ev.rect.x + ev.x, top: ev.rect.y + ev.y })
             .Down { .. } => .Send(.RoomPress { x, y, push: true })
             .Move => { if held { .Send(.RoomDrag { x, y, up: ev.mods.shift }) } else { .Pass } }
             .Up { .. } | .Cancel => { if held { .Send(.RoomLetGo) } else { .Pass } }

@@ -2,7 +2,13 @@
 namespace livebeat
 
 /// What a menu is for.
-pub enum MenuOn { Canvas, Node { id: u64 }, Value { node: u64, knob: str }, Kind { name: str }, Saved { name: str } }
+pub enum MenuOn {
+    Canvas, Node { id: u64 }, Value { node: u64, knob: str }, Kind { name: str }, Saved { name: str }
+    /// A dot on the canvas, or one of the drawings and objects a node lists in the panel.
+    Dot { node: u64, input: str }
+    Listed { node: u64, input: str }
+    Tab { scene: u64 }, Snapshot { id: u64 }, Shared { id: u64 }, Own { place: u64 }, Picture, Room { node: u64 }
+}
 
 /// An open menu, and where in the window.
 pub struct Popup { pub on: MenuOn, pub x: f32, pub y: f32 }
@@ -10,9 +16,15 @@ pub struct Popup { pub on: MenuOn, pub x: f32, pub y: f32 }
 /// One line of it. Without a name it is a line between the others, and without a message it can do nothing now.
 pub struct PopupItem { pub name: str, pub keys: str, pub msg: Option<Msg> }
 
-priv const POPUP_W: f32 = 240.0
 priv const POPUP_ITEM: f32 = 25.0
 priv const POPUP_LINE: f32 = 9.0
+
+/// How wide a menu is for what is written in it.
+priv fn popup_width(items: Vec<PopupItem>) -> f32 {
+    let (name, keys) = (0u64, 0u64)
+    for i in items { name = std.num.max<u64>(name, i.name.len()); keys = std.num.max<u64>(keys, i.keys.len()) }
+    std.f32.max(name.to_f32() * 6.6 + 28.0 + (if keys > 0 { keys.to_f32() * 6.2 + 18.0 } else { 0.0 }), 110.0)
+}
 
 priv const DOCS: str = "https://github.com/NotZoeyDev/Livebeat/blob/main/docs/nodes.md"
 
@@ -40,8 +52,11 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
     let line = PopupItem { name: "", keys: "", msg: .None }
     match on {
         .Canvas => {
+            // Those selected come first, as if it were on one of them.
+            if !d.selected.is_empty() { all = d.popup_items(.Node { id: d.selected[0] }, w, h); all.push(line.clone()) }
             all.push(PopupItem { name: "Paste", keys: "Ctrl+V", msg: .Some(.Paste { w, h }) })
             all.push(PopupItem { name: "Select All", keys: "Ctrl+A", msg: if d.is_bare() { .None } else { .Some(.SelectAll) } })
+            if !d.selected.is_empty() { return all }
             all.push(line.clone())
             all.push(PopupItem { name: "Tidy Up", keys: "Ctrl+L", msg: if d.is_bare() { .None } else { .Some(.Tidy { w, h, all: true }) } })
             all.push(PopupItem { name: "Minimize All", keys: "", msg: if d.can_shrink(true, true) { .Some(.Shrink { on: true, all: true }) } else { .None } })
@@ -79,6 +94,10 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             all.push(PopupItem { name: "Copy Value", keys: "", msg: if free { .Some(.CopyValue { node, knob: knob.clone() }) } else { .None } })
             all.push(PopupItem { name: "Paste Value", keys: "", msg: if free { .Some(.PasteValue { node, knob: knob.clone() }) } else { .None } })
             all.push(PopupItem { name: "Reset Value", keys: "", msg: if own { .Some(.ResetNumber { node, knob: knob.clone() }) } else { .None } })
+            let waits = d.learning == .Some(Learner.Knob { node, knob: knob.clone() })
+            all.push(line.clone())
+            if d.is_fed(node, knob) { all.push(PopupItem { name: "Unplug", keys: "", msg: .Some(.Unplug { input: knob.clone(), node }) }) }
+            else { all.push(PopupItem { name: if waits { "Stop Learning" } else { "Learn a Control" }, keys: "", msg: .Some(if waits { .StopLearning } else { .Learn { knob: knob.clone(), node } }) }) }
             let trio: Option<u64> = if d.graph.at(node) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.trio_of(knob) } else { .None }
             if trio is .Some(t) && d.only() == .Some(node) && d.knob_behind(node, knob).0 == node {
                 let name = label(TRIOS[t])
@@ -88,6 +107,71 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
                 all.push(PopupItem { name: "Reset $name", keys: "", msg: .Some(.ResetTrio { node, trio: t }) })
                 all.push(PopupItem { name: "Give It Its Own Node", keys: "", msg: .Some(.GiveHelper { node, kind: TRIO_NODES[t].clone(), input: TRIOS[t].clone() }) })
             }
+        }
+        .Dot { node, input } => {
+            if d.graph.cable_into(node, input) is .Some(c) { all.push(PopupItem { name: "Go to ${if d.graph.at(c.from) is .Some(i) { label(d.graph.nodes[i].kind) } else { "It" }}", keys: "", msg: .Some(.PickNode { id: c.from }) }) }
+            let is_knob = if d.graph.at(node) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.knob_at(input) is .Some(_) } else { false }
+            if is_knob { for i in d.popup_items(.Value { node, knob: input.clone() }, w, h) { all.push(PopupItem { name: i.name.clone(), keys: "", msg: i.msg.clone() }) } }
+            else { all.push(PopupItem { name: "Unplug", keys: "", msg: if d.is_fed(node, input) { .Some(.Unplug { input: input.clone(), node }) } else { .None } }) }
+        }
+        .Listed { node, input } => {
+            let used = if d.graph.at(node) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { [name.clone() for name in d.graph.inputs_of(k, node) if d.graph.cable_into(node, name) is .Some(_)] } else { [] }
+            let .Some(at) = used.find_index { u => u == input } else { return all }
+            if d.graph.cable_into(node, input) is .Some(c) { all.push(PopupItem { name: "Go to ${if d.graph.at(c.from) is .Some(i) { label(d.graph.nodes[i].kind) } else { "It" }}", keys: "", msg: .Some(.PickNode { id: c.from }) }) }
+            all.push(line)
+            all.push(PopupItem { name: "Move Up", keys: "", msg: if at > 0 { .Some(.SwapInputs { node, a: input.clone(), b: used[at - 1].clone() }) } else { .None } })
+            all.push(PopupItem { name: "Move Down", keys: "", msg: if at + 1 < used.len() { .Some(.SwapInputs { node, a: input.clone(), b: used[at + 1].clone() }) } else { .None } })
+            all.push(PopupItem { name: "Remove", keys: "", msg: .Some(.PullInput { node, input: input.clone() }) })
+        }
+        .Tab { scene } => {
+            let .Some(i) = d.graph.scene_at(scene) else { return all }
+            let (last, full) = (d.graph.scenes.len() - 1, d.graph.scenes.len() >= MOST_SCENES)
+            all.push(PopupItem { name: "Show", keys: if i < 9 { "Ctrl+${i + 1}" } else { "" }, msg: if scene == d.graph.scene { .None } else { .Some(.Show { scene }) } })
+            if d.cue() == .Some(scene) { all.push(PopupItem { name: "Go Live", keys: "Ctrl+Enter", msg: .Some(.GoLive) }) }
+            all.push(line.clone())
+            all.push(PopupItem { name: "New Scene", keys: "Ctrl+T", msg: if full { .None } else { .Some(.AddScene { copy: false }) } })
+            all.push(PopupItem { name: "Copy Scene", keys: "", msg: if full { .None } else { .Some(.CopyTab { scene }) } })
+            all.push(PopupItem { name: "Move Left", keys: "", msg: if i == 0 { .None } else { .Some(.ShiftTab { scene, right: false }) } })
+            all.push(PopupItem { name: "Move Right", keys: "", msg: if i == last { .None } else { .Some(.ShiftTab { scene, right: true }) } })
+            all.push(line.clone())
+            if d.graph.scenes[i].control.is_empty() { all.push(PopupItem { name: "Learn a Pad or Button", keys: "", msg: .Some(.LearnTab { scene }) }) }
+            else { all.push(PopupItem { name: "Unplug ${control_label(d.graph.scenes[i].control)}", keys: "", msg: .Some(.ForgetTab { scene }) }) }
+            all.push(line)
+            all.push(PopupItem { name: "Delete Scene", keys: if scene == d.graph.scene { "Ctrl+W" } else { "" }, msg: if last == 0 { .None } else { .Some(.CloseTab { scene }) } })
+        }
+        .Snapshot { id } => {
+            let .Some(i) = d.graph.snapshot_at(id) else { return all }
+            let control = d.graph.snapshots[i].control.clone()
+            all.push(PopupItem { name: "Show", keys: "", msg: .Some(.Recall { id }) })
+            all.push(PopupItem { name: "Update to the Knobs of Now", keys: "", msg: if d.graph.shows_snapshot(d.graph.snapshots[i]) { .None } else { .Some(.RetakeSnapshot { id }) } })
+            all.push(line.clone())
+            all.push(PopupItem { name: if control.is_empty() { "Learn a Pad or Button" } else { "Unplug ${control_label(control)}" }, keys: "", msg: .Some(if control.is_empty() { .LearnSnapshot { id } } else { .ForgetSnapshot { id } }) })
+            all.push(line)
+            all.push(PopupItem { name: "Delete", keys: "", msg: .Some(.RemoveSnapshot { id }) })
+        }
+        .Shared { id } => {
+            let .Some(i) = d.graph.shared_at(id) else { return all }
+            let s = d.graph.shared[i].clone()
+            all.push(PopupItem { name: "Copy Its Name", keys: "", msg: .Some(.CopyText { text: s.name.clone() }) })
+            all.push(line.clone())
+            all.push(PopupItem { name: if s.control.is_empty() { "Learn a Control" } else { "Unplug ${control_label(s.control)}" }, keys: "", msg: .Some(if s.control.is_empty() { .LearnShared { id } } else { .ForgetShared { id } }) })
+            all.push(line)
+            // One that something reads has to stay.
+            all.push(PopupItem { name: "Delete", keys: "", msg: if d.graph.readers(s.name).is_empty() { .Some(.RemoveShared { id }) } else { .None } })
+        }
+        .Own { place } => {
+            all.push(PopupItem { name: "Take This Palette", keys: "", msg: .Some(.TakeOwn { place }) })
+            all.push(PopupItem { name: "Delete", keys: "", msg: .Some(.ForgetOwn { place }) })
+        }
+        .Picture => {
+            all.push(PopupItem { name: if d.screen { "Close Preview" } else { "Open Preview" }, keys: "", msg: .Some(.ToggleScreen) })
+            all.push(PopupItem { name: if d.cueing { "Stop Cueing" } else { "Cue Scenes First" }, keys: "", msg: .Some(.Cue) })
+        }
+        .Room { node } => {
+            all.push(PopupItem { name: if d.room.through { "Look Around" } else { "Through the Camera" }, keys: "", msg: .Some(.RoomThrough) })
+            all.push(PopupItem { name: "Reset View", keys: "", msg: .Some(.RoomReset) })
+            all.push(line)
+            all.push(PopupItem { name: "Done", keys: "Esc", msg: .Some(.OpenRoom { node }) })
         }
         .Kind { name } => {
             let broken = kind_named(d.kinds, name) is .None
@@ -129,7 +213,8 @@ priv fn draw_popup(d: Desk, mut v: ui.View<Msg>, w: f32, h: f32) {
     let high: f32 = 8.0
     for i in items { high += if i.name.is_empty() { POPUP_LINE } else { POPUP_ITEM } }
     let size = v.vp()
-    let (x, y) = (kept_inside(p.x, POPUP_W, size.w), kept_inside(p.y, high, size.h))
+    let wide = popup_width(items)
+    let (x, y) = (kept_inside(p.x, wide, size.w), kept_inside(p.y, high, size.h))
     v.stack("popup", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
         // A click beside the menu closes it and does nothing else.
         v.rect("beside", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
@@ -140,7 +225,7 @@ priv fn draw_popup(d: Desk, mut v: ui.View<Msg>, w: f32, h: f32) {
             v.row("across", ui.Box { w: .Hug, h: .Hug }) { mut v =>
                 v.spacer("left", .Fixed { pt: x }, .Fixed { pt: 1.0 })
                 let panel = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 7.0, pad: ui.Insets.all(4.0) })
-                v.col("panel", ui.Box { w: .Fixed { pt: POPUP_W }, h: .Hug, style: panel }) { mut v =>
+                v.col("panel", ui.Box { w: .Fixed { pt: wide }, h: .Hug, style: panel }) { mut v =>
                     for i in 0..items.len() { draw_popup_item(items[i], i, mut v) }
                 }
             }

@@ -184,6 +184,15 @@ pub enum Msg {
     PasteValue { node: u64, knob: str }
     ResetValues
     ShowDocs { kind: str }
+    PickNode { id: u64 }
+    CopyText { text: str }
+    /// The same as for the scene on the canvas, for any.
+    CopyTab { scene: u64 }
+    ShiftTab { scene: u64, right: bool }
+    LearnTab { scene: u64 }
+    ForgetTab { scene: u64 }
+    /// The right button in the room of a 3D scene: there as [[RoomPress]] has it, and in the window.
+    RoomRight { x: f32, y: f32, left: f32, top: f32 }
     ShowFolder { kind: str }
     ForgetNamed { name: str }
     /// Copies the values of the node selected, or of three knobs shown as one, and puts them into others.
@@ -378,6 +387,7 @@ pub struct Desk {
     pub plain: Vec<ui.Id> = []
     /// Where on the canvas the right button went down, as long as that can still be a click.
     pub right_at: Option<(f32, f32, f32, f32)> = .None
+    pub room_right: Option<(f32, f32, f32, f32)> = .None
     pub values: Option<Values> = .None
     /// The minimized node that is open because a cable is held over it, 0 for none.
     pub opened: u64 = 0
@@ -1045,6 +1055,26 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.changed("")
         }
         .ShowDocs { kind } => { if kind_named(d.kinds, kind) is .Some(k) { d.errands.link = .Some(docs_of(k)) } }
+        .PickNode { id } => d.select([id])
+        .CopyText { text } => d.errands.copy = .Some(text)
+        .CopyTab { scene } => {
+            if scene == d.graph.scene { return d.answer(.AddScene { copy: true }) }
+            if d.graph.scenes.len() >= MOST_SCENES { return }
+            // Another scene than the one shown is copied without going there.
+            let _ = d.graph.copy_scene(scene, d.graph.scene_name(scene))
+            d.changed("")
+        }
+        .ShiftTab { scene, right } => {
+            let .Some(i) = d.graph.scene_at(scene) else { return }
+            let j = if right { i + 1 } else { i.wrapping_sub(1) }
+            if j < d.graph.scenes.len() { d.graph.scenes.swap(i, j); d.changed("") }
+        }
+        .LearnTab { scene } => d.wait_for(Learner.Scene { scene })
+        .ForgetTab { scene } => { if d.graph.scene_at(scene) is .Some(i) { d.graph.scenes[i].control = ""; d.changed("") } }
+        .RoomRight { x, y, left, top } => {
+            d.room_press(x, y, true)
+            d.room_right = .Some((x, y, left, top))
+        }
         .ShowFolder { kind } => d.errands.link = .Some("nodes/$kind")
         .ForgetNamed { name } => d.errands.forget = .Some(name)
         .ToggleInputs => {
@@ -1138,7 +1168,7 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             if d.right_at is .Some((x0, y0, left, top)) {
                 d.right_at = .None
                 d.grab = .Nothing
-                let on: MenuOn = match d.hit(x0, y0) { .Body { id, .. } => .Node { id }, .Input { .. } | .Output { .. } => { if d.card_at(x0, y0) is .Some(id) { .Node { id } } else { .Canvas } }, .Nothing => .Canvas }
+                let on: MenuOn = match d.hit(x0, y0) { .Body { id, .. } => .Node { id }, .Input { id, name } => .Dot { node: id, input: name }, .Output { .. } => { if d.card_at(x0, y0) is .Some(id) { .Node { id } } else { .Canvas } }, .Nothing => .Canvas }
                 return d.answer(.OpenPopup { on, x: left + x0, y: top + y0 })
             }
             d.release(x, y)
@@ -1659,8 +1689,19 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         .SketchLarge => { d.sketch_large = !d.sketch_large; d.sketching = .None; d.stroke = [] }
         .OpenRoom { node } => d.toggle_room(node)
         .RoomPress { x, y, push } => d.room_press(x, y, push)
-        .RoomDrag { x, y, up } => d.room_drag(x, y, up)
-        .RoomLetGo => d.room_let_go()
+        .RoomDrag { x, y, up } => {
+            if d.room_right is .Some((x0, y0, _, _)) { if (x - x0).abs() < 0.015 && (y - y0).abs() < 0.015 { return }; d.room_right = .None }
+            d.room_drag(x, y, up)
+        }
+        .RoomLetGo => {
+            let asked = d.room_right
+            d.room_right = .None
+            d.room_let_go()
+            let .Some((x, y, left, top)) = asked else { return }
+            let there = d.room.things_at(x, y)
+            let on: MenuOn = if there.is_empty() { .Room { node: d.room.node } } else { .Node { id: there[0].id } }
+            d.answer(.OpenPopup { on, x: left, y: top })
+        }
         .RoomZoom { by } => d.room_zoom(by)
         .RoomTool { place } => { d.room.tool = place; d.room.hold = .Nothing }
         .RoomThrough => { d.room.through = !d.room.through; d.room.hold = .Nothing }

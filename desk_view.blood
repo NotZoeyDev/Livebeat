@@ -416,6 +416,7 @@ priv fn live_picture(d: Desk, mut v: ui.View<Msg>, id: ui.Id, size: ui.Size) {
     }
     v.on_click(.ToggleScreen)
     v.describe_click_label(hint)
+    list_menu(mut v, .Picture)
 }
 
 priv fn draw_picture(d: Desk, mut v: ui.View<Msg>, width: f32) {
@@ -769,6 +770,7 @@ priv fn draw_inputs(d: Desk, n: Node, kind: Kind, mut v: ui.View<Msg>) {
                 if i + 1 < used.len() { ui.kit.button(mut v, "down", "Down", ghost, .Dark, .SwapInputs { node: n.id, a: used[i].0.clone(), b: used[i + 1].0.clone() }) }
                 ui.kit.button(mut v, "out", "Remove", ghost, .Dark, .PullInput { node: n.id, input: used[i].0.clone() })
             }
+            right_click(mut v, v.scope_id().index(i), .Listed { node: n.id, input: used[i].0.clone() })
             if kind.job == .Blend && used[i].0 != "1" { draw_mode(d, n, used[i].0, mut v) }
         }
     }
@@ -1299,6 +1301,7 @@ priv fn draw_snapshots(d: Desk, mut v: ui.View<Msg>) {
                 }
                 if !q.control.is_empty() { note(mut v, "control", "Shown by ${control_label(q.control)}", cyan()) }
             }
+            right_click(mut v, v.scope_id().index(q.id), .Snapshot { id: q.id })
         }
         if all.is_empty() { return }
         v.col("glide", ui.Box { gap: 7.0, style: card }) { mut v =>
@@ -1381,6 +1384,7 @@ priv fn draw_palette(d: Desk, mut v: ui.View<Msg>) {
         for i in 0..d.own.len() {
             let on = p.on && p.inks == d.own[i].inks
             palette_row(mut v, "own $i", if d.own[i].name.is_empty() { "No name" } else { d.own[i].name }, d.own[i].inks, on, .TakeOwn { place: i })
+            list_menu(mut v, .Own { place: i })
             if inks == d.own[i].inks && d.own_picked == .Some(i) {
                 v.row("own name $i", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                     let look = field_style(mut v, false)
@@ -1550,6 +1554,7 @@ priv fn draw_shared(d: Desk, mut v: ui.View<Msg>) {
                 let readers = d.graph.readers(s.name)
                 note(mut v, "readers", if readers.is_empty() { "Nothing reads it yet" } else { "Read by ${std.text.join(readers, ", ")}" }, t.muted)
             }
+            right_click(mut v, v.scope_id().index(s.id), .Shared { id: s.id })
         }
         if !d.graph.shared.is_empty() { note(mut v, "osc", "OSC: /livebeat/shared/${d.graph.shared[0].name}, 0 to 1", t.muted) }
     }

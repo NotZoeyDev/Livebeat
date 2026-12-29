@@ -425,6 +425,10 @@ priv fn draw_scenes(d: Desk, mut v: ui.View<Msg>, wide: f32) {
         }
         v.on_input { move ev => match ev.kind {
             .Wheel { dx, dy, precise } if most > 0.0 => .Send(.ScrollTabs { x: std.f32.clamp(at + (dx + dy) * wheel_reach(precise), 0.0, most) })
+            .Down { button: .Right, .. } if ev.y < 26.0 => {
+                let i = (std.f32.max(ev.x + at, 0.0) / (width + TAB_GAP)).floor().to_u64()
+                if i < d.graph.scenes.len() { .Send(.OpenPopup { on: .Tab { scene: d.graph.scenes[i].id }, x: ev.rect.x + ev.x, y: ev.rect.y + ev.y }) } else { .Pass }
+            }
             .Down { button: .Middle, .. } if ev.y < 26.0 => {
                 let along = std.f32.max(ev.x + at, 0.0) / (width + TAB_GAP)
                 let i = along.floor().to_u64()
