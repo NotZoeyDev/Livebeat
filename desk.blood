@@ -189,6 +189,10 @@ pub enum Msg {
     /// Puts a node into a cable, or in front of one.
     Inject { cable: Cable, kind: str }
     AddBefore { node: u64, kind: str, input: str }
+    /// Drags a node out of the list: where in the window and on the canvas, and whether it is over that.
+    CarryKind { name: str, saved: bool, left: f32, top: f32, x: f32, y: f32, over: bool }
+    DropKind
+    LeaveKind
     /// Opens the list to try nodes from, narrows it, and tries one.
     Choose { goal: TryAt }
     SearchChoice { text: str }
@@ -392,6 +396,7 @@ pub struct Desk {
     /// The menu under the pointer, and the places the pointer was over that only take the right button.
     pub popup: Option<Popup> = .None
     pub chooser: Option<Chooser> = .None
+    pub carry: Option<Carry> = .None
     pub plain: Vec<ui.Id> = []
     /// Where on the canvas the right button went down, as long as that can still be a click.
     pub right_at: Option<(f32, f32, f32, f32)> = .None
@@ -1026,7 +1031,7 @@ pub fn Desk.act(mut d: Desk, move msg: Msg) {
     if d.edited is .Some(step) { let name = step.clone(); d.remember(move before, name) }
 }
 
-priv fn Desk.answer(mut d: Desk, move msg: Msg) {
+pub fn Desk.answer(mut d: Desk, move msg: Msg) {
     // Where the pointer is closes no menu.
     match msg {
         .OverNumber { over } => { d.over_number = .Some(over); return }
@@ -1050,6 +1055,9 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
     let popup = d.popup.clone()
     d.popup = .None
     match move msg {
+        .CarryKind { name, saved, left, top, x, y, over } => d.carry_to(name, saved, left, top, x, y, over && d.open_room() is .None && d.large_sketch() is .None)
+        .DropKind => d.put_carried()
+        .LeaveKind => d.carry = .None
         .Inject { cable, kind } => { if d.inject(cable, kind) is .Some(id) { d.select([id]); d.changed("") } }
         .AddBefore { node, kind, input } => { if d.graph.put_before(d.kinds, node, kind, input) is .Some(id) { d.select([id]); d.changed("") } }
         .Choose { goal } => {

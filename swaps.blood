@@ -207,8 +207,8 @@ pub fn Graph.put_before(mut g: Graph, kinds: [Kind], node: u64, kind: str, input
 
 // ── On the canvas ──
 
-/// Puts a node into a cable, and makes room for it where the two ends are close.
-pub fn Desk.inject(mut d: Desk, cable: Cable, kind: str) -> Option<u64> {
+/// Makes room for a card in a cable where the two ends are close, and says where it goes.
+priv fn Desk.gap_in(mut d: Desk, cable: Cable) -> Option<(f32, f32)> {
     let (.Some(a), .Some(b)) = (d.dot(cable.from, cable.output, false), d.dot(cable.to, cable.input, true)) else { return .None }
     let (left, right) = ((a.0 - d.pan_x) / d.zoom, (b.0 - d.pan_x) / d.zoom)
     let short_by = NODE_W + 50.0 - (right - left)
@@ -218,8 +218,88 @@ pub fn Desk.inject(mut d: Desk, cable: Cable, kind: str) -> Option<u64> {
         if d.inside == 0 { for q in 0..d.graph.groups.len() { if d.graph.groups[q].scene == d.graph.scene && d.graph.groups[q].x >= right - 1.0 { d.graph.groups[q].x += short_by } } }
         right += short_by
     }
-    let y = ((a.1 + b.1) * 0.5 - d.pan_y) / d.zoom - HEADER - ROW * 0.5
-    d.graph.put_between(d.kinds, cable, kind, (left + right - NODE_W) * 0.5, y, d.inside)
+    .Some(((left + right - NODE_W) * 0.5, ((a.1 + b.1) * 0.5 - d.pan_y) / d.zoom - HEADER - ROW * 0.5))
+}
+
+/// Puts a node into a cable.
+pub fn Desk.inject(mut d: Desk, cable: Cable, kind: str) -> Option<u64> {
+    let .Some((x, y)) = d.gap_in(cable) else { return .None }
+    d.graph.put_between(d.kinds, cable, kind, x, y, d.inside)
+}
+
+// ── Dragged from the list ──
+
+/// A node of the list held by the mouse, where in the window, and the cable it would go into. `x` and `y` are on the
+/// canvas once it is `over` that.
+pub struct Carry { pub name: str, pub saved: bool, pub left: f32, pub top: f32, pub x: f32, pub y: f32, pub over: bool, pub onto: Option<Cable> }
+
+/// Whether a node or reusable group of the list can go into a cable.
+priv fn Desk.can_go_into(d: Desk, name: str, saved: bool, cable: Cable) -> bool {
+    if !saved { return d.graph.fits_between(d.kinds, cable).contains(name) }
+    // Inside a group it comes apart, so there is no one way in.
+    d.inside == 0 && d.carries(cable) == .Drawing && d.saved.any { s => s.name == name && !s.part.drawings.is_empty() && !s.part.groups[0].outputs.is_empty() }
+}
+
+pub fn Desk.carry_to(mut d: Desk, name: str, saved: bool, left: f32, top: f32, x: f32, y: f32, over: bool) {
+    let under: Option<Cable> = if over { d.cable_near(x, y, 16.0) } else { .None }
+    let onto: Option<Cable> = if under is .Some(cable) && d.can_go_into(name, saved, cable) { .Some(cable.clone()) } else { .None }
+    d.carry = .Some(Carry { name: name.clone(), saved, left, top, x, y, over, onto })
+}
+
+/// Lets go of it: into the cable, or right there on the canvas. Beside the canvas nothing happens.
+pub fn Desk.put_carried(mut d: Desk) {
+    let .Some(c) = d.carry else { return }
+    let (name, saved, over, onto) = (c.name.clone(), c.saved, c.over, c.onto.clone())
+    let (x, y) = ((c.x - d.pan_x) / d.zoom - NODE_W * 0.5, (c.y - d.pan_y) / d.zoom - HEADER * 0.5)
+    d.carry = .None
+    if !over { return }
+    if !saved && onto is .Some(cable) {
+        if d.inject(cable, name) is .Some(id) { d.select([id]); d.changed("") }
+        return
+    }
+    d.answer(if saved { .AddSaved { name } } else { .Add { kind: name } })
+    if d.edited is .None { return }
+    let place = if onto is .Some(cable) { d.gap_in(cable) ?? (x, y) } else { (x, y) }
+    // Alone it lands where it was let go. The nodes of an opened group stay where they found room.
+    if d.selected.len() == 1 {
+        if d.graph.at(d.selected[0]) is .Some(i) { d.graph.nodes[i].x = place.0; d.graph.nodes[i].y = place.1 }
+        else if d.graph.group_at(d.selected[0]) is .Some(q) { d.graph.groups[q].x = place.0; d.graph.groups[q].y = place.1 }
+    }
+    if onto is .Some(cable) && d.selected.len() == 1 && d.graph.group_at(d.selected[0]) is .Some(q) { d.wire_group(cable, q) }
+}
+
+/// Leads a cable through a group: into the first drawing it takes, and on from the first it gives.
+priv fn Desk.wire_group(mut d: Desk, cable: Cable, q: u64) {
+    let (inside, out) = (d.graph.groups[q].inputs.clone(), d.graph.groups[q].outputs.clone())
+    let into = inside.find_index { p => d.graph.at(p.node) is .Some(i) && d.takes_sort(i, p.name) == .Drawing }
+    let from = out.find_index { p => d.graph.at(p.node) is .Some(i) && d.gives_sort(i, p.name) == .Drawing }
+    let (.Some(a), .Some(b)) = (into, from) else { return }
+    let .Some(c) = d.graph.cables.find_index { o => o == cable } else { return }
+    d.graph.cables[c] = Cable { from: out[b].node, output: out[b].name.clone(), to: cable.to, input: cable.input.clone() }
+    d.graph.connect(d.kinds, Cable { from: cable.from, output: cable.output.clone(), to: inside[a].node, input: inside[a].name.clone() }) catch { GraphError { .. } => () }
+}
+
+/// The node in hand, as it will lie on the canvas.
+priv fn draw_carried(d: Desk, mut v: ui.View<Msg>) {
+    let .Some(c) = d.carry else { return }
+    let t = ui.Theme.dark()
+    let size = v.vp()
+    v.stack("carried", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.decorative()
+        // Below the pointer once it is over a cable that takes it, or it would hide that.
+        let z = if c.over { d.zoom } else { 1.0 }
+        let (w, h) = (NODE_W * z, (HEADER + 6.0) * z)
+        v.col("down", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: if c.onto is .Some(_) { c.top + 18.0 } else { std.f32.max(c.top - HEADER * 0.5 * z, 0.0) } })
+            v.row("across", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                v.spacer("left", .Fixed { pt: std.f32.max(c.left - w * 0.5, 0.0) }, .Fixed { pt: 1.0 })
+                let card = v.style(ui.Style { bg: .Some(t.surface), radius: 8.0 * z, border_w: if c.onto is .Some(_) { 2.0 } else { 1.0 }, border: .Some(if c.onto is .Some(_) { violet() } else { t.muted }), pad: ui.Insets.xy(11.0 * z, 0.0) })
+                v.col("card", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, justify: .Center, style: card }) { mut v =>
+                    v.text("name", if c.saved { c.name } else { label(c.name) }, v.style(ui.Style { font: ui.Font.sized(12.5 * z, ui.FACE_SEMIBOLD), color: .Some(if c.over { t.text } else { t.muted }) }))
+                }
+            }
+        }
+    }
 }
 
 /// What there is to choose from, each with the heading it goes under.

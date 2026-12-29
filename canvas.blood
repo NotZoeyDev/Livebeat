@@ -26,8 +26,8 @@ pub enum Hit {
     Body { id: u64, row: Option<(u64, str)> }
 }
 
-priv fn Desk.takes_sort(d: Desk, i: u64, input: str) -> Sort { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.wants(input) } else { .Number } }
-priv fn Desk.gives_sort(d: Desk, i: u64, output: str) -> Sort { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.gives(output) } else { .Drawing } }
+pub fn Desk.takes_sort(d: Desk, i: u64, input: str) -> Sort { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.wants(input) } else { .Number } }
+pub fn Desk.gives_sort(d: Desk, i: u64, output: str) -> Sort { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.gives(output) } else { .Drawing } }
 
 /// Whether another node does the work of a knob, so there is no use in showing it.
 pub fn Desk.hides(d: Desk, n: Node, knob: str) -> bool { d.knob_behind(n.id, knob).0 != n.id && !d.is_fed(n.id, knob) }
@@ -338,7 +338,7 @@ pub fn cable_line(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), zoom: f32,
     c.cubic_bezier(ui.canvas.Pt.new(a.0, a.1), ui.canvas.Pt.new(a.0 + bend, a.1), ui.canvas.Pt.new(b.0 - bend, b.1), ui.canvas.Pt.new(b.0, b.1), ui.canvas.StrokeStyle { width: std.f32.max(2.0 * zoom, 1.0), ink: color })
 }
 
-priv fn Desk.carries(d: Desk, c: Cable) -> Sort { if d.graph.at(c.from) is .Some(i) { d.gives_sort(i, c.output) } else { .Drawing } }
+pub fn Desk.carries(d: Desk, c: Cable) -> Sort { if d.graph.at(c.from) is .Some(i) { d.gives_sort(i, c.output) } else { .Drawing } }
 
 /// Every cable in sight and where it ends.
 priv fn Desk.cables_here(d: Desk) -> Vec<(Cable, (f32, f32), (f32, f32))> {
@@ -354,15 +354,17 @@ priv fn Desk.cables_here(d: Desk) -> Vec<(Cable, (f32, f32), (f32, f32))> {
     all
 }
 
-/// Both ends of every cable in sight, and its colour. The one a menu is open for stands out.
+/// Both ends of every cable in sight, and its colour. The one a menu is open for or a node is held over stands out.
 priv fn Desk.cable_lines(d: Desk) -> Vec<((f32, f32), (f32, f32), ui.Color)> {
-    let asked: Option<Cable> = if d.popup is .Some(p) && p.on is .Wire { cable } { .Some(cable.clone()) } else { .None }
+    let asked: Option<Cable> = if d.popup is .Some(p) && p.on is .Wire { cable } { .Some(cable.clone()) } else if d.carry is .Some(c) { c.onto.clone() } else { .None }
     [(c.1, c.2, if asked == .Some(c.0.clone()) { ui.Theme.dark().text } else { flow_color(d.carries(c.0)) }) for c in d.cables_here()]
 }
 
 /// The cable at a point of the canvas, the nearest if there are several.
-pub fn Desk.cable_at(d: Desk, x: f32, y: f32) -> Option<Cable> {
-    let (found, least): (Option<Cable>, f32) = (.None, 8.0)
+pub fn Desk.cable_at(d: Desk, x: f32, y: f32) -> Option<Cable> { d.cable_near(x, y, 8.0) }
+
+pub fn Desk.cable_near(d: Desk, x: f32, y: f32, reach: f32) -> Option<Cable> {
+    let (found, least): (Option<Cable>, f32) = (.None, reach)
     for (cable, a, b) in d.cables_here() {
         let bend = cable_bend(a, b, d.zoom)
         let last = a

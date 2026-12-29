@@ -240,7 +240,7 @@ Turn on **Cue** next to the scenes. Now a scene you click opens only for you. Th
 
 ## Trying things out
 
-**Right-click a cable** to put a node into it. The menu has what goes well there: for a kick an **Envelope**, for words **Animate** or **Draw on**, for a finished picture **Trails** or **Colour**. **Insert Something Else** has everything that fits. The nodes after it move aside.
+**Right-click a cable** to put a node into it. The menu has what goes well there: for a kick an **Envelope**, for words **Animate** or **Draw on**, for a finished picture **Trails** or **Colour**. **Insert Something Else** has everything that fits. The nodes after it move aside. You can also **drag a node from the list** onto a cable; the cable lights up when it fits. Let go anywhere else on the canvas, and it lands right there.
 
 **Right-click a node** and take **Replace With** to see what another one does in its place. Cables, controls and all knobs both have stay as they are.
 

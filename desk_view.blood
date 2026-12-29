@@ -82,6 +82,7 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     }
     if ON_LINUX { draw_menus(d, mut v) }
     draw_popup(d, mut v, middle.w, middle.h)
+    draw_carried(d, mut v)
 }
 
 /// How the pointer looks. The hand points at what a click does something to; it is open over what can be dragged and
@@ -103,6 +104,7 @@ pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
         _ => return .Closed
     }
     if d.pull is .Some(_) { return .Sideways }
+    if d.carry is .Some(_) { return .Closed }
     let on = scene.hovered()
     // Right after the click, before the mouse moves again and finds what is under it.
     if d.editing is .Some(e) && scene.rect_of(e.field) is .Some(box) {
@@ -309,6 +311,7 @@ priv fn entry_style(mut v: ui.View<Msg>, wrong: bool) -> ui.StyleId {
 priv fn draw_saved(mut v: ui.View<Msg>, name: str) {
     let row = entry_style(mut v, false)
     v.button_box("saved $name", name, .Fill, .Fixed { pt: 25.0 }, row, .AddSaved { name: name.clone() })
+    drag_out(mut v, name, true)
     list_menu(mut v, .Saved { name: name.clone() })
 }
 
@@ -319,7 +322,24 @@ priv fn folder_state(d: Desk, name: str) -> str { if d.building.contains(name) {
 priv fn draw_entry(mut v: ui.View<Msg>, name: str, state: str) {
     let row = entry_style(mut v, state == "broken")
     v.button_box("add $name", if state.is_empty() { label(name) } else { "${label(name)}  ($state)" }, .Fill, .Fixed { pt: 25.0 }, row, .Add { kind: name.clone() })
+    if state.is_empty() { drag_out(mut v, name, false) }
     list_menu(mut v, .Kind { name: name.clone() })
+}
+
+/// Lets a line of the list be dragged onto the canvas or a cable.
+priv fn drag_out(mut v: ui.View<Msg>, name: str, saved: bool) {
+    let size = v.vp()
+    v.on_drag { ev => match ev.kind {
+        .Move => {
+            // A click is allowed to tremble.
+            if ev.dx.abs() < 6.0 && ev.dy.abs() < 6.0 { return .None }
+            let (x, y) = (ev.x - (LEFT + GAP + BAR_W), ev.y - (TOP + STRIP))
+            .Some(.CarryKind { name: name.clone(), saved, left: ev.x, top: ev.y, x, y, over: x > 0.0 && y > 0.0 && ev.x < size.w - RIGHT - GAP - BAR_W && ev.y < size.h - GAP })
+        }
+        .End => .Some(.DropKind)
+        .Cancel => .Some(.LeaveKind)
+        _ => .None
+    } }
 }
 
 /// The menu of a line in the list, which stays a button.
