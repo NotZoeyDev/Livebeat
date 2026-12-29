@@ -392,7 +392,7 @@ typedef struct {
     VkPipelineLayout layout;
     VkFormat format;
     bool strip, over; // premultiplied, so one state both covers and adds light
-    enum { NO_DEPTH, NEAREST, ALL } depth; // which of the bodies in a pixel show
+    enum { NO_DEPTH, NEAREST, ALL } depth; // which of the bodies in a pixel show: any, the nearest, or all in front of that
     VkPipeline made;
 } Plan;
 
@@ -417,7 +417,7 @@ static void plan_one(void *context) {
         .pViewportState = &(VkPipelineViewportStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1},
         .pRasterizationState = &(VkPipelineRasterizationStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE, .lineWidth = 1.0f},
         .pMultisampleState = &(VkPipelineMultisampleStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = p->depth ? SOLID_SAMPLES : VK_SAMPLE_COUNT_1_BIT},
-        .pDepthStencilState = &(VkPipelineDepthStencilStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO, .depthTestEnable = p->depth != NO_DEPTH, .depthWriteEnable = p->depth == NEAREST, .depthCompareOp = p->depth == NEAREST ? VK_COMPARE_OP_LESS : VK_COMPARE_OP_ALWAYS},
+        .pDepthStencilState = &(VkPipelineDepthStencilStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO, .depthTestEnable = p->depth != NO_DEPTH, .depthWriteEnable = p->depth == NEAREST, .depthCompareOp = p->depth == NO_DEPTH ? VK_COMPARE_OP_ALWAYS : VK_COMPARE_OP_LESS},
         .pColorBlendState = &(VkPipelineColorBlendStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1, .pAttachments = &blend},
         .pDynamicState = &(VkPipelineDynamicStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = 2, .pDynamicStates = moving},
     };
@@ -1038,6 +1038,8 @@ typedef struct {
     Picture *slots[VIZ_SLOTS]; // held by the flight
     float screens;
     float more[8]; // of the last VIZ_MORE
+    float view[24]; // the room bodies are in now, the last 8 for where one is
+    bool in_room; // whether one is in it already
     // What the next draw reads.
     VkDescriptorBufferInfo constants[PLACES], shapes;
     VkDescriptorImageInfo pictures[SIZES], letters, shown;
@@ -1285,45 +1287,51 @@ static bool make_many(void) {
     return ok;
 }
 
-// Settings of VIZ_MORE: distance, orbit, tilt, spin, tumble, size, spread, arrangement. Its own: hue, rainbow,
-// colour, light, width of the lines, look, how many, stagger.
+// The settings are `ViewSettings` in the shader: 8 of VIZ_SPACE, 8 of the VIZ_MORE before it and 8 of the one before the
+// body. Its own: hue, rainbow, colour, light, width of the lines, look, how many, stagger.
 static void draw_solids(Frame *f, const VizPass *pass, Picture *target) {
     Body *body = f->flight->body_count < MOST_HELD ? body_hold(pass->first) : NULL;
     if (body) f->flight->bodies[f->flight->body_count++] = body;
-    if (!body || pass->count == 0 || !make_many()) {
+    if (!make_many()) {
         begin_on(f, target, true);
         end_on(f);
         return;
     }
-    float set[10];
+    float set[11];
     memcpy(set, pass->set, sizeof pass->set);
-    set[8] = (float)pass->second;
+    set[8] = (float)(pass->second & 1);
     set[9] = (float)CANVAS_HEIGHT / (float)viz.height;
+    set[10] = (float)(pass->second >> 2);
+    memcpy(f->view + 16, f->more, sizeof f->more);
+    const bool goes_on = f->in_room, last = pass->second & 2;
+    f->in_room = true;
     const bool lines_only = pass->set[5] == 1.0f;
     f->target = target;
     target->fresh = false;
     image_barrier(f->to, target->image, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    image_barrier(f->to, viz.many.image, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    barrier_for(f->to, viz.many_depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+    image_barrier(f->to, viz.many.image, 1, goes_on ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    barrier_for(f->to, viz.many_depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, goes_on ? VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
     const VkRenderingAttachmentInfo color = {
         VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = viz.many.view, .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        .resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT, .resolveImageView = target->target, .resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        .resolveMode = last ? VK_RESOLVE_MODE_AVERAGE_BIT : VK_RESOLVE_MODE_NONE, .resolveImageView = last ? target->target : VK_NULL_HANDLE, .resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .loadOp = goes_on ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = last ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE,
     };
     const VkRenderingAttachmentInfo depth = {
         VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = viz.many_depth.view, .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE, .clearValue.depthStencil.depth = 1.0f,
+        .loadOp = goes_on ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = last ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE, .clearValue.depthStencil.depth = 1.0f,
     };
     vkCmdBeginRendering(f->to, &(VkRenderingInfo){VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea.extent = {viz.width, viz.height}, .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &color, .pDepthAttachment = &depth});
     set_viewport(f->to, 0, 0, (float)viz.width, (float)viz.height);
     vkCmdSetScissor(f->to, 0, 1, &(VkRect2D){.extent = {viz.width, viz.height}});
     set_constants(f, SET_PLACE, set, sizeof set);
-    set_constants(f, MORE_PLACE, f->more, sizeof f->more);
+    set_constants(f, MORE_PLACE, f->view, sizeof f->view);
     read_picture(f, 0, f->slots[pass->source]);
     const VkDescriptorBufferInfo shapes = f->shapes;
-    f->shapes = (VkDescriptorBufferInfo){body->buffer.buffer, 0, VK_WHOLE_SIZE};
-    draw(f, lines_only ? DRAW_LINES : DRAW_SOLIDS, body->corners, pass->count);
-    f->shapes = shapes;
+    if (body && pass->count > 0) {
+        f->shapes = (VkDescriptorBufferInfo){body->buffer.buffer, 0, VK_WHOLE_SIZE};
+        draw(f, lines_only ? DRAW_LINES : DRAW_SOLIDS, body->corners, pass->count);
+        f->shapes = shapes;
+    }
     end_on(f);
 }
 
@@ -1334,6 +1342,12 @@ static void run_pass(Frame *f, const VizPass *pass, const VizShape *shapes) {
     if (pass->kind == VIZ_STIR) return stir(f, pass);
     if (pass->kind == VIZ_MORE) {
         memcpy(f->more, pass->set, sizeof f->more);
+        return;
+    }
+    if (pass->kind == VIZ_SPACE) {
+        memcpy(f->view, pass->set, sizeof pass->set);
+        memcpy(f->view + 8, f->more, sizeof f->more);
+        f->in_room = false;
         return;
     }
     if (!finishing && (pass->target < VIZ_FIRST_PICTURE || pass->target >= VIZ_SLOTS)) return;

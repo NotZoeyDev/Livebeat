@@ -167,9 +167,35 @@ It is a path for other nodes too:
 |---|---|
 | **3D shape** | Cubes, balls, rings, pyramids, gems or cards, one or up to 300, in a ring, ball, grid, spiral or cloud |
 | **3D model** | A model from a file: OBJ, STL or PLY, on a Mac also USDZ and Alembic |
+| **3D scene** | One room for many shapes and models, which hide each other. See [3D scenes](#3d-scenes) |
+| **3D camera** | A camera for a 3D scene, with a movement of its own |
 | **Tunnel** | A flight without end |
 
-Cable a drawing into one of these and it goes on the faces, the model or the walls. Try a video on a ring of cubes.
+Cable a drawing into a 3D shape, 3D model or Tunnel and it goes on the faces, the model or the walls. Try a video on a ring of cubes.
+
+### 3D scenes
+
+A 3D shape or 3D model has two outputs. **Drawing** is a picture of just that one. **Object** is the thing itself, for a **3D scene**, which puts up to 64 of them into one room and takes one picture of all.
+
+Double-click the 3D scene, or click **Arrange in 3D**, to see the room from the outside:
+
+- Drag a thing to move it along the floor. Hold Shift to move it up and down.
+- Drag anywhere else to look around, use the wheel to go closer, and the right button to push the view aside.
+- Two things in one place? Click again to take the other one.
+- **Through the camera** shows the room as the picture has it.
+
+What you drag are the knobs **X**, **Y** and **Z** of that node. Type a formula into one, such as `sin(beat / 4) * 3`, and it moves by itself. Then it cannot be dragged that way any more.
+
+Without a camera, the scene uses its own **Orbit**, **Tilt**, **Distance** and **Lens**. Connect a **3D camera** for more:
+
+| Setting | What it does |
+|---|---|
+| **Moves** | **Around a point** circles X, Y and Z. **Free** is a camera at X, Y and Z itself |
+| **Follow** | The number of the object it looks at, as listed in the scene |
+| **Shake** | Trembles. Try `kick * 2` |
+| **Roll**, **Lens** | Leans the camera, and zooms in |
+
+With several cameras, **Camera** in the scene picks one by its place among them: 1 is the first and 2 the second. In between it is on its way from one to the other, so `1 + smooth(floor(fract(beat / 16) * 2), 0.4)` glides between two every 8 beats. For a cut, leave out the `smooth`.
 
 ## Arrange
 

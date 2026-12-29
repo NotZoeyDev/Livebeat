@@ -10,7 +10,7 @@ priv const ZOOM_MIN: f32 = 0.25
 priv const ZOOM_MAX: f32 = 2.0
 
 /// One connection as drawn, of `node` itself or of one in the group.
-pub struct Dot { pub node: u64, pub name: str, pub text: str, pub drawing: bool }
+pub struct Dot { pub node: u64, pub name: str, pub text: str, pub sort: Sort }
 
 /// A node's or group's connections as drawn. A node that is not built shows those its cables use.
 pub struct Face { pub inputs: Vec<Dot>, pub outputs: Vec<Dot> }
@@ -26,8 +26,8 @@ pub enum Hit {
     Body { id: u64, row: Option<(u64, str)> }
 }
 
-priv fn Desk.takes_drawing(d: Desk, i: u64, input: str) -> bool { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.takes(input) } else { false } }
-priv fn Desk.gives_drawing(d: Desk, i: u64) -> bool { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.draws() } else { true } }
+priv fn Desk.takes_sort(d: Desk, i: u64, input: str) -> Sort { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.wants(input) } else { .Number } }
+priv fn Desk.gives_sort(d: Desk, i: u64, output: str) -> Sort { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.gives(output) } else { .Drawing } }
 
 pub fn Desk.face(d: Desk, i: u64) -> Face {
     let n = d.graph.nodes[i]
@@ -42,23 +42,22 @@ pub fn Desk.face(d: Desk, i: u64) -> Face {
             if c.from == n.id && !outputs.contains(c.output) { outputs.push(c.output.clone()) }
         }
     }
-    let draws = d.gives_drawing(i)
     Face {
-        inputs: [Dot { node: n.id, name: name.clone(), text: label(name), drawing: d.takes_drawing(i, name) } for name in inputs]
-        outputs: [Dot { node: n.id, name: name.clone(), text: label(name), drawing: draws } for name in outputs]
+        inputs: [Dot { node: n.id, name: name.clone(), text: label(name), sort: d.takes_sort(i, name) } for name in inputs]
+        outputs: [Dot { node: n.id, name: name.clone(), text: label(name), sort: d.gives_sort(i, name) } for name in outputs]
     }
 }
 
-/// The face of a folded group, drawings on top.
+/// The face of a folded group, drawings on top and numbers below.
 pub fn Desk.group_face(d: Desk, q: u64) -> Face {
     let g = d.graph.groups[q]
     let f = Face { inputs: [], outputs: [] }
-    for drawing in [true, false] {
+    for sort in [Sort.Drawing, Sort.Object, Sort.Number] {
         for p in g.inputs {
-            if d.graph.at(p.node) is .Some(i) && d.takes_drawing(i, p.name) == drawing { f.inputs.push(Dot { node: p.node, name: p.name.clone(), text: d.port_label(g.inputs, p), drawing }) }
+            if d.graph.at(p.node) is .Some(i) && d.takes_sort(i, p.name) == sort { f.inputs.push(Dot { node: p.node, name: p.name.clone(), text: d.port_label(g.inputs, p), sort }) }
         }
         for p in g.outputs {
-            if d.graph.at(p.node) is .Some(i) && d.gives_drawing(i) == drawing { f.outputs.push(Dot { node: p.node, name: p.name.clone(), text: d.port_label(g.outputs, p), drawing }) }
+            if d.graph.at(p.node) is .Some(i) && d.gives_sort(i, p.name) == sort { f.outputs.push(Dot { node: p.node, name: p.name.clone(), text: d.port_label(g.outputs, p), sort }) }
         }
     }
     f
@@ -201,8 +200,8 @@ priv fn Desk.free_place_in(d: Desk, height: f32, but: u64, scene: u64, group: u6
     (x, y)
 }
 
-/// Drawings and numbers each have a colour, for their dots and cables.
-priv fn flow_color(is_drawing: bool) -> ui.Color { if is_drawing { violet() } else { cyan() } }
+/// Drawings, 3D objects and numbers each have a colour, for their dots and cables.
+priv fn flow_color(sort: Sort) -> ui.Color { match sort { .Drawing => violet(), .Object => body_ink(), .Number => cyan() } }
 
 pub fn cable_line(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), zoom: f32, color: ui.Color) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1)
@@ -210,19 +209,18 @@ pub fn cable_line(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), zoom: f32,
     c.cubic_bezier(ui.canvas.Pt.new(a.0, a.1), ui.canvas.Pt.new(a.0 + bend, a.1), ui.canvas.Pt.new(b.0 - bend, b.1), ui.canvas.Pt.new(b.0, b.1), ui.canvas.StrokeStyle { width: std.f32.max(2.0 * zoom, 1.0), ink: color })
 }
 
-/// Whether the cable's output gives a drawing.
-priv fn Desk.carries_drawing(d: Desk, from: u64) -> bool { if d.graph.at(from) is .Some(i) { d.gives_drawing(i) } else { true } }
+priv fn Desk.carries(d: Desk, c: Cable) -> Sort { if d.graph.at(c.from) is .Some(i) { d.gives_sort(i, c.output) } else { .Drawing } }
 
-/// Both ends of every cable in sight, and whether it carries a drawing.
-priv fn Desk.cable_lines(d: Desk) -> Vec<((f32, f32), (f32, f32), bool)> {
-    let all: Vec<((f32, f32), (f32, f32), bool)> = []
+/// Both ends of every cable in sight, and what it carries.
+priv fn Desk.cable_lines(d: Desk) -> Vec<((f32, f32), (f32, f32), Sort)> {
+    let all: Vec<((f32, f32), (f32, f32), Sort)> = []
     for cable in d.graph.cables {
         // Both ends in the same folded group.
         let group = d.graph.group_of(cable.to)
         if group != d.inside && group == d.graph.group_of(cable.from) { continue }
         if d.grab is .Loose { old: .Some(held), .. } && held == cable { continue }
         let (.Some(a), .Some(b)) = (d.dot(cable.from, cable.output, false), d.dot(cable.to, cable.input, true)) else { continue }
-        all.push((a, b, d.carries_drawing(cable.from)))
+        all.push((a, b, d.carries(cable)))
     }
     all
 }
@@ -466,13 +464,13 @@ priv fn draw_card(d: Desk, card: Card, mut v: ui.View<Msg>) {
         for r in 0..f.inputs.len() {
             let o = f.inputs[r]
             let live = d.is_fed(o.node, o.name)
-            draw_dot(mut v, x, y + row_y(r) * z, z, flow_color(o.drawing), live)
+            draw_dot(mut v, x, y + row_y(r) * z, z, flow_color(o.sort), live)
             let _ = v.paint_text(o.text, ui.PaintText { at: ui.Rect.new(x + 11.0 * z, y + (row_y(r) - 7.0) * z, (if card.is_group { 92.0f32 } else { 76.0 }) * z, 14.0 * z), color: if live { t.text } else { t.muted }, font: small })
         }
         for r in 0..f.outputs.len() {
             let o = f.outputs[r]
             let live = d.graph.cables.any { c => c.from == o.node && c.output == o.name }
-            draw_dot(mut v, x + NODE_W * z, y + row_y(r) * z, z, flow_color(o.drawing), live)
+            draw_dot(mut v, x + NODE_W * z, y + row_y(r) * z, z, flow_color(o.sort), live)
             let right = ui.Font { align: .Right, ..small }
             let _ = v.paint_text(o.text, ui.PaintText { at: ui.Rect.new(x + (NODE_W - 71.0) * z, y + (row_y(r) - 7.0) * z, 60.0 * z, 14.0 * z), color: if live { t.text } else { t.muted }, font: right })
         }
@@ -480,7 +478,7 @@ priv fn draw_card(d: Desk, card: Card, mut v: ui.View<Msg>) {
 }
 
 /// Whether a cable or control feeds an input.
-priv fn Desk.is_fed(d: Desk, node: u64, input: str) -> bool {
+pub fn Desk.is_fed(d: Desk, node: u64, input: str) -> bool {
     d.graph.cable_into(node, input) is .Some(_) || (d.graph.at(node) is .Some(i) && control_of(d.graph.nodes[i], input) is .Some(_))
 }
 

@@ -1,0 +1,241 @@
+/// The room of a 3D scene: its camera, where bodies are in it, and moving them by hand.
+/// One unit is about half a cube. x is to the right, y up, and z towards whoever looks from the front.
+namespace livebeat
+
+pub const SPACE: str = "3d scene"
+pub const EYE: str = "3d camera"
+/// How a 3D camera moves.
+pub const EYE_WAYS: [str; 2] = ["around a point", "free"]
+/// How far the pictures of the 3D nodes are zoomed in: about 50 degrees from top to bottom.
+priv const LENS: f32 = 2.1
+/// Closer to the camera than this nothing shows, as in the shaders.
+priv const NEAR: f32 = 0.05
+
+/// A camera looking at a point, `distance` away from it. At distance 0 it is that point itself. Angles are in full turns.
+@derive(Copy, Show, Eq)
+pub struct Sight {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+    pub orbit: f32 = 0.0
+    pub tilt: f32 = 0.0
+    pub roll: f32 = 0.0
+    pub distance: f32 = 6.0
+    pub lens: f32 = 2.1
+}
+
+/// Something in a 3D scene as the window shows it: a body, or a camera.
+@derive(Copy, Show)
+pub struct Thing { pub id: u64, pub input: u64, pub x: f32, pub y: f32, pub z: f32, pub reach: f32, pub is_eye: bool }
+
+/// The part of a turn between -0.5 and 0.5.
+priv fn short_turn(a: f32) -> f32 { a - std.f32.floor(a + 0.5) }
+
+priv fn turned_y(p: (f32, f32, f32), turns: f32) -> (f32, f32, f32) {
+    let (sn, cs) = std.f32.sin_cos(short_turn(turns) * stage.TAU)
+    (p.0 * cs + p.2 * sn, p.1, p.2 * cs - p.0 * sn)
+}
+priv fn turned_x(p: (f32, f32, f32), turns: f32) -> (f32, f32, f32) {
+    let (sn, cs) = std.f32.sin_cos(short_turn(turns) * stage.TAU)
+    (p.0, p.1 * cs - p.2 * sn, p.1 * sn + p.2 * cs)
+}
+priv fn turned_z(p: (f32, f32, f32), turns: f32) -> (f32, f32, f32) {
+    let (sn, cs) = std.f32.sin_cos(short_turn(turns) * stage.TAU)
+    (p.0 * cs - p.1 * sn, p.0 * sn + p.1 * cs, p.2)
+}
+
+/// A direction in the room as the camera has it, which looks down -z. The twin of `facing` in the shaders.
+pub fn Sight.facing(v: Sight, p: (f32, f32, f32)) -> (f32, f32, f32) { turned_z(turned_x(turned_y(p, 0.0 - v.orbit), v.tilt), 0.0 - v.roll) }
+
+/// And back again.
+pub fn Sight.leaving(v: Sight, p: (f32, f32, f32)) -> (f32, f32, f32) { turned_y(turned_x(turned_z(p, v.roll), 0.0 - v.tilt), v.orbit) }
+
+/// A point of the room as the camera has it.
+pub fn Sight.seen(v: Sight, p: (f32, f32, f32)) -> (f32, f32, f32) {
+    let q = v.facing((p.0 - v.x, p.1 - v.y, p.2 - v.z))
+    (q.0, q.1, q.2 - v.distance)
+}
+
+/// Where a point shows, in halves of the picture's height from its middle, and how deep it is. None behind the camera.
+pub fn Sight.shows(v: Sight, p: (f32, f32, f32)) -> Option<(f32, f32, f32)> {
+    let q = v.seen(p)
+    let depth = 0.0 - q.2
+    if depth < NEAR { .None } else { .Some((q.0 * v.lens / depth, q.1 * v.lens / depth, depth)) }
+}
+
+/// Both ends of a line as they show, cut off where it goes behind the camera.
+pub fn Sight.line(v: Sight, a: (f32, f32, f32), b: (f32, f32, f32)) -> Option<((f32, f32), (f32, f32))> {
+    let (p, q) = (v.seen(a), v.seen(b))
+    let wall = 0.0 - NEAR * 2.0
+    if p.2 > wall && q.2 > wall { return .None }
+    if p.2 > wall { p = toward(q, p, (wall - q.2) / (p.2 - q.2)) } else if q.2 > wall { q = toward(p, q, (wall - p.2) / (q.2 - p.2)) }
+    .Some(((p.0 * v.lens / (0.0 - p.2), p.1 * v.lens / (0.0 - p.2)), (q.0 * v.lens / (0.0 - q.2), q.1 * v.lens / (0.0 - q.2))))
+}
+
+priv fn toward(a: (f32, f32, f32), b: (f32, f32, f32), t: f32) -> (f32, f32, f32) { (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t) }
+
+/// Where the camera itself is.
+pub fn Sight.eye(v: Sight) -> (f32, f32, f32) {
+    let p = v.leaving((0.0, 0.0, v.distance))
+    (v.x + p.0, v.y + p.1, v.z + p.2)
+}
+
+/// The way from the camera through a place in the picture, one unit deep.
+priv fn Sight.ray(v: Sight, x: f32, y: f32) -> (f32, f32, f32) { v.leaving((x / v.lens, y / v.lens, 0.0 - 1.0)) }
+
+/// The place under the pointer for something held at `held`: on the floor it stands on, or facing the camera with `up`.
+/// A floor seen from its edge has no such place, so then it faces the camera as well.
+pub fn Sight.under(v: Sight, x: f32, y: f32, held: (f32, f32, f32), up: bool) -> (f32, f32, f32) {
+    let (eye, ray) = (v.eye(), v.ray(x, y))
+    let long = std.f32.sqrt(ray.0 * ray.0 + ray.1 * ray.1 + ray.2 * ray.2)
+    let depth = std.f32.max(0.0 - v.seen(held).2, NEAR)
+    let far = depth
+    if !up && ray.1.abs() > 0.12 * long {
+        let there = (held.1 - eye.1) / ray.1
+        if there > 0.0 && there < depth * 8.0 + 20.0 { far = there }
+    }
+    (eye.0 + ray.0 * far, eye.1 + ray.1 * far, eye.2 + ray.2 * far)
+}
+
+/// Turns a camera so it looks at a point from where it is, on top of the turns it has.
+pub fn Sight.aimed(v: Sight, at: (f32, f32, f32)) -> Sight {
+    let eye = v.eye()
+    let (x, y, z) = (at.0 - eye.0, at.1 - eye.1, at.2 - eye.2)
+    let flat = std.f32.sqrt(x * x + z * z)
+    if flat < 0.0001 && y.abs() < 0.0001 { return v }
+    Sight { x: eye.0, y: eye.1, z: eye.2, distance: 0.0, orbit: v.orbit - std.f32.atan2(x, 0.0 - z) / stage.TAU, tilt: v.tilt + std.f32.atan2(0.0 - y, flat) / stage.TAU, ..v }
+}
+
+/// On the way from one camera to another, the short way round.
+pub fn Sight.toward(a: Sight, b: Sight, t: f32) -> Sight {
+    Sight {
+        x: stage.mix(a.x, b.x, t), y: stage.mix(a.y, b.y, t), z: stage.mix(a.z, b.z, t)
+        orbit: a.orbit + short_turn(b.orbit - a.orbit) * t, tilt: stage.mix(a.tilt, b.tilt, t), roll: a.roll + short_turn(b.roll - a.roll) * t
+        distance: stage.mix(a.distance, b.distance, t), lens: stage.mix(a.lens, b.lens, t)
+    }
+}
+
+priv fn sway(time: f32, a: f32, b: f32) -> f32 { (std.f32.sin(time * a) + std.f32.sin(time * b + 1.7)) * 0.5 }
+
+/// Holds a camera in a hand that is not quite still.
+pub fn Sight.shaken(v: Sight, much: f32, time: f32) -> Sight {
+    if much <= 0.0 { return v }
+    // Waves that never meet again, so nobody sees it repeat.
+    Sight { orbit: v.orbit + sway(time, 17.3, 7.9) * 0.012 * much, tilt: v.tilt + sway(time, 13.1, 23.7) * 0.012 * much, roll: v.roll + sway(time, 11.9, 5.3) * 0.01 * much, ..v }
+}
+
+// ── While it runs ──
+
+/// Where the body of a 3D node is.
+priv fn place_of_body(t: Step) -> (f32, f32, f32) { (t.values[14], t.values[15], t.values[16]) }
+
+/// Whether a step puts a body into a room.
+priv fn Step.is_there(t: Step) -> bool { t.job is .Solid | .Model && !t.skipped && t.slot != NONE && t.values[0] > 0.0 && t.values[1] > 0.0 }
+
+/// The view of a 3D camera at step `j`, in the room of step `i`.
+priv fn camera_view(s: Player, i: u64, j: u64, time: f32) -> Sight {
+    let k = s.steps[j].values.view_of()
+    let v = Sight { x: k[0], y: k[1], z: k[2], orbit: k[3], tilt: k[4], distance: k[5], roll: k[6], lens: k[7] * LENS }
+    let free = s.steps[j].picks[0] == 1
+    if free { v.distance = 0.0 }
+    let input = std.f32.round(k[8]).to_u64()
+    if input > 0 && input <= s.steps[i].drawings.len() && s.steps[i].drawings[input - 1] is .Some(body) && s.steps[body].job is .Solid | .Model {
+        let at = place_of_body(s.steps[body])
+        if free { v = v.aimed(at) } else { v.x += at.0; v.y += at.1; v.z += at.2 }
+    }
+    v.shaken(k[9], time)
+}
+
+/// What the room of step `i` is seen by: its own camera at 0, its first one at 1, and halfway between two at 1.5.
+priv fn room_view(s: Player, i: u64, time: f32) -> Sight {
+    let k = s.steps[i].values.view_of()
+    let own = Sight { orbit: k[1], tilt: k[2], distance: k[3], x: k[4], y: k[5], z: k[6], lens: k[7] * LENS }
+    let count: u64 = 0
+    for d in s.steps[i].drawings { if d is .Some(j) && s.steps[j].job == .Eye && !s.steps[j].skipped { count += 1 } }
+    let place = std.f32.min(k[0], count.to_f32())
+    let from = std.f32.floor(place).to_u64()
+    let (a, b) = (own, own)
+    let at: u64 = 0
+    for d in s.steps[i].drawings {
+        let .Some(j) = d else { continue }
+        if s.steps[j].job != .Eye || s.steps[j].skipped { continue }
+        at += 1
+        if at == from { a = camera_view(s, i, j, time) }
+        if at == from + 1 { b = camera_view(s, i, j, time) }
+    }
+    if place > from.to_f32() { a.toward(b, place - from.to_f32()) } else { a }
+}
+
+/// The passes of a body in the room begun before: its place, and itself.
+priv fn put_body(mut s: Player, i: u64, target: u64, last: bool) {
+    let k = [0.0f32; 18]
+    for n in 0..18 { k[n] = s.steps[i].values[n] }
+    let dyed = s.inks.dye(Dye { hue: k[10], spread: k[11], colour: k[12], light: k[13], far_light: k[13] })
+    let taken = s.steps[i].drawings[0] is .Some(_)
+    let shapes = incoming(s, i, 0)
+    let source = if taken { as_picture(mut s, shapes, GATHER) } else { 0u32 }
+    let (arrange, look) = (s.steps[i].picks[1].to_u32(), s.steps[i].picks[2].to_f32())
+    add_pass(mut s, Pass { kind: .More, a: k[14], b: k[15], c: k[16], d: std.f32.fract(k[3]), e: std.f32.fract(k[4]), f: std.f32.fract(k[17]), g: k[0], h: k[2] })
+    add_pass(mut s, Pass {
+        kind: .Solid, target: target.to_u32(), source, second: (if taken { 1u32 } else { 0 }) + (if last { 2u32 } else { 0 }) + arrange * 4, first: s.steps[i].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32()
+        a: dyed.hue, b: dyed.spread, c: dyed.colour, d: (dyed.light + dyed.far_light) * 0.5, e: k[9], f: look, g: k[1], h: k[5]
+    })
+}
+
+/// Begins a room: its air, its lamp as the camera has it, and the camera.
+priv fn begin_room(mut s: Player, v: Sight, fog: f32, fog_from: f32, lamp: (f32, f32, f32)) {
+    add_pass(mut s, Pass { kind: .More, a: fog, b: fog_from, c: lamp.0, d: lamp.1, e: lamp.2 })
+    add_pass(mut s, Pass { kind: .Space, a: v.x, b: v.y, c: v.z, d: short_turn(v.orbit), e: v.tilt, f: short_turn(v.roll), g: v.distance, h: v.lens })
+}
+
+/// The lamp over the camera's shoulder, or over the left one of whoever looks at a room from the front.
+priv const LAMP: (f32, f32, f32) = (-0.45, 0.75, 0.6)
+
+/// Draws a 3D node by itself, with a camera and lamp of its own.
+priv fn run_body(mut s: Player, i: u64, target: u64) {
+    if s.steps[i].slot == NONE { return }
+    let k = s.steps[i].values.view_of()
+    let v = Sight { orbit: k[6], tilt: k[7], distance: k[8] }
+    let near = std.f32.max(v.distance, 1.0)
+    begin_room(mut s, v, 0.55 / near, v.distance, LAMP)
+    put_body(mut s, i, target, true)
+    put(mut s, whole(target))
+}
+
+/// Draws all bodies of a 3D scene into one room. Those that are only lines come last, as they hide nothing.
+priv fn run_room(mut s: Player, i: u64, target: u64, time: f32) {
+    let left: u64 = 0
+    for d in s.steps[i].drawings { if d is .Some(j) && s.steps[j].is_there() { left += 1 } }
+    // Half a room would never show.
+    if left == 0 || s.pass_count + left * 3 + 2 > MAX_PASSES { return }
+    let v = room_view(s, i, time)
+    begin_room(mut s, v, s.steps[i].values[8], v.distance, v.facing(LAMP))
+    for lines in [false, true] {
+        for d in 0..s.steps[i].drawings.len() {
+            let .Some(j) = s.steps[i].drawings[d] else { continue }
+            if !s.steps[j].is_there() || (s.steps[j].picks[2] == 1) != lines { continue }
+            left -= 1
+            put_body(mut s, j, target, left == 0)
+        }
+    }
+    put(mut s, whole(target))
+}
+
+/// What is in the room of the 3D scene `id`, and the view it is seen by, for the window.
+pub fn Player.room_of(s: Player, id: u64, time: f32) -> Option<(Sight, Vec<Thing>)> {
+    let .Some(i) = s.step_of(id) else { return .None }
+    if s.steps[i].job != .Space { return .None }
+    let all: Vec<Thing> = []
+    for d in 0..s.steps[i].drawings.len() {
+        let .Some(j) = s.steps[i].drawings[d] else { continue }
+        let k = s.steps[j].values.view_of()
+        if s.steps[j].job == .Eye {
+            let at = camera_view(s, i, j, time).eye()
+            all.push(Thing { id: s.steps[j].id, input: d + 1, x: at.0, y: at.1, z: at.2, reach: 0.3, is_eye: true })
+        } else {
+            let at = place_of_body(s.steps[j])
+            all.push(Thing { id: s.steps[j].id, input: d + 1, x: at.0, y: at.1, z: at.2, reach: k[0] + (if k[1] > 1.0 { k[2] } else { 0.0 }), is_eye: false })
+        }
+    }
+    .Some((room_view(s, i, time), all))
+}

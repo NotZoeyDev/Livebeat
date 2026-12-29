@@ -101,7 +101,8 @@ static struct {
     uint32_t picture_used[VIZ_PICTURES]; // the last frame that did
     id<MTLTexture> bloom[BLOOM_LEVELS];
     id<MTLBuffer> clouds[VIZ_CLOUDS]; // particles, made when a node first has some
-    id<MTLDepthStencilState> nearest, all; // which of the bodies in a pixel show
+    id<MTLDepthStencilState> nearest, all; // which of the bodies in a pixel show: the nearest, or all in front of that
+    id<MTLTexture> many, many_depth; // several bodies before their edges are smoothed, made when there first are
     id<MTLTexture> low; // shaders at less than full size draw here first
     id<MTLTexture> sound[FRAMES_IN_FLIGHT];
     id<MTLTexture> target; // made anew when the size changes; other threads read it under `lock`
@@ -244,8 +245,8 @@ static bool make_resources(NSString *name, uint32_t width, uint32_t height) {
     viz.solid_lines = make_pipeline(library, @"solid_vertex", @"solid_fragment", SCENE_FORMAT, true);
     if (!viz.solids || !viz.solid_lines) return false;
     MTLDepthStencilDescriptor *depth = [MTLDepthStencilDescriptor new];
-    viz.all = [viz.device newDepthStencilStateWithDescriptor:depth];
     depth.depthCompareFunction = MTLCompareFunctionLess;
+    viz.all = [viz.device newDepthStencilStateWithDescriptor:depth];
     depth.depthWriteEnabled = YES;
     viz.nearest = [viz.device newDepthStencilStateWithDescriptor:depth];
     viz.show = make_pipeline(library, @"screen_vertex", @"show_fragment", MTLPixelFormatBGRA8Unorm, false);
@@ -385,6 +386,7 @@ void viz_close(void) {
         viz.stir = nil;
         for (int i = 0; i < VIZ_CLOUDS; i++) viz.clouds[i] = nil;
         viz.nearest = viz.all = nil;
+        viz.many = viz.many_depth = nil;
         viz_model_keep(0);
         viz.solids = viz.solid_lines = viz.sparks = viz.quads = viz.bands = viz.shrink = viz.stretch = viz.copy = viz.show = viz.turn = nil;
         for (int i = 0; i < VIZ_KINDS; i++) viz.effects[i] = nil;
@@ -645,6 +647,8 @@ typedef struct {
     __unsafe_unretained id<MTLTexture> slots[VIZ_SLOTS];
     float screens;
     float more[8]; // of the last VIZ_MORE
+    float view[24]; // the room bodies are in now, the last 8 for where one is
+    bool in_room; // whether one is in it already
 } Frame;
 
 static bool make_picture(uint32_t index) {
@@ -765,40 +769,51 @@ static void draw_sparks(Frame *frame, const VizPass *pass, id<MTLTexture> target
     [encoder endEncoding];
 }
 
-// Settings of VIZ_MORE: distance, orbit, tilt, spin, tumble, size, spread, arrangement. Its own: hue, rainbow,
-// colour, light, width of the lines, look, how many, stagger.
+// The settings are `ViewSettings` in the shader: 8 of VIZ_SPACE, 8 of the VIZ_MORE before it and 8 of the one before the
+// body. Its own: hue, rainbow, colour, light, width of the lines, look, how many, stagger.
 static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target) {
     id<MTLBuffer> body = viz_body(pass->first);
-    float set[10];
+    float set[11];
     memcpy(set, pass->set, sizeof pass->set);
-    set[8] = (float)pass->second;
+    set[8] = (float)(pass->second & 1);
     set[9] = (float)CANVAS_HEIGHT / (float)target.height;
+    set[10] = (float)(pass->second >> 2);
+    memcpy(frame->view + 16, frame->more, sizeof frame->more);
+    const bool goes_on = frame->in_room, last = pass->second & 2;
+    frame->in_room = true;
     bool lines_only = pass->set[5] == 1.0f;
-    // These only live in the GPU's own tile memory.
+    // One body alone only needs the GPU's own tile memory. With more, what is there has to stay for the next.
+    const bool alone = !goes_on && last;
     MTLTextureDescriptor *many = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:SCENE_FORMAT width:target.width height:target.height mipmapped:NO];
     many.textureType = MTLTextureType2DMultisample;
     many.sampleCount = SOLID_SAMPLES;
     many.usage = MTLTextureUsageRenderTarget;
-    many.storageMode = MTLStorageModeMemoryless;
+    many.storageMode = alone ? MTLStorageModeMemoryless : MTLStorageModePrivate;
+    if (!alone && (viz.many.width != target.width || viz.many.height != target.height)) {
+        viz.many = [viz.device newTextureWithDescriptor:many];
+        many.pixelFormat = MTLPixelFormatDepth32Float;
+        viz.many_depth = [viz.device newTextureWithDescriptor:many];
+        many.pixelFormat = SCENE_FORMAT;
+    }
     MTLRenderPassDescriptor *descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
-    descriptor.colorAttachments[0].texture = [viz.device newTextureWithDescriptor:many];
-    descriptor.colorAttachments[0].resolveTexture = target;
-    descriptor.colorAttachments[0].loadAction = MTLLoadActionClear;
+    descriptor.colorAttachments[0].texture = alone ? [viz.device newTextureWithDescriptor:many] : viz.many;
+    if (last) descriptor.colorAttachments[0].resolveTexture = target;
+    descriptor.colorAttachments[0].loadAction = goes_on ? MTLLoadActionLoad : MTLLoadActionClear;
     descriptor.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
-    descriptor.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
+    descriptor.colorAttachments[0].storeAction = last ? MTLStoreActionMultisampleResolve : MTLStoreActionStore;
     many.pixelFormat = MTLPixelFormatDepth32Float;
-    descriptor.depthAttachment.texture = [viz.device newTextureWithDescriptor:many];
-    descriptor.depthAttachment.loadAction = MTLLoadActionClear;
+    descriptor.depthAttachment.texture = alone ? [viz.device newTextureWithDescriptor:many] : viz.many_depth;
+    descriptor.depthAttachment.loadAction = goes_on ? MTLLoadActionLoad : MTLLoadActionClear;
     descriptor.depthAttachment.clearDepth = 1.0;
-    descriptor.depthAttachment.storeAction = MTLStoreActionDontCare;
+    descriptor.depthAttachment.storeAction = last ? MTLStoreActionDontCare : MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder = [frame->commands renderCommandEncoderWithDescriptor:descriptor];
     if (body && pass->count > 0) {
         [encoder setRenderPipelineState:lines_only ? viz.solid_lines : viz.solids];
         [encoder setDepthStencilState:lines_only ? viz.all : viz.nearest];
         [encoder setVertexBuffer:body offset:0 atIndex:0];
-        [encoder setVertexBytes:frame->more length:sizeof frame->more atIndex:1];
+        [encoder setVertexBytes:frame->view length:sizeof frame->view atIndex:1];
         [encoder setVertexBytes:set length:sizeof set atIndex:2];
-        [encoder setFragmentBytes:frame->more length:sizeof frame->more atIndex:1];
+        [encoder setFragmentBytes:frame->view length:sizeof frame->view atIndex:1];
         [encoder setFragmentBytes:set length:sizeof set atIndex:2];
         [encoder setFragmentTexture:frame->slots[pass->source] atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:body.length / sizeof(VizCorner) instanceCount:pass->count];
@@ -813,6 +828,12 @@ static void run_pass(Frame *frame, const VizPass *pass) {
     if (pass->kind == VIZ_STIR) return stir(frame, pass);
     if (pass->kind == VIZ_MORE) {
         memcpy(frame->more, pass->set, sizeof frame->more);
+        return;
+    }
+    if (pass->kind == VIZ_SPACE) {
+        memcpy(frame->view, pass->set, sizeof pass->set);
+        memcpy(frame->view + 8, frame->more, sizeof frame->more);
+        frame->in_room = false;
         return;
     }
     if (!finishing && (pass->target < VIZ_FIRST_PICTURE || pass->target >= VIZ_SLOTS)) return;

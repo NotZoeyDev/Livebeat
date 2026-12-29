@@ -10,8 +10,13 @@ static const float PI = 3.14159265;
 struct Settings { float a, b, c, d, e, f, g, h; };
 struct SparkSettings { float size, hue, colour, light, taken; };
 struct StirSettings { float amount, speed, push, swirl, currents, fall, life, seconds; };
-struct ViewSettings { float distance, orbit, tilt, spin, tumble, size, spread, arrange; };
-struct SolidSettings { float hue, rainbow, colour, light, lines, look, copies, stagger, taken, pixel; }; // `pixel` in points
+// The camera, then the air and the lamp as the camera sees it, then where a body is.
+struct ViewSettings {
+    float to_x, to_y, to_z, orbit, tilt, roll, distance, lens;
+    float fog, fog_from, lamp_x, lamp_y, lamp_z, spare_a, spare_b, spare_c;
+    float x, y, z, spin, tumble, lean, size, spread;
+};
+struct SolidSettings { float hue, rainbow, colour, light, lines, look, copies, stagger, taken, pixel, arrange; }; // `pixel` in points
 struct WaySettings { float travel, turn, twist, bend, sides, rings, lanes, lines; };
 struct TunnelSettings { float hue, rainbow, colour, light, taken; };
 
@@ -940,7 +945,6 @@ StructuredBuffer<Corner> corners : register(t8);
 #define LINES_LOOK 1
 #define BOTH_LOOK 2
 
-static const float LENS = 2.1; // about 50 degrees from top to bottom
 static const float NEAR = 0.05, FAR = 200.0;
 
 struct SolidVertex {
@@ -956,6 +960,11 @@ struct SolidVertex {
 
 float3 around_y(float3 p, float a) { return float3(p.x * cos(a) + p.z * sin(a), p.y, p.z * cos(a) - p.x * sin(a)); }
 float3 around_x(float3 p, float a) { return float3(p.x, p.y * cos(a) - p.z * sin(a), p.y * sin(a) + p.z * cos(a)); }
+float3 around_z(float3 p, float a) { return float3(p.x * cos(a) - p.y * sin(a), p.x * sin(a) + p.y * cos(a), p.z); }
+// From the room to the camera, which looks down -z.
+float3 facing(float3 p, ViewSettings view) {
+    return around_z(around_x(around_y(p, -view.orbit * 2.0 * PI), view.tilt * 2.0 * PI), -view.roll * 2.0 * PI);
+}
 
 // Where copy `i` of `count` is, before spreading them out.
 float3 arranged(int how, uint i, float count) {
@@ -986,14 +995,14 @@ SolidVertex solid_vertex(uint v : SV_VertexID, uint i : SV_InstanceID) {
     // Each a little ahead of the one before unless they go alike, and the last one grows as it comes.
     float own = float(i) * 0.137 * solid_set.stagger, grown = saturate(solid_set.copies - float(i));
     float spin = (view.spin + own) * 2.0 * PI, tumble = (view.tumble + own * 0.7) * 2.0 * PI;
-    float3 at = around_x(around_y(c.at * view.size * grown, spin), tumble) + arranged(int(view.arrange), i, solid_set.copies) * view.spread;
-    float3 normal = around_x(around_y(c.normal, spin), tumble);
-    float orbit = -view.orbit * 2.0 * PI, tilt = view.tilt * 2.0 * PI;
-    at = around_x(around_y(at, orbit), tilt);
+    float lean = view.lean * 2.0 * PI;
+    float3 at = around_z(around_x(around_y(c.at * view.size * grown, spin), tumble), lean) + arranged(int(solid_set.arrange), i, solid_set.copies) * view.spread;
+    float3 normal = around_z(around_x(around_y(c.normal, spin), tumble), lean);
+    at = facing(at + float3(view.x - view.to_x, view.y - view.to_y, view.z - view.to_z), view);
     at.z -= view.distance;
     SolidVertex o;
-    o.position = float4(at.x * LENS * 9.0 / 16.0, at.y * LENS, (-at.z - NEAR) * FAR / (FAR - NEAR), -at.z);
-    o.normal = around_x(around_y(normal, orbit), tilt);
+    o.position = float4(at.x * view.lens * 9.0 / 16.0, at.y * view.lens, (-at.z - NEAR) * FAR / (FAR - NEAR), -at.z);
+    o.normal = facing(normal, view);
     o.eye = -at;
     o.uv = c.uv;
     o.across = float3(v % 3 == 0, v % 3 == 1, v % 3 == 2);
@@ -1020,8 +1029,7 @@ float4 solid_fragment(SolidVertex i) : SV_Target {
         base = base * (1.0 - c.a) * 0.35 + c.rgb;
         own = c.rgb * 0.35;
     }
-    // The lamp hangs over the camera's shoulder.
-    float3 lamp = normalize(float3(-0.45, 0.75, 0.6));
+    float3 lamp = normalize(float3(view.lamp_x, view.lamp_y, view.lamp_z));
     float lit = saturate(dot(normal, lamp)) * 0.85 + 0.15 + 0.12 * normal.y;
     float shine = pow(saturate(dot(normal, normalize(lamp + eye))), 48.0) * (solid_set.taken > 0.5 ? 0.2 : 0.6), rim = pow(1.0 - saturate(dot(normal, eye)), 3.0);
     float3 color = base * max(lit, 0.05) + own + shine + paint(0.7, i.hue + 0.12, solid_set.colour) * rim * 0.45;
@@ -1034,7 +1042,7 @@ float4 solid_fragment(SolidVertex i) : SV_Target {
     // Where edges lie closer than they are thick there would be nothing else.
     lines *= saturate(min(high.x, min(high.y, high.z)) / max(width * 5.0, 1.0));
     float3 glow = paint(min(solid_set.light + 0.12, 1.0), i.hue, solid_set.colour) * lines * 1.8;
-    float haze = exp(-0.55 * max(i.depth - view.distance, 0.0) / max(view.distance, 1.0));
+    float haze = exp(-view.fog * max(i.depth - view.fog_from, 0.0));
     int look = int(solid_set.look);
     if (look == LINES_LOOK) return float4((glow + own) * haze, 0.0);
     if (look == BOTH_LOOK) color = color * (solid_set.taken > 0.5 ? 0.9 : 0.22) + glow;

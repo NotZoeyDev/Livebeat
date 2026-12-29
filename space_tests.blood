@@ -1,0 +1,191 @@
+/// Rooms of 3D scenes: their cameras, what may connect, what the GPU is told, and moving things by hand.
+namespace livebeat
+
+priv fn near3(a: (f32, f32, f32), b: (f32, f32, f32)) -> bool { (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01 && (a.2 - b.2).abs() < 0.01 }
+
+test "a camera sees what it looks at in the middle, and finds the place under the pointer again" {
+    let v = Sight { x: 1.0, y: 2.0, z: -3.0, orbit: 0.2, tilt: 0.1, roll: 0.05, distance: 7.0 }
+    let .Some(middle) = v.shows((1.0, 2.0, -3.0)) else { assert false; return }
+    assert middle.0.abs() < 0.001 && middle.1.abs() < 0.001 && (middle.2 - 7.0).abs() < 0.001
+    // Looking down, the camera is above.
+    assert v.eye().1 > 2.0 && near3(v.seen(v.eye()), (0.0, 0.0, 0.0))
+    for up in [false, true] {
+        for p in [(0.0f32, 0.0f32, 0.0f32), (2.0, 1.0, -4.0), (-1.5, 0.5, 1.0)] {
+            let .Some(at) = v.shows(p) else { assert false; return }
+            assert near3(v.under(at.0, at.1, p, up), p)
+        }
+        let there = v.under(0.3, -0.2, (0.0, 0.0, 0.0), up)
+        // Along the floor it keeps its height.
+        if !up { assert there.1.abs() < 0.001 }
+    }
+    // Seen from the front, the floor is a line; then things move across the picture.
+    let level = Sight { distance: 6.0 }
+    let moved = level.under(0.5, 0.5, (0.0, 0.0, 0.0), false)
+    assert moved.0 > 1.0 && moved.1 > 1.0 && moved.2.abs() < 0.001
+    assert level.shows((0.0, 0.0, 6.5)) is .None && level.line((0.0, 0.0, 7.0), (0.0, 0.0, 9.0)) is .None
+    let .Some(cut) = level.line((1.0, 0.0, 0.0), (1.0, 0.0, 9.0)) else { assert false; return }
+    assert cut.1.0.is_finite() && cut.1.0 > cut.0.0
+}
+
+test "a free camera turns to what it follows, and two cameras meet the short way round" {
+    let free = Sight { x: 3.0, y: 4.0, z: 5.0, distance: 0.0 }
+    for at in [(0.0f32, 0.0f32, 0.0f32), (9.0, 4.0, 5.0), (3.0, 20.0, 5.0), (-4.0, 1.0, 12.0)] {
+        let v = free.aimed(at)
+        assert near3(v.eye(), (3.0, 4.0, 5.0))
+        let .Some(p) = v.shows(at) else { assert false; return }
+        assert p.0.abs() < 0.01 && p.1.abs() < 0.01
+    }
+    assert free.aimed((3.0, 4.0, 5.0)) == free
+    let half = (Sight { orbit: 0.9 }).toward(Sight { orbit: 0.1, distance: 8.0 }, 0.5)
+    assert (half.orbit - 1.0).abs() < 0.001 && half.distance == 7.0
+    // It trembles, but never far, and holds still at 0.
+    let calm = Sight {}
+    assert calm.shaken(0.0, 3.3) == calm
+    for i in 0u64..50 { let v = calm.shaken(1.0, i.to_f32() * 0.37); assert v.orbit.abs() < 0.02 && v.tilt.abs() < 0.02 }
+}
+
+/// A scene with a cube, a ring of lines and a camera, on the output.
+priv fn small_room() -> Graph fails { GraphError } {
+    let g = Graph {}
+    for kind in ["3d shape", "3d shape", "3d camera", "3d scene", "output"] { let _ = g.add(kind, 0.0, 0.0) }
+    let kinds = built_in_kinds()
+    g.set_word(1, "look", "lines")
+    g.set_knob(1, "x", .Some("2"))
+    g.set_knob(2, "z", .Some("-3"))
+    g.set_knob(3, "orbit", .Some("0.25"))
+    wire(mut g, kinds, 1, OBJECT, 4, "1")?
+    wire(mut g, kinds, 2, OBJECT, 4, "2")?
+    wire(mut g, kinds, 3, CAMERA_OUT, 4, "3")?
+    wire(mut g, kinds, 4, DRAWING, 5, "drawing")?
+    g
+}
+
+/// Runs it as if there were a GPU to make bodies on.
+priv fn run_with_bodies(mut s: Player, g: Graph) needs { Renderer, std.sys.Fs } {
+    let (steps, _) = prepare(g, built_in_kinds())
+    for i in 0..steps.len() { if steps[i].job == .Solid { steps[i].slot = 3 } }
+    s.adopt(move steps)
+}
+
+test "a room is one camera, then all its bodies, lines last, and only the last one ends it" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = small_room()?
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        run_with_bodies(mut s, g)
+        let rooms = passes_like(mut s, .Space)
+        assert rooms.len() == 1 && rooms[0].d == 0.25 && rooms[0].g == 7.0
+        let bodies = passes_like(mut s, .Solid)
+        assert bodies.len() == 2 && bodies[0].f != 1.0 && bodies[0].second & 2 == 0 && bodies[1].f == 1.0 && bodies[1].second & 2 == 2
+        assert bodies[0].target == bodies[1].target
+        // Its place is in the pass before.
+        let all = passes_of(mut s, 1.0)
+        let first = all.find_index { p => p.kind == .Solid } ?? 0
+        assert all[first - 1].kind == .More && all[first - 1].c == -3.0
+        // Between the scene's own camera at 0 and the first one at 1.
+        g.set_knob(4, "camera", .Some("0.5"))
+        run_with_bodies(mut s, g)
+        assert (passes_like(mut s, .Space)[0].d - 0.125).abs() < 0.001
+        // Left out, the camera leaves the scene to its own.
+        g.set_knob(3, SKIP, .Some("1"))
+        g.set_knob(4, "camera", .Some("1"))
+        run_with_bodies(mut s, g)
+        assert passes_like(mut s, .Space)[0].d == 0.0
+        // One body left ends the room as well; with none there is no room.
+        g.set_knob(1, SKIP, .Some("1"))
+        run_with_bodies(mut s, g)
+        let one = passes_like(mut s, .Solid)
+        assert one.len() == 1 && one[0].second & 2 == 2
+        g.set_knob(2, "size", .Some("0"))
+        run_with_bodies(mut s, g)
+        assert passes_like(mut s, .Solid).is_empty() && passes_like(mut s, .Space).is_empty()
+    }
+}
+
+test "a body can be in a room and a picture of its own at once, and full rooms still end" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = small_room()?
+        let kinds = built_in_kinds()
+        let layers = g.add("layers", 0.0, 0.0)
+        wire(mut g, kinds, 4, DRAWING, layers, "1")?
+        wire(mut g, kinds, 1, DRAWING, layers, "2")?
+        wire(mut g, kinds, layers, DRAWING, 5, "drawing")?
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        run_with_bodies(mut s, g)
+        assert passes_like(mut s, .Space).len() == 2 && passes_like(mut s, .Solid).len() == 3
+        for i in 3..MOST_INPUTS {
+            let more = g.add("3d shape", 0.0, 0.0)
+            let picture = g.add("shape", 0.0, 0.0)
+            wire(mut g, kinds, picture, DRAWING, more, "drawing")?
+            wire(mut g, kinds, more, OBJECT, 4, "${i + 1}")?
+        }
+        run_with_bodies(mut s, g)
+        let bodies = passes_like(mut s, .Solid)
+        assert bodies.len() == 64 && [b for b in bodies if b.second & 2 == 2].len() == 2
+        for i in 0u64..5 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
+    }
+}
+
+test "drawings, objects and numbers only go where they fit, and a 3D node finds the right output" {
+    let kinds = built_in_kinds()
+    let g = small_room()?
+    let (glow, text) = (g.add("glow", 0.0, 0.0), g.add("text", 0.0, 0.0))
+    for (from, output, to, input) in [(1u64, OBJECT, glow, "drawing"), (text, DRAWING, 4u64, "4"), (1, DRAWING, 4, "4"), (3, CAMERA_OUT, glow, "drawing"), (1, OBJECT, 2, "size"), (3, CAMERA_OUT, 1, "x")] {
+        let refused = try { wire(mut g, kinds, from, output, to, input)?; false } catch { GraphError { .. } => true }
+        assert refused
+    }
+    assert g.fitting(kinds, Cable { from: 1, output: "drawing", to: 4, input: "4" }).output == OBJECT
+    assert g.fitting(kinds, Cable { from: 1, output: "object", to: glow, input: "drawing" }).output == DRAWING
+    assert g.fitting(kinds, Cable { from: text, output: "drawing", to: 4, input: "4" }).output == DRAWING
+}
+
+test "things in a room move by hand along the floor or up, but not against a formula" {
+    let g = small_room()?
+    g.set_knob(2, "x", .Some("sin(beat)"))
+    let d = Desk.new(Settings {}, move g, "room.json")
+    d.act(.OpenRoom { node: 4 })
+    assert d.open_room() is .Some(_) && d.selected == [4u64]
+    d.room.things = [Thing { id: 1, input: 1, x: 2.0, y: 0.0, z: 0.0, reach: 1.0, is_eye: false }, Thing { id: 2, input: 2, x: 0.0, y: 0.0, z: -3.0, reach: 1.0, is_eye: false }]
+    let .Some(at) = d.room.view().shows((2.0, 0.0, 0.0)) else { assert false; return }
+    d.act(.RoomPress { x: at.0, y: at.1, push: false })
+    assert d.selected == [1u64]
+    let .Some(goal) = d.room.view().shows((-1.0, 0.0, 2.5)) else { assert false; return }
+    d.act(.RoomDrag { x: goal.0, y: goal.1, up: false })
+    d.act(.RoomLetGo)
+    let n = d.graph.nodes[0].clone()
+    assert setting_in(n.knobs, "x") == .Some("-1") && setting_in(n.knobs, "z") == .Some("2.5") && setting_in(n.knobs, "y") is .None
+    // The whole drag is one step.
+    d.act(.Undo)
+    assert setting_in(d.graph.nodes[0].knobs, "x") == .Some("2")
+    d.act(.RoomPress { x: at.0, y: at.1, push: false })
+    d.act(.RoomDrag { x: at.0, y: at.1 + 0.3, up: true })
+    d.act(.RoomLetGo)
+    let up: Option<f64> = try std.num.parse_f64(setting_in(d.graph.nodes[0].knobs, "y") ?? "0")
+    assert up is .Some(y) && y > 0.5
+    // The other one's x follows the beat.
+    let .Some(other) = d.room.view().shows((0.0, 0.0, -3.0)) else { assert false; return }
+    d.act(.RoomPress { x: other.0, y: other.1, push: false })
+    d.act(.RoomDrag { x: other.0 + 0.2, y: other.1, up: false })
+    assert setting_in(d.graph.nodes[1].knobs, "x") == .Some("sin(beat)") && d.notice.contains("X moves by itself")
+    d.act(.RoomLetGo)
+    // In one place, a click on the one selected takes the next.
+    d.room.things[1].x = 2.0
+    d.room.things[1].z = 0.0
+    d.act(.RoomPress { x: at.0, y: at.1, push: false })
+    d.act(.RoomLetGo)
+    let first = d.selected.clone()
+    d.act(.RoomPress { x: at.0, y: at.1, push: false })
+    d.act(.RoomLetGo)
+    assert d.selected != first && d.selected.len() == 1
+    // Beside everything it is the view that turns, which changes nothing in the project.
+    let was = d.room.look.orbit
+    d.act(.RoomPress { x: -1.5, y: 0.9, push: false })
+    d.act(.RoomDrag { x: -1.0, y: 0.9, up: false })
+    d.act(.RoomLetGo)
+    assert d.room.look.orbit != was && d.selected == [4u64]
+    d.act(.RoomZoom { by: 0.5 })
+    assert d.room.look.distance == 4.5
+    d.act(.OpenRoom { node: 4 })
+    assert d.open_room() is .None
+}

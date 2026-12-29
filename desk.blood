@@ -66,6 +66,16 @@ pub enum Msg {
     SketchClear { node: u64 }
     /// Draws in place of the canvas, or in the panel again.
     SketchLarge
+    /// Opens a 3D scene in place of the canvas, or closes the one that is open.
+    OpenRoom { node: u64 }
+    /// Takes what is under the pointer there, or the view itself. Places are in halves of its height from the middle.
+    RoomPress { x: f32, y: f32, push: bool }
+    RoomDrag { x: f32, y: f32, up: bool }
+    RoomLetGo
+    RoomZoom { by: f32 }
+    /// Looks through the camera of the scene, or as one likes again.
+    RoomThrough
+    RoomReset
     /// Takes the point of a Curve under the pointer, or puts one there. Both from 0 to 1, `y` upwards.
     BendPress { node: u64, x: f32, y: f32 }
     BendDrag { x: f32, y: f32 }
@@ -323,6 +333,8 @@ pub struct Desk {
     pub stroke: Vec<(f32, f32)> = []
     pub sketching: Option<u64> = .None
     pub sketch_large: bool = false
+    /// The 3D scene in place of the canvas.
+    pub room: Room = Room {}
     /// How many there were, so each is an undo of its own.
     priv bends: u64 = 0
     pub draft: Option<Draft> = .None
@@ -593,6 +605,11 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
         .Some(i) => Reading { values: p.steps[i].values.clone(), numbers: p.steps[i].numbers.clone(), shapes: p.steps[i].drawn.count, screens: p.screens(p.steps[i].drawn), second: p.steps[i].film_now().0, length: p.steps[i].film_now().1 }
         .None => Reading {}
     } }
+    if d.open_room() is .None { d.room.node = 0 } else {
+        let (node, time) = (d.room.node, d.music.time)
+        let now = e.player.with { mut p => p.room_of(node, time) }
+        if now is .Some((camera, things)) { d.room.camera = camera; d.room.things = things.clone() }
+    }
     if d.selected_group() is .Some(q) {
         let ports = d.graph.groups[q].inputs.clone()
         for p in ports {
@@ -802,6 +819,7 @@ pub fn Desk.turn_to(mut d: Desk, ask: Ask, path: str) needs { std.sys.Fs } {
         d.restore(move graph)
         d.own_picked = .None
         d.sketch_large = false
+        d.room = Room {}
         d.selected = []
         d.past.clear()
         d.future.clear()
@@ -982,6 +1000,7 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
                 d.sketch_large = true
                 return
             }
+            if twice && d.hit(x, y) is .Body { id, .. } && d.graph.at(id) is .Some(i) && d.graph.nodes[i].kind == SPACE { return d.toggle_room(id) }
             d.press(x, y, more)
         }
         .Pan { x, y } => d.grab = .Canvas { x: x - d.pan_x, y: y - d.pan_y }
@@ -1444,6 +1463,13 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         }
         .SketchClear { node } => d.keep_strokes(node, [])
         .SketchLarge => { d.sketch_large = !d.sketch_large; d.sketching = .None; d.stroke = [] }
+        .OpenRoom { node } => d.toggle_room(node)
+        .RoomPress { x, y, push } => d.room_press(x, y, push)
+        .RoomDrag { x, y, up } => d.room_drag(x, y, up)
+        .RoomLetGo => d.room_let_go()
+        .RoomZoom { by } => d.room_zoom(by)
+        .RoomThrough => { d.room.through = !d.room.through; d.room.hold = .Nothing }
+        .RoomReset => { d.room.look = Room {}.look; d.room.through = false; d.room.hold = .Nothing }
         .BendPress { node, x, y } => {
             let points = d.points_of(node)
             d.point = .None
@@ -1735,7 +1761,8 @@ priv fn Desk.release(mut d: Desk, x: f32, y: f32) {
     let old: Option<Cable> = if grab is .Loose { old: .Some(c), .. } { .Some(c.clone()) } else { .None }
     if old == wanted { return }
     d.draft = .None
-    if wanted is .Some(cable) {
+    if wanted is .Some(asked) {
+        let cable = d.graph.fitting(d.kinds, asked.clone())
         d.graph.connect(d.kinds, cable) catch { GraphError { message } => { d.notice = "Not connected: $message"; return } }
     }
     if old is .Some(c) { d.graph.drop_moved(c) }

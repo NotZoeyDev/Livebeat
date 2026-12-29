@@ -50,7 +50,7 @@ typedef struct {
 #define VIZ_FIRST_PICTURE (VIZ_IMAGES + VIZ_MEDIA)
 #define VIZ_SLOTS (VIZ_FIRST_PICTURE + VIZ_PICTURES)
 #define VIZ_SHADERS 32
-#define VIZ_MESHES 24 // bodies 3D nodes show
+#define VIZ_MESHES 64 // bodies 3D nodes show
 #define VIZ_CLOUDS 8 // nodes with particles visible at once
 #define VIZ_CLOUD_SIZE 100000
 
@@ -62,14 +62,16 @@ typedef struct {
 enum {
     VIZ_DRAW, VIZ_TRAILS, VIZ_GLOW, VIZ_VIGNETTE, VIZ_MASK, VIZ_SHADER, VIZ_FINISH, VIZ_BLEND, VIZ_COLOUR, VIZ_KALEIDOSCOPE,
     VIZ_BLUR, VIZ_SPLIT, VIZ_MIRROR, VIZ_GLITCH, VIZ_GRADIENT,
-    VIZ_STIR, VIZ_SPARKS, VIZ_MORE, VIZ_SOLID, VIZ_TUNNEL,
+    VIZ_STIR, VIZ_SPARKS, VIZ_MORE, VIZ_SPACE, VIZ_SOLID, VIZ_TUNNEL,
     VIZ_PIXELATE, VIZ_HALFTONE, VIZ_ASCII, VIZ_EDGES, VIZ_POSTERIZE, VIZ_RECOLOUR, VIZ_WARP, VIZ_DISPLACE, VIZ_TILES, VIZ_TV, VIZ_RAYS, VIZ_CUT, VIZ_FEEDBACK, VIZ_KINDS
 };
 typedef struct {
     uint32_t kind, target, source, second; // VIZ_FINISH: target 0 is the output and 1 the cue, which only the window shows
     uint32_t first, count; // VIZ_DRAW: the shapes. VIZ_SHADER: which one, and whether `source` is a picture for it
     // VIZ_STIR moves the particles of place `first`, born where `count` says, all anew if `second`; VIZ_SPARKS draws them.
-    // VIZ_MORE only holds more settings for the 3D pass after it. VIZ_SOLID: which body, how many, and in `second` whether `source` goes on it.
+    // VIZ_MORE only holds more settings for the 3D pass after it. VIZ_SPACE begins a room for bodies with its camera, and
+    // the air and lamp in the VIZ_MORE before it. Each VIZ_SOLID adds one to it, with its place in the VIZ_MORE before:
+    // which body, how many, and in `second` 1 if `source` goes on it, 2 if it is the last, and its arrangement times 4.
     float set[8];          // the effect's settings
 } VizPass;
 // A corner of a triangle of a body, the twin of `Corner` in solid.metal.inc.

@@ -58,7 +58,12 @@ priv fn graph_around(node: str, settings: [str]) -> Graph {
 
 priv fn finish_around(mut g: Graph, kinds: [Kind]) fails { GraphError } {
     let .Some(kind) = kind_named(kinds, g.nodes[0].kind) else { fail GraphError { message: "${g.nodes[0].kind} is not built" } }
+    if kind.job == .Eye { fail GraphError { message: "${kind.name} draws nothing by itself; preview a graph file with a 3d scene" } }
     if !kind.draws() { fail GraphError { message: "${kind.name} gives numbers; preview a graph file that uses them" } }
+    if kind.gathers {
+        let body = g.add("3d shape", 0.0, 0.0)
+        g.connect(kinds, Cable { from: body, output: OBJECT.clone(), to: 1, input: "1" })?
+    }
     if kind.drawings.len() > 0 {
         let words = g.add("text", 0.0, 0.0)
         g.connect(kinds, Cable { from: words, output: "drawing", to: 1, input: kind.drawings[0].clone() })?

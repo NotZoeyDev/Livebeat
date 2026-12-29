@@ -42,7 +42,7 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 100 }, cmd, .Duplicate)
     v.key(.Char { ch: 103 }, cmd, .Fold)
     v.key(.Char { ch: 103 }, shift, .Unfold)
-    if d.large_sketch() is .Some(_) { v.key(.Escape, ui.Mods {}, .SketchLarge) } else if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
+    if d.large_sketch() is .Some(_) { v.key(.Escape, ui.Mods {}, .SketchLarge) } else if d.open_room() is .Some(i) { v.key(.Escape, ui.Mods {}, .OpenRoom { node: d.graph.nodes[i].id }) } else if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
     for i in 0u32..9 { v.key(.Char { ch: 49 + i }, cmd, .ShowPlace { place: i.to_u64() }) }
     v.key(.Enter, cmd, .GoLive)
     v.key(.Char { ch: 122 }, cmd, .Undo)
@@ -61,7 +61,7 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
         draw_scrollbar(d, 0, mut v)
         v.col("middle", ui.Box { h: .Fill }) { mut v =>
             draw_scenes(d, mut v, middle.w)
-            if d.large_sketch() is .Some(i) { draw_large_sketch(d, d.graph.nodes[i], mut v, middle) } else { draw_canvas(d, mut v, middle) }
+            if d.large_sketch() is .Some(i) { draw_large_sketch(d, d.graph.nodes[i], mut v, middle) } else if d.open_room() is .Some(_) { draw_room(d, d.room, mut v, middle) } else { draw_canvas(d, mut v, middle) }
         }
         v.spacer("between", .Fixed { pt: GAP }, .Fill)
         v.col("right", ui.Box { w: .Fixed { pt: RIGHT }, h: .Fill, gap: 10.0 }) { mut v =>
@@ -522,7 +522,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             return
         }
         note(mut v, "about", sentence(kind.about), t.muted)
-        if kind.job.is_effect() { note(mut v, "cost", if kind.job == .Blend { "Costs one pass over the whole picture for each drawing after the first" } else { "Costs one pass over the whole picture" }, t.muted) }
+        if kind.job.is_effect() { note(mut v, "cost", if kind.job == .Blend { "Costs one pass over the whole picture for each drawing after the first" } else if kind.job == .Space { "Costs one pass for every object" } else { "Costs one pass over the whole picture" }, t.muted) }
         else if d.reading.shapes > 0 { note(mut v, "cost", "${d.reading.shapes} shapes covering ${fixed(d.reading.screens.to_f64(), 1)} screens", t.muted) }
         if n.group != 0 && kind.draws() {
             let leaves = d.graph.group_at(n.group) is .Some(q) && d.graph.groups[q].outputs.contains(Port { node: n.id, name: DRAWING.clone() })
@@ -535,6 +535,10 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             note(mut v, "there", if there.is_empty() { "No other scene has a hero of this name yet" } else { "Flies to and from ${std.text.join(there, ", ")}" }, if there.is_empty() { t.muted } else { cyan() })
         }
         if kind.job == .Video && d.reading.length > 0.0 { draw_film(d, n, mut v) }
+        if kind.job == .Space {
+            let open = d.open_room() is .Some(_)
+            violet_button(mut v, "arrange", if open { "Done" } else { "Arrange in 3D" }, open, .OpenRoom { node: n.id })
+        }
         if kind.grows { draw_inputs(d, n, kind, mut v) }
         // The modes of a Blend are beside its drawings.
         for word in kind.words { if word != "modes" { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else { label(word) }, mut v) } }
@@ -578,11 +582,11 @@ priv fn draw_inputs(d: Desk, n: Node, kind: Kind, mut v: ui.View<Msg>) {
     let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
     let used: Vec<(str, str)> = []
     for name in d.graph.inputs_of(kind, n.id) {
-        if d.graph.cable_into(n.id, name) is .Some(c) { used.push((name.clone(), if d.graph.at(c.from) is .Some(i) { label(d.graph.nodes[i].kind) } else { "" })) }
+        if d.graph.cable_into(n.id, name) is .Some(c) { used.push((name.clone(), if d.graph.at(c.from) is .Some(i) { if kind.gathers { called_in_room(d.graph.nodes[i]) } else { label(d.graph.nodes[i].kind) } } else { "" })) }
     }
     v.col("inputs", ui.Box { gap: 4.0 }) { mut v =>
-        note(mut v, "title", if kind.job == .Layers { "Layers, from the bottom to the top" } else if kind.job == .Blend { "From the bottom to the top, each mixed with what is below" } else { "Drawings, in their order" }, t.muted)
-        if used.is_empty() { note(mut v, "none", "Connect a drawing. There is always room for one more", t.muted) }
+        note(mut v, "title", if kind.job == .Layers { "Layers, from the bottom to the top" } else if kind.job == .Blend { "From the bottom to the top, each mixed with what is below" } else if kind.gathers { "Objects and cameras, by their numbers" } else { "Drawings, in their order" }, t.muted)
+        if used.is_empty() { note(mut v, "none", if kind.gathers { "Connect the Object output of a 3D shape or 3D model" } else { "Connect a drawing. There is always room for one more" }, t.muted) }
         for i in 0..used.len() {
             v.row_ix(i, ui.Box { align: .Center }) { mut v =>
                 note(mut v, "name", "${used[i].0}  ${used[i].1}", t.text)

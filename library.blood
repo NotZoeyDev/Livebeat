@@ -144,7 +144,7 @@ pub fn Graph.keep(mut g: Graph, kinds: [Kind], saved: [Saved], group: u64) needs
     part.groups[0].print = part.print()
     for p in part.groups[0].inputs {
         let .Some(i) = part.nodes.find_index { n => n.id == p.node } else { continue }
-        if kind_named(kinds, part.nodes[i].kind) is .Some(k) && k.takes(p.name) { part.drawings.push(p.clone()) }
+        if kind_named(kinds, part.nodes[i].kind) is .Some(k) && k.wants(p.name) == .Drawing { part.drawings.push(p.clone()) }
     }
     write_saved(name, part)?
     // The nodes come out in the order they went in.
@@ -265,7 +265,7 @@ pub fn Graph.renew(mut g: Graph, group: u64, part: Part) {
             let place = was.outputs.find_index { p => p == from } ?? 0
             if outputs.is_empty() { g.unplug(c.to, c.input); continue }
             from = outputs[std.num.min<u64>(place, outputs.len() - 1)].clone()
-            if (from.name == DRAWING) != (c.output == DRAWING) { g.unplug(c.to, c.input); continue }
+            if sort_by_name(from.name) != sort_by_name(c.output) { g.unplug(c.to, c.input); continue }
         }
         g.cables.push(Cable { from: from.node, output: move from.name, to: c.to, input: c.input.clone() })
     }
@@ -276,6 +276,9 @@ pub fn Graph.renew(mut g: Graph, group: u64, part: Part) {
     g.take_shared(part.shared)
     g.mend()
 }
+
+/// What an output gives, by its name alone.
+priv fn sort_by_name(output: str) -> Sort { if output == DRAWING { .Drawing } else if output == OBJECT || output == CAMERA_OUT { .Object } else { .Number } }
 
 /// Makes a node inside a group the one its drawing leaves from; cables that took the drawing before follow.
 pub fn Graph.give_out(mut g: Graph, node: u64) {

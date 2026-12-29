@@ -90,7 +90,7 @@ priv fn input_of(g: Graph, kind: Kind, id: u64, input: str) -> str fails { Graph
     }
     if kind.grows {
         if g.free_input(kind, id) is .Some(free) { return free }
-        refuse("${kind.name} takes $MOST_INPUTS drawings and has them all")?
+        refuse("${kind.name} takes $MOST_INPUTS ${if kind.gathers { "objects" } else { "drawings" }} and has them all")?
     }
     if kind.drawings.len() != 1 { refuse("say which input of ${kind.name}: ${std.text.join(inputs_of(kind), ", ")}")? }
     kind.drawings[0].clone()
@@ -181,7 +181,9 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
             let (a, b) = (d.meant(c.from, labels)?, d.meant(c.to, labels)?)
             let giver = d.kind_at(a)?
             let input = input_of(d.graph, d.kind_at(b)?, d.graph.nodes[b].id, c.input)?
-            let outputs = giver.output_names()
+            let wanted = d.kind_at(b)?.wants(input)
+            let outputs = [o.clone() for o in giver.output_names() if !c.output.is_empty() || giver.gives(o) == wanted]
+            if outputs.is_empty() { refuse("$input takes ${wanted.called()}, and ${giver.name} gives ${std.text.join(giver.output_names(), ", ")}")? }
             if c.output.is_empty() && outputs.len() != 1 { refuse("say which output of ${giver.name}: ${std.text.join(outputs, ", ")}")? }
             let output = if c.output.is_empty() { outputs[0].clone() } else { c.output.clone() }
             let cable = Cable { from: d.graph.nodes[a].id, output, to: d.graph.nodes[b].id, input }
@@ -390,9 +392,10 @@ pub fn Desk.describe_kinds(d: Desk) -> str {
     let out = "Formulas can read ${std.text.join([SIGNALS[i].clone() for i in 0..SOUNDS], ", ")}, the shared values of the project by name, scene_beats and scene_time, which count since the scene came, and x, which is what a cable brings (0 without one).\nEvery node but audio in and output also has the knob skip: 1 leaves it out.\n"
     for k in d.kinds {
         out = "$out\n${k.name} (${k.group}): ${k.about}\n"
-        if k.grows { out = "$out  takes drawings: 1, 2, 3 and on, up to $MOST_INPUTS; connect without an input to use the next free one\n" }
+        if k.gathers { out = "$out  takes the object output of 3D nodes, and 3d cameras: 1, 2, 3 and on, up to $MOST_INPUTS; connect without an input to use the next free one\n" }
+        else if k.grows { out = "$out  takes drawings: 1, 2, 3 and on, up to $MOST_INPUTS; connect without an input to use the next free one\n" }
         else if !k.drawings.is_empty() { out = "$out  takes drawings: ${std.text.join(k.drawings, ", ")}\n" }
-        if k.job != .Output { out = "$out  gives: ${if k.draws() { "a drawing" } else { "numbers ${std.text.join(k.numbers, ", ")}" }}\n" }
+        if k.job != .Output { out = "$out  gives: ${if k.job == .Eye { "camera, for a 3d scene" } else if k.job is .Solid | .Model { "drawing, the picture by itself, and object, for a 3d scene" } else if k.draws() { "a drawing" } else { "numbers ${std.text.join(k.numbers, ", ")}" }}\n" }
         for b in k.knobs { if b.name != SKIP { out = "$out  knob ${b.name} = ${b.start}  [${short(b.low, 3)} to ${short(b.high, 3)}] ${b.about}\n" } }
         for w in k.words {
             if w == "font" { out = "$out  word font: the name of an installed font or the path of a .ttf, .otf or .ttc file; empty is the built-in one, which only has plain English letters\n"; continue }

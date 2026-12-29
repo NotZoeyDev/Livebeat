@@ -5,7 +5,7 @@ namespace livebeat
 
 /// The twin of `VizPass` in `native/viz.h`.
 @repr(u32) @derive(Copy, Show, Eq)
-pub enum PassKind { Draw, Trails, Glow, Vignette, Mask, Shader, Finish, Blend, Colour, Kaleidoscope, Blur, Split, Mirror, Glitch, Gradient, Stir, Sparks, More, Solid, Tunnel, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Feedback }
+pub enum PassKind { Draw, Trails, Glow, Vignette, Mask, Shader, Finish, Blend, Colour, Kaleidoscope, Blur, Split, Mirror, Glitch, Gradient, Stir, Sparks, More, Space, Solid, Tunnel, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Feedback }
 
 @repr(C) @derive(Copy, Show)
 pub struct Pass {
@@ -38,7 +38,7 @@ priv const CLOUDS: u64 = 8
 /// Where particles are born when a drawing comes in, after the choices of "from".
 priv const FROM_DRAWING: u32 = 4
 priv const NONE: u64 = std.u64.MAX
-priv const MAX_PASSES: u64 = 256
+priv const MAX_PASSES: u64 = 512
 /// Long enough for a frame that is far too heavy to hold up the ones after it.
 priv const TRIAL: u64 = 10
 /// How long the cue stands still after costing the show a frame, in frames: at first and at most.
@@ -192,6 +192,8 @@ pub struct Step {
     pub skipped: bool
     /// Whether its drawing reaches the output this frame; the rest only work out their numbers.
     priv seen: bool
+    /// Whether that is as a picture. A body or camera may only be seen in the room of a 3D scene.
+    priv flat: bool
     /// What an Echo keeps.
     priv echoes: Echoes
     /// How many seconds a Video has, once it is known.
@@ -300,7 +302,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
         }
         let s = Step {
             id, scene: n.scene, job: kind.job, formulas: [], from: [Formula.zero() for _ in kind.knobs], glides_on: Vec.filled(kind.knobs.len(), false), looks: g.looks_of(n, kind), lows: [k.low for k in kind.knobs], highs: [k.high for k in kind.knobs], wires: [], drawings: []
-            lines: [], face: Typeface {}, tracks: [0; 4], curve: [], sketch: [], modes: [], glides: if kind.job == .Push { Vec.filled(MOST_GLIDES, Glide {}) } else { [] }, track: if kind.job == .Follow { Track.ready() } else { Track {} }, flow: if kind.job is .Flow | .Hero { Flow.ready() } else { Flow.none() }, world: if kind.job == .Physics { World.ready() } else { World {} }, harp: if kind.job == .Strings { Harp.ready() } else { Harp {} }, called: if kind.job == .Hero { word_of(n, "name").trim() } else { "" }, kept: if kind.job == .Hero { Vec.filled(MOST_OF_HERO, stage.Shape {}) } else { [] }, kept_count: 0, kept_at: 0, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
+            lines: [], face: Typeface {}, tracks: [0; 4], curve: [], sketch: [], modes: [], glides: if kind.job == .Push { Vec.filled(MOST_GLIDES, Glide {}) } else { [] }, track: if kind.job == .Follow { Track.ready() } else { Track {} }, flow: if kind.job is .Flow | .Hero { Flow.ready() } else { Flow.none() }, world: if kind.job == .Physics { World.ready() } else { World {} }, harp: if kind.job == .Strings { Harp.ready() } else { Harp {} }, called: if kind.job == .Hero { word_of(n, "name").trim() } else { "" }, kept: if kind.job == .Hero { Vec.filled(MOST_OF_HERO, stage.Shape {}) } else { [] }, kept_count: 0, kept_at: 0, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, flat: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
             values: Vec.filled(kind.knobs.len(), 0.0f32), numbers: Vec.filled(kind.numbers.len(), 0.0f32), drawn: Range { first: 0, count: 0 }
         }
         for k in kind.knobs {
@@ -462,7 +464,7 @@ pub fn Player.is_live(s: Player, i: u64) -> bool { s.steps[i].scene == s.scene |
 /// Marks the steps whose drawing the output or the cue shows this frame, so nothing is drawn for an input a
 /// Switch hides. Steps come after what they take from, so one walk backwards finds them all.
 priv fn mark_seen(mut s: Player, time: f32) {
-    for i in 0..s.steps.len() { s.steps[i].seen = s.steps[i].job == .Output && (s.is_live(i) || s.cue_drawn && s.cue == .Some(s.steps[i].scene)) }
+    for i in 0..s.steps.len() { s.steps[i].seen = s.steps[i].job == .Output && (s.is_live(i) || s.cue_drawn && s.cue == .Some(s.steps[i].scene)); s.steps[i].flat = false }
     for back in 0..s.steps.len() {
         let i = s.steps.len() - 1 - back
         if !s.steps[i].seen { continue }
@@ -473,7 +475,7 @@ priv fn mark_seen(mut s: Player, time: f32) {
             // A skipped node only passes its first drawing on, and a skipped Switch the one it has.
             if s.steps[i].skipped && d != (if hides { turn.now } else { 0 }) { continue }
             if hides && d != turn.now && !(fading && d == turn.before) { continue }
-            if s.steps[i].drawings[d] is .Some(from) { s.steps[from].seen = true }
+            if s.steps[i].drawings[d] is .Some(from) { s.steps[from].seen = true; if s.steps[i].job != .Space { s.steps[from].flat = true } }
         }
     }
 }
@@ -941,7 +943,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
     for i in 0..s.steps.len() { run_numbers(mut s, i, music, if s.steps[i].scene == s.left && s.left != s.scene { leaving } else { signals }, seconds) }
     mark_seen(mut s, music.time)
     // What is hidden now lets go first, so a scene that comes can have its places.
-    for i in 0..s.steps.len() { if !s.steps[i].seen || s.steps[i].skipped { let_go(mut s, i) } }
+    for i in 0..s.steps.len() { if !s.steps[i].seen || s.steps[i].skipped || s.steps[i].is_apart() { let_go(mut s, i) } }
     draw_steps(mut s, true, music, seconds)
     finish(mut s, music.time)
     // After the show, so it only takes the room and the pictures that are left.
@@ -953,11 +955,16 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
     }
 }
 
+/// Whether a step only shows in the room of a 3D scene.
+priv fn Step.is_apart(t: Step) -> bool { t.job == .Eye || t.job is .Solid | .Model && !t.flat }
+
 /// Draws the steps of the show, or all the others.
 priv fn draw_steps(mut s: Player, live: bool, music: stage.Music, seconds: f32) needs { Renderer } {
     for i in 0..s.steps.len() {
         if s.is_live(i) != live { continue }
         let job = s.steps[i].job
+        // The 3D scene draws it.
+        if s.steps[i].is_apart() { s.steps[i].drawn = Range { first: 0, count: 0 }; continue }
         if s.steps[i].seen && !s.steps[i].skipped {
             draw_step(mut s, i, job, music, seconds)
             continue
@@ -1556,7 +1563,9 @@ priv fn run_effect(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
         if s.steps[i].slot == NONE { return }
     }
     if job == .Particles { return run_particles(mut s, i, shapes, target, seconds) }
-    if job is .Solid | .Model | .Tunnel { return run_solid(mut s, i, job, shapes, target) }
+    if job is .Solid | .Model { return run_body(mut s, i, target) }
+    if job == .Space { return run_room(mut s, i, target, music.time) }
+    if job == .Tunnel { return run_tunnel(mut s, i, shapes, target) }
     let has_input = shapes.count > 0
     let source = if job == .Gradient || (job == .Shader && !has_input) { 0u32 } else { as_picture(mut s, shapes, GATHER) }
     let pass = Pass { kind: .Glow, target: target.to_u32(), source, a: k[0], b: k[1], c: k[2], d: k[3], e: k[4], f: k[5], g: k[6] }
@@ -1653,30 +1662,15 @@ priv fn run_particles(mut s: Player, i: u64, shapes: Range, target: u64, seconds
     put(mut s, whole(target))
 }
 
-/// Draws the bodies or the tunnel of a 3D node.
-priv fn run_solid(mut s: Player, i: u64, job: Job, shapes: Range, target: u64) {
-    let k = [0.0f32; 14]
-    for n in 0..std.num.min<u64>(s.steps[i].values.len(), 14) { k[n] = s.steps[i].values[n] }
-    let at: u64 = if job == .Tunnel { 8 } else { 10 }
-    let dyed = s.inks.dye(Dye { hue: k[at], spread: k[at + 1], colour: k[at + 2], light: k[at + 3], far_light: k[at + 3] })
-    k[at] = dyed.hue
-    k[at + 1] = dyed.spread
-    k[at + 2] = dyed.colour
-    k[at + 3] = (dyed.light + dyed.far_light) * 0.5
+/// Draws a tunnel.
+priv fn run_tunnel(mut s: Player, i: u64, shapes: Range, target: u64) {
+    let k = [0.0f32; 12]
+    for n in 0..12 { k[n] = s.steps[i].values[n] }
+    let dyed = s.inks.dye(Dye { hue: k[8], spread: k[9], colour: k[10], light: k[11], far_light: k[11] })
     let taken: f32 = if s.steps[i].drawings[0] is .Some(_) { 1.0 } else { 0.0 }
     let source = if taken > 0.0 { as_picture(mut s, shapes, GATHER) } else { 0u32 }
-    if job == .Tunnel {
-        add_pass(mut s, Pass { kind: .More, a: k[0], b: std.f32.fract(k[1]), c: k[2], d: k[3], e: k[4], f: k[5], g: k[6], h: k[7] })
-        add_pass(mut s, Pass { kind: .Tunnel, target: target.to_u32(), source, a: k[8], b: k[9], c: k[10], d: k[11], e: taken })
-    } else {
-        if s.steps[i].slot == NONE { return }
-        let (arrange, look) = (s.steps[i].picks[1].to_f32(), s.steps[i].picks[2].to_f32())
-        add_pass(mut s, Pass { kind: .More, a: k[8], b: std.f32.fract(k[6]), c: k[7], d: std.f32.fract(k[3]), e: std.f32.fract(k[4]), f: k[0], g: k[2], h: arrange })
-        add_pass(mut s, Pass {
-            kind: .Solid, target: target.to_u32(), source, second: if taken > 0.0 { 1 } else { 0 }, first: s.steps[i].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32()
-            a: k[10], b: k[11], c: k[12], d: k[13], e: k[9], f: look, g: k[1], h: k[5]
-        })
-    }
+    add_pass(mut s, Pass { kind: .More, a: k[0], b: std.f32.fract(k[1]), c: k[2], d: k[3], e: k[4], f: k[5], g: k[6], h: k[7] })
+    add_pass(mut s, Pass { kind: .Tunnel, target: target.to_u32(), source, a: dyed.hue, b: dyed.spread, c: dyed.colour, d: (dyed.light + dyed.far_light) * 0.5, e: taken })
     put(mut s, whole(target))
 }
 

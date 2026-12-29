@@ -671,9 +671,9 @@ test "3d nodes send their view first, take a drawing, and let go of bodies nothi
         let _ = finishing(mut s, 1.0)
         let passes = [p for p in s.passes_view()]
         let at = passes.find_index { p => p.kind == .Solid } ?? 0
-        assert at > 0 && passes[at - 1].kind == .More && passes[at - 1].h == 3.0 && passes[at - 1].d == 0.25
+        assert at > 0 && passes[at - 1].kind == .More && passes[at - 1].d == 0.25 && passes[at - 2].kind == .Space && passes[at - 2].g == 3.5 && passes[at - 2].h == 2.1
         // The half copy is one that is growing.
-        assert passes[at].count == 3 && passes[at].g == 2.5 && passes[at].f == 1.0 && passes[at].first == 4 && passes[at].h == 1.0 && passes[at].second == 0
+        assert passes[at].count == 3 && passes[at].g == 2.5 && passes[at].f == 1.0 && passes[at].first == 4 && passes[at].h == 1.0 && passes[at].second == 2 + 3 * 4
         assert s.bodies() == 16
         g.connect(kinds, Cable { from: 3, output: "drawing", to: 1, input: "drawing" })?
         g.connect(kinds, Cable { from: 1, output: "drawing", to: 4, input: "drawing" })?
@@ -682,7 +682,7 @@ test "3d nodes send their view first, take a drawing, and let go of bodies nothi
         for i in 0..more.len() { if more[i].job == .Solid { more[i].slot = 4 } }
         s.adopt(move more)
         let fed = passes_like(mut s, .Solid)
-        assert fed[0].second == 1 && fed[0].source != 0
+        assert fed[0].second == 3 + 3 * 4 && fed[0].source != 0
         let way = passes_like(mut s, .Tunnel)
         assert way.len() == 1 && way[0].e == 1.0 && way[0].source == fed[0].target
         g.remove(1)

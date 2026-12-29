@@ -369,13 +369,11 @@ pub fn Graph.connect(mut g: Graph, kinds: [Kind], cable: Cable) fails { GraphErr
         fail GraphError { message: "that node is not built" }
     }
     if g.nodes[a].scene != g.nodes[b].scene { fail GraphError { message: "they are in different scenes" } }
-    let wants_drawing = taker.takes(cable.input)
     let knob = taker.knob_at(cable.input)
-    if !wants_drawing && knob is .None { fail GraphError { message: "${taker.name} has no input called ${cable.input}" } }
+    if !taker.takes(cable.input) && knob is .None { fail GraphError { message: "${taker.name} has no input called ${cable.input}" } }
     if !giver.output_names().contains(cable.output) { fail GraphError { message: "${giver.name} has no output called ${cable.output}" } }
-    if giver.draws() != wants_drawing {
-        fail GraphError { message: if wants_drawing { "${cable.input} takes a drawing, not a number" } else { "${cable.input} takes a number, not a drawing" } }
-    }
+    let (gives, wants) = (giver.gives(cable.output), taker.wants(cable.input))
+    if gives != wants { fail GraphError { message: "${cable.input} takes ${wants.called()}, not ${gives.called()}" } }
     if g.leads(cable.to, cable.from) { fail GraphError { message: "that would make a loop" } }
 
     g.cables.retain { c => c.to != cable.to || c.input != cable.input }
@@ -385,6 +383,15 @@ pub fn Graph.connect(mut g: Graph, kinds: [Kind], cable: Cable) fails { GraphErr
         g.set_knob(cable.to, cable.input, .Some(formula))
     }
     g.cables.push(cable.clone())
+}
+
+/// The same cable, from the output of its node that fits where it goes: a 3D node has one for drawings and one for scenes.
+pub fn Graph.fitting(g: Graph, kinds: [Kind], move cable: Cable) -> Cable {
+    if g.at(cable.from) is .Some(a) && g.at(cable.to) is .Some(b) && kind_named(kinds, g.nodes[a].kind) is .Some(giver) && kind_named(kinds, g.nodes[b].kind) is .Some(taker) {
+        let wanted = taker.wants(cable.input)
+        if giver.gives(cable.output) != wanted && wanted != .Number { for o in giver.output_names() { if giver.gives(o) == wanted { cable.output = o.clone() } } }
+    }
+    move cable
 }
 
 pub fn Graph.scene_at(g: Graph, id: u64) -> Option<u64> { g.scenes.find_index { s => s.id == id } }
