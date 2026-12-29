@@ -154,20 +154,20 @@ pub struct Wording {
 }
 
 /// `k`: size, x, y, turn, opacity, hue, colour, light, every, trigger, length, amount, spacing.
-pub fn draw_text(k: [f32], face: Typeface, lines: Vec<Line>, w: Wording, beat: f32, mut out: [stage.Shape]) -> u64 {
+pub fn draw_text(inks: Inks, k: [f32], face: Typeface, lines: Vec<Line>, w: Wording, beat: f32, mut out: [stage.Shape]) -> u64 {
     let n: u64 = 0
     if lines.is_empty() { return 0 }
     let length = std.f32.max(k[10], 0.01)
     let t = std.f32.clamp(w.since / length, 0.0, 1.0)
-    if w.effect == 4 && t < 1.0 && w.changes > 0 { put_letters(k, face, lines[w.before % lines.len()], w, t, beat / length, true, mut out, mut n) }
-    put_letters(k, face, lines[w.now % lines.len()], w, t, beat / length, false, mut out, mut n)
+    if w.effect == 4 && t < 1.0 && w.changes > 0 { put_letters(inks, k, face, lines[w.before % lines.len()], w, t, beat / length, true, mut out, mut n) }
+    put_letters(inks, k, face, lines[w.now % lines.len()], w, t, beat / length, false, mut out, mut n)
     n
 }
 
 /// Puts one line down. `t` is how far its effect is, `turns` counts the waves, and `leaving` is the line before.
-priv fn put_letters(k: [f32], face: Typeface, line: Line, w: Wording, t: f32, turns: f32, leaving: bool, mut out: [stage.Shape], mut n: u64) {
+priv fn put_letters(inks: Inks, k: [f32], face: Typeface, line: Line, w: Wording, t: f32, turns: f32, leaving: bool, mut out: [stage.Shape], mut n: u64) {
     let (size, amount) = (k[0], k[11])
-    let color = stage.oklch(k[7], k[6] * 0.32, k[5])
+    let color = inks.paint(k[7], k[6] * 0.32, k[5])
     let count = line.cells.len().to_f32()
     for i in 0..line.cells.len() {
         let cell = line.cells[i]

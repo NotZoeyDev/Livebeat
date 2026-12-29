@@ -64,7 +64,7 @@ priv fn change(design: u64, count: f32, a: f32, b: f32) -> f32 {
     let k = [2.0f32, 0.0, count, 380.0, 14.0, 0.25, 0.0, 0.0, 0.0, 1.0, 0.8, 0.6, 0.7]
     let one: Vec<stage.Shape> = Vec.filled(2048, stage.Shape {})
     let two: Vec<stage.Shape> = Vec.filled(2048, stage.Shape {})
-    let (n, m) = (draw_motion(k, design, a, false, 3, mut one), draw_motion(k, design, b, false, 3, mut two))
+    let (n, m) = (draw_motion(Inks {}, k, design, a, false, 3, mut one), draw_motion(Inks {}, k, design, b, false, 3, mut two))
     let (sum, other): (f32, f32) = (0.0, 0.0)
     for i in 0..n { sum += seen(one[i]) }
     for i in 0..m { other += seen(two[i]) }
@@ -76,10 +76,10 @@ test "every design loops without a jump, stays in bounds, and is gone after it p
     let out: Vec<stage.Shape> = Vec.filled(2048, stage.Shape {})
     for design in 0..DESIGNS.len {
         for count in [1.0f32, 2.0, 12.0, 64.0] { assert change(design, count, 0.99999, 0.0) < 0.6 }
-        assert draw_motion(k, design, 1.0, true, 3, mut out) == 0
+        assert draw_motion(Inks {}, k, design, 1.0, true, 3, mut out) == 0
         let most: u64 = 0
         for i in 0u32..50 {
-            let n = draw_motion(k, design, i.to_f32() / 50.0, i % 2 == 0, 3, mut out)
+            let n = draw_motion(Inks {}, k, design, i.to_f32() / 50.0, i % 2 == 0, 3, mut out)
             most = std.num.max<u64>(most, n)
             for j in 0..n { assert out[j].x.is_finite() && out[j].y.is_finite() && out[j].w >= 0.0 && out[j].x.abs() < 1200.0 && out[j].y.abs() < 1200.0 }
         }

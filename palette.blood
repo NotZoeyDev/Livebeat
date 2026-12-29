@@ -1,0 +1,159 @@
+/// The palette of a project: five colours that every node picks its own from. The hue of a node then says which
+/// one, from the first at 0 over 0.2 and so on to the last at 0.8.
+namespace livebeat
+
+pub const INKS: u64 = 5
+
+/// One colour, in the same three numbers as the knobs of a node.
+@derive(std.Json, Copy, Eq, Show)
+pub struct Ink { pub hue: f32 = 0.0, pub colour: f32 = 0.6, pub light: f32 = 0.7 }
+
+@derive(std.Json, Eq)
+pub struct Palette {
+    pub on: bool = false
+    /// Always [[INKS]] of them, or none before one was picked.
+    pub inks: Vec<Ink> = []
+}
+
+/// Palettes to start from.
+pub const PALETTES: [(str, str); 9] = [
+    ("neon", "ff2d95 00e5ff 7b2dff faff00 ff6b00"), ("sunset", "ff5e5b ff9f1c ffd166 c9184a 9b2f7f"), ("ocean", "00b4d8 0077b6 90e0ef 48cae4 03ffc3")
+    ("forest", "2dc653 80b918 d4d700 1b9f5b f4a259"), ("candy", "ff99c8 fcf6bd d0f4de a9def9 e4c1f9"), ("fire", "ff1e00 ff5400 ff9e00 ffd000 fff3b0")
+    ("ice", "caf0f8 8ecae6 a2d2ff 5fa8d3 ffffff"), ("vapour", "ff71ce 01cdfe 05ffa1 b967ff fffb96"), ("gold", "ffd700 c9a227 fff1b8 b8860b ff9f45")
+]
+
+/// The colours of one of [[PALETTES]].
+pub fn preset(i: u64) -> Vec<Ink> { inks_in(PALETTES[i].1) }
+
+/// The colours written in a text such as `ff2d95 #00e5ff`. What is none is left out.
+pub fn inks_in(text: str) -> Vec<Ink> {
+    let all: Vec<Ink> = []
+    for word in text.replace(",", " ").replace("\n", " ").split(" ") { if ink_of(word) is .Some(ink) { all.push(ink) } }
+    all
+}
+
+/// The colour a web colour such as `#ff2d95` stands for.
+pub fn ink_of(text: str) -> Option<Ink> {
+    let word = text.trim().lower()
+    let start: u64 = if word.starts_with("#") { 1 } else { 0 }
+    if word.len() != start + 6 { return .None }
+    let parts = [0.0f32; 3]
+    for i in 0u64..6 {
+        let c = word.byte(start + i)
+        let digit: f32 = if c >= 48 && c <= 57 { (c - 48).to_f32() } else if c >= 97 && c <= 102 { (c - 87).to_f32() } else { return .None }
+        parts[i / 2] = parts[i / 2] * 16.0 + digit
+    }
+    let (l, a, b) = oklab_of(stage.Color { r: linear(parts[0] / 255.0), g: linear(parts[1] / 255.0), b: linear(parts[2] / 255.0) })
+    let chroma = std.f32.sqrt(a * a + b * b)
+    .Some(Ink { hue: if chroma < 0.002 { 0.0 } else { std.f32.fract(std.f32.atan2(b, a) / stage.TAU + 1.0) }, colour: chroma / 0.32, light: l })
+}
+
+priv fn linear(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) } }
+
+pub fn Ink.color(k: Ink) -> stage.Color { stage.oklch(k.light, k.colour * 0.32, k.hue) }
+
+/// Its red, green and blue as a screen takes them, one behind the other.
+pub fn Ink.screen(k: Ink) -> u32 {
+    let c = k.color()
+    let sum: u32 = 0
+    for part in [c.r, c.g, c.b] {
+        let shown = if part <= 0.0031308 { part * 12.92 } else { 1.055 * std.f32.pow(part, 1.0 / 2.4) - 0.055 }
+        sum = sum * 256 + (std.f32.clamp(shown, 0.0, 1.0) * 255.0 + 0.5).to_u32()
+    }
+    sum
+}
+
+pub fn Ink.hex(k: Ink) -> str {
+    let digits = "0123456789abcdef"
+    let text = "#"
+    for i in 0u32..6 { let d = (k.screen() >> (20 - i * 4) & 15).to_u64(); text = "$text${digits[d..d + 1]}" }
+    text
+}
+
+/// Lightness, green to red and blue to yellow, the way back from [[stage.oklch]].
+priv fn oklab_of(c: stage.Color) -> (f32, f32, f32) {
+    let l = std.f32.pow(std.f32.max(0.41222147 * c.r + 0.53633254 * c.g + 0.051445993 * c.b, 0.0), 1.0 / 3.0)
+    let m = std.f32.pow(std.f32.max(0.2119035 * c.r + 0.68069955 * c.g + 0.10739696 * c.b, 0.0), 1.0 / 3.0)
+    let s = std.f32.pow(std.f32.max(0.08830246 * c.r + 0.28171884 * c.g + 0.6299787 * c.b, 0.0), 1.0 / 3.0)
+    (0.21045426 * l + 0.7936178 * m - 0.0040720468 * s, 1.9779985 * l - 2.4285922 * m + 0.4505937 * s, 0.025904037 * l + 0.78277177 * m - 0.80867577 * s)
+}
+
+/// The palette ready for drawing. `on` runs from 0 to 1 while it comes in.
+@derive(Copy, Show)
+pub struct Inks { pub on: f32 = 0.0, l: [f32; 5] = [0.7; 5], a: [f32; 5] = [0.0; 5], b: [f32; 5] = [0.0; 5] }
+
+pub fn Palette.ready(p: Palette) -> Inks {
+    let made = Inks { on: if p.on && !p.inks.is_empty() { 1.0 } else { 0.0 } }
+    if p.inks.is_empty() { return made }
+    for i in 0..INKS {
+        let k = p.inks[i % p.inks.len()]
+        let (sn, cs) = std.f32.sin_cos(k.hue * stage.TAU)
+        made.l[i] = k.light
+        made.a[i] = k.colour * 0.32 * cs
+        made.b[i] = k.colour * 0.32 * sn
+    }
+    made
+}
+
+/// Goes over to `goal` in about half a second.
+pub fn Inks.toward(mut p: Inks, goal: Inks, seconds: f32) {
+    // Coming from nothing, the old colours are not worth a detour.
+    if p.on <= 0.0 { p.l = goal.l; p.a = goal.a; p.b = goal.b }
+    let left = std.f32.exp(0.0 - seconds / 0.15)
+    p.on = goal.on + (p.on - goal.on) * left
+    if (p.on - goal.on).abs() < 0.002 { p.on = goal.on }
+    // One that goes keeps its colours until it is gone.
+    if goal.on <= 0.0 { return }
+    for i in 0..INKS {
+        p.l[i] = goal.l[i] + (p.l[i] - goal.l[i]) * left
+        p.a[i] = goal.a[i] + (p.a[i] - goal.a[i]) * left
+        p.b[i] = goal.b[i] + (p.b[i] - goal.b[i]) * left
+    }
+}
+
+/// The colour at `hue`. Close to its place each is pure, and only in between do two of them mix.
+priv fn Inks.at(p: Inks, hue: f32) -> (f32, f32, f32) {
+    // Also for a hue under 0, as a spread to the left gives.
+    let place = (hue - std.f32.floor(hue)) * 5.0
+    let i = std.num.min<u64>(place.to_u64(), INKS - 1)
+    let j = (i + 1) % INKS
+    let t = std.f32.smoothstep(0.35, 0.65, place - i.to_f32())
+    (stage.mix(p.l[i], p.l[j], t), stage.mix(p.a[i], p.a[j], t), stage.mix(p.b[i], p.b[j], t))
+}
+
+/// A lightness of the palette under the Light knob, where 0.7 leaves it as it is.
+priv fn shade(own: f32, light: f32) -> f32 { if light <= 0.7 { own * light / 0.7 } else { own + (1.0 - own) * (light - 0.7) / 0.3 } }
+
+/// What [[stage.oklch]] gives, or what the palette has for it. A Colour knob at 0.6 leaves a colour as it is.
+pub fn Inks.paint(p: Inks, light: f32, chroma: f32, hue: f32) -> stage.Color {
+    let plain = stage.oklch(light, chroma, hue)
+    if p.on <= 0.0 { return plain }
+    let (l, a, b) = p.at(hue)
+    let much = chroma / (0.6 * 0.32)
+    let (x, y) = (a * much, b * much)
+    plain.mix(stage.oklch(shade(l, light), std.f32.sqrt(x * x + y * y), std.f32.atan2(y, x) / stage.TAU), p.on)
+}
+
+/// The same for a colour that is mixed already, as those of the nodes someone wrote.
+pub fn Inks.recolour(p: Inks, c: stage.Color) -> stage.Color {
+    if p.on <= 0.0 { return c }
+    let (l, a, b) = oklab_of(c)
+    let chroma = std.f32.sqrt(a * a + b * b)
+    let made = p.paint(l, chroma, if chroma < 0.002 { 0.0 } else { std.f32.atan2(b, a) / stage.TAU })
+    stage.Color { a: c.a, ..c.mix(made, 1.0) }
+}
+
+/// The knobs of a node that mixes its colours on the GPU, so it runs from one colour of the palette to another.
+@derive(Copy, Show)
+pub struct Dye { pub hue: f32, pub spread: f32, pub colour: f32, pub light: f32, pub far_light: f32 }
+
+pub fn Inks.dye(p: Inks, d: Dye) -> Dye {
+    if p.on < 0.5 { return d }
+    let (one, two) = (p.at(d.hue), p.at(d.hue + d.spread))
+    let (c1, c2) = (std.f32.sqrt(one.1 * one.1 + one.2 * one.2), std.f32.sqrt(two.1 * two.1 + two.2 * two.2))
+    let (h1, h2) = (std.f32.atan2(one.2, one.1) / stage.TAU, std.f32.atan2(two.2, two.1) / stage.TAU)
+    // The short way around the wheel.
+    let way = h2 - h1
+    way -= std.f32.round(way)
+    Dye { hue: h1, spread: way, colour: (c1 + c2) * 0.5 / 0.32 * d.colour / 0.6, light: shade(one.0, d.light), far_light: shade(two.0, d.far_light) }
+}

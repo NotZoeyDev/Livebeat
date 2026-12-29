@@ -163,13 +163,28 @@ A scene is one look, with its own nodes. Make one for every song, or for the qui
 - **+ Copy** makes another one like this, and **+ Empty** a new one.
 - Click its tab to show it, or press Ctrl and its number, 1 to 9.
 
-With nothing selected, the tabs on the right set how scenes change:
+With nothing selected, the tabs on the right are for the scene and the whole project:
 
 ![The panels for transitions, automatic scenes and shared values](images/guide/panels.png)
 
 - **Transition:** how one scene turns into the next, and how long that takes.
 - **Auto:** changes scenes by itself. Start from **Every 32 beats**, **On a drop** or **In a breakdown**, choose which scene comes, and switch it on.
 - **Shared:** values for all scenes, as above.
+- **Snapshots** and **Palette:** see below.
+
+### Snapshots
+
+A snapshot keeps every knob of a scene as it is now. Set the scene up one way and click **Take one**, change some knobs, and take another. Click a name to glide there; **Glide** says how long that takes. **Learn** puts a snapshot on a pad, which works while its scene is on screen. **Update** puts the knobs as they are now in its place.
+
+Formulas glide as well: a knob that pulses with the kick fades over into one that turns with the beat. Snapshots only keep knobs. Nodes, cables, words, files and choices such as the mode of a Blend stay as they are.
+
+**Morph** goes through all snapshots of the scene with one fader. Click **Learn** and move it, or type a formula: `build` goes from the first to the last while the tension rises. While it is on, it leads the knobs, so switch it off to change them by hand.
+
+### One palette for everything
+
+Click an empty spot on the canvas, then **Palette**, and pick one of the palettes there or mix your own five colours. All nodes in all scenes take their colours from it from then on, and go over to new ones softly. Switch it off, and everything is as it was.
+
+The **Hue** of a node says which colour it takes: 0 the first, 0.2 the second, 0.4, 0.6, and 0.8 the last. **Colour** at 0.6 and **Light** at 0.7 show it just as it is. Particles, gradients, recolours and 3D run from one colour of the palette to another. Pictures, videos and shaders keep their own.
 
 ### Preparing a scene while another one plays
 

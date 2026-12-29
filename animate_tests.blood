@@ -133,10 +133,10 @@ test "text effects end on the plain words" {
     let out: Vec<stage.Shape> = Vec.filled(64, stage.Shape {})
     let (lines, face) = (plain_lines(["DROP IT", "NOW"]), plain_face())
     for effect in [0u64, 1, 2, 4] {
-        let n = draw_text(values, face, lines, Wording { now: 0, before: 1, changes: 3, since: 5.0, effect }, 7.3, mut out)
+        let n = draw_text(Inks {}, values, face, lines, Wording { now: 0, before: 1, changes: 3, since: 5.0, effect }, 7.3, mut out)
         assert n == 6 && out[0].detail == 68.0 && out[5].detail == 84.0 && out[0].color.a == 1.0 && out[0].y == 0.0 && (out[0].x + out[5].x).abs() < 0.01
     }
     // Halfway, a typewriter has half of it and a burst has both lines.
-    assert draw_text(values, face, lines, Wording { now: 0, before: 1, changes: 3, since: 0.5, effect: 1 }, 0.0, mut out) == 4
-    assert draw_text(values, face, lines, Wording { now: 0, before: 1, changes: 3, since: 0.5, effect: 4 }, 0.0, mut out) == 9
+    assert draw_text(Inks {}, values, face, lines, Wording { now: 0, before: 1, changes: 3, since: 0.5, effect: 1 }, 0.0, mut out) == 4
+    assert draw_text(Inks {}, values, face, lines, Wording { now: 0, before: 1, changes: 3, since: 0.5, effect: 4 }, 0.0, mut out) == 9
 }

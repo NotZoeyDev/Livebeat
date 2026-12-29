@@ -1,0 +1,208 @@
+/// Snapshots that come back without a jump, and palettes that every node takes its colour from.
+namespace livebeat
+
+/// A shape and what it goes to. The shape is 1.
+priv fn one_shape() -> Graph fails { GraphError } {
+    let g = Graph {}
+    let (shape, output) = (g.add("shape", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.connect(built_in_kinds(), Cable { from: shape, output: "drawing", to: output, input: "drawing" })?
+    g
+}
+
+priv fn load(mut s: Player, g: Graph) needs { Renderer, std.sys.Fs } {
+    let (steps, _) = prepare(g, built_in_kinds())
+    s.set_looks(pads_of(g), morphs_of(g), g.palette.ready(), false)
+    s.adopt(move steps)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn quiet_frame(mut s: Player, music: stage.Music, seconds: f32) needs { Renderer } { work_out(mut s, music, seconds) }
+
+test "a snapshot brings the knobs back, leaves newer nodes alone, and saves with the project" {
+    let g = one_shape()?
+    g.set_knob(1, "size", .Some("100"))
+    let first = g.take_snapshot(0, "")
+    g.set_knob(1, "size", .Some("kick * 300"))
+    g.set_knob(1, "x", .Some("50"))
+    let second = g.take_snapshot(0, " Loud ")
+    let later = g.add("glow", 0.0, 0.0)
+    g.set_knob(later, "amount", .Some("0.9"))
+    assert g.shows_snapshot(g.snapshots[1]) && !g.shows_snapshot(g.snapshots[0])
+    g.recall(first)
+    assert setting_in(g.nodes[0].knobs, "size") == .Some("100") && setting_in(g.nodes[0].knobs, "x") is .None && setting_in(g.nodes[2].knobs, "amount") == .Some("0.9")
+    assert g.snapshots[0].name == "Snapshot 1" && g.snapshots[1].name == "Loud"
+    provide { std.sys.MemFs } {
+        g.save("a.json")?
+        let back = Graph.load("a.json")?
+        assert back.snapshots == g.snapshots && back.next_id == g.next_id
+        // A project from before has none, and no palette.
+        std.sys.write_text("old.json", "{\"nodes\":[{\"id\":1,\"kind\":\"shape\",\"x\":0,\"y\":0}],\"cables\":[]}")?
+        let old = Graph.load("old.json")?
+        assert old.snapshots.is_empty() && !old.palette.on && old.scenes[0].morph.is_empty()
+    }
+    // A copy of the scene has its own, for its own nodes, and what is gone leaves none behind.
+    let copy = g.copy_scene(0, "Copy")
+    assert g.snapshots_of(copy).len() == 2 && g.snapshots_of(copy)[0].nodes.all { h => g.at(h.node) is .Some(i) && g.nodes[i].scene == copy }
+    g.remove(1)
+    g.mend()
+    assert g.snapshots_of(0)[0].nodes.all { h => h.node != 1 }
+    g.remove_scene(copy)
+    g.mend()
+    assert g.snapshots.len() == 2 && g.snapshot_at(second) is .Some(_)
+}
+
+test "knobs glide to a snapshot, moving ones keep moving, and a turn halfway does not jump" {
+    let g = one_shape()?
+    g.set_knob(1, "size", .Some("100"))
+    g.set_knob(1, "x", .Some("beat * 10"))
+    let small = g.take_snapshot(0, "")
+    g.set_knob(1, "size", .Some("beat * 100"))
+    let large = g.take_snapshot(0, "")
+    g.recall(small)
+    provide { std.sys.MemFs, Renderer } {
+        let s = Player.new()
+        load(mut s, g)
+        quiet_frame(mut s, stage.Music { beat: 3.0 }, 0.1)
+        assert s.steps[0].values[0] == 100.0
+        g.recall(large)
+        s.glide_over(1.0)
+        load(mut s, g)
+        assert s.steps[0].values[0] == 100.0
+        let before: f32 = 100.0
+        for i in 1u32..11 {
+            quiet_frame(mut s, stage.Music { beat: 4.0 }, 0.1)
+            let now = s.steps[0].values[0]
+            assert now > before && now - before < 60.0 && s.steps[0].values[5] == 40.0
+            before = now
+        }
+        assert (before - 400.0).abs() < 0.01
+        // Back again, and there once more from halfway.
+        g.recall(small)
+        s.glide_over(1.0)
+        load(mut s, g)
+        for _ in 0u32..5 { quiet_frame(mut s, stage.Music { beat: 4.0 }, 0.1) }
+        let half = s.steps[0].values[0]
+        assert half > 200.0 && half < 300.0
+        g.recall(large)
+        s.glide_over(1.0)
+        load(mut s, g)
+        quiet_frame(mut s, stage.Music { beat: 4.0 }, 0.01)
+        assert (s.steps[0].values[0] - half).abs() < 5.0
+        // An edit on the way leaves the glide as it is, and one without a glide is there at once.
+        g.set_knob(1, "y", .Some("7"))
+        load(mut s, g)
+        quiet_frame(mut s, stage.Music { beat: 4.0 }, 0.01)
+        assert (s.steps[0].values[0] - half).abs() < 5.0 && s.steps[0].values[6] == 7.0
+        g.set_knob(1, "size", .Some("5"))
+        for _ in 0u32..12 { quiet_frame(mut s, stage.Music { beat: 4.0 }, 0.1) }
+        load(mut s, g)
+        quiet_frame(mut s, stage.Music { beat: 4.0 }, 0.01)
+        assert s.steps[0].values[0] == 5.0
+    }
+}
+
+test "a morph goes through all snapshots, and nodes from after one keep their knobs in it" {
+    let g = one_shape()?
+    for size in ["100", "200", "energy * 1000"] { g.set_knob(1, "size", .Some(size.clone())); let _ = g.take_snapshot(0, "") }
+    let new = g.add("shape", 0.0, 0.0)
+    g.set_knob(new, "size", .Some("33"))
+    g.set_knob(1, "size", .Some("999"))
+    g.scenes[0].morph = "volume"
+    provide { std.sys.MemFs, Renderer } {
+        let s = Player.new()
+        load(mut s, g)
+        for (at, size) in [(0.0f32, 100.0f32), (0.25, 150.0), (0.5, 200.0), (0.75, 350.0), (1.0, 500.0), (7.0, 500.0)] {
+            quiet_frame(mut s, stage.Music { volume: at, energy: 0.5 }, 0.1)
+            assert (s.steps[0].values[0] - size).abs() < 0.01 && s.steps[s.step_of(new) ?? 9].values[0] == 33.0
+        }
+        g.scenes[0].morph = ""
+        load(mut s, g)
+        quiet_frame(mut s, stage.Music { volume: 0.5 }, 0.1)
+        assert s.steps[0].values[0] == 999.0
+    }
+}
+
+test "the window takes, shows and undoes snapshots, and the morph takes the click while it leads" {
+    let d = Desk.new(Settings {}, one_shape()?, "graph.json")
+    d.act(.TakeSnapshot)
+    d.act(.Slide { node: 1, knob: "size", value: 500.0 })
+    d.act(.TakeSnapshot)
+    let (a, b) = (d.graph.snapshots[0].id, d.graph.snapshots[1].id)
+    d.act(.GlideTime { seconds: 2.0 })
+    d.act(.Recall { id: a })
+    assert setting_in(d.graph.nodes[0].knobs, "size") is .None && d.errands.glide == .Some(2.0)
+    d.act(.Undo)
+    assert setting_in(d.graph.nodes[0].knobs, "size") == .Some("500")
+    d.act(.LearnSnapshot { id: a })
+    d.act(.Learned { key: "midi 1 note 3" })
+    d.act(.LearnSnapshot { id: b })
+    d.act(.Learned { key: "midi 1 note 3" })
+    assert d.graph.snapshots[0].control.is_empty() && d.graph.snapshots[1].control == "midi 1 note 3"
+    d.act(.Morphing)
+    d.act(.Recall { id: b })
+    assert d.graph.scenes[0].morph == "1" && setting_in(d.graph.nodes[0].knobs, "size") == .Some("500")
+    d.act(.TypeMorph { text: "" })
+    assert d.graph.scenes[0].morph == "1"
+    d.act(.LearnMorph)
+    d.act(.Learned { key: "midi 1 cc 7" })
+    assert d.graph.scenes[0].morph == "x" && d.graph.scenes[0].morph_control == "midi 1 cc 7"
+    d.act(.Recall { id: a })
+    assert d.graph.scenes[0].morph == "x" && !d.notice.is_empty()
+    d.act(.RemoveSnapshot { id: a })
+    assert d.graph.snapshots.len() == 1
+}
+
+test "web colours come back as they were written, and what is none is refused" {
+    for p in PALETTES { for word in p.1.split(" ") { assert (ink_of(word) ?? Ink {}).hex() == "#$word" } }
+    assert (ink_of(" #FF2D95 ") ?? Ink {}).hex() == "#ff2d95" && (ink_of("000000") ?? Ink {}).hex() == "#000000"
+    for bad in ["", "#", "ff2d9", "ff2d95a", "gg0000", "#ffé00"] { assert ink_of(bad) is .None }
+    for i in 0..PALETTES.len { assert preset(i).len() == INKS }
+}
+
+priv fn alike(a: stage.Color, b: stage.Color) -> bool { (a.r - b.r).abs() < 0.02 && (a.g - b.g).abs() < 0.02 && (a.b - b.b).abs() < 0.02 }
+
+test "each hue takes its colour from the palette, light and grey still count, and off changes nothing" {
+    let p = Palette { on: true, inks: preset(0) }
+    let inks = p.ready()
+    for i in 0..INKS {
+        let hue = i.to_f32() * 0.2
+        assert alike(inks.paint(0.7, 0.192, hue), p.inks[i].color()) && alike(inks.paint(0.7, 0.192, hue + 3.04), p.inks[i].color())
+        assert alike(inks.paint(0.7, 0.192, hue - 1.0), p.inks[i].color())
+        let dark = inks.paint(0.0, 0.0, hue)
+        assert dark.r < 0.001 && dark.g < 0.001 && dark.b < 0.001
+        assert alike(inks.recolour(stage.oklch(0.7, 0.1, hue + 0.02)), inks.paint(0.7, 0.1, hue + 0.02))
+    }
+    let white = inks.recolour(stage.Color { r: 1.0, g: 1.0, b: 1.0, a: 0.5 })
+    assert alike(white, stage.Color { r: 1.0, g: 1.0, b: 1.0 }) && white.a == 0.5
+    let off = Palette { on: false, inks: preset(0) }.ready()
+    assert off.paint(0.7, 0.1, 0.3) == stage.oklch(0.7, 0.1, 0.3) && Palette { on: true }.ready().on == 0.0
+    let d = Dye { hue: 0.4, spread: 0.4, colour: 0.6, light: 0.7, far_light: 0.7 }
+    let made = inks.dye(d)
+    assert (made.hue - made.hue.floor() - p.inks[2].hue).abs() < 0.01 && made.spread.abs() <= 0.5 && off.dye(d).hue == 0.4
+}
+
+test "a palette comes in softly, goes over to another, and leaves" {
+    let (one, two) = (Palette { on: true, inks: preset(0) }.ready(), Palette { on: true, inks: preset(5) }.ready())
+    let now = Inks {}
+    now.toward(one, 0.05)
+    assert now.on > 0.1 && now.on < 0.6
+    for _ in 0u32..100 { now.toward(one, 0.05) }
+    assert now.on == 1.0 && alike(now.paint(0.7, 0.192, 0.2), one.paint(0.7, 0.192, 0.2))
+    now.toward(two, 0.05)
+    assert !alike(now.paint(0.7, 0.192, 0.2), two.paint(0.7, 0.192, 0.2))
+    for _ in 0u32..100 { now.toward(two, 0.05) }
+    assert alike(now.paint(0.7, 0.192, 0.2), two.paint(0.7, 0.192, 0.2))
+    for _ in 0u32..100 { now.toward(Palette {}.ready(), 0.05) }
+    assert now.on == 0.0 && now.paint(0.7, 0.1, 0.3) == stage.oklch(0.7, 0.1, 0.3)
+}
+
+test "an agent takes and recalls snapshots, morphs and sets a palette" {
+    let d = Desk.new(Settings {}, one_shape()?, "graph.json")
+    assert told(mut d, r##"{"ask":"Edit","changes":[
+        {"action":"snapshot","text":"Calm"},{"action":"knob","node":1,"knob":"size","formula":"500"},{"action":"snapshot","text":"Loud"},
+        {"action":"recall","text":"calm"},{"action":"palette","text":"#ff0000, #00ff00 #0000ff ffffff 000000"},{"action":"morph","formula":"build"}]}"##).ok
+    assert d.graph.snapshots.len() == 2 && setting_in(d.graph.nodes[0].knobs, "size") is .None && d.graph.palette.on && d.graph.scenes[0].morph == "build"
+    let text = d.describe()
+    assert text.contains("Snapshots: Calm, Loud; the morph build leads") && text.contains("#00ff00")
+    for bad in [r#"{"action":"recall","text":"nowhere"}"#, r##"{"action":"palette","text":"#ff0000"}"##, r#"{"action":"morph","formula":"nothing"}"#] { assert !told(mut d, "{\"ask\":\"Edit\",\"changes\":[$bad]}").ok }
+}

@@ -65,6 +65,9 @@ priv const UNSET: f32 = 3.0e38
 /// Always 0.
 pub fn Formula.zero() -> Formula { Formula { steps: [.Number { value: 0.0 }], cells: [], text: "0" } }
 
+/// Always `value`.
+pub fn Formula.fixed(value: f32) -> Formula { Formula { steps: [.Number { value }], cells: [], text: "" } }
+
 /// Goes on with what `old` remembers, if it is the same formula.
 pub fn Formula.resume(mut f: Formula, old: Formula) { if f.text == old.text { f.cells = old.cells.clone() } }
 

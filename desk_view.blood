@@ -391,8 +391,10 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
     }
     if d.selected_group() is .Some(q) { return draw_group(d, d.graph.groups[q], mut v) }
     let .Some(i) = d.selected_node() else {
-        v.row("panels", ui.Box { gap: 6.0 }) { mut v => for p in 0..PANELS.len { chip(mut v, PANELS[p], PANELS[p], p == d.panel, QUARTER, .Panel { place: p }) } }
-        return match d.panel { 1 => draw_transition(d, mut v), 2 => draw_rules(d, mut v), 3 => draw_shared(d, mut v), _ => draw_scene(d, mut v) }
+        v.col("panels", ui.Box { gap: 6.0 }) { mut v =>
+            for row in 0u64..2 { v.row_ix(row, ui.Box { gap: 6.0 }) { mut v => for p in row * 3..row * 3 + 3 { chip(mut v, PANELS[p], PANELS[p], p == d.panel, THIRD, .Panel { place: p }) } } }
+        }
+        return match d.panel { 1 => draw_transition(d, mut v), 2 => draw_rules(d, mut v), 3 => draw_shared(d, mut v), 4 => draw_snapshots(d, mut v), 5 => draw_palette(d, mut v), _ => draw_scene(d, mut v) }
     }
     let n = d.graph.nodes[i]
     v.row("node", ui.Box { align: .Center }) { mut v =>
@@ -859,8 +861,137 @@ priv fn draw_scene(d: Desk, mut v: ui.View<Msg>) {
 }
 
 /// What the project itself has to set, while no node is selected.
-priv const PANELS: [str; 4] = ["Scene", "Transition", "Auto", "Shared"]
-priv const QUARTER: f32 = (RIGHT - 18.0) / 4.0
+priv const PANELS: [str; 6] = ["Scene", "Transition", "Auto", "Shared", "Snapshots", "Palette"]
+
+/// The snapshots of the scene on the canvas, how it gets from one to another, and what leads between them.
+priv fn draw_snapshots(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
+    let inner = RIGHT - 24.0
+    let s = d.graph.scenes[d.graph.scene_at(d.graph.scene) ?? 0]
+    let all = d.graph.snapshots_of(s.id)
+    v.row("snapshots", ui.Box { align: .Center }) { mut v =>
+        let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        v.text("name", "Snapshots", title)
+        v.space()
+        violet_button(mut v, "take", "+ Take one", false, .TakeSnapshot)
+    }
+    v.scroll("shots", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        note(mut v, "about", "Keeps every knob of this scene as it is now, to go back to later", t.muted)
+        let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
+        let bold = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        for q in all {
+            let on = s.morph.is_empty() && d.graph.shows_snapshot(q)
+            v.col_ix(q.id, ui.Box { gap: 7.0, style: card }) { mut v =>
+                let base = if on { ui.Color.over_srgb(t.surface, violet(), 0.4) } else { t.bg }
+                let look = v.style(ui.Style {
+                    pad: ui.Insets.xy(9.0, 4.0), radius: 6.0, bg: .Some(base), hover_bg: .Some(ui.Color.over_srgb(base, violet(), 0.2)), border_w: 1.0, border: .Some(t.border), color: .Some(t.text)
+                    font: ui.Font { align: .Center, ..ui.Font.sized(12.5, ui.FACE_SEMIBOLD) }
+                })
+                v.button_box("show", if q.name.is_empty() { "No name" } else { q.name }, .Fixed { pt: inner }, .Fixed { pt: 30.0 }, look, .Recall { id: q.id })
+                if on {
+                    let look = field_style(mut v, false)
+                    v.field("snapshot ${q.id}", "Name of the snapshot", q.name, .{ style: look }) { move text => .NameSnapshot { id: q.id, text: move text } }
+                }
+                v.row("do", ui.Box { align: .Center }) { mut v =>
+                    let waiting = d.learning == .Some(Learner.Snapshot { id: q.id })
+                    if q.control.is_empty() { ui.kit.button(mut v, "learn", if waiting { "Press a control" } else { "Learn" }, ui.kit.ButtonStyle { kind: if waiting { .Secondary } else { .Ghost }, size: .Sm }, .Dark, .LearnSnapshot { id: q.id }) }
+                    else { ui.kit.button(mut v, "forget", "Unplug", ghost, .Dark, .ForgetSnapshot { id: q.id }) }
+                    v.space()
+                    if !on { ui.kit.button(mut v, "again", "Update", ghost, .Dark, .RetakeSnapshot { id: q.id }) }
+                    ui.kit.button(mut v, "delete", "Delete", ghost, .Dark, .RemoveSnapshot { id: q.id })
+                }
+                if !q.control.is_empty() { note(mut v, "control", "Shown by ${control_label(q.control)}", cyan()) }
+            }
+        }
+        if all.is_empty() { return }
+        v.col("glide", ui.Box { gap: 7.0, style: card }) { mut v =>
+            v.row("head", ui.Box { align: .Center }) { mut v =>
+                v.text("name", "Glide", bold)
+                v.space()
+                note(mut v, "value", if s.glide < 0.05 { "At once" } else { "${short(s.glide, 1)} seconds" }, t.text)
+            }
+            drag_bar(mut v, "level", "Glide", std.f32.sqrt(s.glide / LONGEST_CHANGE), inner) { r => .GlideTime { seconds: LONGEST_CHANGE * r * r } }
+        }
+        if all.len() < 2 { return }
+        v.col("morph", ui.Box { gap: 7.0, style: card }) { mut v =>
+            v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.text("name", "Morph", bold)
+                v.space()
+                let waiting = d.learning == .Some(Learner.Morph { scene: s.id })
+                if s.morph_control.is_empty() { ui.kit.button(mut v, "learn", if waiting { "Move a control" } else { "Learn" }, ui.kit.ButtonStyle { kind: if waiting { .Secondary } else { .Ghost }, size: .Sm }, .Dark, .LearnMorph) }
+                else { ui.kit.button(mut v, "forget", "Unplug", ghost, .Dark, .ForgetMorph) }
+                violet_button(mut v, "on", if s.morph.is_empty() { "Off" } else { "On" }, !s.morph.is_empty(), .Morphing)
+            }
+            note(mut v, "what", "One fader or formula goes through all of them, top to bottom", t.muted)
+            if s.morph.is_empty() { return }
+            let (text, problem) = d.typed(s.id, "morph", s.morph)
+            if is_number(text) { drag_bar(mut v, "level", "Morph", d.morph, inner) { r => .TypeMorph { text: short(std.f32.clamp(r, 0.0, 1.0), 3) } } }
+            else { v.col("level", ui.Box { h: .Fixed { pt: 18.0 }, justify: .Center }) { mut v => bar(mut v, "bar", d.morph, inner, 6.0, cyan()) } }
+            if !s.morph_control.is_empty() { note(mut v, "control", "x is ${control_label(s.morph_control)}", cyan()) }
+            let look = field_style(mut v, !problem.is_empty())
+            v.field("morph ${s.id}", "Formula of the morph", text, .{ style: look }) { move text => .TypeMorph { text: move text } }
+            if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
+            note(mut v, "lead", "While it is on, it leads the knobs and not you", t.muted)
+        }
+    }
+}
+
+priv const FIFTH: f32 = (RIGHT - 24.0) / 5.0
+
+/// The colours of the project.
+priv fn draw_palette(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let inner = RIGHT - 24.0
+    let p = d.graph.palette
+    let inks = if p.inks.len() < INKS { preset(0) } else { p.inks.clone() }
+    v.row("palette", ui.Box { align: .Center }) { mut v =>
+        let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        v.text("name", "Palette", title)
+        v.space()
+        violet_button(mut v, "on", if p.on { "On" } else { "Off" }, p.on, .PaletteOn)
+    }
+    v.scroll("colours", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        note(mut v, "about", "Every node in every scene takes its colour from these five", t.muted)
+        v.row("inks", ui.Box { gap: 6.0 }) { mut v =>
+            for i in 0..INKS {
+                let color = ui.Color.from_rgb(inks[i].screen(), 1.0)
+                let look = v.style(ui.Style { bg: .Some(color), hover_bg: .Some(ui.Color.over_srgb(color, t.text, 0.15)), radius: 8.0, pad: ui.Insets.zero(), border_w: if i == d.ink { 3.0 } else { 1.0 }, border: .Some(if i == d.ink { t.text } else { t.border }) })
+                v.button_box("ink $i", "", .Fixed { pt: FIFTH }, .Fixed { pt: 44.0 }, look, .PickInk { place: i })
+                v.describe_click_label("Colour ${i + 1}, ${inks[i].hex()}")
+            }
+        }
+        let k = inks[std.num.min<u64>(d.ink, INKS - 1)]
+        let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
+        v.col("mix", ui.Box { gap: 5.0, style: card }) { mut v =>
+            note(mut v, "hue", "Hue", t.muted)
+            drag_bar(mut v, "hue bar", "Hue", k.hue, inner) { r => .MixInk { ink: Ink { hue: std.f32.clamp(r, 0.0, 1.0), ..k } } }
+            note(mut v, "colour", "Colour", t.muted)
+            drag_bar(mut v, "colour bar", "Colour", k.colour, inner) { r => .MixInk { ink: Ink { colour: std.f32.clamp(r, 0.0, 1.0), ..k } } }
+            note(mut v, "light", "Light", t.muted)
+            drag_bar(mut v, "light bar", "Light", k.light, inner) { r => .MixInk { ink: Ink { light: std.f32.clamp(r, 0.0, 1.0), ..k } } }
+            let (text, problem) = d.typed(d.ink, "ink", k.hex())
+            let look = field_style(mut v, !problem.is_empty())
+            v.field("ink hex ${d.ink}", "Web colour", text, .{ style: look }) { move text => .TypeInk { text: move text } }
+            if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
+        }
+        note(mut v, "ready", "Start from", t.muted)
+        for i in 0..PALETTES.len {
+            let all = preset(i)
+            let clear = v.style(ui.Style { bg: .Some(t.surface), hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), 0.2)), radius: 6.0, pad: ui.Insets.zero(), border_w: 1.0, border: .Some(if p.on && p.inks == all { violet() } else { t.surface }) })
+            v.stack("ready $i", ui.Box { w: .Fixed { pt: RIGHT }, h: .Fixed { pt: 30.0 } }) { mut v =>
+                v.button_box("take", "", .Fill, .Fill, clear, .TakePalette { place: i })
+                v.describe_click_label("The palette ${PALETTES[i].0}")
+                v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    let _ = v.paint_text(label(PALETTES[i].0), ui.PaintText { at: ui.Rect.new(12.0, 7.0, 90.0, 16.0), color: t.text, font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+                    for c in 0..INKS { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(RIGHT - 222.0 + 43.0 * c.to_f32(), 7.0, 38.0, 16.0), fill: ui.Color.from_rgb(all[c].screen(), 1.0), radius: 4.0 }) }
+                }
+            }
+        }
+        note(mut v, "how", "The Hue of a node says which: 0 the first, 0.2 the second, up to 0.8. Pictures, videos and shaders keep their own colours", t.muted)
+    }
+}
 
 /// How the show changes from any scene to another.
 priv fn draw_transition(d: Desk, mut v: ui.View<Msg>) {

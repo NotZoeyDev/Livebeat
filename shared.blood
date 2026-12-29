@@ -86,6 +86,8 @@ pub fn Graph.name_problem(g: Graph, id: u64, name: str) -> str {
 priv fn Graph.formulas(g: Graph) -> Vec<str> {
     let all = [s.formula.clone() for s in g.shared]
     for r in g.rules { all.push(r.formula.clone()) }
+    for s in g.scenes { all.push(s.morph.clone()) }
+    for s in g.snapshots { for h in s.nodes { for k in h.knobs { all.push(k.value.clone()) } } }
     for n in g.nodes { for f in formulas_in(n) { all.push(f.clone()) } }
     all
 }
@@ -113,6 +115,8 @@ pub fn Graph.rename_shared(mut g: Graph, id: u64, name: str) {
     g.shared[i].name = name.clone()
     for j in 0..g.shared.len() { g.shared[j].formula = swap_word(g.shared[j].formula, old, name) }
     for j in 0..g.rules.len() { g.rules[j].formula = swap_word(g.rules[j].formula, old, name) }
+    for j in 0..g.scenes.len() { g.scenes[j].morph = swap_word(g.scenes[j].morph, old, name) }
+    for j in 0..g.snapshots.len() { for h in 0..g.snapshots[j].nodes.len() { for k in 0..g.snapshots[j].nodes[h].knobs.len() { g.snapshots[j].nodes[h].knobs[k].value = swap_word(g.snapshots[j].nodes[h].knobs[k].value, old, name) } } }
     for j in 0..g.nodes.len() {
         for k in 0..g.nodes[j].knobs.len() { g.nodes[j].knobs[k].value = swap_word(g.nodes[j].knobs[k].value, old, name) }
         if g.nodes[j].kind != MATHS { continue }
@@ -125,6 +129,8 @@ pub fn Graph.readers(g: Graph, name: str) -> Vec<str> {
     let all: Vec<str> = []
     for s in g.shared { if s.name != name && mentions(s.formula, name) { all.push(s.name.clone()) } }
     if (g.rules.any { r => mentions(r.formula, name) }) { all.push("an auto rule") }
+    if (g.scenes.any { s => mentions(s.morph, name) }) { all.push("a morph") }
+    if (g.snapshots.any { s => s.nodes.any { h => h.knobs.any { k => mentions(k.value, name) } } }) { all.push("a snapshot") }
     for n in g.nodes {
         let what = label(n.kind)
         if (formulas_in(n).any { f => mentions(f, name) }) && !all.contains(what) { all.push(what) }

@@ -11,6 +11,28 @@ pub struct WindowError {}
 
 pub enum Msg {
     ToggleInputs
+    /// Keeps all knobs of the scene on the canvas as they are now.
+    TakeSnapshot
+    /// Glides to a snapshot.
+    Recall { id: u64 }
+    RetakeSnapshot { id: u64 }
+    RemoveSnapshot { id: u64 }
+    NameSnapshot { id: u64, text: str }
+    LearnSnapshot { id: u64 }
+    ForgetSnapshot { id: u64 }
+    GlideTime { seconds: f32 }
+    /// Lets a value lead between the snapshots, or the knobs again.
+    Morphing
+    TypeMorph { text: str }
+    LearnMorph
+    ForgetMorph
+    PaletteOn
+    /// Opens one colour of the palette to change it.
+    PickInk { place: u64 }
+    MixInk { ink: Ink }
+    TypeInk { text: str }
+    /// One of [[PALETTES]].
+    TakePalette { place: u64 }
     /// How one drawing of a Blend is mixed; an empty mode is the node's own.
     Mix { node: u64, input: str, mode: str }
     /// Opens or closes the modes of one drawing of a Blend.
@@ -171,7 +193,7 @@ pub enum Ask { Nothing, New, Open, SaveAs }
 
 /// What waits for a MIDI or OSC control to move.
 @derive(Eq)
-pub enum Learner { Knob { node: u64, knob: str }, Scene { scene: u64 }, Shared { id: u64 } }
+pub enum Learner { Knob { node: u64, knob: str }, Scene { scene: u64 }, Shared { id: u64 }, Snapshot { id: u64 }, Morph { scene: u64 } }
 
 /// Where the canvas was in a scene or a group in it.
 @derive(Copy)
@@ -264,6 +286,10 @@ pub struct Desk {
     pub goals_open: u64 = 0
     /// The shared values of the last frame.
     pub shared: [f32; 32] = [0.0; 32]
+    /// Where between its snapshots the scene on the canvas is.
+    pub morph: f32 = 0.0
+    /// The colour of the palette that is open.
+    pub ink: u64 = 0
     pub midi: Vec<str> = []
     /// Whether the output's own window is open.
     pub screen: bool = false
@@ -299,7 +325,7 @@ pub struct Desk {
     priv counted_at: u64 = 0
 }
 
-pub struct Errands { pub open: Option<str> = .None, pub menu: bool = false, pub close_scene: bool = false, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
+pub struct Errands { pub open: Option<str> = .None, pub menu: bool = false, pub close_scene: bool = false, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
 
 pub fn Desk.new(move settings: Settings, move graph: Graph, project: str) -> Desk {
     let live = graph.scene
@@ -423,6 +449,8 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         d.troubles = move troubles
         let fresh = d.errands.fresh
         d.errands.fresh = false
+        if d.errands.glide is .Some(seconds) { e.player.with { mut p => p.glide_over(seconds) } }
+        d.errands.glide = .None
         swap_in(e, d.graph, move steps, fresh)
     }
     // After the scenes themselves, which may be new.
@@ -453,6 +481,8 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
     d.thermal = Renderer.thermal_state()
     d.screen = Host.screen_is_open() == 1
     if d.learning is .Some(_) && touched_control() is .Some(key) { d.act(.Learned { key }) }
+    let looked = e.player.with { mut p => p.take_looked() }
+    if looked is .Some(id) { d.act(.Recall { id }) }
     // A pad moves on to another scene without asking the window.
     let on_screen = e.player.with { mut p => p.heading() }
     if on_screen != d.live && !d.errands.show && !d.errands.fresh && d.graph.scene_at(on_screen) is .Some(_) { d.went_live(on_screen) }
@@ -478,6 +508,8 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
     d.skipped = e.player.with { mut p => p.skipped() }
     d.crowded = e.player.with { mut p => p.crowded }
     d.shared = e.player.with { mut p => p.shared }
+    let here = d.graph.scene
+    d.morph = e.player.with { mut p => p.morph_of(here) }
     d.reading = e.player.with { mut p => match p.step_of(wanted) {
         .Some(i) => Reading { values: p.steps[i].values.clone(), numbers: p.steps[i].numbers.clone(), shapes: p.steps[i].drawn.count, screens: p.screens(p.steps[i].drawn), second: p.steps[i].film_now().0, length: p.steps[i].film_now().1 }
         .None => Reading {}
@@ -1082,6 +1114,18 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
                         else if d.graph.scenes[i].control == key { d.graph.scenes[i].control = "" }
                     }
                 }
+                .Some(.Snapshot { id }) => {
+                    let .Some(i) = d.graph.snapshot_at(id) else { return }
+                    // One press shows one snapshot of a scene.
+                    let scene = d.graph.snapshots[i].scene
+                    for j in 0..d.graph.snapshots.len() { if d.graph.snapshots[j].scene == scene && d.graph.snapshots[j].control == key { d.graph.snapshots[j].control = "" } }
+                    d.graph.snapshots[i].control = key.clone()
+                }
+                .Some(.Morph { scene }) => {
+                    let .Some(i) = d.graph.scene_at(scene) else { return }
+                    d.graph.scenes[i].morph_control = key.clone()
+                    if !d.graph.reads_x(d.graph.scenes[i].morph) { d.graph.scenes[i].morph = "x" }
+                }
                 .Some(.Shared { id }) => {
                     let .Some(i) = d.graph.shared_at(id) else { return }
                     d.graph.shared[i].control = key.clone()
@@ -1113,6 +1157,69 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
                 d.graph.unplug(id, input)
                 d.changed("")
             }
+        }
+        .TakeSnapshot => {
+            if d.graph.snapshots.len() >= MOST_SNAPSHOTS { d.notice = "A project holds $MOST_SNAPSHOTS snapshots"; return }
+            let _ = d.graph.take_snapshot(d.graph.scene, "")
+            d.changed("")
+        }
+        .Recall { id } => d.recall(id)
+        .RetakeSnapshot { id } => { d.graph.retake_snapshot(id); d.changed("") }
+        .RemoveSnapshot { id } => { d.graph.snapshots.retain { s => s.id != id }; d.changed("") }
+        .NameSnapshot { id, text } => {
+            if d.graph.snapshot_at(id) is .Some(i) {
+                d.graph.snapshots[i].name = text.replace("\n", " ")
+                d.changed("snapshot name $id")
+            }
+        }
+        .LearnSnapshot { id } => d.wait_for(Learner.Snapshot { id })
+        .ForgetSnapshot { id } => { if d.graph.snapshot_at(id) is .Some(i) { d.graph.snapshots[i].control = ""; d.changed("") } }
+        .GlideTime { seconds } => {
+            if d.graph.scene_at(d.graph.scene) is .Some(i) {
+                d.graph.scenes[i].glide = std.f32.clamp(seconds, 0.0, LONGEST_CHANGE)
+                d.changed("glide ${d.graph.scene}")
+            }
+        }
+        .Morphing => {
+            if d.graph.scene_at(d.graph.scene) is .Some(i) {
+                d.graph.scenes[i].morph = if !d.graph.scenes[i].morph.is_empty() { "" } else if d.graph.scenes[i].morph_control.is_empty() { "0" } else { "x" }
+                d.draft = .None
+                d.changed("")
+            }
+        }
+        .TypeMorph { text } => {
+            let scene = d.graph.scene
+            // An empty one would switch it off while someone types.
+            let problem = if text.trim().is_empty() { "say where between the snapshots it is, 0 to 1" } else { d.formula_problem(text) }
+            if d.is_right(scene, "morph", text, problem) && d.graph.scene_at(scene) is .Some(i) {
+                d.graph.scenes[i].morph = text.trim()
+                d.changed("morph $scene")
+            }
+        }
+        .LearnMorph => d.wait_for(Learner.Morph { scene: d.graph.scene })
+        .ForgetMorph => {
+            if d.graph.scene_at(d.graph.scene) is .Some(i) {
+                d.graph.scenes[i].morph_control = ""
+                if d.graph.reads_x(d.graph.scenes[i].morph) { d.graph.scenes[i].morph = "0" }
+                d.changed("")
+            }
+        }
+        .PaletteOn => {
+            if d.graph.palette.inks.is_empty() { d.graph.palette.inks = preset(0) }
+            d.graph.palette.on = !d.graph.palette.on
+            d.changed("")
+        }
+        .PickInk { place } => { d.ink = place; d.draft = .None }
+        .MixInk { ink } => d.mix_ink(ink)
+        .TypeInk { text } => {
+            let ink = ink_of(text)
+            if d.is_right(d.ink, "ink", text, if ink is .None { "write it as six digits, such as #ff2d95" } else { "" }) && ink is .Some(k) { d.mix_ink(k) }
+        }
+        .TakePalette { place } => {
+            if place >= PALETTES.len { return }
+            d.graph.palette = Palette { on: true, inks: preset(place) }
+            d.draft = .None
+            d.changed("")
         }
         .Mix { node, input, mode } => {
             if d.graph.at(node) is .Some(i) {
@@ -1186,6 +1293,34 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             }
         }
     }
+}
+
+/// Sets the knobs of a scene as in a snapshot. While a value leads between them, that goes there instead.
+pub fn Desk.recall(mut d: Desk, id: u64) {
+    let .Some(i) = d.graph.snapshot_at(id) else { return }
+    let scene = d.graph.snapshots[i].scene
+    let at = d.graph.scene_at(scene) ?? 0
+    if !d.graph.scenes[at].morph.is_empty() {
+        let all = d.graph.snapshots_of(scene)
+        let place = all.find_index({ s => s.id == id }) ?? 0
+        let is_set: Option<f64> = try std.num.parse_f64(d.graph.scenes[at].morph)
+        if is_set is .None { d.notice = "The morph leads this scene now; switch it off to pick a snapshot"; return }
+        d.graph.scenes[at].morph = short(place.to_f32() / std.f32.max((all.len() - 1).to_f32(), 1.0), 4)
+        d.changed("")
+        return
+    }
+    d.graph.recall(id)
+    d.draft = .None
+    d.errands.glide = .Some(d.graph.scenes[at].glide)
+    d.changed("")
+}
+
+/// Changes the open colour of the palette.
+priv fn Desk.mix_ink(mut d: Desk, ink: Ink) {
+    if d.graph.palette.inks.len() < INKS { d.graph.palette.inks = preset(0) }
+    d.graph.palette.inks[std.num.min<u64>(d.ink, INKS - 1)] = ink
+    d.draft = .None
+    d.changed("ink ${d.ink}")
 }
 
 /// The points of a Curve node.

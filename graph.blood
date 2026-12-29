@@ -34,6 +34,12 @@ pub struct Scene {
     pub name: str
     /// The MIDI or OSC control that shows it.
     pub control: str = ""
+    /// The seconds from one snapshot to another.
+    pub glide: f32 = 1.0
+    /// Where between its snapshots it is, 0 for the first and 1 for the last. Empty when the knobs lead. `x` is the
+    /// control.
+    pub morph: str = ""
+    pub morph_control: str = ""
 }
 
 @derive(std.Json)
@@ -49,6 +55,8 @@ pub struct Graph {
     pub scene: u64 = 0
     pub transition: Transition = Transition {}
     pub shared: Vec<Shared> = []
+    pub snapshots: Vec<Snapshot> = []
+    pub palette: Palette = Palette {}
     pub rules: Vec<Rule> = []
     /// Whether the rules may change the scene.
     pub auto: bool = false
@@ -415,7 +423,14 @@ pub fn Graph.copy_scene(mut g: Graph, from: u64, name: str) -> u64 {
     let id = g.add_scene(name)
     let all = [n.id for n in g.nodes if n.scene == from]
     let part = g.part_of(all, "")
-    let _ = g.put_down(part, "", id, 0.0, 0.0)
+    let copies = g.put_down(part, "", id, 0.0, 0.0)
+    // All of them come along, in the same order.
+    g.copy_snapshots(from, id, [(part.nodes[i].id, copies[i]) for i in 0..std.num.min<u64>(part.nodes.len(), copies.len())])
+    if g.scene_at(from) is .Some(a) && g.scene_at(id) is .Some(b) {
+        g.scenes[b].glide = g.scenes[a].glide
+        g.scenes[b].morph = g.scenes[a].morph.clone()
+        g.scenes[b].morph_control = g.scenes[a].morph_control.clone()
+    }
     let own = [r.clone() for r in g.rules if r.scene == .Some(from)]
     for r in own {
         if g.rules.len() >= MOST_RULES { break }
@@ -557,6 +572,7 @@ pub fn Graph.load(path: str) -> Graph needs { std.sys.Fs } fails { GraphError, s
     for q in g.groups { g.next_id = std.num.max<u64>(g.next_id, q.id + 1) }
     for s in g.shared { g.next_id = std.num.max<u64>(g.next_id, s.id + 1) }
     for r in g.rules { g.next_id = std.num.max<u64>(g.next_id, r.id + 1) }
+    for s in g.snapshots { g.next_id = std.num.max<u64>(g.next_id, s.id + 1) }
     if g.shared.len() > MOST_SHARED { g.shared.truncate(MOST_SHARED) }
     if g.rules.len() > MOST_RULES { g.rules.truncate(MOST_RULES) }
     if g.scene_at(g.scene) is .None { g.scene = g.scenes[0].id }

@@ -623,7 +623,7 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
 
 // ── The built-in nodes that draw ──
 
-priv fn colour(k: [f32], at: u64) -> stage.Color { stage.oklch(k[at + 2], k[at + 1] * 0.32, k[at]) }
+priv fn colour(inks: Inks, k: [f32], at: u64) -> stage.Color { inks.paint(k[at + 2], k[at + 1] * 0.32, k[at]) }
 
 /// A picture from a file. `k` is its width, x, y, turn and opacity, `fit` a place in the "fit"
 /// choices, `aspect` its height over its width and `quarter` how often to turn it upright.
@@ -640,19 +640,19 @@ pub fn picture_shape(slot: u64, k: [f32], fit: u64, aspect: f32, quarter: f32) -
 }
 
 /// Draws a built-in node that takes nothing in. `k` holds its knobs in the order declared above.
-pub fn draw_from_nothing(job: Job, k: [f32], choice: u64, sound: [f32], mut out: [stage.Shape]) -> u64 {
+pub fn draw_from_nothing(inks: Inks, job: Job, k: [f32], choice: u64, sound: [f32], mut out: [stage.Shape]) -> u64 {
     let n: u64 = 0
     match job {
-        .Spectrum => return draw_spectrum(k, choice == 1, sound, mut out)
-        .Waveform => return draw_waveform(k, choice == 1, sound, mut out)
+        .Spectrum => return draw_spectrum(inks, k, choice == 1, sound, mut out)
+        .Waveform => return draw_waveform(inks, k, choice == 1, sound, mut out)
         .Shape => {
             let sides = std.f32.floor(k[1])
             let plain = if sides < 3.0 { stage.disc(k[5], k[6], k[0]) }
                 else if k[2] > 0.0 { stage.star(k[5], k[6], k[0], sides, 1.0 - k[2]) }
                 else { stage.polygon(k[5], k[6], k[0], sides) }
-            stage.put(mut out, mut n, plain.turn(k[7] * stage.TAU).outline(k[3]).glow(k[4]).paint(colour(k, 9)).fade(k[8]))
+            stage.put(mut out, mut n, plain.turn(k[7] * stage.TAU).outline(k[3]).glow(k[4]).paint(colour(inks, k, 9)).fade(k[8]))
         }
-        .Background => stage.put(mut out, mut n, stage.rect(0.0, 0.0, stage.WIDTH, stage.HEIGHT).paint(colour(k, 0)))
+        .Background => stage.put(mut out, mut n, stage.rect(0.0, 0.0, stage.WIDTH, stage.HEIGHT).paint(colour(inks, k, 0)))
         _ => ()
     }
     n

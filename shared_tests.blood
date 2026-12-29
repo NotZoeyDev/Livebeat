@@ -259,8 +259,13 @@ test "all panels lay out without faults, in a full and a small window" {
     for (w, h) in [(1480.0f32, 860.0f32), (1080.0, 700.0)] {
         let scene = ui.Scene.open<Msg>(1024, w, h)
         let shell = ui.FakeShell {}
-        for step in 0u64..8 {
-            d.act(.Panel { place: if step > 5 { 1 } else { 2 + step / 3 } })
+        for step in 0u64..14 {
+            d.act(.Panel { place: if step > 11 { 5 } else if step > 7 { 4 } else if step > 5 { 1 } else { 2 + step / 3 } })
+            if step == 9 { d.act(.TakeSnapshot); d.act(.TakeSnapshot) }
+            if step == 10 { d.act(.LearnSnapshot { id: d.graph.snapshots[0].id }); d.act(.Morphing) }
+            if step == 11 { d.graph.snapshots[0].control = "midi 1 note 4"; d.act(.TypeMorph { text: "nothing" }) }
+            if step == 12 { d.act(.Morphing); d.act(.PaletteOn) }
+            if step == 13 { d.act(.PickInk { place: 3 }); d.act(.TypeInk { text: "#12" }) }
             if step == 7 { d.act(.Style { place: 1 }) }
             if step == 1 { d.act(.OpenGoals { id: first }) }
             if step == 2 { d.act(.TypeRule { id: first, text: "drop >" }) }

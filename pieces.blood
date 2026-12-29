@@ -16,7 +16,7 @@ priv const FLASH: f32 = 0.25
 
 /// Paints piece `i` of `count`. `k`: hue, spread, colour, light, move, amount, flash. `at` is how far the
 /// flash has run, 0 to 1.
-pub fn painted(s: stage.Shape, k: [f32], look: u64, order: u64, at: f32, i: u64, count: u64, seed: u32) -> stage.Shape {
+pub fn painted(inks: Inks, s: stage.Shape, k: [f32], look: u64, order: u64, at: f32, i: u64, count: u64, seed: u32) -> stage.Shape {
     let rank = rank_in(order, i, count, seed)
     let share = match look {
         // There and back again, so nothing jumps when the colours move.
@@ -24,7 +24,7 @@ pub fn painted(s: stage.Shape, k: [f32], look: u64, order: u64, at: f32, i: u64,
         1 => std.f32.floor(std.f32.rem_euclid(i.to_f32() + std.f32.floor(k[4]), 2.0))
         _ => stage.random(i.to_u32() + 512 * std.f32.floor(std.f32.rem_euclid(k[4], 4096.0)).to_u32(), 700 + seed)
     }
-    let own = stage.Color { a: s.color.a, ..stage.oklch(k[3], k[2] * 0.32, k[0] + k[1] * share) }
+    let own = stage.Color { a: s.color.a, ..inks.paint(k[3], k[2] * 0.32, k[0] + k[1] * share) }
     let near = 1.0 - (at * (1.0 + 2.0 * FLASH) - FLASH - rank).abs() / FLASH
     let white = stage.Color { r: 1.3, g: 1.3, b: 1.3, a: s.color.a }
     s.paint(s.color.mix(own, k[5]).mix(white, std.f32.clamp(near, 0.0, 1.0) * k[6]))

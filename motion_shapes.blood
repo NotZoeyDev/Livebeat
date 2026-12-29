@@ -13,13 +13,13 @@ priv fn turn_of(t: f32, rank: f32, wide: f32) -> f32 { std.f32.clamp((t - (1.0 -
 
 /// Draws a design `t` of the way through, 0 to 1. `k`: beats, trigger, count, size, thickness, spread, then x, y,
 /// turn, opacity, hue, colour, light. Played `once`, what would otherwise always be there comes and goes.
-pub fn draw_motion(k: [f32], design: u64, t: f32, once: bool, seed: u32, mut out: [stage.Shape]) -> u64 {
+pub fn draw_motion(inks: Inks, k: [f32], design: u64, t: f32, once: bool, seed: u32, mut out: [stage.Shape]) -> u64 {
     let n: u64 = 0
     if once && t >= 1.0 { return 0 }
     let count = std.num.max<u64>(k[2].to_u64(), 1)
     let (many, size, thick) = (count.to_f32(), k[3], k[4])
     let shown = if once { std.f32.clamp(std.f32.min(t, 1.0 - t) * 8.0, 0.0, 1.0) } else { 1.0 }
-    if design == 3 { return ripple(k, t, shown, count, mut out) }
+    if design == 3 { return ripple(inks, k, t, shown, count, mut out) }
     for i in 0..count {
         let nth = i.to_f32()
         let (rank, lane, odd) = (nth / many, i.to_u32(), i % 2 == 1)
@@ -68,13 +68,13 @@ pub fn draw_motion(k: [f32], design: u64, t: f32, once: bool, seed: u32, mut out
             }
             _ => .Some(stage.polygon(0.0, 0.0, size * (nth + 1.0) / many, 4.0).outline(std.f32.min(thick, size / many * 0.6)).turn((stage.ease_in_out(turn_of(t, rank, 0.55)) + 0.5) * stage.TAU * 0.25).fade(shown))
         }
-        if piece is .Some(s) { stage.put(mut out, mut n, finished(s, k, rank)) }
+        if piece is .Some(s) { stage.put(mut out, mut n, finished(inks, s, k, rank)) }
     }
     n
 }
 
 /// A field of dots with a wave running outwards through it.
-priv fn ripple(k: [f32], t: f32, shown: f32, count: u64, mut out: [stage.Shape]) -> u64 {
+priv fn ripple(inks: Inks, k: [f32], t: f32, shown: f32, count: u64, mut out: [stage.Shape]) -> u64 {
     let n: u64 = 0
     let across = std.num.min<u64>(count, 32)
     let gap = k[3] * 2.0 / across.to_f32()
@@ -83,14 +83,14 @@ priv fn ripple(k: [f32], t: f32, shown: f32, count: u64, mut out: [stage.Shape])
             let (x, y) = ((column.to_f32() + 0.5) * gap - k[3], k[3] - (row.to_f32() + 0.5) * gap)
             let far = std.f32.sqrt(x * x + y * y) / std.f32.max(k[3], 1.0)
             let wave = stage.swing(std.f32.fract(t - far * 0.7 + 2.0))
-            stage.put(mut out, mut n, finished(stage.disc(x, y, gap * (0.1 + 0.36 * wave * wave)).fade(shown), k, far * 0.7))
+            stage.put(mut out, mut n, finished(inks, stage.disc(x, y, gap * (0.1 + 0.36 * wave * wave)).fade(shown), k, far * 0.7))
         }
     }
     n
 }
 
 /// In its colour and place.
-priv fn finished(s: stage.Shape, k: [f32], rank: f32) -> stage.Shape {
-    let painted = s.paint(stage.Color { a: s.color.a, ..stage.oklch(k[12], k[11] * 0.32, k[10] + k[5] * rank) })
+priv fn finished(inks: Inks, s: stage.Shape, k: [f32], rank: f32) -> stage.Shape {
+    let painted = s.paint(stage.Color { a: s.color.a, ..inks.paint(k[12], k[11] * 0.32, k[10] + k[5] * rank) })
     painted.place(k[6], k[7], 1.0, k[8] * stage.TAU).fade(k[9])
 }

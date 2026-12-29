@@ -266,11 +266,41 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
                 d.graph.transition.seconds = s
             }
         }
+        "snapshot" => {
+            let scene = if c.scene.is_null() { d.graph.scene } else { d.meant_scene(c.scene, labels)? }
+            let name = c.text.trim()
+            for s in d.graph.snapshots_of(scene) { if !name.is_empty() && s.name.lower() == name.lower() { d.graph.retake_snapshot(s.id); return } }
+            if d.graph.snapshots.len() >= MOST_SNAPSHOTS { refuse("a project holds $MOST_SNAPSHOTS snapshots")? }
+            let _ = d.graph.take_snapshot(scene, name)
+        }
+        "recall" | "remove_snapshot" => {
+            let scene = if c.scene.is_null() { d.graph.scene } else { d.meant_scene(c.scene, labels)? }
+            let all = d.graph.snapshots_of(scene)
+            let .Some(i) = all.find_index({ s => s.name.lower() == c.text.trim().lower() }) else { fail GraphError { message: "that scene has no snapshot \"${c.text}\"; it has ${if all.is_empty() { "none" } else { std.text.join([s.name.clone() for s in all], ", ") }}" } }
+            let id = all[i].id
+            if c.action == "recall" { d.recall(id) } else { d.graph.snapshots.retain { s => s.id != id } }
+        }
+        "morph" => {
+            let scene = if c.scene.is_null() { d.graph.scene } else { d.meant_scene(c.scene, labels)? }
+            let formula = (c.formula ?? "").trim()
+            let _ = d.graph.parse(if formula.is_empty() { "0" } else { formula }) catch { FormulaError { message } => fail GraphError { message: "the formula \"$formula\": $message" } }
+            if d.graph.scene_at(scene) is .Some(i) { d.graph.scenes[i].morph = formula }
+        }
+        "palette" => {
+            let text = c.text.trim().lower()
+            let inks = inks_in(text)
+            let ready: Option<u64> = .None
+            for i in 0..PALETTES.len { if PALETTES[i].0 == text { ready = .Some(i) } }
+            if text == "off" { d.graph.palette.on = false }
+            else if ready is .Some(i) { d.graph.palette = Palette { on: true, inks: preset(i) } }
+            else if inks.len() == INKS { d.graph.palette = Palette { on: true, inks: move inks } }
+            else { refuse("a palette is off, $INKS web colours such as #ff2d95, or one of ${std.text.join([PALETTES[i].0.clone() for i in 0..PALETTES.len], ", ")}")? }
+        }
         "auto" => {
             if c.text != "on" && c.text != "off" { refuse("auto takes the text on or off")? }
             d.graph.auto = c.text == "on"
         }
-        _ => refuse("\"${c.action}\" is not an action; use add, remove, move, knob, word, connect, disconnect, group, ungroup, show_on_group, hide_on_group, add_scene, scene, remove_scene, shared, remove_shared, rule, remove_rule, transition or auto")?
+        _ => refuse("\"${c.action}\" is not an action; use add, remove, move, knob, word, connect, disconnect, group, ungroup, show_on_group, hide_on_group, add_scene, scene, remove_scene, shared, remove_shared, rule, remove_rule, transition, snapshot, recall, remove_snapshot, morph, palette or auto")?
     }
 }
 
@@ -316,10 +346,14 @@ pub fn Desk.describe(d: Desk) -> str {
     if !d.building.is_empty() { out = "${out}Still building: ${std.text.join(d.building, ", ")}\n" }
     for i in 0..d.graph.shared.len() { let s = d.graph.shared[i]; out = "${out}Shared value ${s.name} = ${s.formula}${if s.control.is_empty() { "" } else { " with x from ${s.control}" }}, now ${fixed(d.shared[i].to_f64(), 2)}\n" }
     out = "${out}Scenes change with the transition ${d.graph.transition.style}${if d.graph.transition.style == "cut" { "" } else { " over ${short(d.graph.transition.seconds, 1)} s" }}\n"
+    if d.graph.palette.on { out = "${out}The palette is on: ${std.text.join([k.hex() for k in d.graph.palette.inks], ", ")}. A node's hue picks from it: 0, 0.2, 0.4, 0.6 and 0.8\n" }
     if !d.graph.rules.is_empty() { out = "${out}Rules that change scenes are ${if d.graph.auto { "ON" } else { "off" }}:\n" }
     for r in d.graph.rules { out = "$out  #${r.id} in ${if r.scene is .Some(id) { d.graph.scene_name(id) } else { "any scene" }}, when ${r.formula}: show ${if scene_in(r.to) is .Some(_) { d.graph.goal_name(r.to) } else { r.to }}\n" }
     for s in d.graph.scenes {
-        out = "$out\n=== Scene \"${s.name}\" (#${s.id})${if s.id == d.live { ", ON SCREEN" } else { "" }}${if d.cue() == .Some(s.id) { ", IN THE CUE and on the user's canvas" } else { "" }}${if s.control.is_empty() { "" } else { ", shown by ${s.control}" }} ===\n${d.describe_scene(s.id)}"
+        out = "$out\n=== Scene \"${s.name}\" (#${s.id})${if s.id == d.live { ", ON SCREEN" } else { "" }}${if d.cue() == .Some(s.id) { ", IN THE CUE and on the user's canvas" } else { "" }}${if s.control.is_empty() { "" } else { ", shown by ${s.control}" }} ===\n"
+        let shots = d.graph.snapshots_of(s.id)
+        if !shots.is_empty() { out = "${out}Snapshots: ${std.text.join([q.name.clone() for q in shots], ", ")}${if s.morph.is_empty() { "" } else { "; the morph ${s.morph} leads between them, not the knobs" }}\n" }
+        out = "$out${d.describe_scene(s.id)}"
     }
     out
 }

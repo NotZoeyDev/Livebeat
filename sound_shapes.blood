@@ -15,7 +15,7 @@ priv fn along(list: [f32], at: f32) -> f32 {
 }
 
 /// `k`: bars, height, width, radius, thickness, rainbow, then x, y, turn, opacity, hue, colour, light.
-pub fn draw_spectrum(k: [f32], ring: bool, sound: [f32], mut out: [stage.Shape]) -> u64 {
+pub fn draw_spectrum(inks: Inks, k: [f32], ring: bool, sound: [f32], mut out: [stage.Shape]) -> u64 {
     let n: u64 = 0
     let bars = k[0].to_u64()
     let count = bars.to_f32()
@@ -32,17 +32,17 @@ pub fn draw_spectrum(k: [f32], ring: bool, sound: [f32], mut out: [stage.Shape])
             let far = k[3] + tall * 0.5
             stage.rect(far * cs, far * sn, tall, wide).turn(angle)
         } else { stage.rect((at - 0.5) * k[2], tall * 0.5, wide, tall) }
-        let color = stage.oklch(k[12], k[11] * 0.32, k[10] + k[5] * pitch)
+        let color = inks.paint(k[12], k[11] * 0.32, k[10] + k[5] * pitch)
         stage.put(mut out, mut n, bar.round(wide * 0.3).paint(color).fade(k[9]).place(k[6], k[7], 1.0, k[8] * stage.TAU))
     }
     n
 }
 
 /// `k`: height, width, radius, thickness, halo, then x, y, turn, opacity, hue, colour, light.
-pub fn draw_waveform(k: [f32], ring: bool, sound: [f32], mut out: [stage.Shape]) -> u64 {
+pub fn draw_waveform(inks: Inks, k: [f32], ring: bool, sound: [f32], mut out: [stage.Shape]) -> u64 {
     let n: u64 = 0
     let wave = sound[BARS..SOUND]
-    let color = stage.oklch(k[11], k[10] * 0.32, k[9])
+    let color = inks.paint(k[11], k[10] * 0.32, k[9])
     let before = (0.0f32, 0.0f32)
     let points: u64 = 128
     for i in 0..points + 1 {

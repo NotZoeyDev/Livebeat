@@ -1,0 +1,90 @@
+/// Snapshots: all knobs of a scene as they were at one moment, to go back to with a click or a pad, or to
+/// morph between with a fader or formula. Only knobs; the nodes, cables and other settings are those of the scene.
+namespace livebeat
+
+/// The knobs of one node that differed from its kind's own.
+@derive(std.Json, Eq)
+pub struct Held { pub node: u64, pub knobs: Vec<Setting> = [] }
+
+@derive(std.Json, Eq)
+pub struct Snapshot {
+    pub id: u64
+    pub scene: u64
+    pub name: str
+    /// The MIDI or OSC control that shows it.
+    pub control: str = ""
+    pub nodes: Vec<Held> = []
+}
+
+pub const MOST_SNAPSHOTS: u64 = 64
+
+pub fn Graph.snapshot_at(g: Graph, id: u64) -> Option<u64> { g.snapshots.find_index { s => s.id == id } }
+
+/// Those of a scene, in their order.
+pub fn Graph.snapshots_of(g: Graph, scene: u64) -> Vec<Snapshot> { [s.clone() for s in g.snapshots if s.scene == scene] }
+
+priv fn Graph.held(g: Graph, scene: u64) -> Vec<Held> { [Held { node: n.id, knobs: n.knobs.clone() } for n in g.nodes if n.scene == scene && n.kind != AUDIO_IN] }
+
+/// Keeps the knobs of a scene as they are now, and returns the id.
+pub fn Graph.take_snapshot(mut g: Graph, scene: u64, name: str) -> u64 {
+    let id = g.next_id
+    g.next_id += 1
+    let title = if name.trim().is_empty() { "Snapshot ${g.snapshots_of(scene).len() + 1}" } else { name.trim() }
+    let nodes = g.held(scene)
+    g.snapshots.push(Snapshot { id, scene, name: title, nodes: move nodes })
+    id
+}
+
+/// Puts what the scene has now in its place.
+pub fn Graph.retake_snapshot(mut g: Graph, id: u64) {
+    let .Some(i) = g.snapshot_at(id) else { return }
+    g.snapshots[i].nodes = g.held(g.snapshots[i].scene)
+}
+
+/// Sets the knobs as they were. A node that came later stays as it is.
+pub fn Graph.recall(mut g: Graph, id: u64) {
+    let .Some(i) = g.snapshot_at(id) else { return }
+    for h in g.snapshots[i].nodes.clone() { if g.at(h.node) is .Some(n) { g.nodes[n].knobs = h.knobs.clone() } }
+}
+
+/// Whether the knobs are as in the snapshot now.
+pub fn Graph.shows_snapshot(g: Graph, s: Snapshot) -> bool {
+    s.nodes.all { h => if g.at(h.node) is .Some(n) { same_settings(g.nodes[n].knobs, h.knobs) } else { true } }
+}
+
+priv fn same_settings(a: Vec<Setting>, b: Vec<Setting>) -> bool { a.len() == b.len() && a.all { s => setting_in(b, s.name) == .Some(s.value.clone()) } }
+
+/// Lets go of scenes and nodes that are gone.
+pub fn Graph.mend_snapshots(mut g: Graph) {
+    if g.snapshots.is_empty() { return }
+    let scenes = [s.id for s in g.scenes]
+    let nodes = [n.id for n in g.nodes]
+    g.snapshots.retain { s => scenes.contains(s.scene) }
+    for i in 0..g.snapshots.len() { g.snapshots[i].nodes.retain { h => nodes.contains(h.node) } }
+}
+
+/// Gives the copy of a scene the snapshots of the first, `ids` being its nodes and their copies.
+pub fn Graph.copy_snapshots(mut g: Graph, from: u64, to: u64, ids: [(u64, u64)]) {
+    for s in g.snapshots_of(from) {
+        if g.snapshots.len() >= MOST_SNAPSHOTS { return }
+        let nodes: Vec<Held> = []
+        for h in s.nodes { for (was, now) in ids { if was == h.node { nodes.push(Held { node: now, knobs: h.knobs.clone() }) } } }
+        // One pad for both would do as well, as only the scene on screen listens.
+        g.snapshots.push(Snapshot { id: g.next_id, scene: to, name: s.name.clone(), control: s.control.clone(), nodes: move nodes })
+        g.next_id += 1
+    }
+}
+
+/// The formulas of node `n` in each snapshot its scene morphs between, in the order of its knobs. One from before
+/// the node has none.
+pub fn Graph.looks_of(g: Graph, n: Node, kind: Kind) -> Vec<Vec<Formula>> {
+    let .Some(i) = g.scene_at(n.scene) else { return [] }
+    let all: Vec<Vec<Formula>> = []
+    if g.scenes[i].morph.is_empty() { return all }
+    for s in g.snapshots_of(n.scene) {
+        let look: Vec<Formula> = []
+        for h in s.nodes { if h.node == n.id { for k in kind.knobs { look.push(g.parse(setting_in(h.knobs, k.name) ?? k.start.clone()) ?? Formula.zero()) } } }
+        all.push(move look)
+    }
+    all
+}

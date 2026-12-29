@@ -104,6 +104,13 @@ pub struct Cue {
     priv down: bool = true
 }
 
+/// The control of a snapshot, which only counts while its scene is on screen.
+@derive(Copy)
+pub struct Pad { priv id: u64, priv scene: u64, priv place: u64, priv over: f32, priv down: bool }
+
+/// Where between its snapshots a scene is.
+pub struct Morph { priv scene: u64, priv formula: Formula, priv place: Option<u64>, priv value: f32 }
+
 /// How long something lasts already: when it started, in the music's seconds and beats.
 @derive(Copy)
 priv struct Since { time: f32 = 0.0, beat: f32 = 0.0 }
@@ -126,6 +133,11 @@ pub struct Step {
     priv scene: u64
     priv job: Job
     priv formulas: Vec<Formula>
+    /// What each knob said before the last snapshot, while it glides from there.
+    priv from: Vec<Formula>
+    priv glides_on: Vec<bool>
+    /// The formulas of every snapshot its scene morphs between.
+    priv looks: Vec<Vec<Formula>>
     priv lows: Vec<f32>
     priv highs: Vec<f32>
     priv wires: Vec<Option<Wire>>
@@ -205,6 +217,17 @@ pub struct Player {
     priv commons: Vec<Common>
     /// The shared values of this frame.
     pub shared: [f32; 32]
+    priv pads: Vec<Pad>
+    /// The snapshot a pad asked for.
+    priv looked: Option<u64>
+    priv morphs: Vec<Morph>
+    /// The seconds the next change of the steps glides, then how long the present one takes and has taken.
+    priv glide_next: f32
+    priv glide: f32
+    priv glided: f32
+    /// The palette now, and the one it goes over to.
+    priv inks: Inks
+    priv inks_goal: Inks
     priv movers: Vec<Mover>
     priv auto: bool
     /// When the rules were last changed or switched on. Unset until the next frame.
@@ -241,7 +264,7 @@ pub struct Trouble { pub node: u64, pub message: str }
 
 pub fn Player.new() -> Player {
     Player {
-        steps: [], cues: [], scene: 0, left: 0, came: 0.0, fade: 0.0, style: 0, turned: false, next_fade: 0.0, next_style: 0, asked: .None, since: Since {}, left_since: Since {}, is_new: true, prior: 0, commons: [], shared: [0.0; 32], movers: [], auto: false, ruled: Since {}, is_ruled: false, moves: 0, cue: .None, cue_drawn: false, rest: 0, rested: 0, trial: TRIAL, arena: Vec.filled(stage.MAX_SHAPES, stage.Shape {}), used: 0
+        steps: [], cues: [], scene: 0, left: 0, came: 0.0, fade: 0.0, style: 0, turned: false, next_fade: 0.0, next_style: 0, asked: .None, since: Since {}, left_since: Since {}, is_new: true, prior: 0, commons: [], shared: [0.0; 32], pads: [], looked: .None, morphs: [], glide_next: 0.0, glide: 0.0, glided: 0.0, inks: Inks {}, inks_goal: Inks {}, movers: [], auto: false, ruled: Since {}, is_ruled: false, moves: 0, cue: .None, cue_drawn: false, rest: 0, rested: 0, trial: TRIAL, arena: Vec.filled(stage.MAX_SHAPES, stage.Shape {}), used: 0
         passes: Vec.filled(MAX_PASSES, Pass { kind: .Finish }), pass_count: 0, frame: 0, controls: Vec.filled(CONTROLS, 0.0f32), taken: Vec.filled(SLOTS, false), clouds: [false; 8], crowded: false, sound: Vec.filled(SOUND, 0.0f32)
     }
 }
@@ -258,7 +281,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
             continue
         }
         let s = Step {
-            id, scene: n.scene, job: kind.job, formulas: [], lows: [k.low for k in kind.knobs], highs: [k.high for k in kind.knobs], wires: [], drawings: []
+            id, scene: n.scene, job: kind.job, formulas: [], from: [Formula.zero() for _ in kind.knobs], glides_on: Vec.filled(kind.knobs.len(), false), looks: g.looks_of(n, kind), lows: [k.low for k in kind.knobs], highs: [k.high for k in kind.knobs], wires: [], drawings: []
             lines: [], face: Typeface {}, tracks: [0; 4], curve: [], modes: [], glides: if kind.job == .Push { Vec.filled(MOST_GLIDES, Glide {}) } else { [] }, track: if kind.job == .Follow { Track.ready() } else { Track {} }, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
             values: Vec.filled(kind.knobs.len(), 0.0f32), numbers: Vec.filled(kind.numbers.len(), 0.0f32), drawn: Range { first: 0, count: 0 }
         }
@@ -359,6 +382,27 @@ pub fn commons_of(g: Graph) -> Vec<Common> needs { Renderer } {
     for s in g.shared {
         let place = if s.control.is_empty() { NONE } else { Renderer.control(s.control) }
         all.push(Common { id: s.id, formula: g.parse(s.formula) ?? Formula.zero(), place: if place < CONTROLS { .Some(place) } else { .None } })
+    }
+    all
+}
+
+/// The controls of the snapshots.
+pub fn pads_of(g: Graph) -> Vec<Pad> needs { Renderer } {
+    let all: Vec<Pad> = []
+    for s in g.snapshots {
+        if s.control.is_empty() { continue }
+        let place = Renderer.control(s.control)
+        if place < CONTROLS { all.push(Pad { id: s.id, scene: s.scene, place, over: if s.control.contains(" note ") { 0.0 } else { 0.5 }, down: true }) }
+    }
+    all
+}
+
+pub fn morphs_of(g: Graph) -> Vec<Morph> needs { Renderer } {
+    let all: Vec<Morph> = []
+    for s in g.scenes {
+        if s.morph.is_empty() { continue }
+        let place = if s.morph_control.is_empty() { NONE } else { Renderer.control(s.morph_control) }
+        all.push(Morph { scene: s.id, formula: g.parse(s.morph) ?? Formula.zero(), place: if place < CONTROLS { .Some(place) } else { .None }, value: 0.0 })
     }
     all
 }
@@ -532,6 +576,8 @@ priv fn next_input(drawings: Vec<Option<u64>>, now: u64, seed: Option<u32>) -> u
 /// Replaces the running graph, keeping what its trails and switches remember. A file that cannot be
 /// read, as while its path is being typed, leaves the one before in place.
 pub fn Player.adopt(mut s: Player, move steps: Vec<Step>) {
+    let gliding = s.glide > 0.0 && s.glided < s.glide
+    let starts = s.glide_next > 0.0
     for i in 0..steps.len() {
         for old in s.steps {
             if old.id == steps[i].id && old.job == steps[i].job {
@@ -554,7 +600,21 @@ pub fn Player.adopt(mut s: Player, move steps: Vec<Step>) {
                 steps[i].cloud = old.cloud
                 // Another count starts from its own beginning.
                 if old.count != steps[i].count { steps[i].memory.tally = Tally {} }
-                for k in 0..std.num.min<u64>(steps[i].formulas.len(), old.formulas.len()) { steps[i].formulas[k].resume(old.formulas[k]) }
+                for k in 0..std.num.min<u64>(steps[i].formulas.len(), old.formulas.len()) {
+                    if starts && old.formulas[k].text != steps[i].formulas[k].text {
+                        // From a knob halfway there, the one place that does not jump is where it is.
+                        steps[i].from[k] = if gliding && old.glides_on[k] { Formula.fixed(old.values[k]) } else { old.formulas[k].clone() }
+                        steps[i].glides_on[k] = true
+                    } else if gliding && old.glides_on[k] {
+                        // With a new start the old one would run again from the beginning.
+                        steps[i].from[k] = if starts { Formula.fixed(old.values[k]) } else { old.from[k].clone() }
+                        steps[i].glides_on[k] = true
+                    }
+                    steps[i].formulas[k].resume(old.formulas[k])
+                }
+                for a in 0..std.num.min<u64>(steps[i].looks.len(), old.looks.len()) {
+                    for k in 0..std.num.min<u64>(steps[i].looks[a].len(), old.looks[a].len()) { steps[i].looks[a][k].resume(old.looks[a][k]) }
+                }
                 steps[i].maths.resume(old.maths)
             }
             if old.id == steps[i].id && old.job == steps[i].job && old.job is .Image | .Folder | .Video | .Shader | .Model && steps[i].slot == NONE {
@@ -562,6 +622,11 @@ pub fn Player.adopt(mut s: Player, move steps: Vec<Step>) {
                 steps[i].aspect = old.aspect
             }
         }
+    }
+    if starts {
+        s.glide = s.glide_next
+        s.glided = 0.0
+        s.glide_next = 0.0
     }
     for t in 0..SLOTS { s.taken[t] = false }
     for c in 0..CLOUDS { s.clouds[c] = false }
@@ -583,6 +648,65 @@ pub fn Player.set_cues(mut s: Player, move cues: Vec<Cue>) {
     for i in 0..cues.len() { for old in s.cues { if old.id == cues[i].id && old.place == cues[i].place { cues[i].down = old.down } } }
     s.cues = move cues
     if s.cue_of(s.left) is .None { s.left = s.scene }
+}
+
+/// The knobs that the next steps change glide there, over this many seconds.
+pub fn Player.glide_over(mut s: Player, seconds: f32) { s.glide_next = seconds }
+
+/// Replaces the controls of the snapshots, the morphs and the palette. A `fresh` show starts in its colours.
+pub fn Player.set_looks(mut s: Player, move pads: Vec<Pad>, move morphs: Vec<Morph>, inks: Inks, fresh: bool) {
+    for i in 0..pads.len() { for old in s.pads { if old.id == pads[i].id && old.place == pads[i].place { pads[i].down = old.down } } }
+    s.pads = move pads
+    for i in 0..morphs.len() { for old in s.morphs { if old.scene == morphs[i].scene { morphs[i].value = old.value; morphs[i].formula.resume(old.formula) } } }
+    s.morphs = move morphs
+    s.inks_goal = inks
+    if fresh { s.inks = inks }
+}
+
+/// The snapshot a pad asked for since the last time.
+pub fn Player.take_looked(mut s: Player) -> Option<u64> { let asked = s.looked; s.looked = .None; asked }
+
+/// Where between its snapshots a scene is, 0 to 1.
+pub fn Player.morph_of(s: Player, scene: u64) -> f32 {
+    for m in s.morphs { if m.scene == scene { return m.value } }
+    0.0
+}
+
+/// Sees which pads were pressed, and works out the morphs and the palette.
+priv fn look_around(mut s: Player, signals: [f32; 50], seconds: f32) {
+    for i in 0..s.pads.len() {
+        let down = s.controls[s.pads[i].place] > s.pads[i].over
+        if down && !s.pads[i].down && s.pads[i].scene == s.scene { s.looked = .Some(s.pads[i].id) }
+        s.pads[i].down = down
+    }
+    let heard = signals
+    for i in 0..s.morphs.len() {
+        heard[X] = if s.morphs[i].place is .Some(place) { s.controls[place] } else { 0.0 }
+        let value = s.morphs[i].formula.value(heard, seconds)
+        s.morphs[i].value = if value.is_finite() { std.f32.clamp(value, 0.0, 1.0) } else { 0.0 }
+    }
+    s.inks.toward(s.inks_goal, seconds)
+    s.glided = std.f32.min(s.glided + seconds, s.glide)
+}
+
+/// Between which two snapshots a step is, and how far. None when its knobs lead.
+priv fn Player.between(s: Player, i: u64) -> Option<(u64, u64, f32)> {
+    let count = s.steps[i].looks.len()
+    if count == 0 { return .None }
+    for m in s.morphs {
+        if m.scene != s.steps[i].scene { continue }
+        let place = m.value * (count - 1).to_f32()
+        let a = std.num.min<u64>(place.to_u64(), count - 1)
+        return .Some((a, std.num.min<u64>(a + 1, count - 1), place - a.to_f32()))
+    }
+    .None
+}
+
+priv fn tamed(value: f32, low: f32, high: f32) -> f32 { if value.is_finite() { std.f32.max(low, std.f32.min(value, high)) } else { low } }
+
+/// What knob `k` says in one of the snapshots, or `now` if that is from before the node.
+priv fn look_value(mut t: Step, a: u64, k: u64, now: f32, heard: [f32; 50], seconds: f32) -> f32 {
+    if k < t.looks[a].len() { tamed(t.looks[a][k].value(heard, seconds), t.lows[k], t.highs[k]) } else { now }
 }
 
 /// Replaces the shared values, keeping what their formulas remember. Goes together with the steps, which
@@ -782,6 +906,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
     signals[SCENE_TIME] = now.time - s.since.time
     share(mut s, mut signals, seconds)
     follow_rules(mut s, signals, now, seconds)
+    look_around(mut s, signals, seconds)
     let leaving = signals
     leaving[SCENE_BEATS] = std.f32.max(now.beat - s.left_since.beat, 0.0)
     leaving[SCENE_TIME] = std.f32.max(now.time - s.left_since.time, 0.0)
@@ -865,15 +990,22 @@ priv fn add_pass(mut s: Player, pass: Pass) {
 /// Works out a step's knobs and the numbers it gives.
 priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 50], seconds: f32) needs { Renderer } {
     let heard = signals
+    let between = s.between(i)
+    let done = if s.glide > 0.0 { stage.ease_in_out(s.glided / s.glide) } else { 1.0 }
     for k in 0..s.steps[i].values.len() {
         heard[X] = match s.steps[i].wires[k] {
             .Some(.Number { step, number }) => s.steps[step].numbers[number]
             .Some(.Control { place }) => s.controls[place]
             .None => 0.0
         }
-        let value = s.steps[i].formulas[k].value(heard, seconds)
         let (low, high) = (s.steps[i].lows[k], s.steps[i].highs[k])
-        s.steps[i].values[k] = if value.is_finite() { std.f32.max(low, std.f32.min(value, high)) } else { low }
+        let value = tamed(s.steps[i].formulas[k].value(heard, seconds), low, high)
+        if done < 1.0 && s.steps[i].glides_on[k] { value = stage.mix(tamed(s.steps[i].from[k].value(heard, seconds), low, high), value, done) }
+        if between is .Some((a, b, t)) {
+            let one = look_value(mut s.steps[i], a, k, value, heard, seconds)
+            value = if a == b || t <= 0.0 { one } else { stage.mix(one, look_value(mut s.steps[i], b, k, value, heard, seconds), t) }
+        }
+        s.steps[i].values[k] = value
     }
     let job = s.steps[i].job
     let last = s.steps[i].values.len()
@@ -938,6 +1070,8 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
         .Custom { handle } => {
             let source = if s.steps[i].drawings.is_empty() { Range { first: 0, count: 0 } } else { incoming(s, i, 0) }
             s.used += Renderer.node_draw(handle, music, s.steps[i].values.view_of()[0..s.steps[i].values.len() - 1], mut s.arena, source.first, source.count, first)
+            // One that changes a drawing passes on colours that are of the palette already.
+            if s.steps[i].drawings.is_empty() && s.inks.on > 0.0 { for j in first..s.used { s.arena[j].color = s.inks.recolour(s.arena[j].color) } }
         }
         .Move => {
             let source = incoming(s, i, 0)
@@ -963,7 +1097,7 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
             let source = incoming(s, i, 0)
             let (picks, at, seed) = (s.steps[i].picks, s.steps[i].memory.stand.at, s.steps[i].id.to_u32() % 1000)
             for j in 0..source.count {
-                let shape = painted(s.arena[source.first + j], s.steps[i].values, picks[0], picks[1], at, j, source.count, seed)
+                let shape = painted(s.inks, s.arena[source.first + j], s.steps[i].values, picks[0], picks[1], at, j, source.count, seed)
                 put(mut s, shape)
             }
         }
@@ -1071,12 +1205,12 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
         .Text => {
             let (turn, room) = (s.steps[i].memory.turn, s.arena.len())
             let wording = Wording { now: turn.now, before: turn.before, changes: turn.changes, since: s.steps[i].memory.since, effect: s.steps[i].picks[1] }
-            s.used += draw_text(s.steps[i].values, s.steps[i].face, s.steps[i].lines, wording, music.beat, mut s.arena.items.slice_mut(first, room))
+            s.used += draw_text(s.inks, s.steps[i].values, s.steps[i].face, s.steps[i].lines, wording, music.beat, mut s.arena.items.slice_mut(first, room))
         }
         .Moving => {
             let (once, room) = (s.steps[i].picks[1] == 1, s.arena.len())
             let t = if once { s.steps[i].memory.stand.at } else { stage.loop_phase(music, s.steps[i].values[0]) }
-            s.used += draw_motion(s.steps[i].values, s.steps[i].picks[0], t, once, s.steps[i].id.to_u32() % 1000, mut s.arena.items.slice_mut(first, room))
+            s.used += draw_motion(s.inks, s.steps[i].values, s.steps[i].picks[0], t, once, s.steps[i].id.to_u32() % 1000, mut s.arena.items.slice_mut(first, room))
         }
         .Repeat => {
             let source = incoming(s, i, 0)
@@ -1110,7 +1244,7 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
         _ if job.is_effect() => run_effect(mut s, i, job, music, seconds)
         _ => {
             let room = s.arena.len()
-            s.used += draw_from_nothing(job, s.steps[i].values, s.steps[i].choice, s.sound, mut s.arena.items.slice_mut(first, room))
+            s.used += draw_from_nothing(s.inks, job, s.steps[i].values, s.steps[i].choice, s.sound, mut s.arena.items.slice_mut(first, room))
         }
     }
     s.steps[i].drawn = Range { first, count: s.used - first }
@@ -1198,6 +1332,13 @@ priv fn run_effect(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
     // One shape fades as well by itself.
     let k = [0.0f32; 8]
     for n in 0..std.num.min<u64>(s.steps[i].values.len(), 8) { k[n] = s.steps[i].values[n] }
+    if job is .Gradient | .Recolour {
+        let dyed = s.inks.dye(Dye { hue: k[0], spread: k[1], colour: k[2], light: k[3], far_light: k[4] })
+        k[0] = dyed.hue
+        k[1] = dyed.spread
+        k[2] = dyed.colour
+        if job == .Gradient { k[3] = dyed.light; k[4] = dyed.far_light }
+    }
     if job == .Opacity && shapes.count <= 1 { return pass_on(mut s, shapes, k[0]) }
     if job == .Blend { return run_blend(mut s, i, shapes, k[0]) }
     if !claim_pictures(mut s, i, if job == .Trails { 2 } else { 1 }) {
@@ -1286,6 +1427,10 @@ priv fn run_blend(mut s: Player, i: u64, first: Range, amount: f32) {
 priv fn run_particles(mut s: Player, i: u64, shapes: Range, target: u64, seconds: f32) {
     let k = [0.0f32; 11]
     for n in 0..11 { k[n] = s.steps[i].values[n] }
+    let dyed = s.inks.dye(Dye { hue: k[8], spread: 0.0, colour: k[9], light: k[10], far_light: k[10] })
+    k[8] = dyed.hue
+    k[9] = dyed.colour
+    k[10] = dyed.light
     let fed = s.steps[i].drawings[0] is .Some(_)
     let source = if fed { as_picture(mut s, shapes, GATHER) } else { 0u32 }
     let first = s.steps[i].cloud.to_u32()
@@ -1302,6 +1447,12 @@ priv fn run_particles(mut s: Player, i: u64, shapes: Range, target: u64, seconds
 priv fn run_solid(mut s: Player, i: u64, job: Job, shapes: Range, target: u64) {
     let k = [0.0f32; 14]
     for n in 0..std.num.min<u64>(s.steps[i].values.len(), 14) { k[n] = s.steps[i].values[n] }
+    let at: u64 = if job == .Tunnel { 8 } else { 10 }
+    let dyed = s.inks.dye(Dye { hue: k[at], spread: k[at + 1], colour: k[at + 2], light: k[at + 3], far_light: k[at + 3] })
+    k[at] = dyed.hue
+    k[at + 1] = dyed.spread
+    k[at + 2] = dyed.colour
+    k[at + 3] = (dyed.light + dyed.far_light) * 0.5
     let taken: f32 = if s.steps[i].drawings[0] is .Some(_) { 1.0 } else { 0.0 }
     let source = if taken > 0.0 { as_picture(mut s, shapes, GATHER) } else { 0u32 }
     if job == .Tunnel {

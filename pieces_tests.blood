@@ -48,17 +48,17 @@ test "colours keep the opacity, do not jump as they move, and the flash is gone 
     let k = [0.2f32, 0.5, 0.8, 0.7, 0.0, 1.0, 1.0]
     for look in 0..PAINTS.len {
         for i in 0u64..5 {
-            let plain = painted(s, [0.2, 0.5, 0.8, 0.7, 0.0, 1.0, 0.0], look, 0, 0.5, i, 5, 1)
+            let plain = painted(Inks {}, s, [0.2, 0.5, 0.8, 0.7, 0.0, 1.0, 0.0], look, 0, 0.5, i, 5, 1)
             assert plain.color.a == 0.5
-            assert painted(s, k, look, 0, 0.0, i, 5, 1).color == plain.color && painted(s, k, look, 0, 1.0, i, 5, 1).color == plain.color
+            assert painted(Inks {}, s, k, look, 0, 0.0, i, 5, 1).color == plain.color && painted(Inks {}, s, k, look, 0, 1.0, i, 5, 1).color == plain.color
         }
     }
-    assert painted(s, k, 0, 0, 0.5, 2, 5, 1).color.r > 1.2
-    let before = painted(s, [0.2, 0.5, 0.8, 0.7, 1.9999, 1.0, 0.0], 0, 0, 0.0, 0, 5, 1).color
-    let after = painted(s, [0.2, 0.5, 0.8, 0.7, 2.0, 1.0, 0.0], 0, 0, 0.0, 0, 5, 1).color
+    assert painted(Inks {}, s, k, 0, 0, 0.5, 2, 5, 1).color.r > 1.2
+    let before = painted(Inks {}, s, [0.2, 0.5, 0.8, 0.7, 1.9999, 1.0, 0.0], 0, 0, 0.0, 0, 5, 1).color
+    let after = painted(Inks {}, s, [0.2, 0.5, 0.8, 0.7, 2.0, 1.0, 0.0], 0, 0, 0.0, 0, 5, 1).color
     assert (before.r - after.r).abs() < 0.01 && (before.g - after.g).abs() < 0.01
     // None of the new colour leaves it as it was.
-    assert painted(s, [0.2, 0.5, 0.8, 0.7, 0.0, 0.0, 0.0], 0, 0, 0.0, 0, 5, 1).color == s.color
+    assert painted(Inks {}, s, [0.2, 0.5, 0.8, 0.7, 0.0, 0.0, 0.0], 0, 0, 0.0, 0, 5, 1).color == s.color
 }
 
 test "echoes are kept on the beat, fade, end, and never show another picture" {

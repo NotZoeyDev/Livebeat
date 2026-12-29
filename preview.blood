@@ -96,6 +96,7 @@ priv fn render(what: str, folder: str, small: bool, settings: [str])
     player.set_cues(cues_of(g))
     player.set_shared(commons_of(g))
     player.cut_to(g.scene)
+    player.set_looks(pads_of(g), morphs_of(g), g.palette.ready(), true)
     player.adopt(move steps)
     let moments: Vec<Moment> = [
         Moment { name: "quiet", energy: 0.2, drums: 0.0, drop: 0.0, offset: 0.5, breakdown: 1.0 }
