@@ -25,7 +25,7 @@ struct ViewSettings {
 struct SolidSettings {
     float hue, rainbow, colour, light, lines, look, copies, stagger, taken, pixel, arrange, posed;
     float part, part_metal, part_rough, cutoff, part_r, part_g, part_b, part_a, glow_r, glow_g, glow_b, pictures;
-    float painted, spare_a, spare_b, spare_c;
+    float painted, picture, faces, part_shown; // a 3D picture: 1 in its own colours or 2 lit, and 1 for its solid part or 2 for the rest
 };
 struct WaySettings { float travel, turn, twist, bend, sides, rings, lanes, lines; };
 struct TunnelSettings { float hue, rainbow, colour, light, taken; };
@@ -977,6 +977,11 @@ float3 facing(float3 p, ViewSettings view) {
     return around_z(around_x(around_y(p, -view.orbit * 2.0 * PI), view.tilt * 2.0 * PI), -view.roll * 2.0 * PI);
 }
 
+// And back again.
+float3 leaving(float3 p, ViewSettings view) {
+    return around_y(around_x(around_z(p, view.roll * 2.0 * PI), -view.tilt * 2.0 * PI), view.orbit * 2.0 * PI);
+}
+
 // Where copy `i` of `count` is, before spreading them out.
 float3 arranged(int how, uint i, float count) {
     float at = float(i), whole = ceil(count);
@@ -1020,8 +1025,10 @@ float3 placed(Corner c, uint i, out float3 normal) {
     float own = float(i) * 0.137 * solid_set.stagger, grown = saturate(solid_set.copies - float(i));
     float spin = (view.spin + own) * 2.0 * PI, tumble = (view.tumble + own * 0.7) * 2.0 * PI;
     float lean = view.lean * 2.0 * PI;
-    float3 at = around_z(around_x(around_y(c.at * view.size * grown, spin), tumble), lean) + arranged(int(solid_set.arrange), i, solid_set.copies) * view.spread;
+    float3 at = around_z(around_x(around_y(c.at * view.size * grown, spin), tumble), lean);
     normal = around_z(around_x(around_y(c.normal, spin), tumble), lean);
+    if (solid_set.faces > 0.5) { at = leaving(at, view); normal = leaving(normal, view); }
+    at += arranged(int(solid_set.arrange), i, solid_set.copies) * view.spread;
     return at + float3(view.x, view.y, view.z);
 }
 // A place in the room as the camera sees it.
@@ -1178,6 +1185,22 @@ float4 solid_fragment(SolidVertex i) : SV_Target {
     float2 uv = i.uv;
     // The back of a card shows its picture the right way round too.
     if (dot(normal, eye) < 0.0) { normal = -normal; uv.x = 1.0 - uv.x; }
+    if (solid_set.picture > 0.5) {
+        // For these the settings are how much it covers, the tint and the brightness. Its solid part comes first and hides what
+        // is behind it, the soft rest after.
+        
+        float4 c = source.SampleLevel(edge, uv, 0) * saturate(solid_set.lines);
+        bool is_solid = c.a > 0.95;
+        if (solid_set.taken < 0.5 || is_solid != (solid_set.part_shown < 1.5)) discard;
+        float3 ink = paint(0.75, i.hue, 1.0), color = c.rgb * solid_set.light * lerp(float3(1.0, 1.0, 1.0), ink / max(max(ink.r, max(ink.g, ink.b)), 1e-3), saturate(solid_set.colour));
+        if (solid_set.picture > 1.5) {
+            Stuff paper = {0.0, 1.0, 0.0, 0.0, 0};
+            float3 unused;
+            color *= lit_body(paper, float3(1.0, 1.0, 1.0), -i.eye, normal, eye, 0.0, unused);
+        }
+        color *= exp(-view.fog * max(i.depth - view.fog_from, 0.0));
+        return float4(color, c.a);
+    }
     // A model brings its own colours and pictures. A material from a cable goes over the rest of it.
     Stuff stuff = {view.metal, view.rough, view.glow, view.rim, int(view.made)};
     float alpha = 1.0;

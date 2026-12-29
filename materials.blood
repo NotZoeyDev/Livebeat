@@ -30,7 +30,7 @@ priv fn put_material(mut s: Player, i: u64, phase: f32) {
 
 /// Whether what is behind a body shows through it, so it has to come after that. The twin of `is_clear` in `native/viz.h`.
 priv fn is_see_through(s: Player, i: u64) -> bool {
-    if s.steps[i].picks[2] == 1 { return true }
+    if s.steps[i].job == .Board || s.steps[i].picks[2] == 1 { return true }
     let .Some(j) = material_of(s, i) else { return false }
     s.steps[j].values[3] > 0.0 || s.steps[j].picks[0] == 1 || s.steps[j].picks[0] == 3
 }

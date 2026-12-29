@@ -397,7 +397,7 @@ pub fn Desk.describe_kinds(d: Desk) -> str {
         if k.gathers { out = "$out  takes the object output of 3D nodes, 3d cameras and 3d lights: 1, 2, 3 and on, up to $MOST_INPUTS; connect without an input to use the next free one\n" }
         else if k.grows { out = "$out  takes drawings: 1, 2, 3 and on, up to $MOST_INPUTS; connect without an input to use the next free one\n" }
         else if !k.drawings.is_empty() { out = "$out  takes drawings: ${std.text.join(k.drawings, ", ")}\n" }
-        if k.job != .Output { out = "$out  gives: ${if k.job == .Eye { "camera, for a 3d scene" } else if k.job == .Lamp { "light, for a 3d scene" } else if k.job == .Material { "material, for the material input of 3d shapes and models" } else if k.job is .Solid | .Model | .Letters { "drawing, the picture by itself, and object, for a 3d scene" } else if k.draws() { "a drawing" } else { "numbers ${std.text.join(k.numbers, ", ")}" }}\n" }
+        if k.job != .Output { out = "$out  gives: ${if k.job == .Eye { "camera, for a 3d scene" } else if k.job == .Lamp { "light, for a 3d scene" } else if k.job == .Material { "material, for the material input of 3d shapes and models" } else if k.job is .Solid | .Model | .Letters | .Board { "drawing, the picture by itself, and object, for a 3d scene" } else if k.draws() { "a drawing" } else { "numbers ${std.text.join(k.numbers, ", ")}" }}\n" }
         for b in k.knobs { if b.name != SKIP { out = "$out  knob ${b.name} = ${b.start}  [${short(b.low, 3)} to ${short(b.high, 3)}] ${b.about}\n" } }
         for w in k.words {
             if w == "font" { out = "$out  word font: the name of an installed font or the path of a .ttf, .otf or .ttc file; empty is the built-in one, which only has plain English letters\n"; continue }

@@ -170,6 +170,7 @@ It is a path for other nodes too:
 | **3D scene** | One room for many shapes and models, which hide each other. See [3D scenes](#3d-scenes) |
 | **3D camera** | A camera for a 3D scene, with a movement of its own |
 | **3D light** | A sun, lamp or spot for a 3D scene. See [Lights and materials](#lights-and-materials) |
+| **3D picture** | Any drawing, video or effect in 2D, standing in a 3D scene. See [Pictures in a room](#pictures-in-a-room) |
 | **3D text** | Words with a depth, in any font. See [3D text](#3d-text) |
 | **3D material** | What 3D shapes, models and text are made of: metal, glass, a hologram and more, or your own shader |
 | **Tunnel** | A flight without end |
@@ -241,6 +242,15 @@ For one that dances in time, find out how many beats its loop has and put that i
 - PNG and JPG pictures work. Files packed with Draco, and faces that move by shape keys, do not.
 - A model may have 600,000 triangles and 256 moving parts.
 - The project remembers where the file is, so take the models along when you move it.
+
+### Pictures in a room
+
+Connect a drawing to a **3D picture**, and its **Object** to a **3D scene**. It stands there as a flat picture, see-through where the drawing is empty.
+
+- **Colours** is **Its own**, or **Lit by the scene** if lights and shadows should fall on it. It throws no shadow itself.
+- **Faces** set to **The camera** turns it towards whoever looks, wherever the camera goes. **Spin** and the others then turn it from there.
+- **Opacity**, **Brightness** and **Tint** change how it looks. With several copies and **Rainbow**, each gets another tint.
+- Solid parts hide each other wherever they cross. Glows and soft edges are sorted as a whole picture, the farthest first.
 
 ### 3D text
 

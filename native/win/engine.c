@@ -1140,6 +1140,7 @@ static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target
     set[IS_TAKEN] = (float)(pass->second & 1);
     set[PIXEL_IN_POINTS] = (float)CANVAS_HEIGHT / (float)viz.height;
     set[ARRANGED] = (float)(pass->second >> 2 & 7);
+    set_picture(set, pass->second);
     set[PAINTED] = pass->second & IS_PAINTED && viz.skin_depth ? 1 : 0;
     memcpy(frame->view + PLACE_AT, frame->more, sizeof pass->set);
     memcpy(frame->view + MATERIAL_AT, frame->more + 8, 7 * sizeof(float));
@@ -1157,7 +1158,8 @@ static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target
         if (set[PAINTED] > 0) for (uint32_t i = 0; i < 2; i++) read_picture(5 + i, &viz.skins[i]);
         const Model *model = !body->model || body->model->part_count == 0 || pass->second & IN_KNOB_COLOURS ? NULL : body->model;
         // Glass and the like after what one sees through it.
-        for (int clear = 0; clear < (model ? 2 : 1); clear++) {
+        for (int clear = 0; clear < (model || set[AS_PICTURE] > 0 ? 2 : 1); clear++) {
+            set[PART_OF_PICTURE] = (float)(clear + 1);
             const bool over = lines_only || clear;
             ID3D11DeviceContext_OMSetDepthStencilState(DC, over ? viz.all : viz.nearest, 0);
             set_state(SOLID_VERTEX, viz.fragments[SOLID], over, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

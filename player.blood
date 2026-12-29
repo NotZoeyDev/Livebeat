@@ -338,12 +338,13 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
                 _ => { if !choices.is_empty() { s.choice = place } }
             }
         }
-        if kind.job is .Image | .Folder | .Video | .Camera | .Receive | .Shader | .Solid | .Model | .Letters | .Material {
+        if kind.job is .Image | .Folder | .Video | .Camera | .Receive | .Shader | .Solid | .Model | .Letters | .Board | .Material {
             s.slot = match kind.job {
                 .Image => Renderer.image_load(word_of(n, "file"))
                 .Folder => Renderer.folder_open(id, word_of(n, "folder"))
                 .Video => Renderer.video_open(id, word_of(n, "file"))
                 .Solid => Renderer.body_make(s.picks[0].to_u32())
+                .Board => Renderer.body_make(CARD)
                 .Model => Renderer.model_load(word_of(n, "file"))
                 .Letters => standing(word_of(n, "words"), word_of(n, "font"), word_of(n, "style"))
                 .Camera => Renderer.live_open(1, word_of(n, CAMERA))
@@ -969,7 +970,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
 }
 
 /// Whether a step only shows in the room of a 3D scene.
-priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material || t.job is .Solid | .Model | .Letters && !t.flat }
+priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
 
 /// Draws the steps of the show, or all the others.
 priv fn draw_steps(mut s: Player, live: bool, music: stage.Music, seconds: f32) needs { Renderer } {
@@ -1576,7 +1577,7 @@ priv fn run_effect(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
         if s.steps[i].slot == NONE { return }
     }
     if job == .Particles { return run_particles(mut s, i, shapes, target, seconds) }
-    if job is .Solid | .Model | .Letters { return run_body(mut s, i, target, music) }
+    if job is .Solid | .Model | .Letters | .Board { return run_body(mut s, i, target, music) }
     if job == .Space { return run_room(mut s, i, target, music) }
     if job == .Tunnel { return run_tunnel(mut s, i, shapes, target) }
     let has_input = shapes.count > 0
@@ -1726,7 +1727,7 @@ pub fn Player.place_of(s: Player, id: u64) -> Option<u64> { if s.step_of(id) is 
 /// A bit for every 3D body in use.
 pub fn Player.bodies(s: Player) -> u64 {
     let places: u64 = 0
-    for t in s.steps { if t.job is .Solid | .Model | .Letters && t.slot != NONE { places |= 1u64 << t.slot } }
+    for t in s.steps { if t.job is .Solid | .Model | .Letters | .Board && t.slot != NONE { places |= 1u64 << t.slot } }
     places
 }
 

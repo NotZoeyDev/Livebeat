@@ -189,3 +189,26 @@ test "things in a room move by hand along the floor or up, but not against a for
     d.act(.OpenRoom { node: 4 })
     assert d.open_room() is .None
 }
+
+test "a 3D picture shows a drawing in its own colours, lit or not, and comes after what is solid" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = Graph {}
+        for kind in ["shape", "3d picture", "3d shape", "3d scene", "output"] { let _ = g.add(kind, 0.0, 0.0) }
+        let kinds = built_in_kinds()
+        wire(mut g, kinds, 1, DRAWING, 2, DRAWING)?
+        wire(mut g, kinds, 2, OBJECT, 4, "1")?
+        wire(mut g, kinds, 3, OBJECT, 4, "2")?
+        wire(mut g, kinds, 4, DRAWING, 5, "drawing")?
+        g.set_word(2, "colours", PICTURE_COLOURS[1])
+        g.set_word(2, "faces", PICTURE_FACES[1])
+        g.set_knob(2, "brightness", .Some("2"))
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        let (steps, _) = prepare(g, kinds)
+        for i in 0..steps.len() { if steps[i].job == .Board { steps[i].slot = 5 }; if steps[i].job == .Solid { steps[i].slot = 0 } }
+        s.adopt(move steps)
+        let bodies = [p for p in passes_of(mut s, 1.0) if p.kind == .Solid]
+        assert bodies.len() == 2 && bodies[0].first == 0 && bodies[1].first == 5 && bodies[1].second == 1 + 2 + IS_PICTURE + IS_LIT + TO_CAMERA && bodies[1].d == 2.0
+        for i in 0u64..5 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
+    }
+}

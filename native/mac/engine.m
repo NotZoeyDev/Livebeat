@@ -902,6 +902,7 @@ static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target
     set[IS_TAKEN] = (float)(pass->second & 1);
     set[PIXEL_IN_POINTS] = (float)CANVAS_HEIGHT / (float)target.height;
     set[ARRANGED] = (float)(pass->second >> 2 & 7);
+    set_picture(set, pass->second);
     set[PAINTED] = pass->second & IS_PAINTED && viz.skin_depth ? 1 : 0;
     memcpy(frame->view + PLACE_AT, frame->more, sizeof pass->set);
     memcpy(frame->view + MATERIAL_AT, frame->more + 8, 7 * sizeof(float));
@@ -947,7 +948,8 @@ static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target
         for (NSUInteger k = 0; k < 2; k++) [encoder setFragmentTexture:set[PAINTED] > 0 ? viz.skins[k] : viz.black atIndex:5 + k];
         const Model *model = !body.model || body.model->part_count == 0 || pass->second & IN_KNOB_COLOURS ? NULL : body.model;
         // Glass and the like after what one sees through it.
-        for (int clear = 0; clear < (model ? 2 : 1); clear++) {
+        for (int clear = 0; clear < (model || set[AS_PICTURE] > 0 ? 2 : 1); clear++) {
+            set[PART_OF_PICTURE] = (float)(clear + 1);
             const bool over = lines_only || clear;
             [encoder setRenderPipelineState:over ? viz.solid_lines : viz.solids];
             [encoder setDepthStencilState:over ? viz.all : viz.nearest];

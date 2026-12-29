@@ -317,7 +317,12 @@ void viz_model_keep(uint64_t places);
 enum { PLACE_AT = 16, MATERIAL_AT = 24, LAMP_COUNT = 31, SHADOW_AT = 32, SHADOW_LAMP = 46, LAMPS = 48, MOST_LAMPS = 8, ROOM_FLOATS = LAMPS + MOST_LAMPS * 16 };
 enum { SHADOW_SIZE = 2048 }; // also in the shaders
 // Places in `SolidSettings` of the shaders, and what `second` of a VIZ_SOLID or VIZ_SHADE says besides.
-enum { IS_TAKEN = 8, PIXEL_IN_POINTS, ARRANGED, IS_POSED, PART_AT, PAINTED = 24, BODY_FLOATS = 28, HAS_POSE = 32, IN_KNOB_COLOURS = 64, IS_PAINTED = 128 };
+enum { IS_TAKEN = 8, PIXEL_IN_POINTS, ARRANGED, IS_POSED, PART_AT, PAINTED = 24, AS_PICTURE, FACES_CAMERA, PART_OF_PICTURE, BODY_FLOATS, HAS_POSE = 32, IN_KNOB_COLOURS = 64, IS_PAINTED = 128, IS_PICTURE = 256, IS_LIT = 512, TO_CAMERA = 1024 };
+// What a 3D picture adds to the settings of its body.
+static inline void set_picture(float *set, uint32_t second) {
+    set[AS_PICTURE] = second & IS_PICTURE ? second & IS_LIT ? 2 : 1 : 0;
+    set[FACES_CAMERA] = second & TO_CAMERA ? 1 : 0;
+}
 // Places in `VizSkin` of surfaces.blood, and what the passes before a VIZ_SKIN are, newest first: where the body is, three
 // with what a shader can use, and the pose.
 enum { SKIN_HAS = 4, SKIN_LIGHT = 5, SKIN_COLOUR = 6, SKIN_GIVEN = 8, SKIN_PLACE = 28, SKIN_FLOATS = 32, SKIN_POSE = 32, MORE_FLOATS = 40 };

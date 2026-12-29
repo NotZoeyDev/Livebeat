@@ -6,6 +6,14 @@ pub const SPACE: str = "3d scene"
 pub const EYE: str = "3d camera"
 /// How a 3D camera moves.
 pub const EYE_WAYS: [str; 2] = ["around a point", "free"]
+/// Whether the lights of a scene fall on a 3D picture, and which way it looks.
+pub const PICTURE_COLOURS: [str; 2] = ["its own", "lit by the scene"]
+pub const PICTURE_FACES: [str; 2] = ["its own way", "the camera"]
+/// The place of the card among the shapes, and what a picture on it adds to its pass: `IS_PICTURE` and on in `native/viz.h`.
+priv const CARD: u32 = 5
+priv const IS_PICTURE: u32 = 256
+priv const IS_LIT: u32 = 512
+priv const TO_CAMERA: u32 = 1024
 /// How far the pictures of the 3D nodes are zoomed in: about 50 degrees from top to bottom.
 priv const LENS: f32 = 2.1
 /// Closer to the camera than this nothing shows, as in the shaders.
@@ -134,7 +142,7 @@ pub fn Sight.shaken(v: Sight, much: f32, time: f32) -> Sight {
 priv fn place_of_body(t: Step) -> (f32, f32, f32) { (t.values[14], t.values[15], t.values[16]) }
 
 /// Whether a step puts a body into a room.
-pub fn Step.is_there(t: Step) -> bool { t.job is .Solid | .Model | .Letters && !t.skipped && t.slot != NONE && t.values[0] > 0.0 && t.values[1] > 0.0 }
+pub fn Step.is_there(t: Step) -> bool { t.job is .Solid | .Model | .Letters | .Board && !t.skipped && t.slot != NONE && t.values[0] > 0.0 && t.values[1] > 0.0 }
 
 /// The view of a 3D camera at step `j`, in the room of step `i`.
 priv fn camera_view(s: Player, i: u64, j: u64, time: f32) -> Sight {
@@ -143,7 +151,7 @@ priv fn camera_view(s: Player, i: u64, j: u64, time: f32) -> Sight {
     let free = s.steps[j].picks[0] == 1
     if free { v.distance = 0.0 }
     let input = std.f32.round(k[8]).to_u64()
-    if input > 0 && input <= s.steps[i].drawings.len() && s.steps[i].drawings[input - 1] is .Some(body) && s.steps[body].job is .Solid | .Model | .Letters {
+    if input > 0 && input <= s.steps[i].drawings.len() && s.steps[i].drawings[input - 1] is .Some(body) && s.steps[body].job is .Solid | .Model | .Letters | .Board {
         let at = place_of_body(s.steps[body])
         if free { v = v.aimed(at) } else { v.x += at.0; v.y += at.1; v.z += at.2 }
     }
@@ -189,10 +197,14 @@ priv fn put_body(mut s: Player, i: u64, target: u64, last: bool, music: stage.Mu
     let dyed_by_knobs = s.steps[i].job == .Model && s.steps[i].picks[3] == 1
     let painted = is_painted(s, i)
     let posed = s.steps[i].job == .Letters || s.steps[i].job == .Model && !s.steps[i].clips.is_empty()
+    let flat = s.steps[i].job == .Board
+    let as_flat = if flat { IS_PICTURE + (if s.steps[i].picks[0] == 1 { IS_LIT } else { 0 }) + (if s.steps[i].picks[2] == 1 { TO_CAMERA } else { 0 }) } else { 0u32 }
     let body = Pass {
-        kind: .Solid, target: target.to_u32(), source, second: (if taken { 1u32 } else { 0 }) + (if last { 2u32 } else { 0 }) + arrange * 4 + (if posed { HAS_POSE } else { 0 }) + (if dyed_by_knobs { IN_KNOB_COLOURS } else { 0 }) + (if painted { IS_PAINTED } else { 0 }), first: s.steps[i].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32()
+        kind: .Solid, target: target.to_u32(), source, second: (if taken { 1u32 } else { 0 }) + (if last { 2u32 } else { 0 }) + arrange * 4 + (if posed { HAS_POSE } else { 0 }) + (if dyed_by_knobs { IN_KNOB_COLOURS } else { 0 }) + (if painted { IS_PAINTED } else { 0 }) + as_flat, first: s.steps[i].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32()
         a: dyed.hue, b: dyed.spread, c: dyed.colour, d: (dyed.light + dyed.far_light) * 0.5, e: k[9], f: look, g: k[1], h: k[5]
     }
+    // A picture has no colours for a palette to change.
+    if flat { body = Pass { a: k[10], b: k[11], c: k[12], d: k[13], f: 0.0, ..body } }
     if painted { put_skin(mut s, i, music, body) }
     let _ = put_pose(mut s, i, music)
     put_material(mut s, i, std.f32.fract(music.beat / 4.0))
