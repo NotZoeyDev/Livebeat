@@ -1,0 +1,96 @@
+/// The Motion shapes node: small designs that move by themselves and end where they began.
+namespace livebeat
+
+/// Its settings, in the order the code numbers them.
+pub const DESIGNS: [str; 8] = ["burst", "rings", "bars", "ripple", "drawing line", "confetti", "arcs", "squares"]
+pub const PLAYS: [str; 2] = ["loop", "once"]
+
+/// The most of anything in one design.
+pub const MOST_PIECES: f32 = 64.0
+
+/// The part of the way that belongs to one piece, when the last starts `1 - wide` after the first.
+priv fn turn_of(t: f32, rank: f32, wide: f32) -> f32 { std.f32.clamp((t - (1.0 - wide) * rank) / wide, 0.0, 1.0) }
+
+/// Draws a design `t` of the way through, 0 to 1. `k`: beats, trigger, count, size, thickness, spread, then x, y,
+/// turn, opacity, hue, colour, light. Played `once`, what would otherwise always be there comes and goes.
+pub fn draw_motion(k: [f32], design: u64, t: f32, once: bool, seed: u32, mut out: [stage.Shape]) -> u64 {
+    let n: u64 = 0
+    if once && t >= 1.0 { return 0 }
+    let count = std.num.max<u64>(k[2].to_u64(), 1)
+    let (many, size, thick) = (count.to_f32(), k[3], k[4])
+    let shown = if once { std.f32.clamp(std.f32.min(t, 1.0 - t) * 8.0, 0.0, 1.0) } else { 1.0 }
+    if design == 3 { return ripple(k, t, shown, count, mut out) }
+    for i in 0..count {
+        let nth = i.to_f32()
+        let (rank, lane, odd) = (nth / many, i.to_u32(), i % 2 == 1)
+        let piece: Option<stage.Shape> = match design {
+            0 => {
+                let (sn, cs) = std.f32.sin_cos(rank * stage.TAU + stage.TAU * 0.25)
+                let far = size * (if odd { 0.72 } else { 1.0 })
+                let head = far * (0.12 + 0.88 * stage.ease_out(t * 1.4))
+                let tail = far * (0.12 + 0.88 * stage.ease_in_out(t))
+                if t <= 0.0 || head - tail < 0.5 { .None } else { .Some(stage.line(tail * cs, tail * sn, head * cs, head * sn, thick * (1.0 - 0.7 * t))) }
+            }
+            1 => {
+                let u = turn_of(t, rank, 0.6)
+                let width = thick * 2.0 * (1.0 - u)
+                if u <= 0.0 || width < 0.3 { .None } else { .Some(stage.disc(0.0, 0.0, size * stage.ease_out(u)).outline(width)) }
+            }
+            2 => {
+                let u = turn_of(t, rank, 0.6)
+                let long = size * 1.6
+                let (head, tail) = (long * (2.0 * stage.ease_in_out(u * 2.0) - 1.0), long * (2.0 * stage.ease_in_out(u * 2.0 - 1.0) - 1.0))
+                let middle = (head + tail) * (if odd { -0.5 } else { 0.5 })
+                if head - tail < 0.5 { .None } else { .Some(stage.rect(middle, size * (1.0 - (2.0 * nth + 1.0) / many), head - tail, size * 1.6 / many)) }
+            }
+            4 => {
+                // From corner to corner; the end follows once the front is home.
+                let sides = std.f32.max(many, 3.0)
+                let (head, tail) = (stage.ease_in_out(t * 2.0) * sides, stage.ease_in_out(t * 2.0 - 1.0) * sides)
+                let (a, b) = (std.f32.max(tail - nth, 0.0), std.f32.min(head - nth, 1.0))
+                if b - a < 0.002 { .None } else {
+                    let (s0, c0) = std.f32.sin_cos((0.25 - nth / sides) * stage.TAU)
+                    let (s1, c1) = std.f32.sin_cos((0.25 - (nth + 1.0) / sides) * stage.TAU)
+                    .Some(stage.line(size * stage.mix(c0, c1, a), size * stage.mix(s0, s1, a), size * stage.mix(c0, c1, b), size * stage.mix(s0, s1, b), thick))
+                }
+            }
+            5 => {
+                let (sn, cs) = std.f32.sin_cos(stage.random(lane, 40 + seed) * stage.TAU)
+                let far = size * 1.5 * stage.ease_out(t) * (0.3 + 0.7 * stage.random(lane, 1040 + seed))
+                let wide = thick * (1.2 + 1.6 * stage.random(lane, 2040 + seed)) * std.f32.min(t * 10.0, 1.0) * (1.0 - t * t * t)
+                let flake = if i % 3 == 0 { stage.disc(0.0, 0.0, wide * 0.5) } else { stage.rect(0.0, 0.0, wide, wide * 0.55) }
+                if wide < 0.2 { .None } else { .Some(flake.place(far * cs, far * sn + size * (0.5 * t - 1.7 * t * t), 1.0, (stage.random(lane, 3040 + seed) - 0.5) * 3.0 * stage.TAU * t)) }
+            }
+            6 => {
+                let width = std.f32.min(thick, size / many * 0.75)
+                let way: f32 = if odd { -1.0 } else { 1.0 }
+                .Some(stage.arc(0.0, 0.0, size * (nth + 1.0) / many, width, (way * stage.ease_in_out(t) + nth * 0.137) * stage.TAU, (0.12 + 0.5 * stage.swing(t)) * stage.TAU).fade(shown))
+            }
+            _ => .Some(stage.polygon(0.0, 0.0, size * (nth + 1.0) / many, 4.0).outline(std.f32.min(thick, size / many * 0.6)).turn((stage.ease_in_out(turn_of(t, rank, 0.55)) + 0.5) * stage.TAU * 0.25).fade(shown))
+        }
+        if piece is .Some(s) { stage.put(mut out, mut n, finished(s, k, rank)) }
+    }
+    n
+}
+
+/// A field of dots with a wave running outwards through it.
+priv fn ripple(k: [f32], t: f32, shown: f32, count: u64, mut out: [stage.Shape]) -> u64 {
+    let n: u64 = 0
+    let across = std.num.min<u64>(count, 32)
+    let gap = k[3] * 2.0 / across.to_f32()
+    for row in 0..across {
+        for column in 0..across {
+            let (x, y) = ((column.to_f32() + 0.5) * gap - k[3], k[3] - (row.to_f32() + 0.5) * gap)
+            let far = std.f32.sqrt(x * x + y * y) / std.f32.max(k[3], 1.0)
+            let wave = stage.swing(std.f32.fract(t - far * 0.7 + 2.0))
+            stage.put(mut out, mut n, finished(stage.disc(x, y, gap * (0.1 + 0.36 * wave * wave)).fade(shown), k, far * 0.7))
+        }
+    }
+    n
+}
+
+/// In its colour and place.
+priv fn finished(s: stage.Shape, k: [f32], rank: f32) -> stage.Shape {
+    let painted = s.paint(stage.Color { a: s.color.a, ..stage.oklch(k[12], k[11] * 0.32, k[10] + k[5] * rank) })
+    painted.place(k[6], k[7], 1.0, k[8] * stage.TAU).fade(k[9])
+}

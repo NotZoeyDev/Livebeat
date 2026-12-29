@@ -101,6 +101,7 @@ On a Mac, the camera needs [your permission](guide.md#allow-the-microphone-and-t
 |---|---|
 | **Text** | Words, or a list of them that takes turns. See [Words that take turns](#words-that-take-turns) |
 | **Shape** | A circle, polygon or star, filled or as an outline. Under 3 sides it is a circle |
+| **Motion shapes** | Small designs that move by themselves: bursts, rings, bars, ripples, a line that draws itself, confetti, arcs and squares. In a loop, or once on every trigger |
 | **Background** | One colour over everything |
 | **Gradient** | Colours that run into each other, as a line or a ring |
 | **Particles** | Thousands of sparks that fly with the music. Cable a drawing in, and they fly from its bright parts in its colours |
@@ -121,6 +122,14 @@ To change them with a pad, set **Count** to **Triggers** and **Every** to 1, the
 | **Fly apart** | The old line bursts, and the new one appears behind it. Try it with **Count** on **Drops** and **Every** at 1 |
 
 **Length** is how many beats the effect takes.
+
+### Fonts
+
+Type the name of any font on your computer under **Font**, or part of it and pick from the list. **Choose a file...** takes a `.ttf`, `.otf` or `.ttc` file. **Spacing** puts more room between the letters.
+
+The built-in font only has plain English letters, so pick another for accents and other alphabets. Letters a font lacks come from one of your system's. Right-to-left and joined scripts such as Arabic do not come out right yet, and neither do coloured emoji.
+
+A project remembers a font by its name or file, so take it along to other computers.
 
 ## 3D
 

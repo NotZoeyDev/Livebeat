@@ -11,6 +11,8 @@ pub struct WindowError {}
 
 pub enum Msg {
     ToggleInputs
+    /// Picks the font of a Text once `text` is one.
+    TypeFont { node: u64, text: str }
     /// Lets two inputs of a node trade places, or takes one out and closes the gap.
     SwapInputs { node: u64, a: str, b: str }
     PullInput { node: u64, input: str }
@@ -170,6 +172,8 @@ pub struct Reading { pub values: Vec<f32> = [], pub numbers: Vec<f32> = [], pub 
 pub struct Desk {
     pub settings: Settings
     pub inputs: Vec<str>
+    /// The fonts of this computer, by name.
+    pub fonts: Vec<str> = []
     pub input_problem: str = ""
     pub inputs_open: bool = false
     pub heights_open: bool = false
@@ -327,6 +331,7 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         d.inputs = input_names()
         d.folders = node_folders() ?? d.folders.clone()
         d.saved = saved_groups()
+        d.fonts = font_names()
         d.follow_library()
     }
     if d.errands.rebuild {
@@ -365,7 +370,7 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         let word = asked.clone()
         d.errands.pick = .None
         let kind = if d.graph.at(node) is .Some(i) { d.graph.nodes[i].kind.clone() } else { "" }
-        let what: Pick = match kind { "video" => .Video, "image folder" => .Folder, "shader" => .Shader, "3d model" => .Model, _ => .Image }
+        let what: Pick = match kind { "video" => .Video, "image folder" => .Folder, "shader" => .Shader, "3d model" => .Model, "text" => .Font, _ => .Image }
         if ask_file(what, "Choose the $word for ${label(kind)}", "") is .Some(path) { d.act(.Word { word, text: path, node }) }
     }
     if d.errands.copy is .Some(text) {
@@ -1085,6 +1090,16 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
                 d.graph.unplug(id, input)
                 d.changed("")
             }
+        }
+        .TypeFont { node, text } => {
+            // Only a whole name changes the text, or it would flicker through others while someone types.
+            let wanted = text.trim()
+            let known = d.fonts.find_index { f => f.lower() == wanted.lower() }
+            if known is .Some(_) || wanted.is_empty() || is_font_file(wanted) {
+                d.graph.set_word(node, "font", if known is .Some(i) { d.fonts[i].clone() } else { wanted })
+                d.draft = .None
+                d.changed("word $node font")
+            } else { d.draft = .Some(Draft { node, knob: "font", text: move text, problem: "" }) }
         }
         .SwapInputs { node, a, b } => { d.graph.swap_inputs(node, a, b); d.changed("") }
         .PullInput { node, input } => { d.graph.pull_input(node, input); d.changed("") }

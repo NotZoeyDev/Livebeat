@@ -88,9 +88,14 @@ pub fn Shape.part(s: Shape, column: u64, row: u64, columns: u64, rows: u64) -> S
     let (c, r) = (columns.to_f32(), rows.to_f32())
     let (across, up) = ((2.0 * column.to_f32() + 1.0 - c) / c * s.w, (r - 1.0 - 2.0 * row.to_f32()) / r * s.h)
     let (sn, cs) = std.f32.sin_cos(s.turned)
+    Shape { x: s.x + across * cs - up * sn, y: s.y + across * sn + up * cs, w: s.w / c, h: s.h / r, ..s }.only(column, row, columns, rows)
+}
+
+/// Shows only that part of its picture, in its whole size.
+pub fn Shape.only(s: Shape, column: u64, row: u64, columns: u64, rows: u64) -> Shape {
     // The shaders take this apart again, 5 bits each.
     let place = 4 * ((columns - 1) + 32 * (rows - 1) + 1024 * column + 32768 * row)
-    Shape { x: s.x + across * cs - up * sn, y: s.y + across * sn + up * cs, w: s.w / c, h: s.h / r, inner: s.inner + place.to_f32(), ..s }
+    Shape { inner: s.inner + place.to_f32(), ..s }
 }
 
 /// Moves the shape about the origin: grows it by `scale`, turns it by `angle`, then shifts it.

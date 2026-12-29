@@ -1,0 +1,107 @@
+/// How the words of a Text become letters: each with its place in the line and in the font. The built-in font
+/// is part of the renderer; the letters of any other are parts of one picture.
+namespace livebeat
+
+/// The settings of "style", in the order `native/viz.h` numbers them.
+pub const STYLES_OF_FONT: [str; 4] = ["regular", "bold", "italic", "bold italic"]
+
+/// The side of a letter's cell in that picture, and how far the middle of the cell is above the line, in sizes of
+/// the font. The twins of those in `native/font.c`.
+priv const CELL: f32 = 1.6
+priv const MIDDLE: f32 = 0.36
+/// How far below the middle of a text its line is. The built-in font has its there.
+priv const LINE: f32 = 0.26
+
+/// One line, ready to draw. `cells` says which letter, 0 for none: its code in the built-in font, or else its
+/// place in the picture from 1. `at` is the middle of each and `width` the end of all, in sizes of the font.
+pub struct Line { pub cells: Vec<u32> = [], pub at: Vec<f32> = [], pub width: f32 = 0.0 }
+
+/// The font of a Text. `slot` is its picture, and `any` what a scramble runs through.
+pub struct Typeface { pub slot: Option<u64> = .None, pub columns: u64 = 1, pub rows: u64 = 1, pub any: Vec<u32> = [] }
+
+/// What a scramble runs through.
+priv const SCRAMBLE: str = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&*+=?"
+
+/// The letters of a text, one by one.
+priv fn letters_of(text: str) -> Vec<str> {
+    let all: Vec<str> = []
+    let from: u64 = 0
+    for i in 1..text.len() + 1 {
+        if !text.is_char_boundary(i) { continue }
+        all.push(text[from..i].clone())
+        from = i
+    }
+    all
+}
+
+/// Its code in the built-in font, which only has those of plain English.
+priv fn plain_cell(letter: str) -> u32 { if letter.len() == 1 && letter.byte(0) > 32 && letter.byte(0) < 127 { letter.byte(0).to_u32() } else { 0 } }
+
+pub fn plain_face() -> Typeface { Typeface { any: [plain_cell(l) for l in letters_of(SCRAMBLE)] } }
+
+/// The lines in the built-in font.
+pub fn plain_lines(lines: Vec<str>) -> Vec<Line> {
+    let all: Vec<Line> = []
+    for text in lines {
+        let cells = [plain_cell(l) for l in letters_of(text)]
+        let at = [(i.to_f32() + 0.5) * stage.GLYPH_ADVANCE for i in 0..cells.len()]
+        let width = cells.len().to_f32() * stage.GLYPH_ADVANCE
+        all.push(Line { cells: move cells, at: move at, width })
+    }
+    all
+}
+
+/// The lines in another font, by its name or file.
+pub fn lettered(font: str, style: u64, lines: Vec<str>, scrambles: bool) -> (Typeface, Vec<Line>) needs { Renderer } fails { NativeError } {
+    let known: Vec<str> = []
+    let all: Vec<Line> = []
+    for text in lines {
+        let letters = letters_of(text)
+        let places: Vec<f32> = Vec.filled(letters.len() * 2, 0.0f32)
+        if Renderer.font_measure(font, style.to_u32(), text, mut places) != letters.len() { fail NativeError { message: last_native_error() } }
+        let line = Line {}
+        for i in 0..letters.len() {
+            line.cells.push(cell_of(mut known, letters[i]))
+            line.at.push(places[i * 2] + places[i * 2 + 1] * 0.5)
+            line.width = places[i * 2] + places[i * 2 + 1]
+        }
+        all.push(move line)
+    }
+    let any: Vec<u32> = []
+    if scrambles { for l in letters_of(SCRAMBLE) { any.push(cell_of(mut known, l)) } }
+    // The same letters in any order are the same picture, so typing makes as few as possible.
+    if known.is_empty() { return (plain_face(), move all) }
+    let slot = Renderer.font_load(font, style.to_u32(), std.text.join(known, ""))
+    if slot == std.u64.MAX { fail NativeError { message: last_native_error() } }
+    let columns = std.f32.ceil(std.f32.sqrt(known.len().to_f32())).to_u64()
+    (Typeface { slot: .Some(slot), columns, rows: (known.len() + columns - 1) / columns, any: move any }, move all)
+}
+
+priv fn cell_of(mut known: Vec<str>, letter: str) -> u32 {
+    if letter.trim().is_empty() { return 0 }
+    if known.find_index({ k => k == letter }) is .Some(i) { return i.to_u32() + 1 }
+    known.push(letter.clone())
+    known.len().to_u32()
+}
+
+/// Letter `cell` of a font, `size` large and with its middle at `x`.
+pub fn Typeface.letter(f: Typeface, cell: u32, x: f32, size: f32, color: stage.Color) -> stage.Shape {
+    let .Some(slot) = f.slot else { return stage.Shape { x, w: size * stage.GLYPH_ADVANCE * 0.5, h: size * 0.5, detail: cell.to_f32(), kind: .Glyph, color } }
+    let place = cell.to_u64() - 1
+    stage.Shape { x, y: (MIDDLE - LINE) * size, w: size * CELL * 0.5, h: size * CELL * 0.5, detail: slot.to_f32(), kind: .Picture, color }
+        .only(place % f.columns, place / f.columns, f.columns, f.rows)
+}
+
+/// The fonts there are on this computer.
+pub fn font_names() -> Vec<str> needs { Renderer } {
+    let buffer: Vec<u8> = Vec.filled(262_144, 0u8)
+    let len = Renderer.font_names(mut buffer)
+    let all = native_text(buffer, len).lines()
+    all.sort_by { a, b => a.lower().cmp(b.lower()) }
+    let once: Vec<str> = []
+    for name in all { if once.is_empty() || once[once.len() - 1] != name { once.push(name.clone()) } }
+    once
+}
+
+/// Whether a font is named by its file.
+pub fn is_font_file(name: str) -> bool { [".ttf", ".otf", ".ttc"].any { end => name.lower().ends_with(end) } }

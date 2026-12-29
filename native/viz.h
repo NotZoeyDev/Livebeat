@@ -98,6 +98,23 @@ void viz_image_keep(uint64_t slots);
 // Height over width.
 float viz_image_aspect(uint64_t slot);
 
+// --- Fonts: font.c, the same on every system. Window thread. ---
+// A font goes by the name of its family or by its file; `style` is 1 for bold, 2 for italic and 3 for both.
+// Draws these letters, UTF-8 without repeats, into one picture among the images and returns its slot, UINT64_MAX on
+// failure. They are in cells, row by row, as many columns as rows or one more, white where the letter is.
+uint64_t viz_font_load(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *letters, size_t letters_len);
+// Where each letter of a line starts and how wide it is, in sizes of the font. Returns how many there are.
+uint64_t viz_font_measure(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *line, size_t line_len, float *out, size_t cap);
+// The families there are, one a line and in any order.
+uint64_t viz_font_names(uint8_t *out, size_t cap);
+
+// What each system does for font.c. A font is in a file, malloc'd path, or in memory, malloc'd as well, and in one with
+// several it is told by its place in the file's bytes, its number, or its PostScript name.
+typedef struct { char *path; uint8_t *data; size_t len; uint32_t offset; int index; char post[128]; } VizFontFile;
+bool viz_font_find(const char *family, uint32_t style, VizFontFile *found);
+// Keeps a picture of premultiplied RGBA among the images under a name no file has. Without `rgba` it only looks for it.
+uint64_t viz_image_put(const char *key, const uint8_t *rgba, uint32_t width, uint32_t height);
+
 // Loads a node built from nodes/ and returns its handle, 0 on failure. Each build needs its own
 // path: the dynamic loader hands back the old image for a path it already knows.
 uint64_t viz_node_load(const uint8_t *path, size_t path_len);
@@ -249,7 +266,7 @@ uint64_t viz_enter_folder(const uint8_t *path, size_t path_len);
 void viz_pump(uint32_t milliseconds);
 // Main thread: lets the user pick a file, starting in `folder` unless that is empty. Blocks this
 // thread only. Copies the path and returns its length, 0 when cancelled.
-enum { VIZ_OPEN_PROJECT, VIZ_SAVE_PROJECT, VIZ_PICK_IMAGE, VIZ_PICK_VIDEO, VIZ_PICK_FOLDER, VIZ_PICK_SHADER, VIZ_PICK_MODEL };
+enum { VIZ_OPEN_PROJECT, VIZ_SAVE_PROJECT, VIZ_PICK_IMAGE, VIZ_PICK_VIDEO, VIZ_PICK_FOLDER, VIZ_PICK_SHADER, VIZ_PICK_MODEL, VIZ_PICK_FONT };
 uint64_t viz_ask_file(uint32_t what, const uint8_t *title, size_t title_len, const uint8_t *folder, size_t folder_len, uint8_t *out, size_t cap);
 // Main thread: a question over the app's window, with `more` in small below it. Returns 1 for yes, 2 for no and 0 for
 // neither. `yes` and `no` name the buttons beside Cancel. Without `no` it can only be done or cancelled.

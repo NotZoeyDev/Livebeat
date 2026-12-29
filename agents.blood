@@ -355,6 +355,7 @@ pub fn Desk.describe_kinds(d: Desk) -> str {
         if k.job != .Output { out = "$out  gives: ${if k.draws() { "a drawing" } else { "numbers ${std.text.join(k.numbers, ", ")}" }}\n" }
         for b in k.knobs { if b.name != SKIP { out = "$out  knob ${b.name} = ${b.start}  [${short(b.low, 3)} to ${short(b.high, 3)}] ${b.about}\n" } }
         for w in k.words {
+            if w == "font" { out = "$out  word font: the name of an installed font or the path of a .ttf, .otf or .ttc file; empty is the built-in one, which only has plain English letters\n"; continue }
             let choices = word_choices(k.name, w)
             out = "$out  word $w: ${starting_words(k.name, w)}${if choices.is_empty() { "" } else { "  [${std.text.join(choices, " | ")}]" }}\n"
         }

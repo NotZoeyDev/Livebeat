@@ -663,6 +663,31 @@ uint64_t viz_image_load(const uint8_t *path, size_t path_len) {
     return slot;
 }
 
+uint64_t viz_image_put(const char *key, const uint8_t *rgba, uint32_t width, uint32_t height) {
+    wchar_t *name = wide((const uint8_t *)key, strlen(key));
+    uint64_t slot = UINT64_MAX;
+    for (int i = VIZ_IMAGES - 1; name && i >= 0; i--) {
+        if (viz.image_paths[i] && wcscmp(viz.image_paths[i], name) == 0) {
+            free(name);
+            return (uint64_t)i;
+        }
+        if (!viz.image_paths[i]) slot = (uint64_t)i;
+    }
+    Picture made;
+    if (rgba && slot == UINT64_MAX) viz_fail("%d images are loaded already; remove one first", VIZ_IMAGES);
+    const bool ok = name && rgba && slot != UINT64_MAX && picture_make(&made, DXGI_FORMAT_R8G8B8A8_UNORM, width, height, WITH_MIPS, rgba, width * 4);
+    if (!ok) {
+        if (rgba && slot != UINT64_MAX) viz_fail("there is no memory for the letters");
+        free(name);
+        return UINT64_MAX;
+    }
+    AcquireSRWLockExclusive(&viz.lock);
+    viz.images[slot] = made;
+    viz.image_paths[slot] = name;
+    ReleaseSRWLockExclusive(&viz.lock);
+    return slot;
+}
+
 void viz_image_keep(uint64_t slots) {
     AcquireSRWLockExclusive(&viz.lock);
     for (int i = 0; i < VIZ_IMAGES; i++) {

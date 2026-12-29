@@ -134,6 +134,66 @@ static bool from_profile(IWICImagingFactory *wic, IWICBitmapFrameDecode *frame, 
     return ok;
 }
 
+// --- Fonts, for ../font.c -------------------------------------------------------------------
+
+bool viz_font_find(const char *family, uint32_t style, VizFontFile *found) {
+    wchar_t *name = wide((const uint8_t *)family, strlen(family)), given[LF_FACESIZE] = {0};
+    HDC dc = CreateCompatibleDC(NULL);
+    HFONT font = name && wcslen(name) < LF_FACESIZE
+        ? CreateFontW(-100, 0, 0, 0, style & 1 ? FW_BOLD : FW_NORMAL, (style & 2) != 0, FALSE, FALSE, DEFAULT_CHARSET, OUT_OUTLINE_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, name) : NULL;
+    HGDIOBJ before = dc && font ? SelectObject(dc, font) : NULL;
+    // Windows always finds something, so see whether that is the one.
+    if (before && GetTextFaceW(dc, LF_FACESIZE, given) && _wcsicmp(given, name) == 0) {
+        const DWORD whole = 0x66637474; // "ttcf": the file with several fonts, where this one is the last part it gives
+        const DWORD own = GetFontData(dc, 0, 0, NULL, 0), all = GetFontData(dc, whole, 0, NULL, 0);
+        const bool several = all != GDI_ERROR && all > 0;
+        const DWORD len = several ? all : own;
+        if (len != GDI_ERROR && len > 0 && (found->data = malloc(len))) {
+            if (GetFontData(dc, several ? whole : 0, 0, found->data, len) == len) {
+                found->len = len;
+                found->offset = several && own != GDI_ERROR && own < all ? all - own : 0;
+            } else {
+                free(found->data);
+                found->data = NULL;
+            }
+        }
+    }
+    if (before) SelectObject(dc, before);
+    if (font) DeleteObject(font);
+    if (dc) DeleteDC(dc);
+    free(name);
+    return found->data;
+}
+
+typedef struct { uint8_t *out; size_t cap, len; } Names;
+
+static int CALLBACK add_name(const LOGFONTW *font, const TEXTMETRICW *size, DWORD kind, LPARAM context) {
+    Names *all = (Names *)context;
+    const DWORD flags = kind & TRUETYPE_FONTTYPE ? NTM_TT_OPENTYPE : ((const NEWTEXTMETRICEXW *)size)->ntmTm.ntmFlags;
+    // Those with an @ are for writing downwards, and old bitmap fonts have no outlines.
+    if (font->lfFaceName[0] == L'@' || (kind & RASTER_FONTTYPE) || !(flags & (NTM_TT_OPENTYPE | NTM_PS_OPENTYPE))) return 1;
+    char *name = narrow(font->lfFaceName);
+    const size_t more = name ? strlen(name) : 0;
+    if (more && all->len + more + 1 <= all->cap) {
+        memcpy(all->out + all->len, name, more);
+        all->out[all->len + more] = '\n';
+        all->len += more + 1;
+    }
+    free(name);
+    return 1;
+}
+
+uint64_t viz_font_names(uint8_t *out, size_t cap) {
+    Names all = {out, cap, 0};
+    HDC dc = CreateCompatibleDC(NULL);
+    LOGFONTW any = {.lfCharSet = DEFAULT_CHARSET};
+    if (dc) EnumFontFamiliesExW(dc, &any, add_name, (LPARAM)&all, 0);
+    if (dc) DeleteDC(dc);
+    return all.len;
+}
+
+// --- Images -------------------------------------------------------------------------------
+
 bool read_image(const wchar_t *file, uint32_t largest, Picture *made) {
     *made = (Picture){0};
     const bool started = SUCCEEDED(CoInitializeEx(NULL, COINIT_MULTITHREADED));

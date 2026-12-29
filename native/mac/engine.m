@@ -450,6 +450,34 @@ uint64_t viz_image_load(const uint8_t *path, size_t path_len) {
     }
 }
 
+uint64_t viz_image_put(const char *key, const uint8_t *rgba, uint32_t width, uint32_t height) {
+    @autoreleasepool {
+        NSString *name = @(key);
+        uint64_t slot = UINT64_MAX;
+        for (int i = VIZ_IMAGES - 1; i >= 0; i--) {
+            if ([viz.image_paths[i] isEqualToString:name]) return (uint64_t)i;
+            if (!viz.image_paths[i]) slot = (uint64_t)i;
+        }
+        if (!rgba) return UINT64_MAX;
+        if (slot == UINT64_MAX) {
+            viz_fail("%d images are loaded already; remove one first", VIZ_IMAGES);
+            return UINT64_MAX;
+        }
+        id<MTLTexture> made = viz_make_texture(MTLPixelFormatRGBA8Unorm, width, height, MTLStorageModeShared, true);
+        if (!made) {
+            viz_fail("there is no memory for the letters");
+            return UINT64_MAX;
+        }
+        [made replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0 withBytes:rgba bytesPerRow:width * 4];
+        viz_fill_mips(made);
+        os_unfair_lock_lock(&viz.lock);
+        viz.images[slot] = made;
+        viz.image_paths[slot] = name;
+        os_unfair_lock_unlock(&viz.lock);
+        return slot;
+    }
+}
+
 uint64_t viz_shader_load(const uint8_t *glsl, size_t glsl_len) {
     @autoreleasepool {
         NSString *source = viz_string(glsl, glsl_len);
@@ -1107,6 +1135,7 @@ uint64_t viz_ask_file(uint32_t what, const uint8_t *title, size_t title_len, con
                 panel.allowedContentTypes = types;
                 break;
             }
+            case VIZ_PICK_FONT: panel.allowedContentTypes = @[ UTTypeFont ]; break;
             case VIZ_PICK_SHADER: break; // people save them under any extension
             case VIZ_PICK_FOLDER:
                 ((NSOpenPanel *)panel).canChooseDirectories = YES;

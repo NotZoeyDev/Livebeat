@@ -456,6 +456,7 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
         if !choices.is_empty() { return draw_choices(mut v, n.id, word, choices, word_of(n, word)) }
         if word == "words" { return draw_lines(n, word, mut v) }
         if n.kind == "sequencer" { return draw_track(d, n, word, mut v) }
+        if word == "font" { return draw_font(d, n, mut v) }
         if word == "file" || word == "folder" { ui.kit.button(mut v, "choose", "Choose...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickFile { word: word.clone(), node: n.id }) }
         let look = field_style(mut v, false)
         v.field("${n.id} $word", label(word), word_of(n, word), .{ style: look }) { move text => .Word { word: word.clone(), text: move text, node: n.id } }
@@ -539,6 +540,35 @@ priv fn draw_track(d: Desk, n: Node, word: str, mut v: ui.View<Msg>) {
 
 /// 16 of them in four groups fill the panel.
 priv const STEP_W: f32 = (RIGHT - 3.0 * 8.0 - 12.0 * 3.0) / 16.0
+
+/// A field to type a font's name in, with those that fit so far.
+priv fn draw_font(d: Desk, n: Node, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let now = word_of(n, "font")
+    let typing: Option<str> = if d.draft is .Some(draft) && draft.node == n.id && draft.knob == "font" { .Some(draft.text.clone()) } else { .None }
+    let look = field_style(mut v, false)
+    v.field("${n.id} font", "Built in", typing ?? now.clone(), .{ style: look }) { move text => .TypeFont { node: n.id, text: move text } }
+    v.row("fonts", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        ui.kit.button(mut v, "choose", "Choose a file...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickFile { word: "font", node: n.id })
+        if !now.is_empty() { ui.kit.button(mut v, "plain", "Built in", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .TypeFont { node: n.id, text: "" }) }
+    }
+    if typing is .None {
+        if now.is_empty() { note(mut v, "hint", "Type the name of a font you have", t.muted) }
+        return
+    }
+    let fits = fonts_like(d.fonts, typing ?? "", 6)
+    if fits.is_empty() { note(mut v, "none", "No font here is called that", t.muted) }
+    for name in fits { chip(mut v, "font $name", name, false, RIGHT, .TypeFont { node: n.id, text: name.clone() }) }
+}
+
+/// Up to `most` names with `text` in them, those that begin with it first.
+pub fn fonts_like(names: Vec<str>, text: str, most: u64) -> Vec<str> {
+    let wanted = text.trim().lower()
+    let all = [f.clone() for f in names if f.lower().starts_with(wanted)]
+    for f in names { if !f.lower().starts_with(wanted) && f.lower().contains(wanted) { all.push(f.clone()) } }
+    all.truncate(std.num.min<u64>(all.len(), most))
+    all
+}
 
 /// A field for each line of a Text, which take turns.
 priv fn draw_lines(n: Node, word: str, mut v: ui.View<Msg>) {

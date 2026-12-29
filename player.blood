@@ -131,8 +131,9 @@ pub struct Step {
     priv wires: Vec<Option<Wire>>
     /// The steps its drawings come from.
     priv drawings: Vec<Option<u64>>
-    /// The words of a Text, which take turns.
-    priv lines: Vec<str>
+    /// The words of a Text, which take turns, and their font.
+    priv lines: Vec<Line>
+    priv face: Typeface
     /// The rows of a Sequencer, as bits.
     priv tracks: [u32; 4]
     /// The formula of a Maths node.
@@ -250,7 +251,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
         }
         let s = Step {
             id, scene: n.scene, job: kind.job, formulas: [], lows: [k.low for k in kind.knobs], highs: [k.high for k in kind.knobs], wires: [], drawings: []
-            lines: [], tracks: [0; 4], maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
+            lines: [], face: Typeface {}, tracks: [0; 4], maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
             values: Vec.filled(kind.knobs.len(), 0.0f32), numbers: Vec.filled(kind.numbers.len(), 0.0f32), drawn: Range { first: 0, count: 0 }
         }
         for k in kind.knobs {
@@ -298,7 +299,23 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
             if kind.job == .Image && s.slot != NONE { s.aspect = Renderer.image_aspect(s.slot) }
         }
         match kind.job {
-            .Text => s.lines = lines_of(word_of(n, "words"))
+            .Text => {
+                let (words, font) = (lines_of(word_of(n, "words")), word_of(n, "font"))
+                s.face = plain_face()
+                s.lines = plain_lines(words)
+                if !font.is_empty() {
+                    let style = STYLES_OF_FONT.find_index { x => x == word_of(n, "style") } ?? 0
+                    let made = try lettered(font, style, words, s.picks[1] == 2)
+                    match made {
+                        .Ok((face, lines)) => {
+                            s.slot = face.slot ?? NONE
+                            s.face = face.clone()
+                            s.lines = lines.clone()
+                        }
+                        .Err(NativeError { message }) => troubles.push(Trouble { node: id, message: message.clone() })
+                    }
+                }
+            }
             .Sequencer => { for t in 0..TRACKS.len { s.tracks[t] = steps_of(word_of(n, TRACKS[t])) } }
             .Maths => {
                 s.maths = try { g.parse(word_of(n, "formula"))? } catch { FormulaError { message } => {
@@ -431,7 +448,7 @@ priv fn begin_with_scene(mut s: Step, live: bool) {
         if s.job == .Text { s.memory.turn = Turn {}; s.memory.since = 0.0 }
         if s.job == .Video { s.memory.reel.fresh = true }
         // A trigger that is still held does not count again.
-        if s.job is .Animate | .Paint | .Arrange { s.memory.stand.at = 0.0; s.memory.stand.way = 0.0 }
+        if s.job is .Animate | .Paint | .Arrange | .Moving { s.memory.stand.at = 0.0; s.memory.stand.way = 0.0 }
     }
     s.memory.on_screen = live
 }
@@ -865,6 +882,10 @@ priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 50
             let (beats, trigger, when) = (s.steps[i].values[0], s.steps[i].values[1], s.steps[i].picks[1])
             s.steps[i].memory.stand.follow(when, trigger, seconds * music.bpm / 60.0 / beats)
         }
+        .Moving => {
+            let (beats, trigger) = (s.steps[i].values[0], s.steps[i].values[1])
+            s.steps[i].memory.stand.follow(ONCE, trigger, seconds * music.bpm / 60.0 / beats)
+        }
         .Paint => {
             let (trigger, beats) = (s.steps[i].values[7], s.steps[i].values[8])
             s.steps[i].memory.stand.follow(ONCE, trigger, seconds * music.bpm / 60.0 / beats)
@@ -973,7 +994,12 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
         .Text => {
             let (turn, room) = (s.steps[i].memory.turn, s.arena.len())
             let wording = Wording { now: turn.now, before: turn.before, changes: turn.changes, since: s.steps[i].memory.since, effect: s.steps[i].picks[1] }
-            s.used += draw_text(s.steps[i].values, s.steps[i].lines, wording, music.beat, mut s.arena.items.slice_mut(first, room))
+            s.used += draw_text(s.steps[i].values, s.steps[i].face, s.steps[i].lines, wording, music.beat, mut s.arena.items.slice_mut(first, room))
+        }
+        .Moving => {
+            let (once, room) = (s.steps[i].picks[1] == 1, s.arena.len())
+            let t = if once { s.steps[i].memory.stand.at } else { stage.loop_phase(music, s.steps[i].values[0]) }
+            s.used += draw_motion(s.steps[i].values, s.steps[i].picks[0], t, once, s.steps[i].id.to_u32() % 1000, mut s.arena.items.slice_mut(first, room))
         }
         .Repeat => {
             let source = incoming(s, i, 0)
@@ -1223,7 +1249,7 @@ pub fn Player.bodies(s: Player) -> u64 {
 
 priv fn places_of(steps: [Step], shaders: bool) -> u64 {
     let places: u64 = 0
-    for t in steps { if t.job is .Image | .Folder | .Video | .Camera | .Receive | .Shader && (t.job == .Shader) == shaders && t.slot != NONE { places |= 1u64 << t.slot } }
+    for t in steps { if t.job is .Image | .Text | .Folder | .Video | .Camera | .Receive | .Shader && (t.job == .Shader) == shaders && t.slot != NONE { places |= 1u64 << t.slot } }
     places
 }
 

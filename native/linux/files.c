@@ -3,6 +3,7 @@
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include <fontconfig/fontconfig.h>
 #include <immintrin.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/display.h>
@@ -249,6 +250,54 @@ bool write_picture(const uint8_t *bgra, uint32_t stride, uint32_t w, uint32_t h,
     av_frame_free(&to);
     av_free(from); // its pixels are the caller's
     return ok;
+}
+
+// --- Fonts --------------------------------------------------------------------------------
+
+bool viz_font_find(const char *family, uint32_t style, VizFontFile *found) {
+    FcPattern *asked = FcPatternCreate();
+    if (!asked) return false;
+    FcPatternAddString(asked, FC_FAMILY, (const FcChar8 *)family);
+    FcPatternAddInteger(asked, FC_WEIGHT, style & 1 ? FC_WEIGHT_BOLD : FC_WEIGHT_REGULAR);
+    FcPatternAddInteger(asked, FC_SLANT, style & 2 ? FC_SLANT_ITALIC : FC_SLANT_ROMAN);
+    FcConfigSubstitute(NULL, asked, FcMatchPattern);
+    FcDefaultSubstitute(asked);
+    FcResult result;
+    FcPattern *match = FcFontMatch(NULL, asked, &result);
+    FcPatternDestroy(asked);
+    if (!match) return false;
+    // It always finds something, so see whether that is the one.
+    bool same = false;
+    FcChar8 *name = NULL, *file = NULL;
+    for (int i = 0; !same && FcPatternGetString(match, FC_FAMILY, i, &name) == FcResultMatch; i++) same = strcasecmp((const char *)name, family) == 0;
+    if (same && FcPatternGetString(match, FC_FILE, 0, &file) == FcResultMatch) {
+        int index = 0;
+        FcPatternGetInteger(match, FC_INDEX, 0, &index);
+        found->path = strdup((const char *)file);
+        found->index = index & 0xFFFF; // above that is a variation of it
+    }
+    FcPatternDestroy(match);
+    return found->path;
+}
+
+uint64_t viz_font_names(uint8_t *out, size_t cap) {
+    FcPattern *any = FcPatternBuild(NULL, FC_SCALABLE, FcTypeBool, FcTrue, (char *)NULL);
+    FcObjectSet *wanted = FcObjectSetBuild(FC_FAMILY, (char *)NULL);
+    FcFontSet *all = any && wanted ? FcFontList(NULL, any, wanted) : NULL;
+    size_t len = 0;
+    for (int i = 0; all && i < all->nfont; i++) {
+        FcChar8 *name = NULL;
+        if (FcPatternGetString(all->fonts[i], FC_FAMILY, 0, &name) != FcResultMatch) continue;
+        const size_t more = strlen((const char *)name);
+        if (len + more + 1 > cap) break;
+        memcpy(out + len, name, more);
+        out[len + more] = '\n';
+        len += more + 1;
+    }
+    if (all) FcFontSetDestroy(all);
+    if (wanted) FcObjectSetDestroy(wanted);
+    if (any) FcPatternDestroy(any);
+    return len;
 }
 
 // --- Letters ------------------------------------------------------------------------------

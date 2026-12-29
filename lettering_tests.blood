@@ -1,0 +1,88 @@
+/// Letters in their place, whatever the font, and designs that loop without a jump.
+namespace livebeat
+
+priv const FONT_HERE: str = "native/win/DejaVuSansMono-Bold.ttf"
+
+test "a font file measures its letters, also those outside of plain English, and what is none says so" {
+    provide { Renderer } {
+        let places = [0.0f32; 16]
+        assert Renderer.font_measure(FONT_HERE, 0, "Aé€!", mut places) == 4
+        // Every letter of this one is as wide, one behind the other.
+        for i in 0u64..4 { assert (places[i * 2] - i.to_f32() * 0.602).abs() < 0.001 && (places[i * 2 + 1] - 0.602).abs() < 0.001 }
+        assert Renderer.font_measure(FONT_HERE, 0, "", mut places) == 0
+        for bad in ["nowhere.ttf", "native/viz.h.ttf", "No Such Font Anywhere", ""] { assert Renderer.font_measure(bad, 0, "A", mut places) == std.u64.MAX && !last_native_error().is_empty() }
+        // More letters than there is room for are left out.
+        assert Renderer.font_measure(FONT_HERE, 0, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", mut places) == 8
+    }
+}
+
+test "the built-in font has a place for every letter and leaves out those it lacks" {
+    let lines = plain_lines(["A é!"])
+    assert lines[0].cells == [65, 0, 0, 33] && (lines[0].width - 4.0 * stage.GLYPH_ADVANCE).abs() < 0.001
+}
+
+test "a letter of a picture shows its own cell" {
+    let f = Typeface { slot: .Some(7), columns: 4, rows: 3 }
+    let s = f.letter(6, 50.0, 100.0, stage.Color { r: 1.0, g: 1.0, b: 1.0 })
+    let bits = s.inner.to_u32()
+    assert s.kind == .Picture && s.detail == 7.0 && s.x == 50.0 && s.w == 80.0
+    assert (bits >> 2 & 31) == 3 && (bits >> 7 & 31) == 2 && (bits >> 12 & 31) == 1 && (bits >> 17 & 31) == 1
+}
+
+test "a text whose font is missing still shows, and says why" {
+    let g = Graph {}
+    let (text, output) = (g.add("text", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.connect(built_in_kinds(), Cable { from: text, output: "drawing", to: output, input: "drawing" })?
+    g.set_word(text, "font", "No Such Font Anywhere")
+    provide { std.sys.MemFs, Renderer } {
+        let (steps, troubles) = prepare(g, built_in_kinds())
+        assert troubles.len() == 1 && troubles[0].message.contains("No Such Font")
+        let s = Player.new()
+        s.adopt(move steps)
+        work_out(mut s, stage.Music {}, 0.1)
+        assert s.steps[s.step_of(text) ?? 9].drawn.count == 8
+    }
+}
+
+test "typing a font only takes whole names, and finds those that fit" {
+    let d = Desk.new(Settings {}, Graph {}, "graph.json")
+    let id = d.graph.add("text", 0.0, 0.0)
+    d.fonts = ["Arial", "Arial Black", "Bahnschrift", "Old Arial"]
+    d.act(.TypeFont { node: id, text: "ari" })
+    assert word_of(d.graph.nodes[0], "font").is_empty() && d.draft is .Some(_) && d.past.is_empty()
+    assert fonts_like(d.fonts, "ari", 2) == ["Arial", "Arial Black"] && fonts_like(d.fonts, " ARI", 9).len() == 3 && fonts_like(d.fonts, "x", 9).is_empty()
+    d.act(.TypeFont { node: id, text: "arial black" })
+    assert word_of(d.graph.nodes[0], "font") == "Arial Black" && d.draft is .None
+    d.act(.TypeFont { node: id, text: "" })
+    assert word_of(d.graph.nodes[0], "font").is_empty()
+}
+
+priv fn seen(s: stage.Shape) -> f32 { s.color.a * (if s.stroke > 0.0 { s.stroke } else { std.f32.min(s.w, s.h) }) }
+
+/// How visibly a design changes from one moment to another, in points times opacity.
+priv fn change(design: u64, count: f32, a: f32, b: f32) -> f32 {
+    let k = [2.0f32, 0.0, count, 380.0, 14.0, 0.25, 0.0, 0.0, 0.0, 1.0, 0.8, 0.6, 0.7]
+    let one: Vec<stage.Shape> = Vec.filled(2048, stage.Shape {})
+    let two: Vec<stage.Shape> = Vec.filled(2048, stage.Shape {})
+    let (n, m) = (draw_motion(k, design, a, false, 3, mut one), draw_motion(k, design, b, false, 3, mut two))
+    let (sum, other): (f32, f32) = (0.0, 0.0)
+    for i in 0..n { sum += seen(one[i]) }
+    for i in 0..m { other += seen(two[i]) }
+    (sum - other).abs() / count
+}
+
+test "every design loops without a jump, stays in bounds, and is gone after it played once" {
+    let k = [2.0f32, 0.0, 12.0, 380.0, 14.0, 0.25, 0.0, 0.0, 0.0, 1.0, 0.8, 0.6, 0.7]
+    let out: Vec<stage.Shape> = Vec.filled(2048, stage.Shape {})
+    for design in 0..DESIGNS.len {
+        for count in [1.0f32, 2.0, 12.0, 64.0] { assert change(design, count, 0.99999, 0.0) < 0.6 }
+        assert draw_motion(k, design, 1.0, true, 3, mut out) == 0
+        let most: u64 = 0
+        for i in 0u32..50 {
+            let n = draw_motion(k, design, i.to_f32() / 50.0, i % 2 == 0, 3, mut out)
+            most = std.num.max<u64>(most, n)
+            for j in 0..n { assert out[j].x.is_finite() && out[j].y.is_finite() && out[j].w >= 0.0 && out[j].x.abs() < 1200.0 && out[j].y.abs() < 1200.0 }
+        }
+        assert most > 0
+    }
+}

@@ -6,7 +6,7 @@ namespace livebeat
 @derive(Copy, Eq)
 pub enum Job {
     AudioIn, Maths, Smooth, Lfo, Envelope, Counter, Random, Sequencer, Control
-    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Repeat, Layers, Switch
+    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Repeat, Layers, Switch
     /// From here to Shader a whole picture on the GPU.
     Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Tunnel, Shader
     Output
@@ -248,12 +248,13 @@ priv fn plain_kinds() -> Vec<Kind> {
             knobs: [knob("speed", "1", 0.0, 4.0, "how fast its time runs"), knob("resolution", "1", 0.1, 1.0, "less is lighter on the $COMPUTER, but softer")]
         }
         Kind {
-            name: "text", group: "Draw", about: "Words, or a list of them that takes turns, one line each", job: .Text, words: ["words", "effect", "count", "order"]
+            name: "text", group: "Draw", about: "Words, or a list of them that takes turns, one line each", job: .Text, words: ["words", "effect", "count", "order", "font", "style"]
             knobs: {
                 let all = coloured(placing([knob("size", "160", 0.0, 800.0, "height of the letters")]))
                 for k in counting("4") { all.push(k.clone()) }
                 all.push(knob("length", "1", 0.05, 64.0, "beats the effect takes, or one wave"))
                 all.push(knob("amount", "1", 0.0, 4.0, "how high the waves are, or how far letters fly"))
+                all.push(knob("spacing", "0", -0.5, 3.0, "more room between the letters, in their size"))
                 all
             }
         }
@@ -263,6 +264,13 @@ priv fn plain_kinds() -> Vec<Kind> {
                 knob("size", "200", 0.0, 1200.0, "from the centre to a corner"), knob("sides", "6", 0.0, 24.0, "corners; under 3 is a circle")
                 knob("star", "0", 0.0, 0.9, "how deep the notches go"), knob("outline", "8", 0.0, 100.0, "line thickness; 0 fills it")
                 knob("halo", "30", 0.0, 150.0, "soft light around the edge")
+            ]))
+        }
+        Kind {
+            name: "motion shapes", group: "Draw", about: "Small designs that move by themselves, in a loop or on a trigger", job: .Moving, words: ["design", "when"]
+            knobs: coloured(placing([
+                knob("beats", "2", 0.25, 128.0, "how long it takes"), knob("trigger", "x", 0.0, 1.0, "plays it when it passes half, but not a loop"), knob("count", "12", 1.0, MOST_PIECES, "how many pieces")
+                knob("size", "380", 0.0, 1200.0, "from the centre to the edge"), knob("thickness", "14", 1.0, 100.0, "of the lines, or how large the confetti is"), knob("spread", "0.25", -1.0, 1.0, "how the colour changes from piece to piece")
             ]))
         }
         Kind { name: "background", group: "Draw", about: "One colour over everything", job: .Background, knobs: coloured([]) }
@@ -482,6 +490,9 @@ pub fn starting_words(kind: str, word: str) -> str {
         ("sequencer", "d") => "................"
         ("text", "words") => "LIVEBEAT"
         ("text", "effect") => "none"
+        ("text", "style") => "bold"
+        ("motion shapes", "design") => "burst"
+        ("motion shapes", "when") => "loop"
         ("animate", "motion") => "slide"
         ("animate", "when") => "loop"
         ("animate", "feel") => "overshoot"
@@ -525,6 +536,9 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         (_, "count") => [COUNTS[i].clone() for i in 0..COUNTS.len]
         ("lfo", "wave") => [WAVES[i].clone() for i in 0..WAVES.len]
         (_, "order") => ["in order", "shuffled"]
+        ("text", "style") => [STYLES_OF_FONT[i].clone() for i in 0..STYLES_OF_FONT.len]
+        ("motion shapes", "design") => [DESIGNS[i].clone() for i in 0..DESIGNS.len]
+        ("motion shapes", "when") => [PLAYS[i].clone() for i in 0..PLAYS.len]
         ("text", "effect") => [TEXT_EFFECTS[i].clone() for i in 0..TEXT_EFFECTS.len]
         ("animate", "motion") => [MOTIONS[i].clone() for i in 0..MOTIONS.len]
         ("animate", "when") => [WHENS[i].clone() for i in 0..WHENS.len]

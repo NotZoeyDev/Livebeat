@@ -910,6 +910,31 @@ uint64_t viz_image_load(const uint8_t *path, size_t path_len) {
     return slot;
 }
 
+uint64_t viz_image_put(const char *key, const uint8_t *rgba, uint32_t width, uint32_t height) {
+    uint64_t slot = UINT64_MAX;
+    for (int i = VIZ_IMAGES - 1; i >= 0; i--) {
+        if (viz.image_paths[i] && strcmp(viz.image_paths[i], key) == 0) return (uint64_t)i;
+        if (!viz.image_paths[i]) slot = (uint64_t)i;
+    }
+    if (!rgba) return UINT64_MAX;
+    if (slot == UINT64_MAX) {
+        viz_fail("%d images are loaded already; remove one first", VIZ_IMAGES);
+        return UINT64_MAX;
+    }
+    char *name = strdup(key);
+    Picture *made = name ? picture_make(VK_FORMAT_R8G8B8A8_UNORM, width, height, WITH_MIPS, rgba, (size_t)width * 4) : NULL;
+    if (!made) {
+        viz_fail("there is no memory for the letters");
+        free(name);
+        return UINT64_MAX;
+    }
+    pthread_mutex_lock(&viz.lock);
+    viz.images[slot] = made;
+    viz.image_paths[slot] = name;
+    pthread_mutex_unlock(&viz.lock);
+    return slot;
+}
+
 void viz_image_keep(uint64_t slots) {
     pthread_mutex_lock(&viz.lock);
     for (int i = 0; i < VIZ_IMAGES; i++) {
