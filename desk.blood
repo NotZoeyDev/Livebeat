@@ -186,6 +186,13 @@ pub enum Msg {
     ShowDocs { kind: str }
     PickNode { id: u64 }
     CopyText { text: str }
+    /// Puts a node into a cable, or in front of one.
+    Inject { cable: Cable, kind: str }
+    AddBefore { node: u64, kind: str, input: str }
+    /// Opens the list to try nodes from, narrows it, and tries one.
+    Choose { goal: TryAt }
+    SearchChoice { text: str }
+    TryKind { kind: str }
     /// The same as for the scene on the canvas, for any.
     CopyTab { scene: u64 }
     ShiftTab { scene: u64, right: bool }
@@ -384,6 +391,7 @@ pub struct Desk {
     pub editing: Option<Editing> = .None
     /// The menu under the pointer, and the places the pointer was over that only take the right button.
     pub popup: Option<Popup> = .None
+    pub chooser: Option<Chooser> = .None
     pub plain: Vec<ui.Id> = []
     /// Where on the canvas the right button went down, as long as that can still be a click.
     pub right_at: Option<(f32, f32, f32, f32)> = .None
@@ -673,6 +681,8 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
     let wanted_live = d.graph.scene
     d.graph.scene = canvas
     if received {
+        d.chooser = .None
+        if d.popup is .Some(p) && p.on is .Chooser { d.popup = .None }
         d.show(wanted_live)
         // A fader on a phone is not something to undo, but it is saved like any other change.
         d.errands.prepare = true
@@ -769,7 +779,12 @@ pub fn Desk.changed(mut d: Desk, step: str) {
     d.errands.save = true
 }
 
+/// Makes the change that comes next a part of the last step, or a step of its own.
+pub fn Desk.join_steps(mut d: Desk, joined: bool) { d.step = if joined && !d.past.is_empty() { "choosing" } else { "" } }
+
 pub fn Desk.remember(mut d: Desk, move before: Graph, step: str) {
+    // Someone else changed the graph, which the next try would undo.
+    if step != "choosing" { d.chooser = .None; if d.popup is .Some(p) && p.on is .Chooser { d.popup = .None } }
     if step.is_empty() || step != d.step || d.past.is_empty() { d.past.push(move before) }
     if d.past.len() > MOST_UNDOS { let _ = d.past.remove(0) ?? Graph {} }
     d.step = step.clone()
@@ -1032,8 +1047,28 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
     d.goals_open = 0
     let moves_open = d.moves_open.clone()
     d.moves_open = .None
+    let popup = d.popup.clone()
     d.popup = .None
     match move msg {
+        .Inject { cable, kind } => { if d.inject(cable, kind) is .Some(id) { d.select([id]); d.changed("") } }
+        .AddBefore { node, kind, input } => { if d.graph.put_before(d.kinds, node, kind, input) is .Some(id) { d.select([id]); d.changed("") } }
+        .Choose { goal } => {
+            let .Some(p) = popup else { return }
+            d.chooser = .Some(Chooser { goal, base: d.graph.clone() })
+            d.popup = .Some(Popup { on: .Chooser, x: p.x, y: p.y })
+            // One can type right away.
+            d.editing = .Some(Editing { field: chooser_field(), there: false })
+        }
+        .SearchChoice { text } => {
+            d.popup = move popup
+            if d.chooser is .Some(c) { d.chooser = .Some(Chooser { search: text, ..c.clone() }) }
+        }
+        .TryKind { kind } => {
+            d.popup = move popup
+            d.choose(kind)
+            // The keys stay in the search.
+            d.editing = .Some(Editing { field: chooser_field(), there: false })
+        }
         .OpenPopup { on, x, y } => {
             // What the menu is for is what is selected.
             if on is .Node { id } && !d.selected.contains(id) { d.select([id]) }
@@ -1168,7 +1203,8 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             if d.right_at is .Some((x0, y0, left, top)) {
                 d.right_at = .None
                 d.grab = .Nothing
-                let on: MenuOn = match d.hit(x0, y0) { .Body { id, .. } => .Node { id }, .Input { id, name } => .Dot { node: id, input: name }, .Output { .. } => { if d.card_at(x0, y0) is .Some(id) { .Node { id } } else { .Canvas } }, .Nothing => .Canvas }
+                let wire: Option<Cable> = if d.hit(x0, y0) is .Nothing { d.cable_at(x0, y0) } else { .None }
+                let on: MenuOn = if wire is .Some(cable) { .Wire { cable } } else { match d.hit(x0, y0) { .Body { id, .. } => .Node { id }, .Input { id, name } => .Dot { node: id, input: name }, .Output { .. } => { if d.card_at(x0, y0) is .Some(id) { .Node { id } } else { .Canvas } }, .Nothing => .Canvas } }
                 return d.answer(.OpenPopup { on, x: left + x0, y: top + y0 })
             }
             d.release(x, y)
@@ -2226,6 +2262,8 @@ priv fn use_clipboard(mut d: Desk, window: ui.Window) needs { ui.WindowHost } {
     }
 }
 
+priv fn hand_on(mut d: Desk, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> { d.act(move msg); cmds }
+
 /// Opens the window and runs the show until it closes.
 pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_file: str)
     needs { Host, Renderer, ui.WindowHost, ui.MacUnsafeHost, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.tasks.Tasks }
@@ -2273,6 +2311,7 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
                 if d.wants_keys() is .Some(field) { cmds.focus(field) }
                 move cmds
             }
+            if desk.popup is .Some(p) && p.on is .Chooser && desk.wants_keys() is .Some(field) && scene.rect_of(field) is .Some(_) { scene.input_with(mut desk, .Focus { id: field }, draw_desk, hand_on) }
             desk.mind_editing(scene.focused())
             desk.roll_tabs(std.perf.now_ns())
             move_list(mut desk, mut scene)

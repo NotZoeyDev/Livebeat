@@ -334,25 +334,54 @@ priv fn Desk.free_place_in(d: Desk, height: f32, but: u64, scene: u64, group: u6
 priv fn flow_color(sort: Sort) -> ui.Color { match sort { .Drawing => violet(), .Object => body_ink(), .Material => sand(), .Deform => ui.Color.from_rgb(0x7bd88f, 1.0), .Animation => ui.Color.from_rgb(0xff9d57, 1.0), .Transform => ui.Color.from_rgb(0x6fa8ff, 1.0), .Position => ui.Color.from_rgb(0xc3d95b, 1.0), .Stretch => ui.Color.from_rgb(0xe0705a, 1.0), .Rotation => ui.Color.from_rgb(0xb8c4d6, 1.0), .Number => cyan() } }
 
 pub fn cable_line(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), zoom: f32, color: ui.Color) {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
-    let bend = std.f32.clamp(std.f32.sqrt(dx * dx + dy * dy) * 0.45, 20.0 * zoom, 120.0 * zoom)
+    let bend = cable_bend(a, b, zoom)
     c.cubic_bezier(ui.canvas.Pt.new(a.0, a.1), ui.canvas.Pt.new(a.0 + bend, a.1), ui.canvas.Pt.new(b.0 - bend, b.1), ui.canvas.Pt.new(b.0, b.1), ui.canvas.StrokeStyle { width: std.f32.max(2.0 * zoom, 1.0), ink: color })
 }
 
 priv fn Desk.carries(d: Desk, c: Cable) -> Sort { if d.graph.at(c.from) is .Some(i) { d.gives_sort(i, c.output) } else { .Drawing } }
 
-/// Both ends of every cable in sight, and what it carries.
-priv fn Desk.cable_lines(d: Desk) -> Vec<((f32, f32), (f32, f32), Sort)> {
-    let all: Vec<((f32, f32), (f32, f32), Sort)> = []
+/// Every cable in sight and where it ends.
+priv fn Desk.cables_here(d: Desk) -> Vec<(Cable, (f32, f32), (f32, f32))> {
+    let all: Vec<(Cable, (f32, f32), (f32, f32))> = []
     for cable in d.graph.cables {
         // Both ends in the same folded group.
         let group = d.graph.group_of(cable.to)
         if group != d.inside && group == d.graph.group_of(cable.from) { continue }
         if d.grab is .Loose { old: .Some(held), .. } && held == cable { continue }
         let (.Some(a), .Some(b)) = (d.dot(cable.from, cable.output, false), d.dot(cable.to, cable.input, true)) else { continue }
-        all.push((a, b, d.carries(cable)))
+        all.push((cable.clone(), a, b))
     }
     all
+}
+
+/// Both ends of every cable in sight, and its colour. The one a menu is open for stands out.
+priv fn Desk.cable_lines(d: Desk) -> Vec<((f32, f32), (f32, f32), ui.Color)> {
+    let asked: Option<Cable> = if d.popup is .Some(p) && p.on is .Wire { cable } { .Some(cable.clone()) } else { .None }
+    [(c.1, c.2, if asked == .Some(c.0.clone()) { ui.Theme.dark().text } else { flow_color(d.carries(c.0)) }) for c in d.cables_here()]
+}
+
+/// The cable at a point of the canvas, the nearest if there are several.
+pub fn Desk.cable_at(d: Desk, x: f32, y: f32) -> Option<Cable> {
+    let (found, least): (Option<Cable>, f32) = (.None, 8.0)
+    for (cable, a, b) in d.cables_here() {
+        let bend = cable_bend(a, b, d.zoom)
+        let last = a
+        for i in 1u64..33 {
+            let t = i.to_f32() / 32.0
+            let u = 1.0 - t
+            let p = (u * u * u * a.0 + 3.0 * u * u * t * (a.0 + bend) + 3.0 * u * t * t * (b.0 - bend) + t * t * t * b.0, (u * u * u + 3.0 * u * u * t) * a.1 + (3.0 * u * t * t + t * t * t) * b.1)
+            let far = from_segment(x, y, last, p)
+            if far < least { least = far; found = .Some(cable.clone()) }
+            last = p
+        }
+    }
+    found
+}
+
+/// How far the handles of a cable's curve reach.
+priv fn cable_bend(a: (f32, f32), b: (f32, f32), zoom: f32) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+    std.f32.clamp(std.f32.sqrt(dx * dx + dy * dy) * 0.45, 20.0 * zoom, 120.0 * zoom)
 }
 
 /// A `ui` canvas leaves out what is over its 256 strokes, and a long cable takes 16.
@@ -490,7 +519,7 @@ priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
         let lines = d.cable_lines()
         for part in 0..(lines.len() + CABLES_EACH - 1) / CABLES_EACH {
             v.canvas("cables $part", ANY_WINDOW) { mut c, _ =>
-                for i in part * CABLES_EACH..std.num.min<u64>((part + 1) * CABLES_EACH, lines.len()) { cable_line(mut c, lines[i].0, lines[i].1, d.zoom, flow_color(lines[i].2)) }
+                for i in part * CABLES_EACH..std.num.min<u64>((part + 1) * CABLES_EACH, lines.len()) { cable_line(mut c, lines[i].0, lines[i].1, d.zoom, lines[i].2) }
             }
         }
         for c in d.cards() { draw_card(d, c, mut v) }

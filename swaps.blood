@@ -1,0 +1,273 @@
+/// Trying out nodes: which ones fit into a cable, which can stand in for another, and putting them there.
+namespace livebeat
+
+/// What someone chooses a node for: to go into a cable, or in the place of one there is.
+pub enum TryAt { Between { cable: Cable }, Instead { node: u64 } }
+
+/// The list to choose from while it is open. Each try starts from `base`, so nothing is lost on the way.
+pub struct Chooser { pub goal: TryAt, pub base: Graph, pub search: str = "", pub picked: str = "" }
+
+/// Nodes that do something alike. The first families a node is in come first when it is replaced.
+priv const FAMILIES: [str; 19] = [
+    "lfo,random,sequencer,curve,envelope,counter", "smooth,maths,envelope", "spectrum,waveform", "image,image folder,video,camera,syphon in,shader", "gradient,background,shader"
+    "text,shape,motion shapes,strings,drawn line,spectrum,waveform", "3d shape,3d model,3d text,3d picture", "move,animate", "arrange,repeat,echo,follow path", "shatter,push,physics,animate"
+    "draw on,morph shapes,animate", "layers,blend,switch,morph shapes", "glow,rays,blur,trails,feedback", "kaleidoscope,mirror,tiles,repeat", "glitch,rgb split,old tv,displace,warp"
+    "halftone,pixelate,ascii,posterize,edges", "colour,recolour,posterize,colour pieces", "vignette,cut out,mask,opacity", "tunnel,particles,3d shape"
+]
+
+/// The input something goes into by itself: the drawing of an effect, or the number another one is worked out from.
+pub fn Kind.way_in(k: Kind, sort: Sort) -> Option<str> {
+    if sort == .Drawing {
+        if k.gathers { return .None }
+        if k.grows { return .Some("1") }
+        for name in k.drawings { if k.wants(name) == .Drawing { return .Some(name.clone()) } }
+    }
+    if sort == .Number && !k.numbers.is_empty() && k.name != "midi in" && k.name != OSC_IN { for b in k.knobs { if b.start == "x" { return .Some(b.name.clone()) } } }
+    .None
+}
+
+/// Whether a node shows nothing without a drawing coming in.
+priv fn Kind.needs_drawing(k: Kind) -> bool { !(k.job is .Particles | .Solid | .Model | .Letters | .Tunnel | .Shader | .Custom { .. }) && k.way_in(.Drawing) is .Some(_) }
+
+/// The nodes that can go into a cable: they take what it carries and give the same.
+pub fn Graph.fits_between(g: Graph, kinds: [Kind], cable: Cable) -> Vec<str> {
+    let (.Some(a), .Some(b)) = (g.at(cable.from), g.at(cable.to)) else { return [] }
+    let .Some(giver) = kind_named(kinds, g.nodes[a].kind) else { return [] }
+    let sort = giver.gives(cable.output)
+    if !(sort is .Drawing | .Number) || g.nodes[a].scene != g.nodes[b].scene { return [] }
+    [k.name.clone() for k in kinds if k.job != .Output && k.job != .AudioIn && k.way_in(sort) is .Some(_) && k.output_names().any({ o => k.gives(o) == sort })]
+}
+
+/// The few of them to try first, by what is at the ends of the cable.
+pub fn Graph.good_between(g: Graph, kinds: [Kind], cable: Cable) -> Vec<str> {
+    let fitting = g.fits_between(kinds, cable)
+    let (.Some(a), .Some(b)) = (g.at(cable.from), g.at(cable.to)) else { return [] }
+    let (.Some(giver), .Some(taker)) = (kind_named(kinds, g.nodes[a].kind), kind_named(kinds, g.nodes[b].kind)) else { return [] }
+    let list = if giver.gives(cable.output) == .Number {
+        // A hit is short, so it wants a shape; anything else wants to be calmer.
+        if cable.output is "kick" | "snare" | "hat" | "drop" | "presses" { "envelope,smooth,counter,maths,curve" } else { "smooth,maths,envelope,counter,curve" }
+    } else if taker.job is .Solid | .Model | .Letters | .Board | .Tunnel { "colour,tiles,warp,glow,recolour,kaleidoscope" }
+    else if taker.job is .Layers | .Blend | .Mask | .Switch { "opacity,colour,move,blur,glow,animate" }
+    else if giver.job is .Text { "animate,draw on,colour pieces,echo,push,glow" }
+    else if giver.job.is_effect() || giver.group == "Media" { if taker.job == .Output { "glow,trails,colour,vignette,kaleidoscope,rgb split" } else { "glow,trails,kaleidoscope,colour,blur,rgb split" } }
+    else { "animate,arrange,echo,colour pieces,trails,glow" }
+    [name.clone() for name in list.split(",") if fitting.contains(name) && name != giver.name && name != taker.name]
+}
+
+/// The nodes that can stand in for another, those most like it first: they give what is taken from it, and take the
+/// drawings that come in.
+pub fn Graph.stand_ins(g: Graph, kinds: [Kind], id: u64) -> Vec<str> {
+    let .Some(i) = g.at(id) else { return [] }
+    let .Some(old) = kind_named(kinds, g.nodes[i].kind) else { return [] }
+    if old.job == .Output || old.job == .AudioIn { return [] }
+    let drawings: u64 = 0
+    for c in g.cables { if c.to == id && old.wants(c.input) == .Drawing { drawings += 1 } }
+    let used: Vec<Sort> = []
+    for c in g.cables { if c.from == id && !used.contains(old.gives(c.output)) { used.push(old.gives(c.output)) } }
+    if used.is_empty() { used.push(old.gives(old.output_names()[0])) }
+    let ranked: Vec<(str, f32)> = []
+    for k in kinds {
+        if k.name == old.name || k.job == .Output || k.job == .AudioIn { continue }
+        if !used.all({ s => k.output_names().any { o => k.gives(o) == s } }) { continue }
+        let room: u64 = if k.gathers { 0 } else if k.grows { MOST_INPUTS } else { [n.clone() for n in k.drawings if k.wants(n) == .Drawing].len() }
+        if room < drawings || k.needs_drawing() && drawings == 0 && !old.needs_drawing() { continue }
+        let score: f32 = if k.group == old.group { 1.0 } else { 0.0 }
+        for f in 0..FAMILIES.len {
+            let family = FAMILIES[f].split(",")
+            if family.contains(old.name) && family.contains(k.name) { score += 10.0; break }
+        }
+        // The more knobs both have, the more stays as it is.
+        for b in k.knobs { if b.name != SKIP && old.knob_at(b.name) is .Some(o) && same_range(old.knobs[o], b) { score += 0.3 } }
+        let at = ranked.len()
+        ranked.push((k.name.clone(), score))
+        while at > 0 && ranked[at - 1].1 < score { ranked.swap(at - 1, at); at -= 1 }
+    }
+    [r.0.clone() for r in ranked]
+}
+
+/// How many at the head of [[stand_ins]] are really alike.
+pub fn count_alike(kinds: [Kind], old: str, names: Vec<str>) -> u64 {
+    let count: u64 = 0
+    for n in names { if FAMILIES.any({ f => let all = f.split(","); all.contains(old) && all.contains(n) }) { count += 1 } else { break } }
+    if count == 0 { std.num.min<u64>(names.len(), 5) } else { count }
+}
+
+priv fn same_range(a: KnobKind, b: KnobKind) -> bool { a.low == b.low && a.high == b.high }
+
+/// Puts another kind of node in the place of one. The cables stay, and so does every knob, control and choice both have.
+pub fn Graph.replace(mut g: Graph, kinds: [Kind], id: u64, name: str) -> bool {
+    if !g.stand_ins(kinds, id).contains(name) { return false }
+    let .Some(i) = g.at(id) else { return false }
+    let n = g.nodes[i].clone()
+    let (.Some(old), .Some(new)) = (kind_named(kinds, n.kind), kind_named(kinds, name)) else { return false }
+    // Which knob goes on as which. The one a number is worked out from may have another name.
+    let knobs: Vec<(str, str, bool)> = []
+    for b in new.knobs { if old.knob_at(b.name) is .Some(o) { knobs.push((b.name.clone(), b.name.clone(), same_range(old.knobs[o], b))) } }
+    if old.way_in(.Number) is .Some(a) && new.way_in(.Number) is .Some(b) && !knobs.any({ k => k.0 == a || k.1 == b }) { knobs.push((a, b, false)) }
+    g.nodes[i].kind = name.clone()
+    g.nodes[i].knobs = []
+    g.nodes[i].controls = []
+    g.nodes[i].words = []
+    for (was, now, same) in knobs {
+        if setting_in(n.controls, was) is .Some(key) { g.nodes[i].controls.push(Setting { name: now.clone(), value: key }) }
+        if same && setting_in(n.knobs, was) is .Some(value) { g.nodes[i].knobs.push(Setting { name: now.clone(), value }) }
+    }
+    for w in n.words {
+        if !new.words.contains(w.name) { continue }
+        let choices = word_choices(name, w.name)
+        if choices.contains(w.value) || w.name is "words" | "font" | "style" { g.nodes[i].words.push(w.clone()) }
+    }
+    // The cables that come in, the drawings in their order.
+    let places = [d.clone() for d in g.inputs_of(new, id) if new.wants(d) == .Drawing]
+    if new.grows { places = ["${p + 1}" for p in 0..MOST_INPUTS] }
+    let coming: Vec<Cable> = []
+    for name in g.inputs_of(old, id) { if old.wants(name) == .Drawing && g.cable_into(id, name) is .Some(c) { coming.push(c.clone()) } }
+    let kept: Vec<Cable> = []
+    for p in 0..coming.len() { if p < places.len() { kept.push(Cable { input: places[p].clone(), ..coming[p].clone() }) } }
+    for c in g.cables {
+        if c.to != id || old.takes(c.input) && old.wants(c.input) == .Drawing { continue }
+        if old.takes(c.input) { if new.takes(c.input) && new.wants(c.input) == old.wants(c.input) { kept.push(c.clone()) }; continue }
+        for (was, now, same) in knobs {
+            if was != c.input { continue }
+            kept.push(Cable { input: now.clone(), ..c.clone() })
+            if !same && new.knob_at(now) is .Some(k) && !g.reads_x(formula_of(g.nodes[i], new.knobs[k])) { g.nodes[i].knobs.push(Setting { name: now.clone(), value: full_range(new.knobs[k]) }) }
+        }
+    }
+    g.cables.retain { c => c.to != id }
+    for c in kept { g.cables.push(c.clone()) }
+    // And those that leave.
+    for c in 0..g.cables.len() {
+        if g.cables[c].from != id || new.output_names().contains(g.cables[c].output) && new.gives(g.cables[c].output) == old.gives(g.cables[c].output) { continue }
+        let sort = old.gives(g.cables[c].output)
+        for o in new.output_names() { if new.gives(o) == sort { g.cables[c].output = o.clone(); break } }
+    }
+    for s in 0..g.snapshots.len() { for h in 0..g.snapshots[s].nodes.len() {
+        if g.snapshots[s].nodes[h].node != id { continue }
+        let held = g.snapshots[s].nodes[h].knobs.clone()
+        g.snapshots[s].nodes[h].knobs = []
+        for (was, now, same) in knobs { if same && setting_in(held, was) is .Some(value) { g.snapshots[s].nodes[h].knobs.push(Setting { name: now.clone(), value }) } }
+    } }
+    // What a group shows of it, as far as that is still there.
+    for q in 0..g.groups.len() {
+        for p in 0..g.groups[q].inputs.len() {
+            let port = g.groups[q].inputs[p].clone()
+            if port.node != id || new.knob_at(port.name) is .Some(_) || new.takes(port.name) { continue }
+            for k in 0..coming.len() { if coming[k].input == port.name && k < places.len() { g.groups[q].inputs[p].name = places[k].clone() } }
+        }
+        g.groups[q].inputs.retain { p => p.node != id || new.knob_at(p.name) is .Some(_) || new.takes(p.name) }
+        for p in 0..g.groups[q].outputs.len() {
+            let port = g.groups[q].outputs[p].clone()
+            if port.node != id || new.output_names().contains(port.name) { continue }
+            for o in new.output_names() { if new.gives(o) == old.gives(port.name) { g.groups[q].outputs[p].name = o.clone(); break } }
+        }
+        g.groups[q].words.retain { p => p.node != id || new.words.contains(p.name) }
+    }
+    true
+}
+
+/// Puts a new node of `kind` into a cable, near a place on the canvas, and returns its id.
+pub fn Graph.put_between(mut g: Graph, kinds: [Kind], cable: Cable, kind: str, x: f32, y: f32, group: u64) -> Option<u64> {
+    if !g.fits_between(kinds, cable).contains(kind) { return .None }
+    let .Some(c) = g.cables.find_index { o => o == cable } else { return .None }
+    let (.Some(a), .Some(new)) = (g.at(cable.from), kind_named(kinds, kind)) else { return .None }
+    let .Some(giver) = kind_named(kinds, g.nodes[a].kind) else { return .None }
+    let sort = giver.gives(cable.output)
+    let scene = g.nodes[a].scene
+    let .Some(input) = new.way_in(sort) else { return .None }
+    let id = g.add(kind, x, y)
+    let last = g.nodes.len() - 1
+    g.nodes[last].scene = scene
+    g.nodes[last].group = group
+    let high = rough_height(new)
+    // Beside what is there already, above or below.
+    for row in 0u64..25 {
+        let steps = ((row + 1) / 2).to_f32() * 40.0
+        let at = y + (if row % 2 == 1 { steps } else { 0.0 - steps })
+        let taken = g.nodes.any { o => o.id != id && o.scene == scene && o.group == group && (o.x - x).abs() < 160.0 && at < o.y + (if kind_named(kinds, o.kind) is .Some(k) { rough_height(k) } else { 100.0 }) && o.y < at + high }
+        if !taken { g.nodes[last].y = at; break }
+    }
+    for o in new.output_names() { if new.gives(o) == sort { g.cables[c] = Cable { from: id, output: o.clone(), to: cable.to, input: cable.input.clone() }; break } }
+    g.connect(kinds, Cable { from: cable.from, output: cable.output.clone(), to: id, input }) catch { GraphError { .. } => { return .Some(id) } }
+    .Some(id)
+}
+
+/// A new node of `kind` that goes into a free input of another one, such as a material for a body.
+pub fn Graph.put_before(mut g: Graph, kinds: [Kind], node: u64, kind: str, input: str) -> Option<u64> {
+    let (.Some(i), .Some(new)) = (g.at(node), kind_named(kinds, kind)) else { return .None }
+    let n = g.nodes[i].clone()
+    if g.cable_into(node, input) is .Some(_) { return .None }
+    let (x, y) = g.room_beside(kinds, n, new)
+    let id = g.add(kind, x, y)
+    let last = g.nodes.len() - 1
+    g.nodes[last].scene = n.scene
+    g.nodes[last].group = n.group
+    g.connect(kinds, Cable { from: id, output: new.output_names()[0].clone(), to: node, input: input.clone() }) catch { GraphError { .. } => { return .None } }
+    .Some(id)
+}
+
+// ── On the canvas ──
+
+/// Puts a node into a cable, and makes room for it where the two ends are close.
+pub fn Desk.inject(mut d: Desk, cable: Cable, kind: str) -> Option<u64> {
+    let (.Some(a), .Some(b)) = (d.dot(cable.from, cable.output, false), d.dot(cable.to, cable.input, true)) else { return .None }
+    let (left, right) = ((a.0 - d.pan_x) / d.zoom, (b.0 - d.pan_x) / d.zoom)
+    let short_by = NODE_W + 50.0 - (right - left)
+    if right > left - 20.0 && short_by > 0.0 {
+        // All from the far end on moves along, so the order stays.
+        for i in 0..d.graph.nodes.len() { if d.is_here(d.graph.nodes[i]) && d.graph.nodes[i].x >= right - 1.0 { d.graph.nodes[i].x += short_by } }
+        if d.inside == 0 { for q in 0..d.graph.groups.len() { if d.graph.groups[q].scene == d.graph.scene && d.graph.groups[q].x >= right - 1.0 { d.graph.groups[q].x += short_by } } }
+        right += short_by
+    }
+    let y = ((a.1 + b.1) * 0.5 - d.pan_y) / d.zoom - HEADER - ROW * 0.5
+    d.graph.put_between(d.kinds, cable, kind, (left + right - NODE_W) * 0.5, y, d.inside)
+}
+
+/// What there is to choose from, each with the heading it goes under.
+pub fn Desk.choices(d: Desk) -> Vec<(str, str)> {
+    let .Some(c) = d.chooser else { return [] }
+    // Those most like what is asked for come before the others.
+    let near: Vec<str> = ["Effects", "Arrange"]
+    if c.goal is .Instead { node } && c.base.at(node) is .Some(i) && kind_named(d.kinds, c.base.nodes[i].kind) is .Some(k) { near = [k.group.clone()] }
+    let (names, first, heading): (Vec<str>, u64, str) = match c.goal {
+        .Between { cable } => {
+            let good = c.base.good_between(d.kinds, cable)
+            let count = good.len()
+            for name in c.base.fits_between(d.kinds, cable) { if !good.contains(name) { good.push(name.clone()) } }
+            (move good, count, "Goes well here")
+        }
+        .Instead { node } => {
+            let all = c.base.stand_ins(d.kinds, node)
+            let old = if c.base.at(node) is .Some(i) { c.base.nodes[i].kind.clone() } else { "" }
+            let count = count_alike(d.kinds, old, all)
+            (move all, count, "Similar")
+        }
+    }
+    let found: Vec<(str, str)> = []
+    let wanted = c.search.trim().lower()
+    if !wanted.is_empty() {
+        for pass in 0u64..3 { for name in names { if kind_named(d.kinds, name) is .Some(k) && rank_of(label(name).lower(), "${k.group} ${k.about}".lower(), wanted) == .Some(pass) { found.push((name.clone(), "")) } } }
+        return found
+    }
+    for i in 0..first { found.push((names[i].clone(), heading.clone())) }
+    // The rest by their groups, as in the list on the left.
+    let groups: Vec<str> = near
+    for k in d.kinds { if !groups.contains(k.group) { groups.push(k.group.clone()) } }
+    for group in groups { for i in first..names.len() { if kind_named(d.kinds, names[i]) is .Some(k) && k.group == group { found.push((names[i].clone(), group.clone())) } } }
+    found
+}
+
+/// Tries one of them, or puts back what was there with an empty name. All tries are one step to undo.
+pub fn Desk.choose(mut d: Desk, kind: str) {
+    let .Some(c) = d.chooser else { return }
+    let (base, goal, again) = (c.base.clone(), c.goal.clone(), !c.picked.is_empty())
+    d.graph = move base
+    let made: Option<u64> = if kind.is_empty() { .None } else { match goal {
+        .Between { cable } => d.inject(cable, kind)
+        .Instead { node } => if d.graph.replace(d.kinds, node, kind) { .Some(node) } else { .None }
+    } }
+    d.draft = .None
+    d.select(match made { .Some(id) => [id], .None => match goal { .Instead { node } => [node], .Between { .. } => [] } })
+    if d.chooser is .Some(now) { d.chooser = .Some(Chooser { goal, base: now.base.clone(), search: now.search.clone(), picked: kind.clone() }) }
+    d.join_steps(again)
+    d.changed("choosing")
+}

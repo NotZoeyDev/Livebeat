@@ -345,7 +345,7 @@ pub fn Graph.remove(mut g: Graph, id: u64) {
 priv fn rough_height(k: Kind) -> f32 { 70.0 + 18.0 * (std.num.max<u64>(k.drawings.len() + k.knobs.len(), k.numbers.len())).to_f32() }
 
 /// A free place for a node of `kind` to the left of `n`, as near as there is one.
-priv fn Graph.room_beside(g: Graph, kinds: [Kind], n: Node, kind: Kind) -> (f32, f32) {
+pub fn Graph.room_beside(g: Graph, kinds: [Kind], n: Node, kind: Kind) -> (f32, f32) {
     let high = rough_height(kind)
     for column in 1u64..12 {
         for row in 0u64..13 {

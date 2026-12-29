@@ -59,7 +59,7 @@ pub fn on_ring(t: Thing, v: Sight, n: u64, x: f32, y: f32, near: Option<f32>) ->
 /// The end of the handle that sizes a body.
 pub fn size_end(p: (f32, f32)) -> (f32, f32) { (p.0 + ARM * 0.75, p.1 + ARM * 0.75) }
 
-priv fn from_segment(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+pub fn from_segment(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1)
     let t = std.f32.clamp(((x - a.0) * dx + (y - a.1) * dy) / std.f32.max(dx * dx + dy * dy, 0.000001), 0.0, 1.0)
     let (fx, fy) = (a.0 + dx * t - x, a.1 + dy * t - y)

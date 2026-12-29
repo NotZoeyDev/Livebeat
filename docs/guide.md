@@ -238,6 +238,14 @@ Turn on **Cue** next to the scenes. Now a scene you click opens only for you. Th
 
 ![One scene is live while another is prepared in the cue](images/guide/cue.png)
 
+## Trying things out
+
+**Right-click a cable** to put a node into it. The menu has what goes well there: for a kick an **Envelope**, for words **Animate** or **Draw on**, for a finished picture **Trails** or **Colour**. **Insert Something Else** has everything that fits. The nodes after it move aside.
+
+**Right-click a node** and take **Replace With** to see what another one does in its place. Cables, controls and all knobs both have stay as they are.
+
+Both lists stay open while you try, so click one after the other, or type to search. Each try starts from what you had, **As it was** goes back to that, and **Done** or a click beside the list keeps what you see. Undo takes back all of it at once.
+
 ## Groups and reusable nodes
 
 When the canvas gets full, select some nodes and press **Ctrl+G**. They become one node.

@@ -6,6 +6,9 @@ pub enum MenuOn {
     Canvas, Node { id: u64 }, Value { node: u64, knob: str }, Kind { name: str }, Saved { name: str }
     /// A dot on the canvas, or one of the drawings and objects a node lists in the panel.
     Dot { node: u64, input: str }
+    Wire { cable: Cable }
+    /// The list to try nodes from, see `swaps.blood`.
+    Chooser
     Listed { node: u64, input: str }
     Tab { scene: u64 }, Snapshot { id: u64 }, Shared { id: u64 }, Own { place: u64 }, Picture, Room { node: u64 }
 }
@@ -70,6 +73,7 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             let group = d.selected.any { s => d.graph.group_at(s) is .Some(_) }
             if alone && group { all.push(PopupItem { name: "Open Group", keys: "", msg: .Some(.OpenGroup { id }) }); all.push(line.clone()) }
             if alone && kind is .Some(k) && d.kinds[k].job == .Space { all.push(PopupItem { name: "Arrange in 3D", keys: "", msg: .Some(.OpenRoom { node: id }) }); all.push(line.clone()) }
+            if alone && !group && !d.graph.stand_ins(d.kinds, id).is_empty() { all.push(PopupItem { name: "Replace With...", keys: "", msg: .Some(.Choose { goal: .Instead { node: id } }) }); all.push(line.clone()) }
             all.push(PopupItem { name: "Cut", keys: "Ctrl+X", msg: .Some(.Cut) })
             all.push(PopupItem { name: "Copy", keys: "Ctrl+C", msg: .Some(.Copy) })
             all.push(PopupItem { name: "Duplicate", keys: "Ctrl+D", msg: .Some(.Duplicate) })
@@ -107,6 +111,24 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
                 all.push(PopupItem { name: "Reset $name", keys: "", msg: .Some(.ResetTrio { node, trio: t }) })
                 all.push(PopupItem { name: "Give It Its Own Node", keys: "", msg: .Some(.GiveHelper { node, kind: TRIO_NODES[t].clone(), input: TRIOS[t].clone() }) })
             }
+        }
+        .Chooser => ()
+        .Wire { cable } => {
+            for name in d.graph.good_between(d.kinds, cable) { all.push(PopupItem { name: "Insert ${label(name)}", keys: "", msg: .Some(.Inject { cable: cable.clone(), kind: name.clone() }) }) }
+            if !d.graph.fits_between(d.kinds, cable).is_empty() { all.push(PopupItem { name: "Insert Something Else...", keys: "", msg: .Some(.Choose { goal: .Between { cable: cable.clone() } }) }) }
+            // Nothing goes between a thing and its room, but what it is made of can change.
+            if d.graph.at(cable.from) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) && k.gives(cable.output) == .Object {
+                for (input, kind) in [(TRANSFORM.clone(), PLACE_NODE.clone()), (MATERIAL.clone(), "3d material"), (DEFORM.clone(), DEFORM_NODE.clone()), (ANIMATION.clone(), MOVES_NODE.clone())] {
+                    if !k.takes(input) || d.graph.cable_into(cable.from, input) is .Some(_) { continue }
+                    // A transform takes the place over as it is.
+                    let msg: Msg = if input == TRANSFORM { .GiveHelper { node: cable.from, kind: kind.clone(), input: input.clone() } } else { .AddBefore { node: cable.from, kind: kind.clone(), input: input.clone() } }
+                    all.push(PopupItem { name: "Add a ${label(kind)}", keys: "", msg: .Some(move msg) })
+                }
+            }
+            if !all.is_empty() { all.push(line.clone()) }
+            for id in [cable.from, cable.to] { if d.graph.at(id) is .Some(i) { all.push(PopupItem { name: "Go to ${label(d.graph.nodes[i].kind)}", keys: "", msg: .Some(.PickNode { id }) }) } }
+            all.push(line)
+            all.push(PopupItem { name: "Unplug", keys: "", msg: .Some(.Unplug { input: cable.input.clone(), node: cable.to }) })
         }
         .Dot { node, input } => {
             if d.graph.cable_into(node, input) is .Some(c) { all.push(PopupItem { name: "Go to ${if d.graph.at(c.from) is .Some(i) { label(d.graph.nodes[i].kind) } else { "It" }}", keys: "", msg: .Some(.PickNode { id: c.from }) }) }
@@ -209,12 +231,13 @@ priv fn kept_inside(at: f32, long: f32, room: f32) -> f32 { std.f32.max(std.f32.
 priv fn draw_popup(d: Desk, mut v: ui.View<Msg>, w: f32, h: f32) {
     let .Some(p) = d.popup else { return }
     let t = ui.Theme.dark()
+    let chooses = p.on is .Chooser
     let items = d.popup_items(p.on, w, h)
-    let high: f32 = 8.0
+    let high: f32 = if chooses { CHOOSER_H } else { 8.0 }
     for i in items { high += if i.name.is_empty() { POPUP_LINE } else { POPUP_ITEM } }
     let size = v.vp()
-    let wide = popup_width(items)
-    let (x, y) = (kept_inside(p.x, wide, size.w), kept_inside(p.y, high, size.h))
+    let wide = if chooses { CHOOSER_W } else { popup_width(items) }
+    let (x, y) = (kept_inside(p.x, wide, if chooses { size.w - RIGHT - 2.0 * GAP } else { size.w }), kept_inside(p.y, high, size.h))
     v.stack("popup", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
         // A click beside the menu closes it and does nothing else.
         v.rect("beside", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
@@ -225,6 +248,7 @@ priv fn draw_popup(d: Desk, mut v: ui.View<Msg>, w: f32, h: f32) {
             v.row("across", ui.Box { w: .Hug, h: .Hug }) { mut v =>
                 v.spacer("left", .Fixed { pt: x }, .Fixed { pt: 1.0 })
                 let panel = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 7.0, pad: ui.Insets.all(4.0) })
+                if chooses { v.col("chooser", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, gap: 6.0, style: panel }) { mut v => draw_chooser(d, mut v) }; return }
                 v.col("panel", ui.Box { w: .Fixed { pt: wide }, h: .Hug, style: panel }) { mut v =>
                     for i in 0..items.len() { draw_popup_item(items[i], i, mut v) }
                 }
@@ -254,6 +278,45 @@ priv fn draw_popup_item(item: PopupItem, i: u64, mut v: ui.View<Msg>) {
             v.space()
             let keys = if ON_MAC { item.keys.replace("Ctrl", "Cmd") } else { item.keys.clone() }
             v.text("text", keys, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(if off { t.subtle } else { t.muted }) }))
+        }
+    }
+}
+
+priv const CHOOSER_W: f32 = 250.0
+priv const CHOOSER_H: f32 = 430.0
+
+/// The search field of the list to choose from.
+pub fn chooser_field() -> ui.Id { ui.key("popup").child("down").child("across").child("chooser").child("search choice") }
+
+/// The list to try nodes from. It stays open, so one can go on trying while the show goes on.
+priv fn draw_chooser(d: Desk, mut v: ui.View<Msg>) {
+    let .Some(c) = d.chooser else { return }
+    let t = ui.Theme.dark()
+    let was = if c.goal is .Instead { node } && c.base.at(node) is .Some(i) { label(c.base.nodes[i].kind) } else { "" }
+    v.row("head", ui.Box { align: .Center, style: v.style(ui.Style { pad: ui.Insets { left: 7.0, top: 3.0, right: 2.0, bottom: 0.0 } }) }) { mut v =>
+        note(mut v, "title", if was.is_empty() { "Insert into the cable" } else { "Replace $was" }, t.muted)
+        v.space()
+        if !c.picked.is_empty() { ui.kit.button(mut v, "back", if was.is_empty() { "Take out" } else { "As it was" }, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .TryKind { kind: "" }) }
+        ui.kit.button(mut v, "done", "Done", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ClosePopup)
+    }
+    let look = field_style(mut v, false)
+    v.field("search choice", "Search nodes to try", c.search, .{ style: look }) { move text => .SearchChoice { text: move text } }
+    let all = d.choices()
+    if !c.search.trim().is_empty() && !all.is_empty() { v.key(.Enter, ui.Mods {}, .TryKind { kind: all[0].0.clone() }) }
+    scrolled(mut v, "choices", 2.0) { mut v =>
+        if all.is_empty() { note(mut v, "nothing", "Nothing like that fits here", t.muted) }
+        let heading = ""
+        for (name, under) in all {
+            if under != heading {
+                heading = under.clone()
+                v.col("head $under", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(7.0, 4.0) }) }) { mut v => note(mut v, "text", under, t.muted) }
+            }
+            let on = name == c.picked
+            let look = v.style(ui.Style {
+                pad: ui.Insets.xy(8.0, 4.0), radius: 5.0, bg: .Some(if on { ui.Color.over_srgb(t.surface, violet(), 0.4) } else { ui.Color.clear() }), hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), if on { 0.45 } else { 0.2 }))
+                color: .Some(t.text), font: ui.Font.sized(12.5, ui.FACE_REGULAR), clip_children: true
+            })
+            v.button_box("try $name", label(name), .Fill, .Fixed { pt: 25.0 }, look, .TryKind { kind: name.clone() })
         }
     }
 }

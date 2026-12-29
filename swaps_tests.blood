@@ -1,0 +1,129 @@
+/// Trying out nodes in cables and in the place of others.
+namespace livebeat
+
+test "every node of a family is there" {
+    let kinds = built_in_kinds()
+    for f in FAMILIES { for name in f.split(",") { assert kind_named(kinds, name) is .Some(_) } }
+}
+
+test "what goes into a cable takes what it carries, and the best fit what is at its ends" {
+    let d = desk_with(["audio in", "text", "glow", "output", "3d shape", "3d scene"])
+    d.graph.connect(d.kinds, Cable { from: 1, output: "kick", to: 3, input: "amount" })?
+    d.graph.connect(d.kinds, Cable { from: 2, output: DRAWING.clone(), to: 3, input: DRAWING.clone() })?
+    d.graph.connect(d.kinds, Cable { from: 3, output: DRAWING.clone(), to: 4, input: DRAWING.clone() })?
+    d.graph.connect(d.kinds, Cable { from: 5, output: OBJECT.clone(), to: 6, input: "1" })?
+    let (hit, words, last, thing) = (d.graph.cables[0].clone(), d.graph.cables[1].clone(), d.graph.cables[2].clone(), d.graph.cables[3].clone())
+    assert d.graph.good_between(d.kinds, hit)[0] == "envelope" && d.graph.good_between(d.kinds, words)[0] == "animate"
+    let end = d.graph.good_between(d.kinds, last)
+    assert end.contains("trails") && !end.contains("glow") && !d.graph.fits_between(d.kinds, last).contains("image")
+    assert d.graph.fits_between(d.kinds, thing).is_empty() && d.graph.fits_between(d.kinds, last).contains("blend")
+    // Whatever is offered works, and nothing else of the graph changes.
+    for cable in [hit, words, last] {
+        for name in d.graph.fits_between(d.kinds, cable) {
+            let g = d.graph.clone()
+            let made = g.put_between(d.kinds, cable, name, 100.0, 100.0, 0)
+            assert made is .Some(id) && g.cables.len() == d.graph.cables.len() + 1 && g.cable_into(cable.to, cable.input) is .Some(c) && c.from == id
+            assert g.cables.any({ c => c.from == cable.from && c.output == cable.output }) && !g.cables.contains(cable)
+            assert formula_of(g.nodes[g.at(cable.to) ?? 0], KnobKind { name: "amount", start: "", low: 0.0, high: 1.0, about: "" }) == formula_of(d.graph.nodes[d.graph.at(cable.to) ?? 0], KnobKind { name: "amount", start: "", low: 0.0, high: 1.0, about: "" })
+        }
+    }
+}
+
+test "a node is replaced in its place, and all that both have stays" {
+    let d = desk_with(["audio in", "blur", "shape", "output", "lfo"])
+    d.graph.connect(d.kinds, Cable { from: 3, output: DRAWING.clone(), to: 2, input: DRAWING.clone() })?
+    d.graph.connect(d.kinds, Cable { from: 2, output: DRAWING.clone(), to: 4, input: DRAWING.clone() })?
+    d.graph.connect(d.kinds, Cable { from: 1, output: "kick", to: 2, input: "amount" })?
+    let all = d.graph.stand_ins(d.kinds, 2)
+    assert !all.is_empty() && !all.contains("blur") && !all.contains("image") && !all.contains("output") && !all.contains("lfo")
+    assert ["glow", "rays", "trails", "feedback"].any { n => n == all[0] }
+    // Without a drawing coming in, an effect is no stand-in for a shape.
+    let shapes = d.graph.stand_ins(d.kinds, 3)
+    assert shapes.contains("text") && !shapes.contains("glow") && count_alike(d.kinds, "shape", shapes) > 3
+    for name in all {
+        let g = d.graph.clone()
+        assert g.replace(d.kinds, 2, name)
+        let n = g.nodes[g.at(2) ?? 0].clone()
+        assert n.kind == name && n.x == d.graph.nodes[1].x && g.cable_into(4, DRAWING) is .Some(c) && c.from == 2 && g.cables.any({ c => c.from == 3 && c.to == 2 })
+        // Every cable ends at something the node has.
+        let .Some(k) = kind_named(d.kinds, name) else { assert false; return }
+        for c in g.cables { if c.to == 2 { assert k.takes(c.input) || k.knob_at(c.input) is .Some(_) } }
+    }
+    // Values of the same kind go along, and a number keeps going where it went.
+    d.graph.set_knob(5, "beats", .Some("16"))
+    d.graph.connect(d.kinds, Cable { from: 5, output: "result", to: 3, input: "size" })?
+    assert d.graph.replace(d.kinds, 5, "random")
+    assert d.graph.cable_into(3, "size") is .Some(c) && c.from == 5 && kind_named(d.kinds, "random") is .Some(r) && r.output_names().contains(c.output)
+    let e = desk_with(["3d shape"])
+    e.graph.set_knob(1, "x", .Some("beat / 4"))
+    e.graph.set_knob(1, "lean", .Some("0.3"))
+    e.graph.set_word(1, "look", "lines")
+    assert e.graph.replace(e.kinds, 1, "3d text") && setting_in(e.graph.nodes[0].knobs, "x") == .Some("beat / 4") && setting_in(e.graph.nodes[0].knobs, "lean") == .Some("0.3") && word_of(e.graph.nodes[0], "look") == "lines"
+}
+
+test "trying one after the other always starts from what there was, and is one step back" {
+    let d = desk_with(["shape", "blur", "output"])
+    d.graph.connect(d.kinds, Cable { from: 1, output: DRAWING.clone(), to: 2, input: DRAWING.clone() })?
+    d.graph.connect(d.kinds, Cable { from: 2, output: DRAWING.clone(), to: 3, input: DRAWING.clone() })?
+    d.graph.set_knob(2, "amount", .Some("0.7"))
+    let was = d.graph.clone()
+    d.act(.OpenPopup { on: .Node { id: 2 }, x: 10.0, y: 10.0 })
+    d.act(.Choose { goal: .Instead { node: 2 } })
+    let steps = d.past.len()
+    for name in ["old tv", "glow", "kaleidoscope", "rays"] {
+        d.act(.TryKind { kind: name.clone() })
+        assert d.popup is .Some(_) && d.graph.nodes[d.graph.at(2) ?? 0].kind == name && d.selected == [2]
+        // As after a while without a change.
+        d.step = ""
+    }
+    assert d.past.len() == steps + 1
+    // Other effects come before nodes of other groups.
+    let under: Vec<str> = []
+    for c in d.choices() { if !under.contains(c.1) { under.push(c.1.clone()) } }
+    assert under[0] == "Similar" && under[1] == "Effects"
+    d.act(.SearchChoice { text: "blu" })
+    assert d.choices().is_empty() || !d.choices().any({ c => c.0 == "blur" })
+    d.act(.TryKind { kind: "" })
+    assert d.graph.nodes[d.graph.at(2) ?? 0].kind == "blur" && setting_in(d.graph.nodes[d.graph.at(2) ?? 0].knobs, "amount") == .Some("0.7")
+    d.act(.TryKind { kind: "glow" })
+    d.act(.ClosePopup)
+    d.act(.Undo)
+    assert d.graph.nodes.len() == was.nodes.len() && d.graph.nodes[d.graph.at(2) ?? 0].kind == "blur" && d.graph.cables == was.cables
+    // A cable, right where it is on the canvas.
+    let (a, b) = (d.dot(1, DRAWING, false) ?? (0.0, 0.0), d.dot(2, DRAWING, true) ?? (0.0, 0.0))
+    let (x, y) = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5)
+    assert d.cable_at(x, y) is .Some(c) && c.to == 2 && d.cable_at(x, y + 30.0) is .None
+    d.act(.RightPress { x, y, left: 0.0, top: 0.0 })
+    d.act(.Release { x, y })
+    assert d.popup is .Some(p) && p.on is .Wire { cable } && cable.from == 1
+    let far = d.graph.nodes[d.graph.at(3) ?? 0].x
+    d.act(.Choose { goal: .Between { cable: d.graph.cables[0].clone() } })
+    d.act(.TryKind { kind: "animate" })
+    d.act(.TryKind { kind: "echo" })
+    assert d.graph.nodes.len() == 4 && d.graph.nodes[3].kind == "echo"
+    // There is room for it, and nothing lies on it.
+    let new = d.graph.nodes[3].clone()
+    for n in d.graph.nodes { if n.id != new.id { assert (n.x - new.x).abs() >= NODE_W || n.y >= new.y + d.face(d.graph.at(new.id) ?? 0).height() || new.y >= n.y + d.face(d.graph.at(n.id) ?? 0).height() } }
+    assert d.graph.nodes[d.graph.at(3) ?? 0].x >= far
+    // Another change ends the trying, so it is not lost with the next one.
+    d.act(.TryKind { kind: "" })
+    d.act(.Add { kind: "text" })
+    assert d.chooser is .None && d.popup is .None
+}
+
+test "whatever is put in or swapped still runs" {
+    provide { std.sys.MemFs, Renderer } {
+        let d = desk_with(["shape", "blur", "output"])
+        d.graph.connect(d.kinds, Cable { from: 1, output: DRAWING.clone(), to: 2, input: DRAWING.clone() })?
+        d.graph.connect(d.kinds, Cable { from: 2, output: DRAWING.clone(), to: 3, input: DRAWING.clone() })?
+        for name in d.graph.stand_ins(d.kinds, 2) {
+            let g = d.graph.clone()
+            assert g.replace(d.kinds, 2, name)
+            let s = Player.new()
+            s.set_cues(cues_of(g))
+            let (steps, _) = prepare(g, d.kinds)
+            s.adopt(move steps)
+            for i in 0u64..3 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
+        }
+    }
+}
