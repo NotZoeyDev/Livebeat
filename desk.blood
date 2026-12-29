@@ -192,6 +192,14 @@ pub enum Msg {
     AddAfter { node: u64, output: str, kind: str, place: (f32, f32) }
     /// As `GiveHelper`, at a place on the canvas.
     GiveAt { node: u64, kind: str, input: str, place: (f32, f32) }
+    /// Joins the ends of what passes through a node, which stays.
+    TakeOut { node: u64 }
+    /// The settings of what is selected, over the canvas while there is no right side bar.
+    ShowSettings, HideSettings
+    /// Opens the list of all nodes where the mouse is, on a canvas of `w` by `h`, and adds the one picked there.
+    QuickAdd { w: f32, h: f32 }
+    AddChosen { kind: str }
+    NameTab { scene: u64, text: str }
     /// Which side bars there are.
     Sides { left: bool, right: bool }
     Plug { cable: Cable }
@@ -403,6 +411,9 @@ pub struct Desk {
     pub popup: Option<Popup> = .None
     pub chooser: Option<Chooser> = .None
     pub carry: Option<Carry> = .None
+    /// Whether the settings lie over the canvas, and where in the window the mouse is.
+    pub floating: bool = false
+    pub mouse: [f32; 2] = [0.0; 2]
     /// The cable the node being moved would go into.
     pub landing_on: Option<Cable> = .None
     pub plain: Vec<ui.Id> = []
@@ -1068,6 +1079,20 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         .LeaveKind => d.carry = .None
         .Inject { cable, kind } => { if d.inject(cable, kind) is .Some(id) { d.select([id]); d.changed("") } }
         .AddBefore { node, kind, input, place } => { if d.add_into(node, input, kind, place) is .Some(id) { d.select([id]); d.changed("") } }
+        .ShowSettings => d.floating = true
+        .HideSettings => d.floating = false
+        .QuickAdd { w, h } => {
+            // From the menu it is where that was, by its key where the mouse is, if that is on the canvas.
+            let (left, top) = (d.canvas_left(), TOP + STRIP)
+            let at = if popup is .Some(p) { (p.x, p.y) } else { (d.mouse[0], d.mouse[1]) }
+            if at.0 < left || at.1 < top || at.0 > left + w || at.1 > top + h { at = (left + w * 0.5, top + h * 0.5) }
+            d.open_quick(at.0 - left, at.1 - top)
+        }
+        .AddChosen { kind } => { d.choose(kind); d.chooser = .None; d.editing = .None }
+        .NameTab { scene, text } => {
+            d.popup = move popup
+            if d.graph.scene_at(scene) is .Some(i) { d.graph.scenes[i].name = text.replace("\n", " "); d.changed("scene name $scene") }
+        }
         .AddAfter { node, output, kind, place } => { if d.add_after(node, output, kind, place) is .Some(id) { d.select([id]); d.changed("") } }
         .GiveAt { node, kind, input, place } => {
             let was = d.graph.nodes.len()
@@ -1079,6 +1104,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             let was = d.canvas_left()
             d.settings.hide_left = !left
             d.settings.hide_right = !right
+            d.floating = false
             d.pan_x += was - d.canvas_left()
             d.errands.save = true
         }
@@ -1103,6 +1129,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         .OpenPopup { on, x, y } => {
             // What the menu is for is what is selected.
             if on is .Node { id } && !d.selected.contains(id) { d.select([id]) }
+            if on is .Rename { .. } { d.editing = .Some(Editing { field: rename_field(), there: false }) }
             d.popup = .Some(Popup { on: on.clone(), x, y })
         }
         .ClosePopup => ()
@@ -1204,10 +1231,11 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         }
         .Delete => {
             if d.selected.is_empty() { return }
-            for id in d.picked() { d.graph.remove(id) }
+            for id in d.picked() { d.graph.take_out(d.kinds, id); d.graph.remove(id) }
             d.select([])
             d.changed("")
         }
+        .TakeOut { node } => { d.graph.take_out(d.kinds, node); d.draft = .None; d.changed("") }
         .SelectAll => { let all = [c.id for c in d.cards()]; d.select(move all) }
         .Next => d.errands.next = d.only()
         .Seek { share } => { if d.only() is .Some(id) { d.errands.seek = .Some((id, share)) } }
@@ -1221,6 +1249,11 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
                 return
             }
             if twice && d.hit(x, y) is .Body { id, .. } && d.graph.at(id) is .Some(i) && d.graph.nodes[i].kind == SPACE { return d.toggle_room(id) }
+            if twice && d.settings.hide_right && d.hit(x, y) is .Body { id, .. } { d.select([id]); d.grab = .Nothing; d.floating = true; return }
+            if d.hit(x, y) is .Nothing {
+                d.floating = false
+                if twice && !more { return d.open_quick(x, y) }
+            }
             d.press(x, y, more)
         }
         .Pan { x, y } => d.grab = .Canvas { x: x - d.pan_x, y: y - d.pan_y }
@@ -1231,6 +1264,8 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.peek_into(x, y)
         }
         .Release { x, y } => {
+            // The end of the double click that opened the list.
+            if popup is .Some(p) && p.on is .Chooser && d.grab is .Nothing { d.popup = .Some(p.clone()); return }
             if d.right_at is .Some((x0, y0, left, top)) {
                 d.right_at = .None
                 d.grab = .Nothing
@@ -2363,7 +2398,9 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
                 if d.wants_keys() is .Some(field) { cmds.focus(field) }
                 move cmds
             }
-            if desk.popup is .Some(p) && p.on is .Chooser && desk.wants_keys() is .Some(field) && scene.rect_of(field) is .Some(_) { scene.input_with(mut desk, .Focus { id: field }, draw_desk, hand_on) }
+            // Beside the window it is nowhere, and where it was last counts.
+            if scene.eph.pointer_x >= 0.0 && scene.eph.pointer_y >= 0.0 { desk.mouse = [scene.eph.pointer_x, scene.eph.pointer_y] }
+            if desk.popup is .Some(p) && p.on is .Chooser | .Rename { .. } && desk.wants_keys() is .Some(field) && scene.rect_of(field) is .Some(_) { scene.input_with(mut desk, .Focus { id: field }, draw_desk, hand_on) }
             desk.mind_editing(scene.focused())
             desk.roll_tabs(std.perf.now_ns())
             move_list(mut desk, mut scene)

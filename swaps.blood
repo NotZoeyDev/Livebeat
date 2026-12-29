@@ -2,8 +2,9 @@
 namespace livebeat
 
 /// What someone chooses a node for: to go into a cable, in the place of one there is, into an input, or to
-/// go on from an output. `place` is where on the canvas a cable was let go for it.
-pub enum TryAt { Between { cable: Cable }, Instead { node: u64 }, Into { node: u64, input: str, place: Option<(f32, f32)> }, After { node: u64, output: str, place: (f32, f32) } }
+/// go on from an output. `place` is where on the canvas a cable was let go for it, or
+/// where a new one goes that is free.
+pub enum TryAt { Between { cable: Cable }, Instead { node: u64 }, Into { node: u64, input: str, place: Option<(f32, f32)> }, After { node: u64, output: str, place: (f32, f32) }, Free { place: (f32, f32) } }
 
 /// The list to choose from while it is open. Each try starts from `base`, so nothing is lost on the way.
 pub struct Chooser { pub goal: TryAt, pub base: Graph, pub search: str = "", pub picked: str = "" }
@@ -255,6 +256,23 @@ pub fn Desk.inject(mut d: Desk, cable: Cable, kind: str) -> Option<u64> {
     d.graph.put_between(d.kinds, cable, kind, x, y, d.inside)
 }
 
+/// A new node with its head at a place.
+priv fn Desk.add_at(mut d: Desk, kind: str, place: (f32, f32)) -> Option<u64> {
+    if kind_named(d.kinds, kind) is .None { return .None }
+    let id = d.graph.add(kind, place.0 - NODE_W * 0.5, place.1 - HEADER * 0.5)
+    let last = d.graph.nodes.len() - 1
+    d.graph.nodes[last].group = d.inside
+    .Some(id)
+}
+
+/// Opens the list of all nodes at a point of the canvas. The one picked lands there.
+pub fn Desk.open_quick(mut d: Desk, x: f32, y: f32) {
+    d.grab = .Nothing
+    d.chooser = .Some(Chooser { goal: .Free { place: ((x - d.pan_x) / d.zoom, (y - d.pan_y) / d.zoom) }, base: d.graph.clone() })
+    d.popup = .Some(Popup { on: .Chooser, x: d.canvas_left() + x, y: TOP + STRIP + y })
+    d.editing = .Some(Editing { field: chooser_field(), there: false })
+}
+
 /// The input by which a node goes on from an output: `None` if it cannot.
 priv fn Graph.way_on(g: Graph, kinds: [Kind], node: u64, output: str, new: Kind) -> Option<str> {
     let .Some(i) = g.at(node) else { return .None }
@@ -450,6 +468,10 @@ pub fn Desk.choices(d: Desk) -> Vec<(str, str)> {
             let count = count_alike(d.kinds, old, all)
             (move all, count, "Similar")
         }
+        .Free { .. } => {
+            let has_output = c.base.nodes.any { n => n.kind == "output" && n.scene == c.base.scene }
+            ([k.name.clone() for k in d.kinds if k.job != .Output || !has_output && d.inside == 0], 0, "")
+        }
         .After { node, output, .. } => {
             let good = c.base.good_after(d.kinds, node, output)
             let count = good.len()
@@ -487,9 +509,10 @@ pub fn Desk.choose(mut d: Desk, kind: str) {
         .Instead { node } => if d.graph.replace(d.kinds, node, kind) { .Some(node) } else { .None }
         .Into { node, input, place } => d.add_into(node, input, kind, place)
         .After { node, output, place } => d.add_after(node, output, kind, place)
+        .Free { place } => d.add_at(kind, place)
     } }
     d.draft = .None
-    d.select(match made { .Some(id) => [id], .None => match goal { .Instead { node } => [node], .Between { .. } => [], .Into { node, .. } | .After { node, .. } => [node] } })
+    d.select(match made { .Some(id) => [id], .None => match goal { .Instead { node } => [node], .Between { .. } | .Free { .. } => [], .Into { node, .. } | .After { node, .. } => [node] } })
     if d.chooser is .Some(now) { d.chooser = .Some(Chooser { goal, base: now.base.clone(), search: now.search.clone(), picked: kind.clone() }) }
     d.join_steps(again)
     d.changed("choosing")

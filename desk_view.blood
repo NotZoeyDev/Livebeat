@@ -54,7 +54,9 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 100 }, cmd, .Duplicate)
     v.key(.Char { ch: 103 }, cmd, .Fold)
     v.key(.Char { ch: 103 }, shift, .Unfold)
-    if d.popup is .Some(_) { v.key(.Escape, ui.Mods {}, .ClosePopup) } else if d.large_sketch() is .Some(_) { v.key(.Escape, ui.Mods {}, .SketchLarge) } else if d.open_room() is .Some(i) { v.key(.Escape, ui.Mods {}, .OpenRoom { node: d.graph.nodes[i].id }) } else if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
+    let bare = d.popup is .None && d.menu_open is .None
+    if bare && d.grab is .Nothing && d.open_room() is .None && d.large_sketch() is .None { v.key(.Space, ui.Mods {}, .QuickAdd { w: middle.w, h: middle.h }) }
+    if d.popup is .Some(_) { v.key(.Escape, ui.Mods {}, .ClosePopup) } else if d.has_floating() { v.key(.Escape, ui.Mods {}, .HideSettings) } else if d.large_sketch() is .Some(_) { v.key(.Escape, ui.Mods {}, .SketchLarge) } else if d.open_room() is .Some(i) { v.key(.Escape, ui.Mods {}, .OpenRoom { node: d.graph.nodes[i].id }) } else if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
     for i in 0u32..9 { v.key(.Char { ch: 49 + i }, cmd, .ShowPlace { place: i.to_u64() }) }
     v.key(.Enter, cmd, .GoLive)
     // As in other programs for 3D.
@@ -88,6 +90,7 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
         }
         draw_scrollbar(d, 1, mut v)
     }
+    draw_floating(d, mut v, middle)
     if ON_LINUX { draw_menus(d, mut v) }
     draw_popup(d, mut v, middle.w, middle.h)
     draw_carried(d, mut v)
@@ -196,7 +199,8 @@ priv const RIGHT_LISTS: [str; 8] = ["settings", "group settings", "scene setting
 /// The list on the left or right that is there now.
 priv fn list_on(scene: ui.Scene<Msg>, side: u64) -> ui.Id {
     if side == 0 { return ui.key("root").child("left").child("library") }
-    let right = ui.key("root").child("right")
+    let bar = ui.key("root").child("right")
+    let right = if scene.rect_of(bar) is .Some(_) { bar } else { ui.key("floating").child("down").child("across").child("panel").child("row").child("right") }
     for name in RIGHT_LISTS { if scene.rect_of(right.child(name)) is .Some(_) { return right.child(name) } }
     right
 }
@@ -205,9 +209,11 @@ priv fn list_on(scene: ui.Scene<Msg>, side: u64) -> ui.Id {
 pub fn Desk.measure_lists(mut d: Desk, scene: ui.Scene<Msg>) {
     for side in 0u64..2 {
         let id = list_on(scene, side)
+        // Where the strip with its bar begins.
+        let top = if side == 1 && scene.rect_of(ui.key("floating").child("down").child("across").child("panel").child("row").child("right")) is .Some(over) { over.y } else { TOP }
         d.lists[side] = if scene.rect_of(id) is .Some(room) && scene.rect_of(id.child("inside")) is .Some(all) && all.h > room.h + 1.0 {
             let most = all.h - room.h
-            ListPlace { top: room.y - TOP, room: room.h, most, at: std.f32.clamp(scene.scroll_of(id), 0.0, most) }
+            ListPlace { top: room.y - top, room: room.h, most, at: std.f32.clamp(scene.scroll_of(id), 0.0, most) }
         } else { ListPlace {} }
     }
 }
@@ -530,6 +536,58 @@ priv fn draw_sound(d: Desk, mut v: ui.View<Msg>, width: f32) {
 }
 
 /// The selected node: what it costs, what is wrong with it and everything that can be set.
+/// Whether the settings lie over the canvas now.
+pub fn Desk.has_floating(d: Desk) -> bool { d.floating && d.settings.hide_right && !d.selected.is_empty() }
+
+/// The right side bar's part about what is selected, beside that on the canvas.
+priv fn draw_floating(d: Desk, mut v: ui.View<Msg>, middle: ui.Size) {
+    // A cable in hand needs to get anywhere.
+    if !d.has_floating() || d.grab is .Loose { .. } | .Seeking { .. } { return }
+    let t = ui.Theme.dark()
+    let size = v.vp()
+    let (wide, room) = (RIGHT + 12.0 + BAR_W, middle.h - 16.0)
+    let knobs: u64 = if d.selected.len() > 1 { 0 } else if d.selected_node() is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.knobs.len() + k.words.len() + k.numbers.len() / 4 } else { 5 }
+    let high = std.f32.min(if d.selected.len() > 1 { 84.0 } else { 150.0 + knobs.to_f32() * 110.0 }, std.f32.min(room, 640.0))
+    let (left, top) = (d.canvas_left(), TOP + STRIP)
+    let (x, y) = (left + middle.w - wide - 8.0, top + 8.0)
+    if d.open_room() is .None && d.large_sketch() is .None {
+        for c in d.cards() {
+            if c.id != d.selected[0] { continue }
+            // To the right of it, or to the left where that has no room.
+            let (from, to) = (left + c.x * d.zoom + d.pan_x, left + (c.x + NODE_W) * d.zoom + d.pan_x)
+            x = if to + 14.0 + wide > left + middle.w && from - 14.0 - wide >= left { from - 14.0 - wide } else { to + 14.0 }
+            y = top + c.y * d.zoom + d.pan_y
+        }
+    }
+    x = std.f32.max(std.f32.min(x, left + middle.w - wide - 8.0), left + 8.0)
+    y = std.f32.max(std.f32.min(y, top + middle.h - high - 8.0), top + 8.0)
+    v.stack("floating", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.col("down", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: y })
+            v.row("across", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                v.spacer("left", .Fixed { pt: x }, .Fixed { pt: 1.0 })
+                v.stack("panel", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high } }) { mut v =>
+                    let floor = v.scope_id().child("floor")
+                    v.rect("floor", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg), border: .Some(t.border), border_w: 1.0, radius: 10.0 }) })
+                    // What lies under it gets nothing of the mouse.
+                    v.on_input { move ev => match ev.kind { .Cancel => .Pass, _ => .Send(.OverPlain { over: floor }) } }
+                    v.row("row", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 8.0, right: 0.0, bottom: 10.0 } }) }) { mut v =>
+                        v.col("right", ui.Box { w: .Fixed { pt: RIGHT }, h: .Fill, gap: 8.0 }) { mut v =>
+                            v.row("head", ui.Box { align: .Center }) { mut v =>
+                                note(mut v, "title", "Settings", t.muted)
+                                v.space()
+                                ui.kit.button(mut v, "done", "Done", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .HideSettings)
+                            }
+                            draw_inspector(d, mut v)
+                        }
+                        draw_scrollbar(d, 1, mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+
 priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     if d.selected.len() > 1 {

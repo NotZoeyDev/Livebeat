@@ -240,6 +240,35 @@ pub fn Desk.peek_into(mut d: Desk, x: f32, y: f32) {
     if d.cards().any({ c => c.id == id && d.is_small(c) }) { d.opened = id } else { d.opened = 0 }
 }
 
+/// The end of the cable in hand: the node it hangs on, whether that gives or takes, and what the other end can be.
+pub struct HeldEnd { pub node: u64, pub gives: bool, pub sorts: Vec<Sort>, pub is_camera: bool }
+
+pub fn Desk.held_end(d: Desk) -> Option<HeldEnd> {
+    match d.grab {
+        .Loose { from, output, .. } => {
+            let .Some(i) = d.graph.at(from) else { return .None }
+            let .Some(k) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return .None }
+            // Its other outputs count too, as the one that fits is taken when it is let go.
+            let sorts: Vec<Sort> = [k.gives(output)]
+            for o in k.output_names() { if k.gives(o) != .Number && !sorts.any({ s => s == k.gives(o) }) { sorts.push(k.gives(o)) } }
+            .Some(HeldEnd { node: from, gives: true, sorts: move sorts, is_camera: k.job == .Eye })
+        }
+        .Seeking { to, input, .. } => {
+            let .Some(i) = d.graph.at(to) else { return .None }
+            .Some(HeldEnd { node: to, gives: false, sorts: [d.takes_sort(i, input)], is_camera: input == MAIN_CAMERA })
+        }
+        _ => .None
+    }
+}
+
+/// Whether the cable in hand can go to a dot.
+pub fn Desk.fits_held(d: Desk, h: HeldEnd, o: Dot, is_input: bool) -> bool {
+    if is_input != h.gives || !h.sorts.any({ s => s == o.sort }) || o.node == h.node { return false }
+    let is_eye = d.graph.at(o.node) is .Some(i) && d.graph.nodes[i].kind == "3d camera"
+    if h.gives && o.name == MAIN_CAMERA && !h.is_camera || !h.gives && h.is_camera && !is_eye { return false }
+    if h.gives { !d.graph.leads(o.node, h.node) } else { !d.graph.leads(h.node, o.node) }
+}
+
 /// The topmost card at a point.
 pub fn Desk.card_at(d: Desk, x: f32, y: f32) -> Option<u64> {
     let (left, top, reach) = ((x - d.pan_x) / d.zoom, (y - d.pan_y) / d.zoom, REACH / d.zoom)
@@ -547,7 +576,8 @@ priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
                 for i in part * CABLES_EACH..std.num.min<u64>((part + 1) * CABLES_EACH, lines.len()) { cable_line(mut c, lines[i].0, lines[i].1, d.zoom, lines[i].2) }
             }
         }
-        for c in d.cards() { draw_card(d, c, mut v) }
+        let held = d.held_end()
+        for c in d.cards() { draw_card(d, c, held, mut v) }
         // The cable in hand is over everything.
         v.canvas("held", ANY_WINDOW) { mut c, _ =>
             match d.grab {
@@ -617,9 +647,6 @@ priv fn draw_zoom(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
             ui.kit.button(mut v, "undo", "Undo", ui.kit.ButtonStyle { disabled: d.past.is_empty(), ..ghost }, .Dark, .Undo)
             ui.kit.button(mut v, "redo", "Redo", ui.kit.ButtonStyle { disabled: d.future.is_empty(), ..ghost }, .Dark, .Redo)
             v.spacer("gap", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
-            ui.kit.button(mut v, "small", if d.would_minimize() { "Minimize" } else { "Expand" }, ghost, .Dark, .Shrink { on: d.would_minimize(), all: d.selected.is_empty() })
-            ui.kit.button(mut v, "tidy", "Tidy up", ghost, .Dark, .Tidy { w: size.w, h: size.h, all: d.selected.len() < 2 })
-            v.spacer("gap 2", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
             ui.kit.button(mut v, "out", "-", ghost, .Dark, .Zoom { by: 0.8, x, y })
             ui.kit.button(mut v, "real", "${fixed((d.zoom * 100.0).to_f64(), 0)}%", ghost, .Dark, .Zoom { by: 1.0 / d.zoom, x, y })
             ui.kit.button(mut v, "in", "+", ghost, .Dark, .Zoom { by: 1.25, x, y })
@@ -628,7 +655,7 @@ priv fn draw_zoom(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
     }
 }
 
-priv fn draw_card(d: Desk, card: Card, mut v: ui.View<Msg>) {
+priv fn draw_card(d: Desk, card: Card, held: Option<HeldEnd>, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let f = card.face
     let z = d.zoom
@@ -668,17 +695,28 @@ priv fn draw_card(d: Desk, card: Card, mut v: ui.View<Msg>) {
         for r in 0..f.inputs.len() {
             let o = f.inputs[r]
             let live = d.is_fed(o.node, o.name)
-            draw_dot(mut v, x, y + row_y(r) * z, z, flow_color(o.sort), live)
-            let _ = v.paint_text(o.text, ui.PaintText { at: ui.Rect.new(x + 11.0 * z, y + (row_y(r) - 7.0) * z, (if card.is_group { 92.0f32 } else { 76.0 }) * z, 14.0 * z), color: if live { t.text } else { t.muted }, font: small })
+            let (size, ink, words) = d.dot_look(held, o, true, if live { t.text } else { t.muted })
+            draw_dot(mut v, x, y + row_y(r) * z, z * size, ink, live)
+            let _ = v.paint_text(o.text, ui.PaintText { at: ui.Rect.new(x + 11.0 * z, y + (row_y(r) - 7.0) * z, (if card.is_group { 92.0f32 } else { 76.0 }) * z, 14.0 * z), color: words, font: small })
         }
         for r in 0..f.outputs.len() {
             let o = f.outputs[r]
             let live = d.graph.cables.any { c => c.from == o.node && c.output == o.name }
-            draw_dot(mut v, x + NODE_W * z, y + row_y(r) * z, z, flow_color(o.sort), live)
+            let (size, ink, words) = d.dot_look(held, o, false, if live { t.text } else { t.muted })
+            draw_dot(mut v, x + NODE_W * z, y + row_y(r) * z, z * size, ink, live)
             let right = ui.Font { align: .Right, ..small }
-            let _ = v.paint_text(o.text, ui.PaintText { at: ui.Rect.new(x + (NODE_W - 71.0) * z, y + (row_y(r) - 7.0) * z, 60.0 * z, 14.0 * z), color: if live { t.text } else { t.muted }, font: right })
+            let _ = v.paint_text(o.text, ui.PaintText { at: ui.Rect.new(x + (NODE_W - 71.0) * z, y + (row_y(r) - 7.0) * z, 60.0 * z, 14.0 * z), color: words, font: right })
         }
     }
+}
+
+/// How big a dot is, its colour and that of its name. With a cable in hand those that take it stand out and the others
+/// step back.
+priv fn Desk.dot_look(d: Desk, held: Option<HeldEnd>, o: Dot, is_input: bool, words: ui.Color) -> (f32, ui.Color, ui.Color) {
+    let (t, ink) = (ui.Theme.dark(), flow_color(o.sort))
+    let .Some(h) = held else { return (1.0, ink, words) }
+    if o.node == h.node && is_input != h.gives { return (1.0, ink, words) }
+    if d.fits_held(h, o, is_input) { (1.3, ink, t.text) } else { (1.0, ui.Color.over_srgb(t.surface, ink, 0.25), ui.Color.over_srgb(t.surface, t.muted, 0.35)) }
 }
 
 /// Whether a cable or control feeds an input.

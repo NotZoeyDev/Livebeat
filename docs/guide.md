@@ -132,8 +132,8 @@ The list on the left has every node. Type in **Search nodes** to find one by its
 | See everything | Click **Fit** |
 | Select several nodes | Drag a box around them, or click with Shift |
 | Hide what a node or group does not use | Click the **-** at its top right, and the **+** to see everything again |
-| Do that for many | Select them, or none for all, and click **Minimize** at the bottom right, or use the **View** menu |
-| Put the nodes in order | Click **Tidy up**. With several selected, only those move. **View > Tidy Up** always moves all |
+| Do that for many | Select them, or none for all, and press Ctrl+E, or use the **View** menu |
+| Put the nodes in order | Press Ctrl+L, or right-click the canvas and take **Tidy Up**. Ctrl+Shift+L only moves what is selected |
 
 A minimized node or group still takes cables: hold one over it, and it opens to let you choose where it goes.
 
@@ -200,7 +200,7 @@ Then click an empty spot, **Shared**, and **Learn** on the value, and move a fad
 
 A scene is one look, with its own nodes. Make one for every song, or for the quiet and the loud parts.
 
-- **+** after the last tab makes a new one. **Duplicate Scene**, in the menu of a right click on a tab, makes another one like it.
+- **+** after the last tab makes a new one. **Duplicate Scene**, in the menu of a right click on a tab, makes another one like it, and **Rename...** changes its name.
 - Click its tab to show it, or press Ctrl and its number, 1 to 9.
 - Drag its tab to put it elsewhere in the row. Held at the end of a long row, it scrolls.
 - Click its tab with the middle mouse button to delete it. If there is something in it, Livebeat asks first.
@@ -245,6 +245,12 @@ Turn on **Cue** next to the scenes. Now a scene you click opens only for you. Th
 **Right-click the dot of an input** for what suits it: for a number **Follow Kick** or an **LFO**, for **Position** its **3D position**, for a 3D scene shapes, lights and cameras. **Add Something Else...** lists all that fit.
 
 **Drag a node on the canvas** onto a cable to put it in there. This only happens with nodes that are not connected to a chain yet, so arranging nodes never changes how they are connected.
+
+**Press Space or double-click empty canvas** to add a node right there: type a few letters of its name and press Enter.
+
+**While you drag a cable,** the dots that take it light up and the others fade.
+
+**Delete a node** in a chain, and the nodes on both sides are connected again. **Take Out of the Chain**, in its right-click menu, does the same and keeps the node.
 
 **Drag a cable onto empty canvas** for a menu of nodes that go on from there, or into there if you drag from an input. The new node lands where you let go. A cable you pull off a dot is still just unplugged.
 
@@ -326,7 +332,8 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 | Ctrl+=, Ctrl+-, Ctrl+0 | Zoom in, zoom out, show everything |
 | Ctrl+N, Ctrl+O | New project, open a project |
 | Ctrl+S, Ctrl+Shift+S | Save, save as |
-| Ctrl+Shift+F | Hide both side bars, show them again. **View** has each on its own |
+| Space | Add a node where the mouse is |
+| Ctrl+Shift+F | Hide both side bars, show them again. **View** has each on its own. Without the right one, double-click a node for its settings |
 | F11 (Windows, Linux), Control+Command+F (Mac) | Full screen |
 | Ctrl+Q (Linux) | Quit |
 | Shift+Command+W (Mac) | Close the window, because Command+W deletes the scene |

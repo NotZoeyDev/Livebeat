@@ -312,3 +312,127 @@ test "without side bars the canvas has the window, and the nodes stay where they
     let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
     assert scene.rect_of(canvas) is .Some(r) && r.x == full.x && r.w == full.w
 }
+
+priv fn dot_at(node: u64, name: str, sort: Sort) -> Dot { Dot { node, name: name.clone(), text: "", sort } }
+
+test "with a cable in hand the dots that take it are told from the others" {
+    let d = desk_with(["shape", "glow", "3d scene", "3d camera", "3d shape", "audio in"])
+    d.graph.connect(d.kinds, Cable { from: 1, output: DRAWING.clone(), to: 2, input: DRAWING.clone() })?
+    assert d.held_end() is .None
+    d.grab = .Loose { from: 2, output: DRAWING.clone(), old: .None, x: 0.0, y: 0.0 }
+    let .Some(glow) = d.held_end() else { assert false; return }
+    // Not a number, not its own, no output, and nothing that leads back into it.
+    assert !d.fits_held(glow, dot_at(2, DRAWING, .Drawing), true) && !d.fits_held(glow, dot_at(1, DRAWING, .Drawing), true)
+    assert d.fits_held(glow, dot_at(5, DRAWING, .Drawing), true) && !d.fits_held(glow, dot_at(5, "size", .Number), true) && !d.fits_held(glow, dot_at(5, DRAWING, .Drawing), false)
+    // The main camera takes a camera, and only that.
+    d.grab = .Loose { from: 5, output: OBJECT.clone(), old: .None, x: 0.0, y: 0.0 }
+    let .Some(shape) = d.held_end() else { assert false; return }
+    assert d.fits_held(shape, dot_at(3, "1", .Object), true) && !d.fits_held(shape, dot_at(3, MAIN_CAMERA, .Object), true)
+    d.grab = .Loose { from: 4, output: CAMERA_OUT.clone(), old: .None, x: 0.0, y: 0.0 }
+    let .Some(camera) = d.held_end() else { assert false; return }
+    assert d.fits_held(camera, dot_at(3, MAIN_CAMERA, .Object), true)
+    d.grab = .Seeking { to: 5, input: "size", x: 0.0, y: 0.0 }
+    let .Some(size) = d.held_end() else { assert false; return }
+    assert d.fits_held(size, dot_at(6, "kick", .Number), false) && !d.fits_held(size, dot_at(1, DRAWING, .Drawing), false)
+}
+
+test "deleting a node closes the chain, and it can be taken out of it" {
+    let d = desk_with(["shape", "glow", "trails", "layers", "output"])
+    for (from, to, input) in [(1u64, 2u64, "drawing"), (2, 3, "drawing"), (3, 4, "2"), (4, 5, "drawing")] { d.graph.connect(d.kinds, Cable { from, output: DRAWING.clone(), to, input: input.clone() })? }
+    // Two next to each other at once, into the same input as before.
+    d.select([2, 3])
+    d.act(.Delete)
+    assert d.graph.nodes.len() == 3 && d.graph.cable_into(4, "2") is .Some(c) && c.from == 1
+    d.act(.TakeOut { node: 4 })
+    assert d.graph.nodes.len() == 3 && d.graph.cable_into(5, DRAWING) is .Some(c) && c.from == 1 && d.graph.cables.len() == 1
+    // At the ends there is nothing to join.
+    d.select([1])
+    d.act(.Delete)
+    assert d.graph.cables.is_empty()
+    d.act(.Undo)
+    assert d.graph.cables.len() == 1
+    d.act(.Undo)
+    d.act(.Undo)
+    assert d.graph.nodes.len() == 5 && d.graph.cables.len() == 4
+}
+
+test "without the right side bar the settings lie over the canvas" {
+    let d = desk_with(["shape", "output"])
+    d.act(.Sides { left: true, right: false })
+    let scene = ui.Scene.open<Msg>(2048, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let panel = ui.key("floating").child("down").child("across").child("panel")
+    let (n, z) = (d.graph.nodes[0].clone(), d.zoom)
+    d.act(.Press { x: (n.x + 40.0) * z + d.pan_x, y: (n.y + 10.0) * z + d.pan_y, more: false, twice: true })
+    assert d.has_floating() && d.selected == [1]
+    // Wherever the node is, all of it is on the canvas and scrolls.
+    for x in [0.0f32, 600.0, 1300.0, 5000.0, -5000.0] {
+        d.graph.nodes[0].x = x
+        scene.invalidate()
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        let (r, canvas) = (scene.rect_of(panel) ?? ui.Rect.zero(), scene.rect_of(ui.key("root").child("middle").child("canvas")) ?? ui.Rect.zero())
+        assert r.w > RIGHT && r.x >= canvas.x && r.x + r.w <= canvas.x + canvas.w && r.y >= canvas.y && r.y + r.h <= canvas.y + canvas.h
+        d.measure_lists(scene)
+        assert d.lists[1].most > 0.0 && d.lists[1].top >= 0.0 && d.lists[1].top < 120.0
+        let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+        assert findings.is_empty()
+    }
+    scene.input_with(mut d, .Key { key: .Escape, mods: ui.Mods {} }, draw_desk, on_message)
+    assert !d.has_floating()
+    d.act(.ShowSettings)
+    d.act(.Sides { left: true, right: true })
+    assert !d.has_floating()
+}
+
+test "quick add puts the node where the mouse is" {
+    let d = desk_with(["shape", "output"])
+    let scene = ui.Scene.open<Msg>(2048, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    d.mouse = [700.0, 500.0]
+    scene.input_with(mut d, .Key { key: .Space, mods: ui.Mods {} }, draw_desk, on_message)
+    assert d.popup is .Some(p) && p.on is .Chooser && p.x == 700.0 && d.wants_keys() == .Some(chooser_field())
+    assert d.choices().len() > 50 && !d.choices().any({ c => c.0 == "output" })
+    d.act(.SearchChoice { text: "glow" })
+    let first = d.choices()[0].0.clone()
+    assert first == "glow"
+    d.act(.AddChosen { kind: move first })
+    let n = d.graph.nodes[2].clone()
+    let head = (d.canvas_left() + (n.x + NODE_W * 0.5) * d.zoom + d.pan_x, TOP + STRIP + (n.y + HEADER * 0.5) * d.zoom + d.pan_y)
+    assert n.kind == "glow" && d.popup is .None && d.chooser is .None && d.selected == [n.id] && (head.0 - 700.0).abs() < 1.0 && (head.1 - 500.0).abs() < 1.0
+    // A double click on nothing opens it as well, and letting go leaves it open.
+    d.act(.Press { x: 420.0, y: 610.0, more: false, twice: false })
+    d.act(.Release { x: 420.0, y: 610.0 })
+    d.act(.Press { x: 420.0, y: 610.0, more: false, twice: true })
+    d.act(.Release { x: 420.0, y: 610.0 })
+    assert d.popup is .Some(p) && p.on is .Chooser && p.x == d.canvas_left() + 420.0
+    d.act(.ClosePopup)
+    // Nothing picked, nothing added; each is a step of its own.
+    d.act(.QuickAdd { w: 800.0, h: 700.0 })
+    d.act(.ClosePopup)
+    d.act(.QuickAdd { w: 800.0, h: 700.0 })
+    d.act(.AddChosen { kind: "blur" })
+    assert d.graph.nodes.len() == 4
+    d.act(.Undo)
+    assert d.graph.nodes.len() == 3 && d.graph.nodes[2].kind == "glow"
+}
+
+test "a scene is renamed at its tab, whichever is shown" {
+    let d = desk_with(["shape", "output"])
+    d.act(.AddScene { copy: true })
+    let (first, shown) = (d.graph.scenes[0].id, d.graph.scene)
+    d.act(.OpenPopup { on: .Tab { scene: first }, x: 300.0, y: 20.0 })
+    let items = d.popup_items(.Tab { scene: first }, 0.0, 0.0)
+    let .Some(i) = items.find_index { i => i.name == "Rename..." } else { assert false; return }
+    if items[i].msg is .Some(msg) { d.act(msg.clone()) }
+    assert d.popup is .Some(p) && p.on is .Rename { .. } && d.wants_keys() == .Some(rename_field())
+    for text in ["D", "Dr", "Drop"] { d.act(.NameTab { scene: first, text: text.clone() }) }
+    assert d.graph.scene_name(first) == "Drop" && d.graph.scene == shown && d.popup is .Some(_)
+    let scene = ui.Scene.open<Msg>(2048, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    assert scene.rect_of(rename_field()) is .Some(r) && r.w > 200.0
+    d.act(.ClosePopup)
+    d.act(.Undo)
+    assert d.graph.scene_name(first) != "Drop" && !d.graph.scene_name(first).starts_with("D")
+}

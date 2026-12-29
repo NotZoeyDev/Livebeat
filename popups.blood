@@ -13,6 +13,8 @@ pub enum MenuOn {
     Chooser
     Listed { node: u64, input: str }
     Tab { scene: u64 }, Snapshot { id: u64 }, Shared { id: u64 }, Own { place: u64 }, Picture, Room { node: u64 }
+    /// The field for the name of a scene, at its tab.
+    Rename { scene: u64 }
 }
 
 /// An open menu, and where in the window.
@@ -59,6 +61,7 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
         .Canvas => {
             // Those selected come first, as if it were on one of them.
             if !d.selected.is_empty() { all = d.popup_items(.Node { id: d.selected[0] }, w, h); all.push(line.clone()) }
+            if d.selected.is_empty() { all.push(PopupItem { name: "Add a Node...", keys: "Space", msg: .Some(.QuickAdd { w, h }) }); all.push(line.clone()) }
             all.push(PopupItem { name: "Paste", keys: "Ctrl+V", msg: .Some(.Paste { w, h }) })
             all.push(PopupItem { name: "Select All", keys: "Ctrl+A", msg: if d.is_bare() { .None } else { .Some(.SelectAll) } })
             if !d.selected.is_empty() { return all }
@@ -75,6 +78,7 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             let alone = d.selected.len() == 1
             let kind: Option<u64> = if d.graph.at(id) is .Some(i) { d.kinds.find_index({ k => k.name == d.graph.nodes[i].kind }) } else { .None }
             let group = d.selected.any { s => d.graph.group_at(s) is .Some(_) }
+            if d.settings.hide_right && !d.floating && alone { all.push(PopupItem { name: "Settings", keys: "", msg: .Some(.ShowSettings) }); all.push(line.clone()) }
             if alone && group { all.push(PopupItem { name: "Open Group", keys: "", msg: .Some(.OpenGroup { id }) }); all.push(line.clone()) }
             if alone && kind is .Some(k) && d.kinds[k].job == .Space { all.push(PopupItem { name: "Arrange in 3D", keys: "", msg: .Some(.OpenRoom { node: id }) }); all.push(line.clone()) }
             if alone && !group && !d.graph.stand_ins(d.kinds, id).is_empty() { all.push(PopupItem { name: "Replace With...", keys: "", msg: .Some(.Choose { goal: .Instead { node: id } }) }); all.push(line.clone()) }
@@ -92,6 +96,7 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             if d.can_shrink(true, false) { all.push(PopupItem { name: "Minimize", keys: "Ctrl+E", msg: .Some(.Shrink { on: true, all: false }) }) }
             if d.can_shrink(false, false) { all.push(PopupItem { name: "Expand", keys: "Ctrl+Shift+E", msg: .Some(.Shrink { on: false, all: false }) }) }
             if !alone { all.push(PopupItem { name: "Tidy Up Selection", keys: "Ctrl+Shift+L", msg: .Some(.Tidy { w, h, all: false }) }) }
+            if alone && !d.graph.passing(d.kinds, id).is_empty() { all.push(PopupItem { name: "Take Out of the Chain", keys: "", msg: .Some(.TakeOut { node: id }) }) }
             if d.inside == 0 && !group { all.push(PopupItem { name: "Group", keys: "Ctrl+G", msg: .Some(.Fold) }) }
             if d.inside == 0 && group { all.push(PopupItem { name: "Ungroup", keys: "Ctrl+Shift+G", msg: .Some(.Unfold) }) }
             if alone && kind is .Some(k) { all.push(line.clone()); about_kind(d.kinds[k], mut all) }
@@ -116,7 +121,7 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
                 all.push(PopupItem { name: "Give It Its Own Node", keys: "", msg: .Some(.GiveHelper { node, kind: TRIO_NODES[t].clone(), input: TRIOS[t].clone() }) })
             }
         }
-        .Chooser => ()
+        .Chooser | .Rename { .. } => ()
         .Before { node, input, place } => all = d.items_into(node, input, .Some(place))
         .After { node, output, place } => {
             let (good, fitting) = (d.graph.good_after(d.kinds, node, output), d.graph.fits_after(d.kinds, node, output))
@@ -166,6 +171,7 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             all.push(PopupItem { name: "Show", keys: if i < 9 { "Ctrl+${i + 1}" } else { "" }, msg: if scene == d.graph.scene { .None } else { .Some(.Show { scene }) } })
             if d.cue() == .Some(scene) { all.push(PopupItem { name: "Go Live", keys: "Ctrl+Enter", msg: .Some(.GoLive) }) }
             all.push(line.clone())
+            all.push(PopupItem { name: "Rename...", keys: "", msg: if d.popup is .Some(p) { .Some(.OpenPopup { on: .Rename { scene }, x: p.x, y: p.y }) } else { .None } })
             all.push(PopupItem { name: "New Scene", keys: "Ctrl+T", msg: if full { .None } else { .Some(.AddScene { copy: false }) } })
             all.push(PopupItem { name: "Duplicate Scene", keys: "", msg: if full { .None } else { .Some(.CopyTab { scene }) } })
             all.push(PopupItem { name: "Move Left", keys: "", msg: if i == 0 { .None } else { .Some(.ShiftTab { scene, right: false }) } })
@@ -276,10 +282,11 @@ priv fn draw_popup(d: Desk, mut v: ui.View<Msg>, w: f32, h: f32) {
     let t = ui.Theme.dark()
     let chooses = p.on is .Chooser
     let items = d.popup_items(p.on, w, h)
-    let high: f32 = if chooses { CHOOSER_H } else { 8.0 }
+    let names: Option<u64> = if p.on is .Rename { scene } { d.graph.scene_at(scene) } else { .None }
+    let high: f32 = if chooses { CHOOSER_H } else if names is .Some(_) { 42.0 } else { 8.0 }
     for i in items { high += if i.name.is_empty() { POPUP_LINE } else { POPUP_ITEM } }
     let size = v.vp()
-    let wide = if chooses { CHOOSER_W } else { popup_width(items) }
+    let wide = if chooses || names is .Some(_) { CHOOSER_W } else { popup_width(items) }
     let (x, y) = (kept_inside(p.x, wide, if chooses { size.w - d.right_room() - GAP } else { size.w }), kept_inside(p.y, high, size.h))
     v.stack("popup", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
         // A click beside the menu closes it and does nothing else.
@@ -292,6 +299,14 @@ priv fn draw_popup(d: Desk, mut v: ui.View<Msg>, w: f32, h: f32) {
                 v.spacer("left", .Fixed { pt: x }, .Fixed { pt: 1.0 })
                 let panel = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 7.0, pad: ui.Insets.all(4.0) })
                 if chooses { v.col("chooser", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, gap: 6.0, style: panel }) { mut v => draw_chooser(d, mut v) }; return }
+                if names is .Some(i) {
+                    v.col("rename", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, style: panel }) { mut v =>
+                        let (id, look) = (d.graph.scenes[i].id, field_style(mut v, false))
+                        v.field("scene", "Name of the scene", d.graph.scenes[i].name, .{ style: look }) { move text => .NameTab { scene: id, text: move text } }
+                        v.key(.Enter, ui.Mods {}, .ClosePopup)
+                    }
+                    return
+                }
                 v.col("panel", ui.Box { w: .Fixed { pt: wide }, h: .Hug, style: panel }) { mut v =>
                     for i in 0..items.len() { draw_popup_item(items[i], i, mut v) }
                 }
@@ -331,21 +346,25 @@ priv const CHOOSER_H: f32 = 430.0
 /// The search field of the list to choose from.
 pub fn chooser_field() -> ui.Id { ui.key("popup").child("down").child("across").child("chooser").child("search choice") }
 
+/// The field a scene is renamed in from its tab.
+pub fn rename_field() -> ui.Id { ui.key("popup").child("down").child("across").child("rename").child("scene") }
+
 /// The list to try nodes from. It stays open, so one can go on trying while the show goes on.
 priv fn draw_chooser(d: Desk, mut v: ui.View<Msg>) {
     let .Some(c) = d.chooser else { return }
     let t = ui.Theme.dark()
+    let free = c.goal is .Free { .. }
     let was = if c.goal is .Instead { node } && c.base.at(node) is .Some(i) { label(c.base.nodes[i].kind) } else { "" }
     v.row("head", ui.Box { align: .Center, style: v.style(ui.Style { pad: ui.Insets { left: 7.0, top: 3.0, right: 2.0, bottom: 0.0 } }) }) { mut v =>
-        note(mut v, "title", if c.goal is .Into { input, .. } { "Add for ${label(input)}" } else if c.goal is .After { output, .. } { "Go on from ${label(output)}" } else if was.is_empty() { "Insert into the cable" } else { "Replace $was" }, t.muted)
+        note(mut v, "title", if c.goal is .Into { input, .. } { "Add for ${label(input)}" } else if c.goal is .After { output, .. } { "Go on from ${label(output)}" } else if free { "Add a node" } else if was.is_empty() { "Insert into the cable" } else { "Replace $was" }, t.muted)
         v.space()
         if !c.picked.is_empty() { ui.kit.button(mut v, "back", if was.is_empty() { "Take out" } else { "As it was" }, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .TryKind { kind: "" }) }
-        ui.kit.button(mut v, "done", "Done", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ClosePopup)
+        ui.kit.button(mut v, "done", if free { "Cancel" } else { "Done" }, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ClosePopup)
     }
     let look = field_style(mut v, false)
     v.field("search choice", "Search nodes to try", c.search, .{ style: look }) { move text => .SearchChoice { text: move text } }
     let all = d.choices()
-    if !c.search.trim().is_empty() && !all.is_empty() { v.key(.Enter, ui.Mods {}, .TryKind { kind: all[0].0.clone() }) }
+    if !c.search.trim().is_empty() && !all.is_empty() { v.key(.Enter, ui.Mods {}, if free { .AddChosen { kind: all[0].0.clone() } } else { .TryKind { kind: all[0].0.clone() } }) }
     scrolled(mut v, "choices", 2.0) { mut v =>
         if all.is_empty() { note(mut v, "nothing", "Nothing like that fits here", t.muted) }
         let heading = ""
@@ -359,7 +378,7 @@ priv fn draw_chooser(d: Desk, mut v: ui.View<Msg>) {
                 pad: ui.Insets.xy(8.0, 4.0), radius: 5.0, bg: .Some(if on { ui.Color.over_srgb(t.surface, violet(), 0.4) } else { ui.Color.clear() }), hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), if on { 0.45 } else { 0.2 }))
                 color: .Some(t.text), font: ui.Font.sized(12.5, ui.FACE_REGULAR), clip_children: true
             })
-            v.button_box("try $name", label(name), .Fill, .Fixed { pt: 25.0 }, look, .TryKind { kind: name.clone() })
+            v.button_box("try $name", label(name), .Fill, .Fixed { pt: 25.0 }, look, if free { .AddChosen { kind: name.clone() } } else { .TryKind { kind: name.clone() } })
         }
     }
 }

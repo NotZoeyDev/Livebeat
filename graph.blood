@@ -337,6 +337,28 @@ pub fn Graph.unplug(mut g: Graph, to: u64, input: str) {
     if g.at(to) is .Some(i) && setting_in(g.nodes[i].knobs, input) is .Some(formula) && g.reads_x(formula) { g.set_knob(to, input, .None) }
 }
 
+/// What passes through a node: each cable into it with the one that carries the same on.
+pub fn Graph.passing(g: Graph, kinds: [Kind], id: u64) -> Vec<(Cable, Cable)> {
+    let all: Vec<(Cable, Cable)> = []
+    let .Some(i) = g.at(id) else { return all }
+    let .Some(k) = kind_named(kinds, g.nodes[i].kind) else { return all }
+    for out in g.cables {
+        if out.from != id { continue }
+        let sort = k.gives(out.output)
+        // Of several drawings the first, which is the one at the bottom.
+        let input: Option<str> = if k.grows && sort == .Drawing { g.inputs_of(k, id).find({ n => g.cable_into(id, n) is .Some(_) }) } else { k.way_in(sort) }
+        if input is .Some(name) && g.cable_into(id, name) is .Some(into) { all.push((into.clone(), out.clone())) }
+    }
+    all
+}
+
+/// Takes a node out of what passes through it, whose ends then meet. The node itself stays.
+pub fn Graph.take_out(mut g: Graph, kinds: [Kind], id: u64) {
+    let all = g.passing(kinds, id)
+    for (into, out) in all { if g.cables.find_index({ c => c == out }) is .Some(c) { g.cables[c] = Cable { from: into.from, output: into.output.clone(), to: out.to, input: out.input.clone() } } }
+    for (into, _) in all { g.cables.retain { c => c != into } }
+}
+
 pub fn Graph.remove(mut g: Graph, id: u64) {
     let leaving = [c.clone() for c in g.cables if c.from == id]
     for c in leaving { g.unplug(c.to, c.input) }
