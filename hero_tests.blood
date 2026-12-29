@@ -116,6 +116,48 @@ test "a filled shape rides along with its outlines while they still bounce" {
     }
 }
 
+test "a curved flight bows the same way there and back, and starts and ends in place" {
+    let (left, right, above) = ([stage.disc(-500.0, 100.0, 20.0)], [stage.disc(500.0, 100.0, 20.0)], [stage.disc(-500.0, 500.0, 20.0)])
+    let (there, back) = (flight(left, right, 0.5, 0).beside(0.5), flight(right, left, 0.5, 0).beside(0.5))
+    assert there == (0.0f32, 500.0f32) && back.0.abs() < 0.01 && back.1 == 500.0 && flight(left, right, 0.5, 0).beside(-0.5).1 == -500.0
+    // Straight up and down it bows to the right.
+    assert flight(left, above, 0.5, 0).beside(0.5).0 == 200.0 && flight(above, left, 0.5, 0).beside(0.5).0 == 200.0
+    for feel in 0..FEELS.len { for t in [0.0f32, 1.0] { let b = flight(left, right, t, feel).beside(2.0); assert b.0.abs() < 5.0 && b.1.abs() < 5.0 } }
+    // Nowhere to go, so no curve.
+    assert flight(left, left, 0.5, 0).beside(2.0) == (0.0f32, 0.0f32)
+    let g = Graph {}
+    let (shape, hero, output) = (g.add("shape", 0.0, 0.0), g.add("hero", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.set_knob(shape, "x", .Some("-500"))
+    g.connect(built_in_kinds(), cable(shape, hero, "drawing"))?
+    g.connect(built_in_kinds(), cable(hero, output, "drawing"))?
+    let first = g.scene
+    let second = g.copy_scene(first, "Second")
+    let far = [n.id for n in g.nodes if n.scene == second && (n.kind == "shape" || n.kind == "hero")]
+    g.set_knob(far[0], "x", .Some("500"))
+    g.set_knob(far[1], "curve", .Some("0.3"))
+    g.transition.seconds = 1.0
+    // Piece by piece, by its outlines and fading.
+    for how in ["alike", "by outlines", "fade"] {
+        if how != "alike" { g.set_knob(far[0], "sides", .Some("4")); g.set_word(far[1], "if different", how) }
+        provide { std.sys.MemFs, Renderer } {
+            let (steps, troubles) = prepare(g, built_in_kinds())
+            assert troubles.is_empty()
+            let s = Player.new()
+            s.set_cues(cues_of(g))
+            s.set_transition(g.transition)
+            s.adopt(move steps)
+            s.cut_to(first)
+            for time in [1.0f32, 1.01] { work_out(mut s, stage.Music { time, bpm: 120.0 }, 0.01) }
+            s.show(second)
+            for time in [10.0f32, 10.01, 10.5] { work_out(mut s, stage.Music { time, bpm: 120.0 }, 0.01) }
+            let (a, b) = (place_of(hero_shapes(s, hero).view_of()), place_of(hero_shapes(s, far[1]).view_of()))
+            assert (a.y - 300.0).abs() < 20.0 && (a.y - b.y).abs() < 0.01 && a.x.abs() < 20.0
+            work_out(mut s, stage.Music { time: 11.5, bpm: 120.0 }, 0.01)
+            assert hero_shapes(s, far[1])[0].y == 0.0
+        }
+    }
+}
+
 test "a hero that turns around flies the same way back, whatever the feel" {
     let g = Graph {}
     let (shape, hero, output) = (g.add("shape", 0.0, 0.0), g.add("hero", 0.0, 0.0), g.add("output", 0.0, 0.0))

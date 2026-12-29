@@ -40,6 +40,15 @@ priv fn are_alike(a: stage.Shape, b: stage.Shape) -> bool {
     !(a.kind is .Glyph | .Picture) || a.detail == b.detail && a.inner == b.inner
 }
 
+/// How far the whole hero is beside the straight way now. `curve` is how far out it goes halfway, as a share of the
+/// way: upwards over 0, or to the right where it flies straight up or down. So there and back are the same curve.
+pub fn Flight.beside(f: Flight, curve: f32) -> (f32, f32) {
+    let (dx, dy) = (f.to.x - f.from.x, f.to.y - f.from.y)
+    let up: f32 = if dx < 0.0 || dx == 0.0 && dy > 0.0 { -1.0 } else { 1.0 }
+    let out = 4.0 * f.t * (1.0 - f.t) * curve * up
+    (0.0 - dy * out, dx * out)
+}
+
 /// Shape `i` of its `count` now.
 pub fn Flight.piece(f: Flight, from: [stage.Shape], to: [stage.Shape], i: u64) -> stage.Shape {
     if f.paired { return between(from[i], to[i], f.t) }
