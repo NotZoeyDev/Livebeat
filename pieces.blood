@@ -1,0 +1,148 @@
+/// What else can be done with the pieces of a drawing: Colour pieces paints them, Arrange lays them out,
+/// and Echo leaves fading copies of them behind.
+namespace livebeat
+
+/// The settings of these nodes, each in the order the code numbers them.
+pub const PAINTS: [str; 3] = ["blend", "by turns", "random"]
+pub const LAYOUTS: [str; 7] = ["line", "grid", "ring", "spiral", "wave", "scattered", "as it was"]
+pub const PLACED: [str; 2] = ["copies", "pieces"]
+
+priv const AS_IT_WAS: u64 = 6
+
+// ── Colour pieces ──
+
+/// How much of its way a flash takes to pass one piece.
+priv const FLASH: f32 = 0.25
+
+/// Paints piece `i` of `count`. `k`: hue, spread, colour, light, move, amount, flash. `at` is how far the
+/// flash has run, 0 to 1.
+pub fn painted(s: stage.Shape, k: [f32], look: u64, order: u64, at: f32, i: u64, count: u64, seed: u32) -> stage.Shape {
+    let rank = rank_in(order, i, count, seed)
+    let share = match look {
+        // There and back again, so nothing jumps when the colours move.
+        0 => 1.0 - (2.0 * std.f32.fract((rank + k[4]) * 0.5) - 1.0).abs()
+        1 => std.f32.floor(std.f32.rem_euclid(i.to_f32() + std.f32.floor(k[4]), 2.0))
+        _ => stage.random(i.to_u32() + 512 * std.f32.floor(std.f32.rem_euclid(k[4], 4096.0)).to_u32(), 700 + seed)
+    }
+    let own = stage.Color { a: s.color.a, ..stage.oklch(k[3], k[2] * 0.32, k[0] + k[1] * share) }
+    let near = 1.0 - (at * (1.0 + 2.0 * FLASH) - FLASH - rank).abs() / FLASH
+    let white = stage.Color { r: 1.3, g: 1.3, b: 1.3, a: s.color.a }
+    s.paint(s.color.mix(own, k[5]).mix(white, std.f32.clamp(near, 0.0, 1.0) * k[6]))
+}
+
+// ── Arrange ──
+
+/// Goes to the other end of 0 to 1 at every trigger, also from halfway.
+pub fn Stand.glide(mut s: Stand, trigger: f32, step: f32) {
+    let up = trigger > 0.5
+    if up && !s.high { s.way = if s.way > 0.0 || s.way == 0.0 && s.at >= 1.0 { -1.0 } else { 1.0 } }
+    s.high = up
+    s.at = std.f32.clamp(s.at + s.way * step, 0.0, 1.0)
+    if s.way > 0.0 && s.at == 1.0 || s.way < 0.0 && s.at == 0.0 { s.way = 0.0 }
+}
+
+/// Where the `i`th of `count` things goes in a layout, `own` being where it came from.
+pub fn spot(layout: u64, i: u64, count: u64, width: f32, height: f32, own: (f32, f32), seed: u32) -> (f32, f32) {
+    let nth = i.to_f32()
+    let along = if count < 2 { 0.5 } else { nth / (count - 1).to_f32() }
+    let round = std.f32.min(width, height) * 0.5
+    match layout {
+        0 => ((along - 0.5) * width, 0.0)
+        1 => {
+            // As square as the room allows.
+            let wanted = std.f32.ceil(std.f32.sqrt(count.to_f32() * width / std.f32.max(height, 1.0)))
+            let columns = std.num.min<u64>(std.f32.clamp(wanted, 1.0, 4096.0).to_u64(), count)
+            let rows = (count + columns - 1) / columns
+            let row = i / columns
+            // The last row is centred when it is not full.
+            let here = if row + 1 == rows { count - row * columns } else { columns }
+            let x = ((i % columns).to_f32() - (here - 1).to_f32() * 0.5) / columns.to_f32()
+            (x * width, (0.5 - (row.to_f32() + 0.5) / rows.to_f32()) * height)
+        }
+        2 => {
+            let (sn, cs) = std.f32.sin_cos((0.25 - nth / count.to_f32()) * stage.TAU)
+            (round * cs, round * sn)
+        }
+        3 => {
+            // The seeds of a sunflower: the golden angle from one to the next.
+            let far = round * std.f32.sqrt((nth + 0.5) / count.to_f32())
+            let (sn, cs) = std.f32.sin_cos(std.f32.fract(nth * 0.381966) * stage.TAU)
+            (far * cs, far * sn)
+        }
+        4 => ((along - 0.5) * width, std.f32.sin(along * 2.0 * stage.TAU) * height * 0.5)
+        5 => ((stage.random(i.to_u32(), 800 + seed) - 0.5) * width, (stage.random(i.to_u32(), 1800 + seed) - 0.5) * height)
+        _ => own
+    }
+}
+
+/// One frame of an Arrange node.
+@derive(Copy)
+pub struct Arranging {
+    /// Places in [[LAYOUTS]], [[LAYOUTS]], [[FEELS]] and [[PLACED]].
+    pub picks: [u64; 4]
+    pub at: f32
+    pub width: f32
+    pub height: f32
+    pub stagger: f32
+    pub seed: u32
+}
+
+/// Where the `i`th of `count` is now, on its way from the one layout to the other.
+pub fn Arranging.spot(a: Arranging, i: u64, count: u64, own: (f32, f32)) -> (f32, f32) {
+    let from = spot(a.picks[0], i, count, a.width, a.height, own, a.seed)
+    if a.at <= 0.0 { return from }
+    let to = spot(a.picks[1], i, count, a.width, a.height, own, a.seed)
+    let t = eased(a.picks[2], share_of(a.at, rank_in(0, i, count, a.seed), a.stagger))
+    (stage.mix(from.0, to.0, t), stage.mix(from.1, to.1, t))
+}
+
+// ── Echo ──
+
+pub const MOST_ECHOES: u64 = 12
+/// Pieces an Echo repeats; those after them only show themselves.
+pub const ECHOED: u64 = 256
+
+/// What an Echo remembers: the last drawings it kept, one after another, and the beats they are from.
+pub struct Echoes {
+    priv shapes: Vec<stage.Shape>
+    priv counts: [u64; 12]
+    priv born: [f32; 12]
+    priv next: u64
+    /// The step of its rhythm the last one was kept in.
+    priv step: f32
+}
+
+pub fn Echoes.none() -> Echoes { Echoes { shapes: [], counts: [0; 12], born: [0.0; 12], next: 0, step: -1.0 } }
+pub fn Echoes.ready() -> Echoes { Echoes { shapes: Vec.filled(MOST_ECHOES * ECHOED, stage.Shape {}), ..Echoes.none() } }
+pub fn Echoes.copied(e: Echoes) -> Echoes { Echoes { shapes: e.shapes.clone(), counts: e.counts, born: e.born, next: e.next, step: e.step } }
+
+/// Keeps `now`, once every `gap` beats and on the beat.
+pub fn Echoes.keep(mut e: Echoes, now: [stage.Shape], beat: f32, gap: f32) {
+    let step = std.f32.floor(beat / gap)
+    if step == e.step { return }
+    e.step = step
+    let count = std.num.min<u64>(now.len, ECHOED)
+    for i in 0..count { e.shapes[e.next * ECHOED + i] = now[i] }
+    e.counts[e.next] = count
+    e.born[e.next] = beat
+    e.next = (e.next + 1) % MOST_ECHOES
+}
+
+/// How many pieces the echo has that was kept `back` turns ago.
+pub fn Echoes.count(e: Echoes, back: u64) -> u64 { e.counts[(e.next + MOST_ECHOES - 1 - back) % MOST_ECHOES] }
+
+/// Piece `i` of that echo as it is now, or nothing once it is gone. `k`: copies, gap, opacity, scale.
+/// `now` is what comes in, for a picture's place on the GPU may show something else by now.
+pub fn Echoes.piece(e: Echoes, back: u64, i: u64, k: [f32], beat: f32, now: [stage.Shape]) -> Option<stage.Shape> {
+    let slot = (e.next + MOST_ECHOES - 1 - back) % MOST_ECHOES
+    let age = (beat - e.born[slot]) / k[1]
+    // A listener that starts over has beats before those kept.
+    if age < 0.0 || age >= k[0] { return .None }
+    let s = e.shapes[slot * ECHOED + i]
+    if s.kind == .Picture {
+        if i >= now.len || now[i].kind != .Picture { return .None }
+        s = stage.Shape { detail: now[i].detail, inner: now[i].inner, ..s }
+    }
+    let faded = s.grown(std.f32.pow(std.f32.max(k[3], 0.01), age)).fade(k[2] * (1.0 - age / k[0]))
+    if faded.color.a > 0.0 { .Some(faded) } else { .None }
+}

@@ -84,6 +84,11 @@ priv struct Memory {
     now: u64 = 0
     next: u64 = 1
     walked: f32 = 0.0
+    /// Where an Animate is, and the beats since the words of a Text came.
+    stand: Stand = Stand {}
+    since: f32 = 0.0
+    /// Whether its scene was on screen the last frame.
+    on_screen: bool = false
 }
 
 /// A scene, ready to be shown.
@@ -124,7 +129,8 @@ pub struct Step {
     priv wires: Vec<Option<Wire>>
     /// The steps its drawings come from.
     priv drawings: Vec<Option<u64>>
-    priv words: str
+    /// The words of a Text, which take turns.
+    priv lines: Vec<str>
     /// The formula of a Maths node.
     priv maths: Formula
     /// The slot of an image, video or folder, or the place of a shader.
@@ -148,6 +154,8 @@ pub struct Step {
     pub skipped: bool
     /// Whether its drawing reaches the output this frame; the rest only work out their numbers.
     priv seen: bool
+    /// What an Echo keeps.
+    priv echoes: Echoes
     /// Whether a trail has a last frame of its own yet, or particles have started.
     priv warm: bool
 
@@ -236,7 +244,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
         }
         let s = Step {
             id, scene: n.scene, job: kind.job, formulas: [], lows: [k.low for k in kind.knobs], highs: [k.high for k in kind.knobs], wires: [], drawings: []
-            words: "", maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false
+            lines: [], maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
             values: Vec.filled(kind.knobs.len(), 0.0f32), numbers: Vec.filled(kind.numbers.len(), 0.0f32), drawn: Range { first: 0, count: 0 }
         }
         for k in kind.knobs {
@@ -284,7 +292,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
             if kind.job == .Image && s.slot != NONE { s.aspect = Renderer.image_aspect(s.slot) }
         }
         match kind.job {
-            .Text => s.words = word_of(n, "words")
+            .Text => s.lines = lines_of(word_of(n, "words"))
             .Maths => {
                 s.maths = try { g.parse(word_of(n, "formula"))? } catch { FormulaError { message } => {
                     troubles.push(Trouble { node: id, message })
@@ -395,6 +403,31 @@ priv fn take_turn(mut s: Step, music: stage.Music) {
     s.memory.turn = t
 }
 
+/// Moves the words of a Text on when their time has come.
+priv fn next_words(mut s: Step, music: stage.Music, seconds: f32) {
+    let t = s.memory.turn
+    let due = s.memory.tally.due(s.count, s.values[8], s.values[9], music, t.asked)
+    t.asked = false
+    s.memory.since += seconds * music.bpm / 60.0
+    if due && !s.lines.is_empty() {
+        t.changes = t.changes.wrapping_add(1)
+        t.before = t.now % s.lines.len()
+        t.now = picture_after(t.before, t.changes.to_f32(), s.lines.len(), s.shuffled)
+        s.memory.since = 0.0
+    }
+    s.memory.turn = t
+}
+
+/// Text and movements begin anew with their scene.
+priv fn begin_with_scene(mut s: Step, live: bool) {
+    if live && !s.memory.on_screen {
+        if s.job == .Text { s.memory.turn = Turn {}; s.memory.since = 0.0 }
+        // A trigger that is still held does not count again.
+        if s.job is .Animate | .Paint | .Arrange { s.memory.stand.at = 0.0; s.memory.stand.way = 0.0 }
+    }
+    s.memory.on_screen = live
+}
+
 /// Works out the numbers of a node made for that, from its knobs.
 priv fn give_numbers(mut s: Step, music: stage.Music, seconds: f32) {
     let k = s.values.view_of()
@@ -457,6 +490,7 @@ pub fn Player.adopt(mut s: Player, move steps: Vec<Step>) {
                 // Until the next frame works them out, or the window would show a knob at 0 in between.
                 if old.values.len() == steps[i].values.len() { steps[i].values = old.values.clone() }
                 if old.numbers.len() == steps[i].numbers.len() { steps[i].numbers = old.numbers.clone() }
+                if old.job == .Echo { steps[i].echoes = old.echoes.copied() }
                 steps[i].drawn = old.drawn
                 steps[i].pictures = old.pictures
                 steps[i].cloud = old.cloud
@@ -785,6 +819,8 @@ priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 50
     }
     let job = s.steps[i].job
     let last = s.steps[i].values.len()
+    let live = s.is_live(i)
+    begin_with_scene(mut s.steps[i], live)
     s.steps[i].skipped = s.steps[i].can_skip && s.steps[i].values[last - 1] > 0.5
     if s.steps[i].skipped {
         // A number passes through too, where there is one to pass.
@@ -804,6 +840,19 @@ priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 50
             let _ = Renderer.node_numbers(handle, music, s.steps[i].values.view_of()[0..last - 1], mut s.steps[i].numbers)
         }
         .Switch => take_turn(mut s.steps[i], music)
+        .Text => next_words(mut s.steps[i], music, seconds)
+        .Animate => {
+            let (beats, trigger, when) = (s.steps[i].values[0], s.steps[i].values[1], s.steps[i].picks[1])
+            s.steps[i].memory.stand.follow(when, trigger, seconds * music.bpm / 60.0 / beats)
+        }
+        .Paint => {
+            let (trigger, beats) = (s.steps[i].values[7], s.steps[i].values[8])
+            s.steps[i].memory.stand.follow(ONCE, trigger, seconds * music.bpm / 60.0 / beats)
+        }
+        .Arrange => {
+            let (trigger, beats) = (s.steps[i].values[5], s.steps[i].values[6])
+            s.steps[i].memory.stand.glide(trigger, seconds * music.bpm / 60.0 / beats)
+        }
         _ => give_numbers(mut s.steps[i], music, seconds)
     }
 }
@@ -827,6 +876,61 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
                 let moved = s.arena[source.first + j].place(x, y, scale, turn * stage.TAU).fade(opacity)
                 put(mut s, moved)
             }
+        }
+        .Animate => {
+            let source = incoming(s, i, 0)
+            let k = s.steps[i].values.view_of()
+            let moving = Moving {
+                picks: s.steps[i].picks, at: s.steps[i].memory.stand.at, phase: stage.loop_phase(music, k[0])
+                stagger: k[2], amount: k[3], direction: k[4], seed: s.steps[i].id.to_u32() % 1000
+            }
+            for j in 0..source.count {
+                let moved = moving.piece(s.arena[source.first + j], j, source.count)
+                if moved.color.a > 0.0 { put(mut s, moved) }
+            }
+        }
+        .Paint => {
+            let source = incoming(s, i, 0)
+            let (picks, at, seed) = (s.steps[i].picks, s.steps[i].memory.stand.at, s.steps[i].id.to_u32() % 1000)
+            for j in 0..source.count {
+                let shape = painted(s.arena[source.first + j], s.steps[i].values, picks[0], picks[1], at, j, source.count, seed)
+                put(mut s, shape)
+            }
+        }
+        .Arrange => {
+            let source = incoming(s, i, 0)
+            let k = s.steps[i].values.view_of()
+            let (scale, turn, pieces) = (k[3], std.f32.fract(k[4]) * stage.TAU, s.steps[i].picks[3] == 1)
+            let count = if pieces { source.count } else { k[0].to_u64() }
+            let layout = Arranging { picks: s.steps[i].picks, at: s.steps[i].memory.stand.at, width: k[1], height: k[2], stagger: k[7], seed: s.steps[i].id.to_u32() % 1000 }
+            for c in 0..count {
+                let own = if pieces { (s.arena[source.first + c].x, s.arena[source.first + c].y) } else { (0.0f32, 0.0f32) }
+                let (x, y) = layout.spot(c, count, own)
+                // A piece leaves its own place for the new one, a copy is the whole drawing.
+                for j in (if pieces { c } else { 0 })..(if pieces { c + 1 } else { source.count }) {
+                    let shape = s.arena[source.first + j]
+                    let centred = if pieces { stage.Shape { x: 0.0, y: 0.0, ..shape } } else { shape }
+                    put(mut s, centred.place(x, y, scale, 0.0).place(0.0, 0.0, 1.0, turn))
+                }
+            }
+        }
+        .Echo => {
+            let source = incoming(s, i, 0)
+            let k = [s.steps[i].values[0], s.steps[i].values[1], s.steps[i].values[2], s.steps[i].values[3]]
+            s.steps[i].echoes.keep(s.arena.view_of()[source.first..source.first + source.count], music.beat, k[1])
+            for ago in 0..MOST_ECHOES {
+                let back = MOST_ECHOES - 1 - ago
+                for j in 0..s.steps[i].echoes.count(back) {
+                    let piece = s.steps[i].echoes.piece(back, j, k, music.beat, s.arena.view_of()[source.first..source.first + source.count])
+                    if piece is .Some(shape) { put(mut s, shape) }
+                }
+            }
+            pass_on(mut s, source, 1.0)
+        }
+        .Text => {
+            let (turn, room) = (s.steps[i].memory.turn, s.arena.len())
+            let wording = Wording { now: turn.now, before: turn.before, changes: turn.changes, since: s.steps[i].memory.since, effect: s.steps[i].picks[1] }
+            s.used += draw_text(s.steps[i].values, s.steps[i].lines, wording, music.beat, mut s.arena.items.slice_mut(first, room))
         }
         .Repeat => {
             let source = incoming(s, i, 0)
@@ -860,7 +964,7 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
         _ if job.is_effect() => run_effect(mut s, i, job, music, seconds)
         _ => {
             let room = s.arena.len()
-            s.used += draw_from_nothing(job, s.steps[i].values, s.steps[i].words, s.steps[i].choice, s.sound, mut s.arena.items.slice_mut(first, room))
+            s.used += draw_from_nothing(job, s.steps[i].values, s.steps[i].choice, s.sound, mut s.arena.items.slice_mut(first, room))
         }
     }
     s.steps[i].drawn = Range { first, count: s.used - first }
@@ -1083,7 +1187,7 @@ priv fn places_of(steps: [Step], shaders: bool) -> u64 {
 /// The nodes with a live input, and its slot.
 pub fn Player.live_inputs(s: Player) -> Vec<(u64, u64)> { [(t.id, t.slot) for t in s.steps if t.job is .Camera | .Receive && t.slot != NONE] }
 
-/// Moves the Switch `id` on at the next frame.
+/// Moves the Switch or the words of the Text `id` on at the next frame.
 pub fn Player.ask_next(mut s: Player, id: u64) { if s.step_of(id) is .Some(i) { s.steps[i].memory.turn.asked = true } }
 
 /// The nodes left out right now.

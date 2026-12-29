@@ -6,7 +6,7 @@ namespace livebeat
 @derive(Copy, Eq)
 pub enum Job {
     AudioIn, Maths, Smooth, Lfo, Envelope, Counter, Random, Control
-    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Background, Move, Repeat, Layers, Switch
+    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Background, Move, Animate, Paint, Arrange, Echo, Repeat, Layers, Switch
     /// From here to Shader a whole picture on the GPU.
     Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Tunnel, Shader
     Output
@@ -221,8 +221,14 @@ priv fn plain_kinds() -> Vec<Kind> {
             knobs: [knob("speed", "1", 0.0, 4.0, "how fast its time runs"), knob("resolution", "1", 0.1, 1.0, "less is lighter on the $COMPUTER, but softer")]
         }
         Kind {
-            name: "text", group: "Draw", about: "One line of words", job: .Text, words: ["words"]
-            knobs: coloured(placing([knob("size", "160", 0.0, 800.0, "height of the letters")]))
+            name: "text", group: "Draw", about: "Words, or a list of them that takes turns, one line each", job: .Text, words: ["words", "effect", "count", "order"]
+            knobs: {
+                let all = coloured(placing([knob("size", "160", 0.0, 800.0, "height of the letters")]))
+                for k in counting("4") { all.push(k.clone()) }
+                all.push(knob("length", "1", 0.05, 64.0, "beats the effect takes, or one wave"))
+                all.push(knob("amount", "1", 0.0, 4.0, "how high the waves are, or how far letters fly"))
+                all
+            }
         }
         Kind {
             name: "shape", group: "Draw", about: "A circle, polygon or star", job: .Shape
@@ -270,6 +276,38 @@ priv fn plain_kinds() -> Vec<Kind> {
         Kind {
             name: "move", group: "Arrange", about: "Shifts, grows and turns a drawing", job: .Move, drawings: ["drawing"]
             knobs: placing([knob("scale", "1", 0.0, 5.0, "how large it gets")])
+        }
+        Kind {
+            name: "animate", group: "Arrange", about: "Moves the letters, copies or shapes of a drawing, one after another", job: .Animate, drawings: ["drawing"]
+            words: ["motion", "when", "feel", "pieces"]
+            knobs: [
+                knob("beats", "4", 0.25, 128.0, "how long it takes for all of them"), knob("trigger", "x", 0.0, 1.0, "starts it when it passes half, but not a loop"), knob("stagger", "0.5", 0.0, 1.0, "how far they are apart; 0 moves them together")
+                knob("amount", "1", 0.0, 4.0, "how far it goes"), knob("direction", "0", -1.0, 1.0, "of a slide, in full turns; 0 is right, 0.25 is up")
+            ]
+        }
+        Kind {
+            name: "colour pieces", group: "Arrange", about: "Gives every letter, copy or shape its own colour, and runs a flash through them", job: .Paint, drawings: ["drawing"]
+            words: ["look", "pieces"]
+            knobs: [
+                knob("hue", "0.75", 0.0, 1.0, "the first colour, around the wheel"), knob("spread", "0.4", -1.0, 1.0, "how far around the wheel the others are"), knob("colour", "0.7", 0.0, 1.0, "from grey to vivid"), knob("light", "0.7", 0.0, 1.0, "from black to white")
+                knob("move", "beat / 4", -100000.0, 100000.0, "carries the colours along; whole steps change them, by turns or random"), knob("amount", "1", 0.0, 1.0, "how much of the new colours"), knob("flash", "0.8", 0.0, 1.0, "how white the flash is")
+                knob("trigger", "kick", 0.0, 1.0, "sends a flash through when it passes half"), knob("beats", "1", 0.1, 32.0, "how long the flash takes")
+            ]
+        }
+        Kind {
+            name: "arrange", group: "Arrange", about: "Lays out copies of a drawing, or its own pieces, and glides to another layout", job: .Arrange, drawings: ["drawing"]
+            words: ["layout", "then", "feel", "place"]
+            knobs: [
+                knob("copies", "24", 1.0, 300.0, "how many, unless it places the pieces"), knob("width", "1500", 0.0, 1920.0, "of the whole layout"), knob("height", "800", 0.0, 1080.0, "of the whole layout"), knob("scale", "1", 0.0, 5.0, "size of each")
+                knob("turn", "0", -10000.0, 10000.0, "full turns of the whole"), knob("trigger", "x", 0.0, 1.0, "glides to the other layout, and back the next time"), knob("beats", "1", 0.1, 32.0, "how long that takes"), knob("stagger", "0.4", 0.0, 1.0, "how far they are apart on the way")
+            ]
+        }
+        Kind {
+            name: "echo", group: "Arrange", about: "Leaves copies behind that fade away, in time with the beat", job: .Echo, drawings: ["drawing"]
+            knobs: [
+                knob("copies", "5", 1.0, 12.0, "how many there are at once"), knob("gap", "0.25", 0.05, 8.0, "beats from one to the next"), knob("opacity", "0.6", 0.0, 1.0, "how solid they start")
+                knob("scale", "1", 0.5, 1.5, "how much each grows, or shrinks under 1")
+            ]
         }
         Kind {
             name: "repeat", group: "Arrange", about: "Copies a drawing around a ring", job: .Repeat, drawings: ["drawing"]
@@ -405,10 +443,20 @@ pub fn starting_words(kind: str, word: str) -> str {
         ("maths", "formula") => "x + y"
         ("image", "file") => "images/livebeat.png"
         ("text", "words") => "LIVEBEAT"
-        ("switch" | "random", "count") => "beats"
+        ("text", "effect") => "none"
+        ("animate", "motion") => "slide"
+        ("animate", "when") => "loop"
+        ("animate", "feel") => "overshoot"
+        ("animate" | "colour pieces", "pieces") => "first to last"
+        ("colour pieces", "look") => "blend"
+        ("arrange", "layout") => "grid"
+        ("arrange", "then") => "ring"
+        ("arrange", "feel") => "overshoot"
+        ("arrange", "place") => "copies"
+        ("switch" | "random" | "text", "count") => "beats"
         ("counter", "count") => "kicks"
         ("lfo", "wave") => "sine"
-        ("switch" | "image folder", "order") => "in order"
+        ("switch" | "image folder" | "text", "order") => "in order"
         ("image folder", "count") => "beats"
         ("image", "fit") => "by width"
         (_, "fit") => "fill"
@@ -438,6 +486,14 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         (_, "count") => [COUNTS[i].clone() for i in 0..COUNTS.len]
         ("lfo", "wave") => [WAVES[i].clone() for i in 0..WAVES.len]
         (_, "order") => ["in order", "shuffled"]
+        ("text", "effect") => [TEXT_EFFECTS[i].clone() for i in 0..TEXT_EFFECTS.len]
+        ("animate", "motion") => [MOTIONS[i].clone() for i in 0..MOTIONS.len]
+        ("animate", "when") => [WHENS[i].clone() for i in 0..WHENS.len]
+        ("colour pieces", "look") => [PAINTS[i].clone() for i in 0..PAINTS.len]
+        ("arrange", "layout" | "then") => [LAYOUTS[i].clone() for i in 0..LAYOUTS.len]
+        ("arrange", "place") => [PLACED[i].clone() for i in 0..PLACED.len]
+        ("animate" | "arrange", "feel") => [FEELS[i].clone() for i in 0..FEELS.len]
+        ("animate" | "colour pieces", "pieces") => [PIECES[i].clone() for i in 0..PIECES.len]
         (_, "fit") => ["by width", "fill", "whole"]
         // In the order the GPU numbers them.
         (_, "flip") => ["no", "mirrored", "upside down"]
@@ -480,15 +536,11 @@ pub fn picture_shape(slot: u64, k: [f32], fit: u64, aspect: f32, quarter: f32) -
 }
 
 /// Draws a built-in node that takes nothing in. `k` holds its knobs in the order declared above.
-pub fn draw_from_nothing(job: Job, k: [f32], words: str, choice: u64, sound: [f32], mut out: [stage.Shape]) -> u64 {
+pub fn draw_from_nothing(job: Job, k: [f32], choice: u64, sound: [f32], mut out: [stage.Shape]) -> u64 {
     let n: u64 = 0
     match job {
         .Spectrum => return draw_spectrum(k, choice == 1, sound, mut out)
         .Waveform => return draw_waveform(k, choice == 1, sound, mut out)
-        .Text => {
-            stage.text(mut out, mut n, words, 0.0, 0.0, k[0], stage.Shape { color: colour(k, 5) }.fade(k[4]))
-            for i in 0..n { out[i] = out[i].place(k[1], k[2], 1.0, k[3] * stage.TAU) }
-        }
         .Shape => {
             let sides = std.f32.floor(k[1])
             let plain = if sides < 3.0 { stage.disc(k[5], k[6], k[0]) }

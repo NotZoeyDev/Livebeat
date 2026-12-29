@@ -90,6 +90,12 @@ test "several nodes select by box or shift and move together, at any zoom" {
     assert d.graph.nodes.is_empty()
 }
 
+test "lines of a text change, go and come without touching the others" {
+    let lines: Vec<str> = ["ONE", "", "TWO"]
+    assert with_line(lines, 1, .Some("x")) == "ONE\nx\nTWO" && with_line(lines, 0, .None) == "\nTWO"
+    assert lines_of("ONE\n\n \nTWO\n") == ["ONE", " ", "TWO"] && lines_of("").is_empty()
+}
+
 test "zoom keeps the point under the pointer, has limits, and fit shows everything" {
     let d = Desk.new(Settings {}, Graph.starter(), "graph.json")
     let before = (400.0 - d.pan_x) / d.zoom

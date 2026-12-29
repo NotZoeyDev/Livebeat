@@ -427,7 +427,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             if leaves { note(mut v, "leaves", "The group's drawing leaves from here", t.muted) }
             else { ui.kit.button(mut v, "leave", "Make it the group's output", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .GiveOut { node: n.id }) }
         }
-        if kind.job == .Switch { ui.kit.button(mut v, "next", "Show the next one now", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Next) }
+        if kind.job == .Switch || kind.job == .Text && lines_of(word_of(n, "words")).len() > 1 { ui.kit.button(mut v, "next", "Show the next one now", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Next) }
         for word in kind.words { draw_word(d, n, word, label(word), mut v) }
         for k in 0..kind.knobs.len() { draw_knob(d, n, kind.knobs[k], label(kind.knobs[k].name), if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v) }
         if !kind.knobs.is_empty() { note(mut v, "osc", "OSC: /livebeat/${osc_name(n.kind)}-${n.id}/${kind.knobs[0].name}, 0 to 1", t.muted) }
@@ -452,10 +452,36 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
         if word == CAMERA || word == "source" { return draw_live_choices(d, n, word, mut v) }
         let choices = word_choices(n.kind, word)
         if !choices.is_empty() { return draw_choices(mut v, n.id, word, choices, word_of(n, word)) }
+        if word == "words" { return draw_lines(n, word, mut v) }
         if word == "file" || word == "folder" { ui.kit.button(mut v, "choose", "Choose...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickFile { word: word.clone(), node: n.id }) }
         let look = field_style(mut v, false)
         v.field("${n.id} $word", label(word), word_of(n, word), .{ style: look }) { move text => .Word { word: word.clone(), text: move text, node: n.id } }
     }
+}
+
+/// A field for each line of a Text, which take turns.
+priv fn draw_lines(n: Node, word: str, mut v: ui.View<Msg>) {
+    let lines = [l.clone() for l in word_of(n, word).split("\n")]
+    let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
+    let look = field_style(mut v, false)
+    for i in 0..lines.len() {
+        v.row_ix(i, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            v.col("line", ui.Box { w: .Fill }) { mut v =>
+                v.field("${n.id} $word $i", "Line ${i + 1}", lines[i], .{ style: look }) { move text => .Word { word: word.clone(), text: with_line(lines, i, .Some(text)), node: n.id } }
+            }
+            if lines.len() > 1 { ui.kit.button(mut v, "remove", "Remove", ghost, .Dark, .Word { word: word.clone(), text: with_line(lines, i, .None), node: n.id }) }
+        }
+    }
+    ui.kit.button(mut v, "more", "+ Add a line", ghost, .Dark, .Word { word: word.clone(), text: "${word_of(n, word)}\n", node: n.id })
+}
+
+/// `lines` as one text again, with another line at `at`, or without it.
+pub fn with_line(lines: Vec<str>, at: u64, text: Option<str>) -> str {
+    let all: Vec<str> = []
+    for i in 0..lines.len() {
+        if i != at { all.push(lines[i].clone()) } else if text is .Some(new) { all.push(new.clone()) }
+    }
+    std.text.join(all, "\n")
 }
 
 /// The cameras or Syphon sources there are now, and the one picked even when it is away.

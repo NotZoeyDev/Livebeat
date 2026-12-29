@@ -1,0 +1,142 @@
+/// Movements that loop without a jump, answer to triggers, and words that take turns.
+namespace livebeat
+
+priv fn moving(motion: u64, when: u64, feel: u64, at: f32, phase: f32, stagger: f32) -> Moving {
+    Moving { picks: [motion, when, feel, 0], at, phase, stagger, amount: 1.0, direction: 0.0, seed: 1 }
+}
+
+/// How visibly two shapes differ. One that cannot be seen is the same wherever it is, and a full turn is none.
+priv fn apart(a: stage.Shape, b: stage.Shape) -> f32 {
+    let (one, other) = (a.color.a * std.f32.min(a.w, 1.0), b.color.a * std.f32.min(b.w, 1.0))
+    let turned = std.f32.sin((a.turned - b.turned) * 0.5).abs() * 100.0
+    ((a.x - b.x).abs() + (a.y - b.y).abs() + (a.w - b.w).abs() + turned) * std.f32.max(one, other) + (one - other).abs() * 10.0
+}
+
+test "every easing starts at 0 and ends at 1" {
+    for feel in 0..FEELS.len { assert eased(feel, 0.0).abs() < 0.001 && (eased(feel, 1.0) - 1.0).abs() < 0.001 }
+}
+
+test "every movement loops without a jump, with every feel and stagger" {
+    let s = stage.disc(100.0, 50.0, 40.0)
+    for motion in 0..MOTIONS.len {
+        for feel in 0..FEELS.len {
+            for stagger in [0.0f32, 0.5, 1.0] {
+                for i in 0u64..5 {
+                    let last = moving(motion, 0, feel, 0.0, 0.99999, stagger).piece(s, i, 5)
+                    assert apart(last, moving(motion, 0, feel, 0.0, 0.0, stagger).piece(s, i, 5)) < 2.0
+                }
+            }
+        }
+    }
+}
+
+test "played once, everything ends exactly where it belongs" {
+    let s = stage.disc(100.0, 50.0, 40.0)
+    for motion in 0..MOTIONS.len {
+        for feel in 0..FEELS.len {
+            for i in 0u64..5 { assert apart(moving(motion, 1, feel, 1.0, 0.3, 0.7).piece(s, i, 5), s) < 0.05 }
+        }
+    }
+}
+
+test "in and out is hidden, comes, stays, goes, and turns back when pressed halfway" {
+    let s = stage.disc(0.0, 0.0, 40.0)
+    for motion in 0..MOTIONS.len { assert moving(motion, 2, 0, 0.0, 0.3, 0.5).piece(s, 2, 5).color.a == 0.0 }
+    let st = Stand {}
+    st.follow(2, 0.0, 0.25)
+    assert st.at == 0.0
+    st.follow(2, 1.0, 0.25)
+    // Held down is one press.
+    for _ in 0u64..8 { st.follow(2, 1.0, 0.25) }
+    assert st.at == 1.0
+    st.follow(2, 0.0, 0.25)
+    assert st.at == 1.0
+    st.follow(2, 1.0, 0.25)
+    assert st.at == 1.25
+    st.follow(2, 0.0, 0.25)
+    st.follow(2, 1.0, 0.25)
+    assert st.at == 1.25
+    st.follow(2, 0.0, 0.25)
+    assert st.at == 1.0
+    st.follow(2, 1.0, 0.5)
+    st.follow(2, 1.0, 0.5)
+    assert st.at == 0.0
+    // Slower than a frame it still starts.
+    st.follow(2, 0.0, 0.0)
+    st.follow(2, 1.0, 0.0)
+    st.follow(2, 0.0, 0.5)
+    assert st.at == 0.5
+}
+
+priv fn letters(s: Player, id: u64) -> str {
+    let all = ""
+    for shape in s.shapes_view(s.steps[s.step_of(id) ?? 99].drawn) { all = "$all${shape.detail.to_u64()} " }
+    all
+}
+
+test "words take turns with the beat, by a trigger or by hand, and start over with their scene" {
+    let kinds = built_in_kinds()
+    provide { std.sys.MemFs, Renderer } {
+        let g = Graph {}
+        let (text, output) = (g.add("text", 0.0, 0.0), g.add("output", 0.0, 0.0))
+        g.connect(kinds, Cable { from: text, output: "drawing", to: output, input: "drawing" })?
+        g.set_word(text, "words", "A\n\nB\nC")
+        let (steps, troubles) = prepare(g, kinds)
+        assert troubles.is_empty()
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        s.cut_to(g.scene)
+        s.adopt(move steps)
+        for (beat, seen) in [(0.0f32, "65 "), (3.9, "65 "), (4.0, "66 "), (8.0, "67 "), (12.0, "65 "), (16.0, "66 ")] {
+            work_out(mut s, stage.Music { beat }, 0.01)
+            assert letters(s, text) == seen
+        }
+        s.ask_next(text)
+        work_out(mut s, stage.Music { beat: 17.0 }, 0.01)
+        assert letters(s, text) == "67 "
+        // A shorter list typed while it runs.
+        g.set_word(text, "words", "Z")
+        let (fewer, _) = prepare(g, kinds)
+        s.adopt(move fewer)
+        work_out(mut s, stage.Music { beat: 18.0 }, 0.01)
+        assert letters(s, text) == "90 "
+        g.set_word(text, "words", "")
+        let (none, _) = prepare(g, kinds)
+        s.adopt(move none)
+        for beat in [19.0f32, 20.0, 24.0] { work_out(mut s, stage.Music { beat }, 0.01); assert letters(s, text) == "" }
+
+        g.set_word(text, "words", "A\nB\nC")
+        g.set_word(text, "count", "triggers")
+        g.set_knob(text, "every", .Some("1"))
+        g.set_knob(text, "trigger", .Some("kick"))
+        let (pads, _) = prepare(g, kinds)
+        s.cut_to(99)
+        work_out(mut s, stage.Music { beat: 25.0 }, 0.01)
+        s.cut_to(g.scene)
+        s.adopt(move pads)
+        for (kick, seen) in [(0.0f32, "65 "), (1.0, "66 "), (1.0, "66 "), (0.0, "66 "), (1.0, "67 ")] {
+            work_out(mut s, stage.Music { beat: 26.0, kick }, 0.01)
+            assert letters(s, text) == seen
+        }
+        s.cut_to(99)
+        work_out(mut s, stage.Music { beat: 27.0 }, 0.01)
+        s.cut_to(g.scene)
+        work_out(mut s, stage.Music { beat: 28.0 }, 0.01)
+        assert letters(s, text) == "65 "
+    }
+}
+
+test "text effects end on the plain words" {
+    let kinds = built_in_kinds()
+    let at = kinds.find_index { k => k.name == "text" } ?? 0
+    let values = [(std.num.parse_f64(b.start) ?? 0.0).to_f32() for b in kinds[at].knobs]
+    let out: Vec<stage.Shape> = Vec.filled(64, stage.Shape {})
+    let lines: Vec<str> = ["DROP IT", "NOW"]
+    for effect in [0u64, 1, 2, 4] {
+        let n = draw_text(values, lines, Wording { now: 0, before: 1, changes: 3, since: 5.0, effect }, 7.3, mut out)
+        assert n == 6 && out[0].detail == 68.0 && out[5].detail == 84.0 && out[0].color.a == 1.0 && out[0].y == 0.0 && out[0].x == 0.0 - out[5].x
+    }
+    // Halfway, a typewriter has half of it and a burst has both lines.
+    assert draw_text(values, lines, Wording { now: 0, before: 1, changes: 3, since: 0.5, effect: 1 }, 0.0, mut out) == 4
+    assert draw_text(values, lines, Wording { now: 0, before: 1, changes: 3, since: 0.5, effect: 4 }, 0.0, mut out) == 9
+}

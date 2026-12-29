@@ -77,11 +77,28 @@ On a Mac, the camera needs [your permission](guide.md#allow-the-microphone-and-t
 
 | Node | What it does |
 |---|---|
-| **Text** | One line of words |
+| **Text** | Words, or a list of them that takes turns. See [Words that take turns](#words-that-take-turns) |
 | **Shape** | A circle, polygon or star, filled or as an outline. Under 3 sides it is a circle |
 | **Background** | One colour over everything |
 | **Gradient** | Colours that run into each other, as a line or a ring |
 | **Particles** | Thousands of sparks that fly with the music. Cable a drawing in, and they fly from its bright parts in its colours |
+
+### Words that take turns
+
+Click **+ Add a line** on a Text, and its lines come one after another: every few beats, seconds, kicks, snares, drops or triggers. The list starts at the top when its scene comes on screen. A line with only a space is a pause.
+
+To change them with a pad, set **Count** to **Triggers** and **Every** to 1, then press **Learn** on **Trigger** and hit the pad. **Show the next one now** does the same from the window.
+
+**Effect** is how a line comes. It also plays again when there is only one line.
+
+| Effect | What it does |
+|---|---|
+| **Typewriter** | Letter by letter |
+| **Scramble** | Random letters that fall into place from the left |
+| **Wave** | The letters bob up and down all the time |
+| **Fly apart** | The old line bursts, and the new one appears behind it. Try it with **Count** on **Drops** and **Every** at 1 |
+
+**Length** is how many beats the effect takes.
 
 ## 3D
 
@@ -102,8 +119,37 @@ Cable a drawing into one of these and it goes on the faces, the model or the wal
 | **Mask** | Shows a drawing only where another one is bright |
 | **Switch** | Shows one of up to eight drawings and moves on by beats, seconds or hits |
 | **Move** | Shifts, grows and turns a drawing |
-| **Repeat** | Copies a drawing around a ring |
+| **Animate** | Moves the letters, copies or shapes of a drawing one after another. See [Animate](#animate) |
+| **Colour pieces** | Gives every piece its own colour, and sends a flash through them. See [Colour, layout and echo](#colour-layout-and-echo) |
+| **Arrange** | Lays out copies or pieces as a line, grid, ring, spiral or wave, and glides between two layouts |
+| **Echo** | Leaves copies behind that fade away, in time with the beat |
+| **Repeat** | Copies a drawing around a ring, each turned outwards |
 | **Opacity** | Fades a whole drawing |
+
+### Animate
+
+Put it behind a Text, a Shape or a Repeat. Every letter, copy or shape is a piece that moves by itself. A picture, or anything that comes out of an effect, is one piece, so put effects behind Animate.
+
+| Setting | What it does |
+|---|---|
+| **Motion** | **Slide**, **Pop**, **Spin**, **Drop** and **Fade** bring the pieces in and out. **Turn**, **Orbit**, **Float** and **Swing** move them around their place |
+| **When** | **Loop** goes on by itself and ends where it began. **Once** plays when the scene comes, and again on every trigger. **In and out** stays hidden until a trigger brings it in, and the next one sends it away |
+| **Feel** | **Smooth**, **Snappy**, **Overshoot**, **Bounce**, **Elastic**, or **Even** for a steady speed |
+| **Pieces** | Which ones go first |
+| **Beats** | How long the whole movement takes, with all pieces |
+| **Stagger** | How far the pieces are apart. At 0 they move together |
+
+**A title on a pad:** cable a Text into Animate, set **When** to **In and out**, press **Learn** on **Trigger** and hit a pad. One press brings the title in, the next throws it out.
+
+### Colour, layout and echo
+
+These three work on pieces too, so they go well before or behind Animate.
+
+**Colour pieces** has three looks. **Blend** runs from one colour to another and back, **By turns** alternates two, and **Random** gives each piece its own. On every kick, a white flash runs through the pieces. Put another formula in **Trigger** to change that, or set **Flash** to 0.
+
+**Arrange** has two layouts, **Layout** and **Then**. Each trigger glides to the other one. With **Place** on **Copies** it lays out the whole drawing many times. On **Pieces** it moves the letters or shapes that are there already, and **As it was** is where they came from. So **Scattered** and then **As it was** puts a word together out of loose letters.
+
+**Echo** keeps a copy of the drawing every **Gap** beats. It repeats up to 256 pieces.
 
 ## Effects
 

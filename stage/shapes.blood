@@ -77,6 +77,11 @@ pub fn Shape.fade(s: Shape, opacity: f32) -> Shape { Shape { color: Color { a: s
 @inline(always)
 pub fn Shape.add(s: Shape) -> Shape { Shape { light: 1.0, ..s } }
 
+/// Grows the shape around its own centre.
+pub fn Shape.grown(s: Shape, by: f32) -> Shape {
+    Shape { w: s.w * by, h: s.h * by, rounded: s.rounded * by, stroke: s.stroke * by, glowing: s.glowing * by, ..s }
+}
+
 /// Moves the shape about the origin: grows it by `scale`, turns it by `angle`, then shifts it.
 pub fn Shape.place(s: Shape, x: f32, y: f32, scale: f32, angle: f32) -> Shape {
     let (sn, cs) = std.f32.sin_cos(angle)

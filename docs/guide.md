@@ -87,6 +87,8 @@ Wayland shows the right icon only for apps in the menu. To put Livebeat there, u
 
 That is all there is to it: something that draws, effects behind each other, and music on the knobs you like.
 
+For titles, lyrics and shapes that move, look at [Animate](nodes.md#animate) and [words that take turns](nodes.md#words-that-take-turns).
+
 ## The window
 
 ![The Livebeat window, with numbers on its parts](images/guide/window.png)

@@ -1,0 +1,112 @@
+/// Layouts that stay in their room, colours that keep a piece's opacity, and echoes that come and go.
+namespace livebeat
+
+test "every layout stays inside its room, for any number of things" {
+    for layout in 0..LAYOUTS.len {
+        for count in [1u64, 2, 7, 24, 300] {
+            for (width, height) in [(1500.0f32, 800.0f32), (0.0, 0.0), (1920.0, 0.0)] {
+                for i in 0..count {
+                    let (x, y) = spot(layout, i, count, width, height, (0.0, 0.0), 3)
+                    assert x.is_finite() && y.is_finite() && x.abs() <= width * 0.5 + 0.01 && y.abs() <= height * 0.5 + 0.01
+                }
+            }
+        }
+    }
+    // A grid starts at the top left, and centres what is left over.
+    assert spot(1, 0, 6, 300.0, 200.0, (0.0, 0.0), 0) == (-100.0, 50.0) && spot(1, 5, 6, 300.0, 200.0, (0.0, 0.0), 0) == (100.0, -50.0)
+    assert spot(1, 4, 5, 300.0, 200.0, (0.0, 0.0), 0).0 == 50.0
+}
+
+test "arrange glides between exactly its two layouts, and turns around halfway" {
+    for feel in 0..FEELS.len {
+        let a = Arranging { picks: [5, 6, feel, 1], at: 0.0, width: 1000.0, height: 500.0, stagger: 0.6, seed: 1 }
+        for i in 0u64..6 {
+            assert a.spot(i, 6, (12.0, 34.0)) == spot(5, i, 6, 1000.0, 500.0, (0.0, 0.0), 1)
+            let (x, y) = Arranging { at: 1.0, ..a }.spot(i, 6, (12.0, 34.0))
+            assert (x - 12.0).abs() < 0.01 && (y - 34.0).abs() < 0.01
+        }
+    }
+    let s = Stand {}
+    s.glide(0.0, 0.25)
+    assert s.at == 0.0
+    for _ in 0u64..3 { s.glide(1.0, 0.25) }
+    assert s.at == 0.75
+    s.glide(0.0, 0.0)
+    s.glide(1.0, 0.25)
+    assert s.at == 0.5
+    for _ in 0u64..4 { s.glide(0.0, 0.25) }
+    assert s.at == 0.0
+    for _ in 0u64..9 { s.glide(1.0, 0.25) }
+    assert s.at == 1.0
+    s.glide(0.0, 0.25)
+    s.glide(1.0, 0.25)
+    assert s.at == 0.75
+}
+
+test "colours keep the opacity, do not jump as they move, and the flash is gone at both ends" {
+    let s = stage.disc(0.0, 0.0, 10.0).fade(0.5)
+    let k = [0.2f32, 0.5, 0.8, 0.7, 0.0, 1.0, 1.0]
+    for look in 0..PAINTS.len {
+        for i in 0u64..5 {
+            let plain = painted(s, [0.2, 0.5, 0.8, 0.7, 0.0, 1.0, 0.0], look, 0, 0.5, i, 5, 1)
+            assert plain.color.a == 0.5
+            assert painted(s, k, look, 0, 0.0, i, 5, 1).color == plain.color && painted(s, k, look, 0, 1.0, i, 5, 1).color == plain.color
+        }
+    }
+    assert painted(s, k, 0, 0, 0.5, 2, 5, 1).color.r > 1.2
+    let before = painted(s, [0.2, 0.5, 0.8, 0.7, 1.9999, 1.0, 0.0], 0, 0, 0.0, 0, 5, 1).color
+    let after = painted(s, [0.2, 0.5, 0.8, 0.7, 2.0, 1.0, 0.0], 0, 0, 0.0, 0, 5, 1).color
+    assert (before.r - after.r).abs() < 0.01 && (before.g - after.g).abs() < 0.01
+    // None of the new colour leaves it as it was.
+    assert painted(s, [0.2, 0.5, 0.8, 0.7, 0.0, 0.0, 0.0], 0, 0, 0.0, 0, 5, 1).color == s.color
+}
+
+test "echoes are kept on the beat, fade, end, and never show another picture" {
+    let e = Echoes.ready()
+    let k = [2.0f32, 0.5, 0.8, 1.0]
+    let now = [stage.disc(5.0, 0.0, 10.0)]
+    e.keep(now, 1.0, 0.5)
+    e.keep([stage.disc(9.0, 0.0, 10.0)], 1.4, 0.5)
+    let first = e.piece(0, 0, k, 1.25, now) ?? stage.Shape {}
+    assert first.x == 5.0 && (first.color.a - 0.6).abs() < 0.001 && e.count(1) == 0
+    assert e.piece(0, 0, k, 2.0, now) is .None && e.piece(0, 0, k, 0.5, now) is .None
+    // As many as there is room for, over and over.
+    for i in 0u32..40 { e.keep(now, 2.0 + i.to_f32() * 0.5, 0.5) }
+    for back in 0..MOST_ECHOES { assert e.count(back) == 1 }
+    let old = stage.Shape { detail: 60.0, kind: .Picture, ..now[0] }
+    e.keep([old], 50.0, 0.5)
+    assert e.piece(0, 0, k, 50.1, now) is .None && e.piece(0, 0, k, 50.1, []) is .None
+    assert (e.piece(0, 0, k, 50.1, [stage.Shape { detail: 61.0, ..old }]) ?? old).detail == 61.0
+}
+
+test "the three work in a graph, survive an edit, and take more pieces than they keep" {
+    let kinds = built_in_kinds()
+    provide { std.sys.MemFs, Renderer } {
+        let g = Graph {}
+        let last = g.add("shape", 0.0, 0.0)
+        for kind in ["arrange", "colour pieces", "echo", "output"] {
+            let next = g.add(kind, 0.0, 0.0)
+            g.connect(kinds, Cable { from: last, output: "drawing", to: next, input: "drawing" })?
+            last = next
+        }
+        g.set_knob(2, "copies", .Some("300"))
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        s.cut_to(g.scene)
+        let (steps, troubles) = prepare(g, kinds)
+        assert troubles.is_empty()
+        s.adopt(move steps)
+        work_out(mut s, stage.Music { beat: 1.0 }, 0.01)
+        // The first echo lies under the drawing itself.
+        assert s.steps[s.step_of(4) ?? 99].drawn.count == ECHOED + 300
+        let (again, _) = prepare(g, kinds)
+        s.adopt(move again)
+        work_out(mut s, stage.Music { beat: 1.3 }, 0.01)
+        assert s.steps[s.step_of(4) ?? 99].drawn.count == 2 * ECHOED + 300
+        g.set_word(2, "place", "pieces")
+        let (pieces, _) = prepare(g, kinds)
+        s.adopt(move pieces)
+        work_out(mut s, stage.Music { beat: 40.0 }, 0.01)
+        assert s.steps[s.step_of(2) ?? 99].drawn.count == 1 && s.steps[s.step_of(4) ?? 99].drawn.count == 2
+    }
+}

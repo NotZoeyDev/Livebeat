@@ -1,0 +1,202 @@
+/// Motion for shapes and letters: the Animate node, which moves the pieces of a drawing one after
+/// another, and the words and effects of the Text node.
+namespace livebeat
+
+@derive(Copy, Eq)
+priv enum Motion { Slide, Pop, Spin, Drop, Fade, Turn, Orbit, Float, Swing }
+
+priv const MOVES: [Motion; 9] = [.Slide, .Pop, .Spin, .Drop, .Fade, .Turn, .Orbit, .Float, .Swing]
+/// The settings of Animate, each in the order the code numbers them.
+pub const MOTIONS: [str; 9] = ["slide", "pop", "spin", "drop", "fade", "turn", "orbit", "float", "swing"]
+pub const WHENS: [str; 3] = ["loop", "once", "in and out"]
+pub const FEELS: [str; 6] = ["smooth", "snappy", "overshoot", "bounce", "elastic", "even"]
+pub const PIECES: [str; 4] = ["first to last", "last to first", "from the centre", "shuffled"]
+pub const TEXT_EFFECTS: [str; 5] = ["none", "typewriter", "scramble", "wave", "fly apart"]
+
+priv const LOOP: u64 = 0
+priv const ONCE: u64 = 1
+
+/// How far a movement is that a trigger starts: 0 is away, 1 in place and 2 gone out the other side.
+@derive(Copy, Show)
+pub struct Stand { pub at: f32 = 0.0, pub way: f32 = 0.0, high: bool = false }
+
+/// Moves on by `step`, a share of the whole movement. `when` is a place in [[WHENS]].
+pub fn Stand.follow(mut s: Stand, when: u64, trigger: f32, step: f32) {
+    let up = trigger > 0.5
+    let hit = up && !s.high
+    s.high = up
+    if when == ONCE {
+        if hit { s.at = 0.0 }
+        s.way = 0.0
+        s.at = std.f32.min(s.at + step, 1.0)
+        return
+    }
+    // Pressed halfway, it goes back the way it came.
+    if hit { s.way = if s.at == 0.0 || s.at == 1.0 { 1.0 } else { 0.0 - s.way } }
+    if s.way == 0.0 { return }
+    let low: f32 = if s.at >= 1.0 { 1.0 } else { 0.0 }
+    s.at += s.way * step
+    if s.way > 0.0 && s.at >= low + 1.0 { s.at = low + 1.0; s.way = 0.0 }
+    else if s.way < 0.0 && s.at <= low { s.at = low; s.way = 0.0 }
+    if s.at >= 2.0 { s.at = 0.0 }
+}
+
+/// One frame of an Animate node.
+@derive(Copy)
+pub struct Moving {
+    /// Its settings, as places in [[MOTIONS]], [[WHENS]], [[FEELS]] and [[PIECES]].
+    pub picks: [u64; 4]
+    pub at: f32
+    /// Where in its loop it is, 0 to 1.
+    pub phase: f32
+    pub stagger: f32
+    pub amount: f32
+    /// In full turns: 0 goes right, 0.25 up.
+    pub direction: f32
+    pub seed: u32
+}
+
+/// 0 at 0 and 1 at 1, and how it gets there.
+priv fn eased(feel: u64, t: f32) -> f32 {
+    match feel {
+        0 => stage.ease_in_out(t)
+        1 => stage.ease_out(t)
+        2 => stage.snap(t)
+        3 => stage.bounce(t)
+        4 => stage.elastic(t)
+        _ => t
+    }
+}
+
+/// When a piece has its turn, 0 for the first and 1 for the last. `order` is a place in [[PIECES]].
+pub fn rank_in(order: u64, i: u64, count: u64, seed: u32) -> f32 {
+    if count < 2 { return 0.0 }
+    let along = i.to_f32() / (count - 1).to_f32()
+    match order {
+        0 => along
+        1 => 1.0 - along
+        2 => (2.0 * along - 1.0).abs()
+        _ => stage.random(i.to_u32(), 300 + seed)
+    }
+}
+
+/// The part of a movement that belongs to one piece. Together they fill it, whatever the stagger.
+priv fn share_of(t: f32, rank: f32, stagger: f32) -> f32 {
+    let wide = 1.0 - 0.9 * stagger
+    std.f32.clamp((t - (1.0 - wide) * rank) / wide, 0.0, 1.0)
+}
+
+/// In for two fifths, there for one, and out again for two.
+priv fn loop_stand(phase: f32) -> f32 {
+    if phase < 0.4 { phase / 0.4 } else if phase < 0.6 { 1.0 } else { 1.0 + (phase - 0.6) / 0.4 }
+}
+
+/// Piece `i` of `count` where it is now. One that is away has an opacity of 0.
+pub fn Moving.piece(m: Moving, s: stage.Shape, i: u64, count: u64) -> stage.Shape {
+    let rank = rank_in(m.picks[3], i, count, m.seed)
+    let motion = MOVES[m.picks[0]]
+    let (when, feel) = (m.picks[1], m.picks[2])
+    let at = if when == LOOP { loop_stand(m.phase) } else { m.at }
+    let leaving = at > 1.0
+    let near = if leaving { 1.0 - share_of(at - 1.0, rank, m.stagger) } else { share_of(at, rank, m.stagger) }
+    // Quickly solid, so the movement itself is seen.
+    let solid = std.f32.min(near * 4.0, 1.0)
+    if motion is .Turn | .Orbit | .Float | .Swing {
+        // These never leave their place for good, so each piece only runs behind the one before.
+        let cycle = if when == ONCE { share_of(at, rank, m.stagger) } else { std.f32.fract(m.phase - m.stagger * rank + 1.0) }
+        let angle = eased(feel, cycle) * stage.TAU
+        // Once starts and ends at rest.
+        let far = m.amount * (if when == ONCE { std.f32.sin(cycle * stage.TAU * 0.5) } else { 1.0 })
+        let (sn, cs) = std.f32.sin_cos(angle)
+        let moved = match motion {
+            // Only whole turns end where they began.
+            .Turn => s.turn(angle * std.f32.floor(m.amount + 0.5))
+            .Orbit => stage.Shape { x: s.x + 40.0 * far * cs, y: s.y + 40.0 * far * sn, ..s }
+            .Float => stage.Shape { x: s.x + 12.0 * far * std.f32.sin(angle * 2.0), y: s.y + 40.0 * far * sn, ..s }
+            _ => s.turn(0.06 * stage.TAU * far * sn)
+        }
+        return if when == LOOP || when == ONCE { moved } else { moved.fade(solid) }
+    }
+    let there = eased(feel, near)
+    let away = (1.0 - there) * m.amount
+    let onwards: f32 = if leaving { 1.0 } else { -1.0 }
+    match motion {
+        .Slide => {
+            let (sn, cs) = std.f32.sin_cos(m.direction * stage.TAU)
+            stage.Shape { x: s.x + 500.0 * away * onwards * cs, y: s.y + 500.0 * away * onwards * sn, ..s }.fade(solid)
+        }
+        .Drop => stage.Shape { y: s.y - 600.0 * away * onwards, ..s }.fade(solid)
+        .Fade => s.fade(std.f32.clamp(1.0 - away, 0.0, 1.0))
+        _ => {
+            let grown = std.f32.max(if motion == .Pop { 1.0 - away } else { there }, 0.0)
+            let turned = if motion == .Spin { away * onwards * stage.TAU * 0.5 } else { 0.0 }
+            let small = s.grown(grown).turn(turned)
+            // A small pop never gets to nothing by itself.
+            if grown <= 0.0 { small.fade(0.0) } else if when > ONCE { small.fade(solid) } else { small }
+        }
+    }
+}
+
+/// The lines of a Text node that say something. One with only a space is a pause.
+pub fn lines_of(words: str) -> Vec<str> { [l.clone() for l in words.lines() if !l.is_empty()] }
+
+/// What a Text node shows now.
+@derive(Copy)
+pub struct Wording {
+    /// The line that came, and the one before it.
+    pub now: u64
+    pub before: u64
+    /// How many changes there were, and the beats since the last.
+    pub changes: u32
+    pub since: f32
+    /// A place in [[TEXT_EFFECTS]].
+    pub effect: u64
+}
+
+/// What a scramble runs through.
+priv const SCRAMBLE: str = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&*+=?"
+
+/// `k`: size, x, y, turn, opacity, hue, colour, light, every, trigger, length, amount.
+pub fn draw_text(k: [f32], lines: Vec<str>, w: Wording, beat: f32, mut out: [stage.Shape]) -> u64 {
+    let n: u64 = 0
+    if lines.is_empty() { return 0 }
+    let length = std.f32.max(k[10], 0.01)
+    let t = std.f32.clamp(w.since / length, 0.0, 1.0)
+    if w.effect == 4 && t < 1.0 && w.changes > 0 { put_letters(k, lines[w.before % lines.len()], w, t, beat / length, true, mut out, mut n) }
+    put_letters(k, lines[w.now % lines.len()], w, t, beat / length, false, mut out, mut n)
+    n
+}
+
+/// Puts one line down. `t` is how far its effect is, `turns` counts the waves, and `leaving` is the line before.
+priv fn put_letters(k: [f32], words: str, w: Wording, t: f32, turns: f32, leaving: bool, mut out: [stage.Shape], mut n: u64) {
+    let (size, amount) = (k[0], k[11])
+    let color = stage.oklch(k[7], k[6] * 0.32, k[5])
+    let step = size * stage.GLYPH_ADVANCE
+    let count = words.len().to_f32()
+    for i in 0..words.len() {
+        let code = words.byte(i).to_u64()
+        if code <= 32 || code >= 127 { continue }
+        let nth = i.to_f32()
+        let (lane, seed) = (i.to_u32(), 500 + w.changes % 1000)
+        let letter = stage.Shape { x: step * (nth - (count - 1.0) * 0.5), w: step * 0.5, h: size * 0.5, detail: code.to_f32(), kind: .Glyph, color }
+        match w.effect {
+            1 => { if nth >= t * count { continue } }
+            2 => {
+                if t * count < nth + 1.0 && t < 1.0 {
+                    let tick = (w.since * 12.0).to_u32()
+                    let any = std.num.min<u64>((stage.random(lane + tick % 10000 * 97, seed) * SCRAMBLE.len().to_f32()).to_u64(), SCRAMBLE.len() - 1)
+                    letter = stage.Shape { detail: SCRAMBLE.byte(any).to_f32(), ..letter }.fade(0.6)
+                }
+            }
+            3 => letter = stage.Shape { y: std.f32.sin(std.f32.fract(turns - nth * 0.08 + 100.0) * stage.TAU) * size * 0.25 * amount, ..letter }
+            4 if leaving => {
+                let (sn, cs) = std.f32.sin_cos(stage.random(lane, seed) * stage.TAU)
+                let far = 900.0 * amount * stage.ease_out(t) * (0.5 + 0.5 * stage.random(lane, seed + 1000))
+                letter = stage.Shape { x: letter.x + far * cs, y: far * sn, ..letter }.turn((stage.random(lane, seed + 2000) - 0.5) * stage.TAU * t).fade(1.0 - t)
+            }
+            4 => letter = letter.fade(std.f32.clamp(t * 2.0 - 0.5, 0.0, 1.0))
+            _ => ()
+        }
+        if letter.color.a > 0.0 { stage.put(mut out, mut n, letter.place(k[1], k[2], 1.0, k[3] * stage.TAU).fade(k[4])) }
+    }
+}
