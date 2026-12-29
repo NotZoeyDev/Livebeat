@@ -233,8 +233,10 @@ pub fn Desk.shrink(mut d: Desk, on: bool, all: bool) {
 
 /// Opens a minimized card while a cable is held over it, until the pointer leaves it.
 pub fn Desk.peek_into(mut d: Desk, x: f32, y: f32) {
-    if !(d.grab is .Loose { .. } | .Seeking { .. }) { d.opened = 0; return }
+    let own: u64 = match d.grab { .Loose { from, .. } => from, .Seeking { to, .. } => to, _ => { d.opened = 0; return } }
     let .Some(id) = d.card_at(x, y) else { d.opened = 0; return }
+    // Nothing goes from a card into itself.
+    if id == own || d.graph.group_at(id) is .Some(_) && d.graph.group_of(own) == id { d.opened = 0; return }
     if d.cards().any({ c => c.id == id && d.is_small(c) }) { d.opened = id } else { d.opened = 0 }
 }
 
@@ -658,7 +660,7 @@ priv fn draw_card(d: Desk, card: Card, mut v: ui.View<Msg>) {
         if d.can_minimize(card) {
             let ink = t.muted
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + (NODE_W - 17.0) * z, y + (HEADER * 0.5 - 0.75) * z, 9.0 * z, 1.5 * z), fill: ink })
-            if d.is_small(card) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + (NODE_W - 13.25) * z, y + (HEADER * 0.5 - 4.5) * z, 1.5 * z, 9.0 * z), fill: ink }) }
+            if d.is_small(card) && d.opened != card.id { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + (NODE_W - 13.25) * z, y + (HEADER * 0.5 - 4.5) * z, 1.5 * z, 9.0 * z), fill: ink }) }
         }
         if !card.is_group && d.can_skip(card.place) {
             draw_dot(mut v, x, y + HEADER * 0.5 * z, z * 0.8, if out { amber() } else { t.muted }, out || d.is_fed(card.id, SKIP))

@@ -109,6 +109,16 @@ test "a minimized node shows what is connected, and opens for a cable held over 
     d.grab = .Loose { from: 5, output: "result", old: .None, x, y }
     d.act(.Drag { x, y })
     assert d.opened == 2 && d.face(d.graph.at(2) ?? 0).inputs.len() == full
+    // Not for a cable of its own, from either side.
+    d.grab = .Loose { from: 2, output: OBJECT.clone(), old: .None, x, y }
+    d.act(.Drag { x, y })
+    assert d.opened == 0
+    d.grab = .Seeking { to: 2, input: "z", x, y }
+    d.act(.Drag { x, y })
+    assert d.opened == 0
+    d.grab = .Loose { from: 5, output: "result", old: .None, x, y }
+    d.act(.Drag { x, y })
+    assert d.opened == 2
     // Dropped on a row of it, which stays in sight.
     let row = d.face(d.graph.at(2) ?? 0).inputs.find_index({ i => i.name == "hue" }) ?? 0
     d.act(.Release { x, y: (n.y + HEADER + ROW * (row.to_f32() + 0.5)) * d.zoom + d.pan_y })
@@ -161,6 +171,9 @@ test "groups are minimized as nodes are, by their button, the menu or with other
     d.grab = .Loose { from: 5, output: "result", old: .None, x, y }
     d.act(.Drag { x, y })
     assert d.opened == group && folded_card(d).face.inputs.len() == 2
+    d.grab = .Loose { from: 2, output: OBJECT.clone(), old: .None, x, y }
+    d.act(.Drag { x, y })
+    assert d.opened == 0
     d.act(.LetGo)
     d.act(.Shrink { on: false, all: true })
     assert d.shrinks().3 == false
