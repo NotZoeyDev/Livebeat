@@ -552,6 +552,52 @@ float4 warp_fragment(Screen i) : SV_Target {
     return source.SampleLevel(folded, texels(p), 0);
 }
 
+// Another colour as far round the wheel as `by` says, and never brighter, or it would grow when it is fed back.
+float3 hue_moved(float3 c, float by) {
+    float n = sin(by), m = cos(by);
+    float3 grey = dot(c, float3(1.0, 1.0, 1.0)) / 3.0;
+    float3 made = max(grey + (c - grey) * m + (c.yzx - c.zxy) * (n * 0.57735), 0.0);
+    return made * min(1.0, peak_of(c) / max(peak_of(made), 1e-4));
+}
+
+// One picture over another. Added light takes the brighter of the two, as in the trails.
+float4 laid_over(float4 old, float4 fresh) {
+    float added = saturate(1.0 - fresh.a / max(peak_of(fresh.rgb), 0.0001));
+    float3 base = old.rgb * (1.0 - fresh.a);
+    return float4(base + max(fresh.rgb - base * added, 0.0), fresh.a + old.a * (1.0 - fresh.a));
+}
+
+// The picture fed back into itself. a: how much stays, b: zoom, c: turn, d, e: shift to the right and up, f: hue,
+// g: how far the copies have come, h: 0 feeds back the last result, 1 lays copies of the picture into each other.
+float4 feedback_fragment(Screen i) : SV_Target {
+    float2 p = points_at(i.uv);
+    float4 fresh = here(source, i);
+    if (set.h < 0.5) {
+        float2 q = turned(p - float2(set.d, set.e), -set.c) / set.b;
+        float4 old = second.SampleLevel(folded, texels(q), 0);
+        // A hair less as well, so old light reaches nothing instead of leaving a grey ghost.
+        return laid_over(max(float4(hue_moved(old.rgb, set.f), old.a) * set.a - 0.0008, 0.0), fresh);
+    }
+    float4 all = 0.0;
+    // The smallest on top, or the largest would hide the others.
+    [loop] for (int n = 0; n < 16; n++) {
+        int k = set.b >= 1.0 ? n : 15 - n;
+        float deep = float(k) - set.g, scale = pow(set.b, -deep);
+        float shows = (k == 0 ? 1.0 - set.g : pow(max(set.a, 1e-4), deep)) * saturate(15.0 - deep);
+        if (shows < 0.004) continue;
+        float2 q = turned(p + float2(set.d, set.e) * deep, set.c * deep) / scale;
+        float2 step = 0.25 / scale;
+        float4 c = 0.0;
+        // Four places in every pixel, or small copies would flicker.
+        [unroll] for (int m = 0; m < 4; m++) {
+            float2 r = q + step * float2(m & 1 ? 1.0 : -1.0, m & 2 ? 1.0 : -1.0);
+            if (abs(r.x) < HALF_CANVAS.x && abs(r.y) < HALF_CANVAS.y) c += source.SampleLevel(edge, texels(r), 0) * 0.25;
+        }
+        all = laid_over(all, float4(hue_moved(c.rgb, set.f * deep), c.a) * shows);
+    }
+    return all;
+}
+
 // The light of the second picture is how high it is; the first bends down its slopes. a: amount, b: softness.
 float4 displace_fragment(Screen i) : SV_Target {
     float2 slope = 0.0;

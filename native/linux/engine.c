@@ -54,7 +54,7 @@ static const char *const fragment_names[FRAGMENTS] = {
     [VIZ_TUNNEL] = "tunnel_fragment", [VIZ_PIXELATE] = "pixelate_fragment", [VIZ_HALFTONE] = "halftone_fragment",
     [VIZ_ASCII] = "ascii_fragment", [VIZ_EDGES] = "edges_fragment", [VIZ_POSTERIZE] = "posterize_fragment",
     [VIZ_RECOLOUR] = "recolour_fragment", [VIZ_WARP] = "warp_fragment", [VIZ_DISPLACE] = "displace_fragment",
-    [VIZ_TILES] = "tiles_fragment", [VIZ_TV] = "tv_fragment", [VIZ_RAYS] = "rays_fragment", [VIZ_CUT] = "cut_fragment",
+    [VIZ_TILES] = "tiles_fragment", [VIZ_TV] = "tv_fragment", [VIZ_RAYS] = "rays_fragment", [VIZ_CUT] = "cut_fragment", [VIZ_FEEDBACK] = "feedback_fragment",
     [SHAPE] = "shape_fragment", [SPARK] = "spark_fragment", [SOLID] = "solid_fragment", [SHRINK] = "shrink_fragment",
     [STRETCH] = "stretch_fragment", [SHOW] = "show_fragment",
 };

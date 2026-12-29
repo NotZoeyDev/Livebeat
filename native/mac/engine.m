@@ -268,7 +268,7 @@ static bool make_resources(NSString *name, uint32_t width, uint32_t height) {
         [VIZ_TILES] = @"tiles_fragment",
         [VIZ_TV] = @"tv_fragment",
         [VIZ_RAYS] = @"rays_fragment",
-        [VIZ_CUT] = @"cut_fragment",
+        [VIZ_CUT] = @"cut_fragment", [VIZ_FEEDBACK] = @"feedback_fragment",
     };
     for (int i = 0; i < VIZ_KINDS; i++) {
         if (!names[i]) continue;

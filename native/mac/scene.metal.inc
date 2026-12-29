@@ -485,6 +485,53 @@ fragment half4 warp_fragment(Screen in [[stage_in]], constant Settings &set [[bu
     return source.sample(folded, texels(p));
 }
 
+// Another colour as far round the wheel as `by` says, and never brighter, or it would grow when it is fed back.
+static float3 hue_moved(float3 c, float by) {
+    float n = sin(by), m = cos(by);
+    float3 grey = float3(dot(c, float3(1.0)) / 3.0);
+    float3 made = max(grey + (c - grey) * m + (c.yzx - c.zxy) * (n * 0.57735), 0.0);
+    return made * min(1.0, max3(c.r, c.g, c.b) / max(max3(made.r, made.g, made.b), 1e-4));
+}
+
+// One picture over another. Added light takes the brighter of the two, as in the trails.
+static float4 laid_over(float4 old, float4 fresh) {
+    float added = saturate(1.0 - fresh.a / max(max3(fresh.r, fresh.g, fresh.b), 0.0001));
+    float3 base = old.rgb * (1.0 - fresh.a);
+    return float4(base + max(fresh.rgb - base * added, 0.0), fresh.a + old.a * (1.0 - fresh.a));
+}
+
+// The picture fed back into itself. a: how much stays, b: zoom, c: turn, d, e: shift to the right and up, f: hue,
+// g: how far the copies have come, h: 0 feeds back the last result, 1 lays copies of the picture into each other.
+fragment half4 feedback_fragment(Screen in [[stage_in]], constant Settings &set [[buffer(0)]],
+                                 texture2d<half> source [[texture(0)]], texture2d<half> last [[texture(1)]]) {
+    float2 p = points(in.uv);
+    float4 fresh = float4(source.read(uint2(in.position.xy)));
+    if (set.h < 0.5) {
+        float2 q = turned(p - float2(set.d, set.e), -set.c) / set.b;
+        float4 old = float4(last.sample(folded, texels(q)));
+        // A hair less as well, so old light reaches nothing instead of leaving a grey ghost.
+        return half4(laid_over(max(float4(hue_moved(old.rgb, set.f), old.a) * set.a - 0.0008, 0.0), fresh));
+    }
+    float4 all = 0.0;
+    // The smallest on top, or the largest would hide the others.
+    for (int n = 0; n < 16; n++) {
+        int k = set.b >= 1.0 ? n : 15 - n;
+        float deep = float(k) - set.g, scale = pow(set.b, -deep);
+        float shows = (k == 0 ? 1.0 - set.g : pow(max(set.a, 1e-4), deep)) * saturate(15.0 - deep);
+        if (shows < 0.004) continue;
+        float2 q = turned(p + float2(set.d, set.e) * deep, set.c * deep) / scale;
+        float2 aside = 0.25 / scale;
+        float4 c = 0.0;
+        // Four places in every pixel, or small copies would flicker.
+        for (int m = 0; m < 4; m++) {
+            float2 r = q + aside * float2((m & 1) ? 1.0 : -1.0, (m & 2) ? 1.0 : -1.0);
+            if (abs(r.x) < HALF_CANVAS.x && abs(r.y) < HALF_CANVAS.y) c += float4(source.sample(edge, texels(r))) * 0.25;
+        }
+        all = laid_over(all, float4(hue_moved(c.rgb, set.f * deep), c.a) * shows);
+    }
+    return half4(all);
+}
+
 // The light of `glass` is how high it is; the picture bends down its slopes. a: amount, b: softness.
 fragment half4 displace_fragment(Screen in [[stage_in]], constant Settings &set [[buffer(0)]],
                                  texture2d<half> source [[texture(0)]], texture2d<half> glass [[texture(1)]]) {

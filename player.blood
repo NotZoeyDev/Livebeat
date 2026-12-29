@@ -5,7 +5,7 @@ namespace livebeat
 
 /// The twin of `VizPass` in `native/viz.h`.
 @repr(u32) @derive(Copy, Show, Eq)
-pub enum PassKind { Draw, Trails, Glow, Vignette, Mask, Shader, Finish, Blend, Colour, Kaleidoscope, Blur, Split, Mirror, Glitch, Gradient, Stir, Sparks, More, Solid, Tunnel, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut }
+pub enum PassKind { Draw, Trails, Glow, Vignette, Mask, Shader, Finish, Blend, Colour, Kaleidoscope, Blur, Split, Mirror, Glitch, Gradient, Stir, Sparks, More, Solid, Tunnel, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Feedback }
 
 @repr(C) @derive(Copy, Show)
 pub struct Pass {
@@ -1439,7 +1439,7 @@ priv fn run_effect(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
     }
     if job == .Opacity && shapes.count <= 1 { return pass_on(mut s, shapes, k[0]) }
     if job == .Blend { return run_blend(mut s, i, shapes, k[0]) }
-    if !claim_pictures(mut s, i, if job == .Trails { 2 } else { 1 }) {
+    if !claim_pictures(mut s, i, if job is .Trails | .Feedback { 2 } else { 1 }) {
         s.crowded = true
         return pass_on(mut s, shapes, 1.0)
     }
@@ -1465,6 +1465,16 @@ priv fn run_effect(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
             // Two pictures swap roles: last frame's result is read while this one is drawn.
             let (now, before) = (s.steps[i].pictures[s.frame % 2], s.steps[i].pictures[(s.frame + 1) % 2])
             pass = Pass { kind: .Trails, target: now.to_u32(), second: before.to_u32(), a: if s.steps[i].warm { std.f32.pow(std.f32.max(k[0], 0.0), steps) } else { 0.0 }, b: std.f32.pow(std.f32.max(k[1], 0.001), steps), c: k[2] * steps, ..pass }
+            s.steps[i].warm = true
+            target = now
+        }
+        // Pictures count from the top, so up and to the left are the other way round there.
+        .Feedback if choice > 0.5 => pass = Pass { kind: .Feedback, c: 0.0 - k[2] * stage.TAU, e: 0.0 - k[4], f: k[5] * stage.TAU, g: std.f32.fract(std.f32.fract(k[6]) + 1.0), h: 1.0, ..pass }
+        .Feedback => {
+            // Its knobs say what happens in a beat, so it looks the same at any frame rate.
+            let beats = seconds * (if music.bpm > 0.0 { music.bpm } else { 120.0 }) / 60.0
+            let (now, before) = (s.steps[i].pictures[s.frame % 2], s.steps[i].pictures[(s.frame + 1) % 2])
+            pass = Pass { kind: .Feedback, target: now.to_u32(), second: before.to_u32(), a: if s.steps[i].warm { std.f32.pow(k[0], beats) } else { 0.0 }, b: std.f32.pow(k[1], beats), c: 0.0 - k[2] * stage.TAU * beats, d: k[3] * beats, e: 0.0 - k[4] * beats, f: k[5] * stage.TAU * beats, h: 0.0, ..pass }
             s.steps[i].warm = true
             target = now
         }

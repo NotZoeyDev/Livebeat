@@ -289,6 +289,7 @@ Effects take a drawing in and give a changed one out. Put several behind each ot
 |---|---|
 | **Glow** | Bright parts shine |
 | **Trails** | Moving light lingers, and can fly outwards or swirl. A full background covers it, so put Trails before the background joins |
+| **Feedback** | The picture inside itself, larger and turned each time. See [Feedback](#feedback) |
 | **Rays** | Beams of light out of the bright parts |
 | **Vignette** | Darker edges |
 
@@ -323,6 +324,17 @@ Effects take a drawing in and give a changed one out. Put several behind each ot
 | **ASCII** | Made of letters |
 | **Old TV** | A round screen with lines, bleeding colours and snow |
 | **Cut out** | Takes away the dark, the bright or one colour, such as a green screen |
+
+### Feedback
+
+Like a camera that films its own screen. **How** has two ways:
+
+- **Flow** feeds the last picture back, a little larger, turned and in another colour, so everything that moves draws swirls.
+- **Copies** puts the picture into itself, again and again, and they fly towards you without end. **Move** carries them along: `beat / 2` takes two beats from one copy to the next, and `-beat / 2` flies away from you.
+
+**Zoom**, **Turn**, **X**, **Y** and **Hue** say what changes in a beat, or from one copy to the next. A **Zoom** under 1 goes inwards. The closer **Amount** is to 1, the more stays. Try `1.2 + kick * 0.8` in **Zoom**, or `0.5 + build * 0.45` in **Amount**.
+
+A full background covers what is fed back, so put it behind with a Layers after this.
 
 ## Output
 

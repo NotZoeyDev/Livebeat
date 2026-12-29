@@ -8,14 +8,14 @@ pub enum Job {
     AudioIn, Maths, Smooth, Lfo, Envelope, Counter, Random, Sequencer, Curve, Control
     Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Sketch, Strings, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Trace, Push, Follow, Flow, Physics, Repeat, Layers, Switch
     /// From here to Shader a whole picture on the GPU.
-    Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Tunnel, Shader
+    Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Feedback, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Tunnel, Shader
     Output
     /// Built from `nodes/`, by the native layer's handle.
     Custom { handle: u64 }
 }
 
 pub fn Job.is_effect(j: Job) -> bool {
-    j is .Opacity | .Blend | .Mask | .Colour | .Trails | .Glow | .Blur | .Kaleidoscope | .Mirror | .Split | .Glitch | .Vignette | .Pixelate | .Halftone | .Ascii | .Edges | .Posterize | .Recolour | .Warp | .Displace | .Tiles | .Tv | .Rays | .Cut | .Gradient | .Particles | .Solid | .Model | .Tunnel | .Shader
+    j is .Opacity | .Blend | .Mask | .Colour | .Trails | .Glow | .Blur | .Feedback | .Kaleidoscope | .Mirror | .Split | .Glitch | .Vignette | .Pixelate | .Halftone | .Ascii | .Edges | .Posterize | .Recolour | .Warp | .Displace | .Tiles | .Tv | .Rays | .Cut | .Gradient | .Particles | .Solid | .Model | .Tunnel | .Shader
 }
 
 pub struct KnobKind { pub name: str, pub start: str, pub low: f32, pub high: f32, pub about: str }
@@ -480,6 +480,14 @@ priv fn plain_kinds() -> Vec<Kind> {
         }
         Kind { name: "vignette", group: "Effects", about: "Darkens the edges", job: .Vignette, drawings: ["drawing"], knobs: [knob("amount", "0.65", 0.0, 1.0, "how dark the edges get")] }
         Kind {
+            name: "feedback", group: "Effects", about: "The picture inside itself, larger and turned each time: swirls, echoes and endless tunnels", job: .Feedback, drawings: ["drawing"], words: ["how"]
+            knobs: [
+                knob("amount", "0.7", 0.0, 0.99, "what is left after a beat, or from one copy to the next"), knob("zoom", "1.5", 0.25, 4.0, "how much larger it gets in a beat, or from one copy to the next; under 1 smaller"), knob("turn", "0.03", -1.0, 1.0, "full turns in a beat or from one copy to the next")
+                knob("x", "0", -960.0, 960.0, "how far it drifts to the right"), knob("y", "0", -540.0, 540.0, "how far it drifts up"), knob("hue", "0.05", -1.0, 1.0, "how its colour moves on around the wheel")
+                knob("move", "beat / 2", -100000.0, 100000.0, "how many copies have flown past, with copies")
+            ]
+        }
+        Kind {
             name: "warp", group: "Effects", about: "Bends the picture", job: .Warp, drawings: ["drawing"], words: ["way"]
             knobs: [knob("amount", "0.2 + kick * 0.3", -2.0, 2.0, "how far it bends"), knob("waves", "3", 0.1, 30.0, "how many, for waves, ripples and melt"), knob("move", "beat / 4", -100000.0, 100000.0, "carries them along")]
         }
@@ -562,6 +570,7 @@ pub fn starting_words(kind: str, word: str) -> str {
         ("physics", "bump into") => "each other"
         ("strings", "form") => "lines"
         ("strings", "pluck") => "all"
+        ("feedback", "how") => "flow"
         ("follow path", "path") => "circle"
         ("follow path", "pieces") => "keep spacing"
         ("follow path", "facing") => "along the path"
@@ -626,6 +635,8 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         ("physics", "bump into") => [BUMPS[i].clone() for i in 0..BUMPS.len]
         ("strings", "form") => [STRUNG[i].clone() for i in 0..STRUNG.len]
         ("strings", "pluck") => [PLUCKS[i].clone() for i in 0..PLUCKS.len]
+        // In the order the GPU numbers them.
+        ("feedback", "how") => ["flow", "copies"]
         ("follow path", "path") => [PATHS[i].clone() for i in 0..PATHS.len]
         ("follow path", "pieces") => [ON_PATH[i].clone() for i in 0..ON_PATH.len]
         ("follow path", "facing") => [FACINGS[i].clone() for i in 0..FACINGS.len]
