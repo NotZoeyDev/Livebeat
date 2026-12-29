@@ -881,7 +881,7 @@ priv fn draw_snapshots(d: Desk, mut v: ui.View<Msg>) {
         let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
         let bold = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
         for q in all {
-            let on = s.morph.is_empty() && d.graph.shows_snapshot(q)
+            let on = !s.morphs() && d.graph.shows_snapshot(q)
             v.col_ix(q.id, ui.Box { gap: 7.0, style: card }) { mut v =>
                 let base = if on { ui.Color.over_srgb(t.surface, violet(), 0.4) } else { t.bg }
                 let look = v.style(ui.Style {
@@ -921,10 +921,10 @@ priv fn draw_snapshots(d: Desk, mut v: ui.View<Msg>) {
                 let waiting = d.learning == .Some(Learner.Morph { scene: s.id })
                 if s.morph_control.is_empty() { ui.kit.button(mut v, "learn", if waiting { "Move a control" } else { "Learn" }, ui.kit.ButtonStyle { kind: if waiting { .Secondary } else { .Ghost }, size: .Sm }, .Dark, .LearnMorph) }
                 else { ui.kit.button(mut v, "forget", "Unplug", ghost, .Dark, .ForgetMorph) }
-                violet_button(mut v, "on", if s.morph.is_empty() { "Off" } else { "On" }, !s.morph.is_empty(), .Morphing)
+                violet_button(mut v, "on", if s.morphs() { "On" } else { "Off" }, s.morphs(), .Morphing)
             }
             note(mut v, "what", "One fader or formula goes through all of them, top to bottom", t.muted)
-            if s.morph.is_empty() { return }
+            if !s.morphs() { return }
             let (text, problem) = d.typed(s.id, "morph", s.morph)
             if is_number(text) { drag_bar(mut v, "level", "Morph", d.morph, inner) { r => .TypeMorph { text: short(std.f32.clamp(r, 0.0, 1.0), 3) } } }
             else { v.col("level", ui.Box { h: .Fixed { pt: 18.0 }, justify: .Center }) { mut v => bar(mut v, "bar", d.morph, inner, 6.0, cyan()) } }

@@ -400,7 +400,7 @@ pub fn pads_of(g: Graph) -> Vec<Pad> needs { Renderer } {
 pub fn morphs_of(g: Graph) -> Vec<Morph> needs { Renderer } {
     let all: Vec<Morph> = []
     for s in g.scenes {
-        if s.morph.is_empty() { continue }
+        if !s.morphs() { continue }
         let place = if s.morph_control.is_empty() { NONE } else { Renderer.control(s.morph_control) }
         all.push(Morph { scene: s.id, formula: g.parse(s.morph) ?? Formula.zero(), place: if place < CONTROLS { .Some(place) } else { .None }, value: 0.0 })
     }

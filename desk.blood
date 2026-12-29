@@ -1125,6 +1125,7 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
                     let .Some(i) = d.graph.scene_at(scene) else { return }
                     d.graph.scenes[i].morph_control = key.clone()
                     if !d.graph.reads_x(d.graph.scenes[i].morph) { d.graph.scenes[i].morph = "x" }
+                    d.graph.scenes[i].morph_rests = false
                 }
                 .Some(.Shared { id }) => {
                     let .Some(i) = d.graph.shared_at(id) else { return }
@@ -1182,7 +1183,9 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         }
         .Morphing => {
             if d.graph.scene_at(d.graph.scene) is .Some(i) {
-                d.graph.scenes[i].morph = if !d.graph.scenes[i].morph.is_empty() { "" } else if d.graph.scenes[i].morph_control.is_empty() { "0" } else { "x" }
+                // Its formula stays, for when it is switched on again.
+                d.graph.scenes[i].morph_rests = d.graph.scenes[i].morphs()
+                if d.graph.scenes[i].morph.is_empty() { d.graph.scenes[i].morph = "0" }
                 d.draft = .None
                 d.changed("")
             }
@@ -1300,7 +1303,7 @@ pub fn Desk.recall(mut d: Desk, id: u64) {
     let .Some(i) = d.graph.snapshot_at(id) else { return }
     let scene = d.graph.snapshots[i].scene
     let at = d.graph.scene_at(scene) ?? 0
-    if !d.graph.scenes[at].morph.is_empty() {
+    if d.graph.scenes[at].morphs() {
         let all = d.graph.snapshots_of(scene)
         let place = all.find_index({ s => s.id == id }) ?? 0
         let is_set: Option<f64> = try std.num.parse_f64(d.graph.scenes[at].morph)

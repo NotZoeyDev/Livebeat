@@ -18,6 +18,9 @@ pub struct Snapshot {
 
 pub const MOST_SNAPSHOTS: u64 = 64
 
+/// Whether its morph leads the knobs now.
+pub fn Scene.morphs(s: Scene) -> bool { !s.morph.is_empty() && !s.morph_rests }
+
 pub fn Graph.snapshot_at(g: Graph, id: u64) -> Option<u64> { g.snapshots.find_index { s => s.id == id } }
 
 /// Those of a scene, in their order.
@@ -80,7 +83,7 @@ pub fn Graph.copy_snapshots(mut g: Graph, from: u64, to: u64, ids: [(u64, u64)])
 pub fn Graph.looks_of(g: Graph, n: Node, kind: Kind) -> Vec<Vec<Formula>> {
     let .Some(i) = g.scene_at(n.scene) else { return [] }
     let all: Vec<Vec<Formula>> = []
-    if g.scenes[i].morph.is_empty() { return all }
+    if !g.scenes[i].morphs() { return all }
     for s in g.snapshots_of(n.scene) {
         let look: Vec<Formula> = []
         for h in s.nodes { if h.node == n.id { for k in kind.knobs { look.push(g.parse(setting_in(h.knobs, k.name) ?? k.start.clone()) ?? Formula.zero()) } } }

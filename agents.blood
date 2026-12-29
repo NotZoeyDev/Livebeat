@@ -284,7 +284,11 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
             let scene = if c.scene.is_null() { d.graph.scene } else { d.meant_scene(c.scene, labels)? }
             let formula = (c.formula ?? "").trim()
             let _ = d.graph.parse(if formula.is_empty() { "0" } else { formula }) catch { FormulaError { message } => fail GraphError { message: "the formula \"$formula\": $message" } }
-            if d.graph.scene_at(scene) is .Some(i) { d.graph.scenes[i].morph = formula }
+            if d.graph.scene_at(scene) is .Some(i) {
+                // Without a formula it only rests, and the old one waits.
+                d.graph.scenes[i].morph_rests = formula.is_empty()
+                if !formula.is_empty() { d.graph.scenes[i].morph = formula }
+            }
         }
         "palette" => {
             let text = c.text.trim().lower()
@@ -352,7 +356,7 @@ pub fn Desk.describe(d: Desk) -> str {
     for s in d.graph.scenes {
         out = "$out\n=== Scene \"${s.name}\" (#${s.id})${if s.id == d.live { ", ON SCREEN" } else { "" }}${if d.cue() == .Some(s.id) { ", IN THE CUE and on the user's canvas" } else { "" }}${if s.control.is_empty() { "" } else { ", shown by ${s.control}" }} ===\n"
         let shots = d.graph.snapshots_of(s.id)
-        if !shots.is_empty() { out = "${out}Snapshots: ${std.text.join([q.name.clone() for q in shots], ", ")}${if s.morph.is_empty() { "" } else { "; the morph ${s.morph} leads between them, not the knobs" }}\n" }
+        if !shots.is_empty() { out = "${out}Snapshots: ${std.text.join([q.name.clone() for q in shots], ", ")}${if s.morphs() { "; the morph ${s.morph} leads between them, not the knobs" } else { "" }}\n" }
         out = "$out${d.describe_scene(s.id)}"
     }
     out

@@ -152,6 +152,29 @@ test "the window takes, shows and undoes snapshots, and the morph takes the clic
     assert d.graph.snapshots.len() == 1
 }
 
+test "a morph that is switched off and on again has the value it had, also from a file" {
+    let d = Desk.new(Settings {}, one_shape()?, "graph.json")
+    d.act(.TakeSnapshot)
+    d.act(.TakeSnapshot)
+    d.act(.Morphing)
+    for text in ["0.7", "build * 0.5"] {
+        d.act(.TypeMorph { text: text.clone() })
+        assert d.graph.scenes[0].morphs()
+        d.act(.Morphing)
+        assert !d.graph.scenes[0].morphs() && d.graph.scenes[0].morph == text
+        provide { std.sys.MemFs, Renderer } {
+            // While it is off the knobs lead.
+            assert morphs_of(d.graph).is_empty()
+            d.graph.save("a.json")?
+            let back = Graph.load("a.json")?
+            assert !back.scenes[0].morphs() && back.scenes[0].morph == text
+        }
+        d.act(.Morphing)
+        assert d.graph.scenes[0].morphs() && d.graph.scenes[0].morph == text
+    }
+    assert told(mut d, r#"{"ask":"Edit","changes":[{"action":"morph"}]}"#).ok && !d.graph.scenes[0].morphs() && d.graph.scenes[0].morph == "build * 0.5"
+}
+
 test "web colours come back as they were written, and what is none is refused" {
     for p in PALETTES { for word in p.1.split(" ") { assert (ink_of(word) ?? Ink {}).hex() == "#$word" } }
     assert (ink_of(" #FF2D95 ") ?? Ink {}).hex() == "#ff2d95" && (ink_of("000000") ?? Ink {}).hex() == "#000000"
