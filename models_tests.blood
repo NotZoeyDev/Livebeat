@@ -143,6 +143,42 @@ test "a 3D transform takes over the place, size and turns of a 3D thing, and loo
     }
 }
 
+test "a 3D position, stretch and rotation do as the knobs did, and go along to a 3D transform" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        for kind in ["3d shape", MODEL_NODE, "3d text", "3d picture", LAMP_NODE, "3d camera"] {
+            let g = Graph {}
+            for k in [kind.clone(), "3d scene", "output"] { let _ = g.add(k, 0.0, 0.0) }
+            let gives = if kind == LAMP_NODE { LIGHT_OUT.clone() } else if kind == "3d camera" { CAMERA_OUT.clone() } else { OBJECT.clone() }
+            wire(mut g, kinds, 1, gives, 2, "1")?
+            wire(mut g, kinds, 2, DRAWING, 3, "drawing")?
+            // Y stays what its kind starts with, which for a light is not 0.
+            g.set_knob(1, "x", .Some("1.5"))
+            g.set_knob(1, "z", .Some("beat / 4"))
+            if kind != LAMP_NODE && kind != "3d camera" { g.set_knob(1, "height", .Some("1.7")); g.set_knob(1, "lean", .Some("0.2")) }
+            if kind == "3d text" { g.set_knob(1, "depth", .Some("0.45")) }
+            let values: Vec<Vec<f32>> = []
+            for round in 0u64..3 {
+                if round == 1 { assert g.hand_over(kinds, 1, SPOT_NODE, POSITION) is .Some(_) && setting_in(g.nodes[0].knobs, "x") is .None }
+                if round == 1 && kind != LAMP_NODE && kind != "3d camera" {
+                    assert g.hand_over(kinds, 1, STRETCH_NODE, STRETCH) is .Some(_) && g.hand_over(kinds, 1, ROTATION_NODE, ROTATION) is .Some(_)
+                    // How thick letters are is their own.
+                    assert setting_in(g.nodes[0].knobs, "height") is .None && setting_in(g.nodes[0].knobs, "lean") is .None && (setting_in(g.nodes[0].knobs, "depth") is .Some(_)) == (kind == "3d text")
+                }
+                if round == 2 && g.hand_over(kinds, 1, PLACE_NODE, TRANSFORM) is .Some(id) { assert g.cable_into(1, POSITION) is .None && g.cable_into(id, POSITION) is .Some(_) && g.cable_into(id, STRETCH) is .Some(_) && g.cable_into(id, ROTATION) is .Some(_) }
+                let s = Player.new()
+                s.set_cues(cues_of(g))
+                let (steps, _) = prepare(g, kinds)
+                s.adopt(move steps)
+                let _ = passes_of(mut s, 1.0)
+                values.push(s.steps[s.step_of(1) ?? 0].values.clone())
+                for i in 0u64..3 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
+            }
+            for round in 1u64..3 { for k in 0..values[0].len() { assert (values[0][k] - values[round][k]).abs() < 0.0001 } }
+        }
+    }
+}
+
 test "a project whose models had their movements themselves gets a 3D animation for each" {
     provide { std.sys.MemFs } {
         std.sys.write_text("old.json", "{\"next_id\": 3, \"nodes\": [{\"id\": 1, \"kind\": \"3d model\", \"x\": 0, \"y\": 0, \"knobs\": [{\"name\": \"movement\", \"value\": \"2\"}, {\"name\": \"x\", \"value\": \"3\"}], \"words\": [{\"name\": \"moves\", \"value\": \"a.fbx\"}, {\"name\": \"file\", \"value\": \"b.glb\"}]}, {\"id\": 2, \"kind\": \"3d model\", \"x\": 0, \"y\": 0}]}")?

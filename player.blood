@@ -973,6 +973,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
     leaving[SCENE_TIME] = std.f32.max(now.time - s.left_since.time, 0.0)
     for i in 0..s.steps.len() {
         run_numbers(mut s, i, music, if s.steps[i].scene == s.left && s.left != s.scene { leaving } else { signals }, seconds)
+        take_trios(mut s, i)
         take_transform(mut s, i)
     }
     mark_seen(mut s, music.time)
@@ -995,7 +996,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
 }
 
 /// Whether a step only shows in the room of a 3D scene.
-priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material | .Deform | .Movement | .Placed || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
+priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material | .Deform | .Movement | .Placed | .Position | .Stretch | .Rotation || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
 
 /// Draws the steps of the show, or all the others.
 priv fn draw_steps(mut s: Player, live: bool, music: stage.Music, seconds: f32) needs { Renderer } {

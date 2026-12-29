@@ -170,6 +170,7 @@ It is a path for other nodes too:
 | **3D scene** | One room for many shapes and models, which hide each other. See [3D scenes](#3d-scenes) |
 | **3D animation** | Picks the movement of a 3D model, or brings some from other files. See [Models that move](#models-that-move) |
 | **3D transform** | Says where a 3D thing is, how large and how it is turned. See [3D scenes](#3d-scenes) |
+| **3D position**, **3D stretch**, **3D rotation** | Three values on their own, to move each with cables and controls: X, Y and Z, or Width, Height and Depth, or Spin, Tumble and Lean |
 | **3D camera** | A camera for a 3D scene, with a movement of its own |
 | **3D light** | A sun, lamp or spot for a 3D scene. See [Lights and materials](#lights-and-materials) |
 | **3D picture** | Any drawing, video or effect in 2D, standing in a 3D scene. See [Pictures in a room](#pictures-in-a-room) |
@@ -185,6 +186,8 @@ Cable a drawing into a 3D shape, 3D model or Tunnel and it goes on the faces, th
 A 3D shape or 3D model has two outputs. **Drawing** is a picture of just that one. **Object** is the thing itself, for a **3D scene**, which puts up to 64 of them into one room and takes one picture of all.
 
 **X**, **Y** and **Z** say where it is, and **Size** how large. **Width**, **Height** and **Depth** stretch it on top of that, so a cube can be a wall or a pillar. The **Depth** of a 3D text is how thick its letters are.
+
+The panel has these as three lines with a field for each value, which takes numbers and formulas: **Position** (X, Y, Z), **Stretch** (Width, Height, Depth) and **Rotation** (Spin, Tumble, Lean). To move them with cables, sliders, MIDI or OSC, click **Its own node**: a **3D position**, **3D stretch** or **3D rotation** then has them, one by one. A 3D transform has the same three, and cameras and lights have a position.
 
 To keep all that apart from the thing itself, click **Place it with a 3D transform**, or connect a **3D transform** to its **Transform**. Those knobs then move over and nothing looks different. Whatever moves or turns things in the room below works on the transform. One transform on several things puts them all in the same place.
 

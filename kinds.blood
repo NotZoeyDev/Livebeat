@@ -12,7 +12,7 @@ pub enum Job {
     /// A camera, a light and a material for 3D, which draw nothing themselves.
     Eye, Lamp, Material, Deform
     /// Which movement a model makes, and where a body is.
-    Movement, Placed
+    Movement, Placed, Position, Stretch, Rotation
     Output
     /// Built from `nodes/`, by the native layer's handle.
     Custom { handle: u64 }
@@ -24,9 +24,9 @@ pub fn Job.is_effect(j: Job) -> bool {
 
 /// What a cable carries.
 @derive(Copy, Eq, Show)
-pub enum Sort { Drawing, Object, Material, Deform, Animation, Transform, Number }
+pub enum Sort { Drawing, Object, Material, Deform, Animation, Transform, Position, Stretch, Rotation, Number }
 
-pub fn Sort.called(s: Sort) -> str { match s { .Drawing => "a drawing", .Object => "a 3D object, camera or light", .Material => "a 3D material", .Deform => "a 3D deform", .Animation => "a 3D animation", .Transform => "a 3D transform", .Number => "a number" } }
+pub fn Sort.called(s: Sort) -> str { match s { .Drawing => "a drawing", .Object => "a 3D object, camera or light", .Material => "a 3D material", .Deform => "a 3D deform", .Animation => "a 3D animation", .Transform => "a 3D transform", .Position => "a 3D position", .Stretch => "a 3D stretch", .Rotation => "a 3D rotation", .Number => "a number" } }
 
 pub struct KnobKind { pub name: str, pub start: str, pub low: f32, pub high: f32, pub about: str }
 
@@ -79,15 +79,15 @@ pub fn place_of_input(input: str) -> Option<u64> {
 /// The name of the one output of a node that draws.
 pub const DRAWING: str = "drawing"
 
-pub fn Kind.draws(k: Kind) -> bool { k.numbers.is_empty() && !(k.job is .Output | .Eye | .Lamp | .Material | .Deform | .Movement | .Placed) }
+pub fn Kind.draws(k: Kind) -> bool { k.numbers.is_empty() && !(k.job is .Output | .Eye | .Lamp | .Material | .Deform | .Movement | .Placed | .Position | .Stretch | .Rotation) }
 
 /// What an input takes. Knobs take numbers.
-pub fn Kind.wants(k: Kind, input: str) -> Sort { if !k.takes(input) { .Number } else if k.gathers || k.job == .Deform { .Object } else if input == DEFORM { .Deform } else if input == ANIMATION { .Animation } else if input == TRANSFORM { .Transform } else if k.job is .Solid | .Model | .Letters | .Board && input.starts_with(MATERIAL) { .Material } else { .Drawing } }
+pub fn Kind.wants(k: Kind, input: str) -> Sort { if !k.takes(input) { .Number } else if k.gathers || k.job == .Deform { .Object } else if input == DEFORM { .Deform } else if input == ANIMATION { .Animation } else if input == TRANSFORM { .Transform } else if input == POSITION { .Position } else if input == STRETCH { .Stretch } else if input == ROTATION { .Rotation } else if k.job is .Solid | .Model | .Letters | .Board && input.starts_with(MATERIAL) { .Material } else { .Drawing } }
 
 /// What an output gives.
-pub fn Kind.gives(k: Kind, output: str) -> Sort { if k.job is .Eye | .Lamp || k.job is .Solid | .Model | .Letters | .Board && output == OBJECT { .Object } else if k.job == .Material { .Material } else if k.job == .Deform { .Deform } else if k.job == .Movement { .Animation } else if k.job == .Placed { .Transform } else if k.draws() { .Drawing } else { .Number } }
+pub fn Kind.gives(k: Kind, output: str) -> Sort { if k.job is .Eye | .Lamp || k.job is .Solid | .Model | .Letters | .Board && output == OBJECT { .Object } else if k.job == .Material { .Material } else if k.job == .Deform { .Deform } else if k.job == .Movement { .Animation } else if k.job == .Placed { .Transform } else if k.job == .Position { .Position } else if k.job == .Stretch { .Stretch } else if k.job == .Rotation { .Rotation } else if k.draws() { .Drawing } else { .Number } }
 
-pub fn Kind.output_names(k: Kind) -> Vec<str> { if k.job == .Eye { [CAMERA_OUT.clone()] } else if k.job == .Lamp { [LIGHT_OUT.clone()] } else if k.job == .Material { [MATERIAL.clone()] } else if k.job == .Deform { [DEFORM.clone()] } else if k.job == .Movement { [ANIMATION.clone()] } else if k.job == .Placed { [TRANSFORM.clone()] } else if k.job is .Solid | .Model | .Letters | .Board { [DRAWING.clone(), OBJECT.clone()] } else if k.draws() { [DRAWING.clone()] } else { k.numbers.clone() } }
+pub fn Kind.output_names(k: Kind) -> Vec<str> { if k.job == .Eye { [CAMERA_OUT.clone()] } else if k.job == .Lamp { [LIGHT_OUT.clone()] } else if k.job == .Material { [MATERIAL.clone()] } else if k.job == .Deform { [DEFORM.clone()] } else if k.job == .Movement { [ANIMATION.clone()] } else if k.job == .Placed { [TRANSFORM.clone()] } else if k.job == .Position { [POSITION.clone()] } else if k.job == .Stretch { [STRETCH.clone()] } else if k.job == .Rotation { [ROTATION.clone()] } else if k.job is .Solid | .Model | .Letters | .Board { [DRAWING.clone(), OBJECT.clone()] } else if k.draws() { [DRAWING.clone()] } else { k.numbers.clone() } }
 
 /// What someone sets first on a 3D thing: where it is, how large, and how it is turned.
 priv const FIRST_KNOBS: [str; 10] = ["x", "y", "z", "size", "width", "height", "depth", "spin", "tumble", "lean"]
@@ -96,6 +96,16 @@ priv const FIRST_KNOBS: [str; 10] = ["x", "y", "z", "size", "width", "height", "
 pub fn Kind.placed_knobs(k: Kind) -> Vec<str> {
     if !(k.job is .Solid | .Model | .Letters | .Board) { return [] }
     [name.clone() for name in FIRST_KNOBS if k.knob_at(name) is .Some(_) && !(k.job == .Letters && name == "depth")]
+}
+
+/// The knobs of a node shown as one, by the place among [[TRIOS]].
+pub fn Kind.trio_knobs(k: Kind, trio: u64) -> Vec<str> {
+    if trio >= TRIOS.len || !k.takes(TRIOS[trio]) { return [] }
+    [name.clone() for name in TRIO_KNOBS[trio] if k.knob_at(name) is .Some(_) && !(k.job == .Letters && name == "depth")]
+}
+pub fn Kind.trio_of(k: Kind, knob: str) -> Option<u64> {
+    for t in 0..TRIOS.len { if k.trio_knobs(t).contains(knob) { return .Some(t) } }
+    .None
 }
 
 /// The places of its knobs in the order to show them.
@@ -416,19 +426,19 @@ priv fn plain_kinds() -> Vec<Kind> {
         }
         Kind {
             name: "3d shape", group: "3D", about: "Bodies in space, one or hundreds. A drawing goes on their faces", job: .Solid
-            drawings: [DRAWING.clone(), MATERIAL.clone(), DEFORM.clone(), TRANSFORM.clone()], words: ["shape", "arrange", "look"], knobs: standing_shape()
+            drawings: [DRAWING.clone(), MATERIAL.clone(), DEFORM.clone(), TRANSFORM.clone(), POSITION.clone(), STRETCH.clone(), ROTATION.clone()], words: ["shape", "arrange", "look"], knobs: standing_shape()
         }
         Kind {
             name: "3d model", group: "3D", about: "A model from a file: $MODEL_FILES. A drawing goes on it", job: .Model
-            drawings: [DRAWING.clone(), COATS[0].clone(), COATS[1].clone(), COATS[2].clone(), COATS[3].clone(), DEFORM.clone(), ANIMATION.clone(), TRANSFORM.clone()], words: ["file", "arrange", "look", "colours", PARTS_WORD.clone()], knobs: standing_model()
+            drawings: [DRAWING.clone(), COATS[0].clone(), COATS[1].clone(), COATS[2].clone(), COATS[3].clone(), DEFORM.clone(), ANIMATION.clone(), TRANSFORM.clone(), POSITION.clone(), STRETCH.clone(), ROTATION.clone()], words: ["file", "arrange", "look", "colours", PARTS_WORD.clone()], knobs: standing_model()
         }
         Kind {
             name: "3d text", group: "3D", about: "Words with a depth, in any font. A drawing goes on them", job: .Letters
-            drawings: [DRAWING.clone(), MATERIAL.clone(), DEFORM.clone(), TRANSFORM.clone()], words: ["words", "arrange", "look", "font", "style"], knobs: standing_letters()
+            drawings: [DRAWING.clone(), MATERIAL.clone(), DEFORM.clone(), TRANSFORM.clone(), POSITION.clone(), STRETCH.clone(), ROTATION.clone()], words: ["words", "arrange", "look", "font", "style"], knobs: standing_letters()
         }
         Kind {
             name: "3d picture", group: "3D", about: "A drawing, video or anything else in 2D, standing in a 3D scene. It is see-through where the drawing is empty", job: .Board
-            drawings: [DRAWING.clone(), DEFORM.clone(), TRANSFORM.clone()], words: ["colours", "arrange", "faces"], knobs: standing_picture()
+            drawings: [DRAWING.clone(), DEFORM.clone(), TRANSFORM.clone(), POSITION.clone(), STRETCH.clone(), ROTATION.clone()], words: ["colours", "arrange", "faces"], knobs: standing_picture()
         }
         Kind {
             name: "3d scene", group: "3D", about: "One room for many 3D shapes and models, which hide each other. Connect their Object output, cameras and lights", job: .Space
@@ -440,14 +450,14 @@ priv fn plain_kinds() -> Vec<Kind> {
             ]
         }
         Kind {
-            name: "3d camera", group: "3D", about: "A camera for a 3D scene. Connect it there; several can take turns", job: .Eye, words: ["moves"], knobs: [
+            name: "3d camera", group: "3D", about: "A camera for a 3D scene. Connect it there; several can take turns", job: .Eye, drawings: [POSITION.clone()], words: ["moves"], knobs: [
                 knob("x", "0", -100.0, 100.0, "to the right: the point it circles, or itself if it is free"), knob("y", "0", -100.0, 100.0, "up"), knob("z", "0", -100.0, 100.0, "towards you")
                 knob("orbit", "beat / 32", -10000.0, 10000.0, "full turns around the point, or to the side"), knob("tilt", "0.05", -0.25, 0.25, "how far it looks down"), knob("distance", "7", 0.0, 100.0, "how far it is from the point; a free one ignores this")
                 knob("roll", "0", -10000.0, 10000.0, "full turns to the left"), knob("lens", "1", 0.2, 6.0, "zooms in"), knob("follow", "0", 0.0, 64.0, "the number of the object it looks at; 0 for none"), knob("shake", "0", 0.0, 10.0, "how much it trembles")
             ]
         }
         Kind {
-            name: "3d light", group: "3D", about: "A light for a 3D scene, up to $MOST_LAMPS in one. Connect it there; the first sun or spot throws shadows", job: .Lamp, words: ["kind", "shadow"], knobs: [
+            name: "3d light", group: "3D", about: "A light for a 3D scene, up to $MOST_LAMPS in one. Connect it there; the first sun or spot throws shadows", job: .Lamp, drawings: [POSITION.clone()], words: ["kind", "shadow"], knobs: [
                 knob("x", "3", -100.0, 100.0, "where it is, to the right"), knob("y", "5", -100.0, 100.0, "up"), knob("z", "4", -100.0, 100.0, "towards you")
                 knob("to x", "0", -100.0, 100.0, "where a sun or spot shines to, to the right"), knob("to y", "0", -100.0, 100.0, "up"), knob("to z", "0", -100.0, 100.0, "towards you")
                 knob("strength", "1", 0.0, 20.0, "how bright it is"), knob("reach", "20", 0.1, 200.0, "how far a lamp or spot gets"), knob("width", "50", 1.0, 160.0, "how wide a spot opens, in degrees"), knob("softness", "0.4", 0.0, 1.0, "how soft the edge of a spot is")
@@ -469,7 +479,19 @@ priv fn plain_kinds() -> Vec<Kind> {
             name: MOVES_NODE.clone(), group: "3D", about: "Picks the movement of a 3D model, from its own file or from others. Connect it to their Animation", job: .Movement, words: ["plays", MOVES_WORD.clone()], knobs: moving_knobs()
         }
         Kind {
-            name: PLACE_NODE.clone(), group: "3D", about: "Says where a 3D thing is, how large and how it is turned, in place of its own knobs. Connect it to their Transform", job: .Placed, knobs: placing_knobs()
+            name: PLACE_NODE.clone(), group: "3D", about: "Says where a 3D thing is, how large and how it is turned, in place of its own knobs. Connect it to their Transform", job: .Placed, drawings: [POSITION.clone(), STRETCH.clone(), ROTATION.clone()], knobs: placing_knobs()
+        }
+        Kind {
+            name: SPOT_NODE.clone(), group: "3D", about: "X, Y and Z on their own, to move each with cables and controls. Connect it to the Position of a 3D thing, transform, camera or light", job: .Position
+            knobs: [knob("x", "0", -100.0, 100.0, "to the right; a cube is about 1.5 wide"), knob("y", "0", -100.0, 100.0, "up"), knob("z", "0", -100.0, 100.0, "towards you")]
+        }
+        Kind {
+            name: STRETCH_NODE.clone(), group: "3D", about: "Width, height and depth on their own, on top of the size. Connect it to the Stretch of a 3D thing or transform", job: .Stretch
+            knobs: [knob("width", "1", 0.0, 20.0, "stretches it sideways"), knob("height", "1", 0.0, 20.0, "stretches it upwards"), knob("depth", "1", 0.0, 20.0, "stretches it from the front to the back; not text and pictures")]
+        }
+        Kind {
+            name: ROTATION_NODE.clone(), group: "3D", about: "How a 3D thing is turned, on its own. Connect it to the Rotation of a 3D thing or transform", job: .Rotation
+            knobs: [knob("spin", "0", -10000.0, 10000.0, "full turns around itself"), knob("tumble", "0", -10000.0, 10000.0, "full turns head over heels"), knob("lean", "0", -10000.0, 10000.0, "full turns to the left")]
         }
         Kind {
             name: "tunnel", group: "3D", about: "A flight without end. A drawing goes on its walls", job: .Tunnel, drawings: [DRAWING.clone()]

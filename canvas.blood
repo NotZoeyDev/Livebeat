@@ -29,20 +29,28 @@ pub enum Hit {
 priv fn Desk.takes_sort(d: Desk, i: u64, input: str) -> Sort { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.wants(input) } else { .Number } }
 priv fn Desk.gives_sort(d: Desk, i: u64, output: str) -> Sort { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.gives(output) } else { .Drawing } }
 
-/// Whether a 3D transform does the work of a knob, so there is no use in showing it.
-pub fn Desk.hides(d: Desk, n: Node, k: Kind, knob: str) -> bool { d.placer(n.id, knob) != n.id && k.placed_knobs().contains(knob) && !d.is_fed(n.id, knob) }
+/// Whether another node does the work of a knob, so there is no use in showing it.
+pub fn Desk.hides(d: Desk, n: Node, knob: str) -> bool { d.placer(n.id, knob) != n.id && !d.is_fed(n.id, knob) }
 
-/// The node whose knob places a 3D thing: its 3D transform, or itself.
+/// Whether a knob is shown as one with two others. One with a cable or control stays by itself.
+pub fn Desk.in_trio(d: Desk, n: Node, k: Kind, knob: str) -> bool { k.trio_of(knob) is .Some(_) && !d.is_fed(n.id, knob) }
+
+/// The node whose knob places a 3D thing: its 3D position, stretch, rotation or transform, or itself.
 pub fn Desk.placer(d: Desk, node: u64, knob: str) -> u64 {
-    if d.graph.cable_into(node, TRANSFORM) is .Some(c) && d.graph.at(node) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) && k.placed_knobs().contains(knob) { c.from } else { node }
+    let at = node
+    if d.graph.cable_into(node, TRANSFORM) is .Some(c) && d.graph.at(node) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) && k.placed_knobs().contains(knob) { at = c.from }
+    if d.graph.at(at) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) && k.trio_of(knob) is .Some(t) && d.graph.cable_into(at, TRIOS[t]) is .Some(c) { at = c.from }
+    at
 }
 
 pub fn Desk.face(d: Desk, i: u64) -> Face {
     let n = d.graph.nodes[i]
     let (inputs, outputs): (Vec<str>, Vec<str>) = ([], [])
     if kind_named(d.kinds, n.kind) is .Some(k) {
-        inputs = d.graph.inputs_of(k, n.id)
-        for q in k.knob_order() { if k.knobs[q].name != SKIP && !d.hides(n, k, k.knobs[q].name) { inputs.push(k.knobs[q].name.clone()) } }
+        // What goes into its 3D transform counts, not what goes into itself.
+        let placed = d.graph.cable_into(n.id, TRANSFORM) is .Some(_)
+        inputs = [i.clone() for i in d.graph.inputs_of(k, n.id) if !(placed && TRIOS.any({ t => t == i }) && d.graph.cable_into(n.id, i) is .None)]
+        for q in k.knob_order() { if k.knobs[q].name != SKIP && !d.hides(n, k.knobs[q].name) && !d.in_trio(n, k, k.knobs[q].name) { inputs.push(k.knobs[q].name.clone()) } }
         if k.job != .Output { outputs = k.output_names() }
     } else {
         for c in d.graph.cables {
@@ -60,7 +68,7 @@ pub fn Desk.face(d: Desk, i: u64) -> Face {
 pub fn Desk.group_face(d: Desk, q: u64) -> Face {
     let g = d.graph.groups[q]
     let f = Face { inputs: [], outputs: [] }
-    for sort in [Sort.Drawing, Sort.Material, Sort.Deform, Sort.Animation, Sort.Transform, Sort.Object, Sort.Number] {
+    for sort in [Sort.Drawing, Sort.Material, Sort.Deform, Sort.Animation, Sort.Transform, Sort.Position, Sort.Stretch, Sort.Rotation, Sort.Object, Sort.Number] {
         for p in g.inputs {
             if d.graph.at(p.node) is .Some(i) && d.takes_sort(i, p.name) == sort { f.inputs.push(Dot { node: p.node, name: p.name.clone(), text: d.port_label(g.inputs, p), sort }) }
         }
@@ -209,7 +217,7 @@ priv fn Desk.free_place_in(d: Desk, height: f32, but: u64, scene: u64, group: u6
 }
 
 /// Drawings, 3D objects and numbers each have a colour, for their dots and cables.
-priv fn flow_color(sort: Sort) -> ui.Color { match sort { .Drawing => violet(), .Object => body_ink(), .Material => sand(), .Deform => ui.Color.from_rgb(0x7bd88f, 1.0), .Animation => ui.Color.from_rgb(0xff9d57, 1.0), .Transform => ui.Color.from_rgb(0x6fa8ff, 1.0), .Number => cyan() } }
+priv fn flow_color(sort: Sort) -> ui.Color { match sort { .Drawing => violet(), .Object => body_ink(), .Material => sand(), .Deform => ui.Color.from_rgb(0x7bd88f, 1.0), .Animation => ui.Color.from_rgb(0xff9d57, 1.0), .Transform => ui.Color.from_rgb(0x6fa8ff, 1.0), .Position => ui.Color.from_rgb(0xc3d95b, 1.0), .Stretch => ui.Color.from_rgb(0xe0705a, 1.0), .Rotation => ui.Color.from_rgb(0xb8c4d6, 1.0), .Number => cyan() } }
 
 pub fn cable_line(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), zoom: f32, color: ui.Color) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1)

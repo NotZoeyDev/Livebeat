@@ -551,7 +551,12 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             if d.graph.cable_into(n.id, TRANSFORM) is .Some(_) { note(mut v, "placed", "Its 3D transform says where it is, how large and how it is turned", t.muted) }
             else { helper_button(mut v, "place", "Place it with a 3D transform", n.id, PLACE_NODE, TRANSFORM) }
         }
-        for k in kind.knob_order() { if !d.hides(n, kind, kind.knobs[k].name) { draw_knob(d, n, kind.knobs[k], label(kind.knobs[k].name), if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v) } }
+        let shown = [false; 3]
+        for k in kind.knob_order() {
+            let name = kind.knobs[k].name.clone()
+            if kind.trio_of(name) is .Some(trio) && !shown[trio] && d.graph.cable_into(n.id, TRANSFORM) is .None { shown[trio] = true; draw_trio(d, n, kind, trio, mut v) }
+            if !d.hides(n, name) && !d.in_trio(n, kind, name) { draw_knob(d, n, kind.knobs[k], label(kind.knobs[k].name), if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v) }
+        }
         if !kind.knobs.is_empty() { note(mut v, "osc", "OSC: /livebeat/${osc_name(n.kind)}-${n.id}/${kind.knobs[0].name}, 0 to 1", t.muted) }
         for k in 0..std.num.min<u64>(kind.numbers.len(), d.reading.numbers.len()) {
             v.row("number $k", ui.Box { align: .Center }) { mut v =>
@@ -565,6 +570,39 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
 
 priv fn helper_button(mut v: ui.View<Msg>, id: str, text: str, node: u64, kind: str, input: str) {
     ui.kit.button(mut v, id, text, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .GiveHelper { node, kind: kind.clone(), input: input.clone() })
+}
+
+/// Three knobs in one line, to type into, or the way to a node for them.
+priv fn draw_trio(d: Desk, n: Node, kind: Kind, trio: u64, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let input = TRIOS[trio].clone()
+    if d.graph.cable_into(n.id, input) is .Some(_) { return note(mut v, "by $input", "Its ${label(TRIO_NODES[trio])} says ${["where it is", "how it is stretched", "how it is turned"][trio]}", t.muted) }
+    let free = [name.clone() for name in kind.trio_knobs(trio) if d.in_trio(n, kind, name)]
+    if free.is_empty() { return }
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    v.col("$input ${n.id}", ui.Box { gap: 7.0, style: card }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            v.text("name", label(input), title)
+            v.space()
+            helper_button(mut v, "own", "Its own node", n.id, TRIO_NODES[trio], input)
+        }
+        let problems: Vec<str> = []
+        v.row("values", ui.Box { gap: 8.0 }) { mut v =>
+            for name in free {
+                let .Some(k) = kind.knob_at(name) else { continue }
+                let (typed, problem) = if d.draft is .Some(draft) && draft.node == n.id && draft.knob == name { (draft.text.clone(), draft.problem.clone()) } else { (formula_of(n, kind.knobs[k]), "") }
+                let value = if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }
+                v.col("one $name", ui.Box { w: .Fixed { pt: (RIGHT - 40.0) / 3.0 }, gap: 4.0 }) { mut v =>
+                    note(mut v, "value", "${label(name)}  ${fixed(value.to_f64(), 2)}", t.muted)
+                    let look = field_style(mut v, !problem.is_empty())
+                    v.field("${n.id} maths", "Formula for ${label(name)}", typed, .{ style: look }) { move text => .Maths { knob: name.clone(), text: move text, node: n.id } }
+                }
+                if !problem.is_empty() { problems.push(problem) }
+            }
+        }
+        for i in 0..problems.len() { note(mut v, "problem $i", sentence(problems[i]), red()) }
+    }
 }
 
 /// What a model is missing, and the way to its movements.

@@ -9,6 +9,16 @@ pub const MOVES_NODE: str = "3d animation"
 pub const PLACE_NODE: str = "3d transform"
 pub const ANIMATION: str = "animation"
 pub const TRANSFORM: str = "transform"
+pub const SPOT_NODE: str = "3d position"
+pub const POSITION: str = "position"
+pub const STRETCH_NODE: str = "3d stretch"
+pub const STRETCH: str = "stretch"
+pub const ROTATION_NODE: str = "3d rotation"
+pub const ROTATION: str = "rotation"
+/// Three knobs shown as one: the input that takes them over, the node for it, and the knobs.
+pub const TRIOS: [str; 3] = ["position", "stretch", "rotation"]
+pub const TRIO_NODES: [str; 3] = ["3d position", "3d stretch", "3d rotation"]
+pub const TRIO_KNOBS: [[str; 3]; 3] = [["x", "y", "z"], ["width", "height", "depth"], ["spin", "tumble", "lean"]]
 /// How a movement goes on.
 pub const GOES_ON: [str; 2] = ["on and on", "by position"]
 
@@ -92,6 +102,27 @@ pub fn first_movement(clips: Vec<Clip>) -> f32 { ((clips.find_index { c => !c.st
 priv fn helper_of(s: Player, i: u64, job: Job) -> Option<u64> {
     for d in s.steps[i].drawings { if d is .Some(j) && s.steps[j].job == job && !s.steps[j].skipped { return .Some(j) } }
     .None
+}
+
+/// Gives anything in a room what a 3D position, stretch and rotation say.
+priv fn take_trios(mut s: Player, i: u64) {
+    let job = s.steps[i].job
+    let wide = stretch_at(job)
+    let to: [[u64; 3]; 3] = match job {
+        .Solid | .Model | .Letters | .Board => [[14, 15, 16], [wide, wide + 1, wide + 2], [3, 4, 17]]
+        .Placed => [[0, 1, 2], [4, 5, 6], [7, 8, 9]]
+        .Eye | .Lamp => [[0, 1, 2], [0, 0, 0], [0, 0, 0]]
+        _ => return
+    }
+    for t in 0u64..3 {
+        let .Some(j) = helper_of(s, i, match t { 0 => .Position, 1 => .Stretch, _ => .Rotation }) else { continue }
+        for n in 0u64..3 {
+            // Letters and pictures have no depth to stretch.
+            if t == 1 && n == 2 && job is .Letters | .Board { continue }
+            let value = s.steps[j].values[n]
+            s.steps[i].values[to[t][n]] = value
+        }
+    }
 }
 
 /// Gives a body the place, size and turns of its 3D transform.
