@@ -98,6 +98,13 @@ pub fn Shape.only(s: Shape, column: u64, row: u64, columns: u64, rows: u64) -> S
     Shape { inner: s.inner + place.to_f32(), ..s }
 }
 
+/// Only the part of a letter or picture between two places across it, 0 to 1. One of them has to be an end.
+pub fn Shape.wiped(s: Shape, from: f32, to: f32) -> Shape {
+    // The shaders read it from the part of `detail` after the point: under a half it is missing on the right.
+    let hidden = if from > 0.0 { 0.5 + 0.5 * std.f32.clamp(from, 0.0, 0.996) } else { 0.5 * std.f32.clamp(1.0 - to, 0.0, 0.996) }
+    Shape { detail: std.f32.floor(s.detail) + hidden, ..s }
+}
+
 /// Moves the shape about the origin: grows it by `scale`, turns it by `angle`, then shifts it.
 pub fn Shape.place(s: Shape, x: f32, y: f32, scale: f32, angle: f32) -> Shape {
     let (sn, cs) = std.f32.sin_cos(angle)

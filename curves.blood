@@ -1,0 +1,103 @@
+/// The Curve node: a line drawn by hand that a number follows, and how the window changes it. It is kept as text,
+/// `0 0 smooth, 0.5 1 hold, 1 0`: each point across and up, and how it goes on from there.
+namespace livebeat
+
+/// How a curve gets from one point to the next, in the order the code numbers them.
+pub const EASES: [str; 5] = ["smooth", "straight", "speeds up", "slows down", "hold"]
+/// What moves a curve along.
+pub const CURVE_PLAYS: [str; 3] = ["loop", "once", "by position"]
+
+/// Curves to start from, as name and text.
+pub const CURVES: [(str, str); 6] = [
+    ("swell", "0 0 smooth, 0.5 1 smooth, 1 0"), ("hit", "0 1 slows down, 1 0"), ("ramp", "0 0 straight, 1 1")
+    ("duck", "0 0 slows down, 0.5 1 straight, 1 1"), ("steps", "0 0 hold, 0.25 0.33 hold, 0.5 0.67 hold, 0.75 1 hold, 1 1")
+    ("bounce", "0 1 speeds up, 0.36 0 slows down, 0.55 0.5 speeds up, 0.74 0 slows down, 0.87 0.2 speeds up, 1 0")
+]
+
+/// What one curve can have, so the window has room to draw it.
+pub const MOST_POINTS: u64 = 16
+
+@derive(Copy, Show, Eq)
+pub struct CurvePoint { pub x: f32 = 0.0, pub y: f32 = 0.0, pub ease: u64 = 0 }
+
+/// The points from left to right, always one at 0 and one at 1. What cannot be read is left out.
+pub fn curve_of(text: str) -> Vec<CurvePoint> {
+    let all: Vec<CurvePoint> = []
+    for part in text.split(",") {
+        let words = [w.clone() for w in part.trim().split(" ") if !w.is_empty()]
+        if words.len() < 2 { continue }
+        let x: Option<f64> = try std.num.parse_f64(words[0])
+        let y: Option<f64> = try std.num.parse_f64(words[1])
+        if x is .Some(across) && y is .Some(up) && across.is_finite() && up.is_finite() {
+            let ease = std.text.join([words[i].clone() for i in 2..words.len()], " ")
+            all.push(CurvePoint { x: std.f32.clamp(across.to_f32(), 0.0, 1.0), y: std.f32.clamp(up.to_f32(), 0.0, 1.0), ease: EASES.find_index { e => e == ease } ?? 0 })
+        }
+    }
+    all.sort_by { a, b => if a.x < b.x { .Less } else if a.x > b.x { .Greater } else { .Equal } }
+    all.truncate(std.num.min<u64>(all.len(), MOST_POINTS))
+    if all.is_empty() { return [CurvePoint {}, CurvePoint { x: 1.0 }] }
+    if all[0].x > 0.0 { let _ = try all.insert(0, CurvePoint { x: 0.0, ..all[0] }) }
+    let last = all[all.len() - 1]
+    if last.x < 1.0 || all.len() == 1 { all.push(CurvePoint { x: 1.0, ..last }) }
+    all
+}
+
+pub fn curve_text(points: Vec<CurvePoint>) -> str {
+    let parts = [ "${short(p.x, 3)} ${short(p.y, 3)} ${EASES[p.ease]}" for p in points]
+    std.text.join(parts, ", ")
+}
+
+/// How high the curve is at `x`, 0 to 1.
+pub fn height_at(points: [CurvePoint], x: f32) -> f32 {
+    if points.len == 0 { return 0.0 }
+    let i: u64 = 0
+    while i + 1 < points.len && points[i + 1].x <= x { i += 1 }
+    if i + 1 == points.len || x <= points[i].x { return points[i].y }
+    let (a, b) = (points[i], points[i + 1])
+    let t = (x - a.x) / (b.x - a.x)
+    a.y + (b.y - a.y) * (match a.ease {
+        0 => stage.ease_in_out(t)
+        1 => t
+        2 => t * t
+        3 => 1.0 - (1.0 - t) * (1.0 - t)
+        _ => 0.0
+    })
+}
+
+/// Close enough to a sixteenth across or a quarter up, a point goes there.
+priv fn snapped(value: f32, step: f32, reach: f32) -> f32 {
+    let near = std.f32.round(value / step) * step
+    if (value - near).abs() < reach { near } else { value }
+}
+
+/// The point under the pointer.
+pub fn point_at(points: Vec<CurvePoint>, x: f32, y: f32) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least: f32 = 1.0
+    for i in 0..points.len() {
+        // The picture of it is about twice as wide as it is high.
+        let (dx, dy) = ((points[i].x - x) / 0.03, (points[i].y - y) / 0.07)
+        let far = dx * dx + dy * dy
+        if far < least { least = far; best = .Some(i) }
+    }
+    best
+}
+
+/// Adds a point and says which one it is, or none when the curve is full.
+pub fn add_point(mut points: Vec<CurvePoint>, x: f32, y: f32) -> Option<u64> {
+    if points.len() >= MOST_POINTS { return .None }
+    let at: u64 = 1
+    while at + 1 < points.len() && points[at].x <= x { at += 1 }
+    let _ = try points.insert(at, CurvePoint { x, y, ease: points[at - 1].ease })
+    move_point(mut points, at, x, y)
+    .Some(at)
+}
+
+/// Moves a point, between its neighbours. The first and the last only go up and down.
+pub fn move_point(mut points: Vec<CurvePoint>, at: u64, x: f32, y: f32) {
+    if at >= points.len() { return }
+    let p = points[at]
+    p.y = std.f32.clamp(snapped(y, 0.25, 0.03), 0.0, 1.0)
+    if at > 0 && at + 1 < points.len() { p.x = std.f32.clamp(snapped(x, 1.0 / 16.0, 0.012), points[at - 1].x, points[at + 1].x) }
+    points[at] = p
+}

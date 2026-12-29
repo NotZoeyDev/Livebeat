@@ -5,8 +5,8 @@ namespace livebeat
 /// GPU passes over a whole picture.
 @derive(Copy, Eq)
 pub enum Job {
-    AudioIn, Maths, Smooth, Lfo, Envelope, Counter, Random, Sequencer, Control
-    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Repeat, Layers, Switch
+    AudioIn, Maths, Smooth, Lfo, Envelope, Counter, Random, Sequencer, Curve, Control
+    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Trace, Repeat, Layers, Switch
     /// From here to Shader a whole picture on the GPU.
     Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Tunnel, Shader
     Output
@@ -188,6 +188,13 @@ priv fn plain_kinds() -> Vec<Kind> {
             knobs: [knob("beats", "4", 2.0, 64.0, "how long all 16 steps take"), knob("swing", "0", 0.0, 0.6, "how late every second step is")]
         }
         Kind {
+            name: "curve", group: "Numbers", about: "A number that follows a line you draw", job: .Curve, numbers: ["result", "place"], words: ["curve", "play"]
+            knobs: [
+                knob("beats", "4", 0.05, 256.0, "how long the curve takes"), knob("trigger", "x", 0.0, 1.0, "plays it when it passes half, with once")
+                knob("position", "x", 0.0, 1.0, "where on the curve it is, by position"), anything("low", "0", "what the bottom stands for"), anything("high", "1", "what the top stands for")
+            ]
+        }
+        Kind {
             name: "midi in", group: "Numbers", about: "A MIDI knob, fader or pad, for as many cables as you like", job: .Control, numbers: ["value", "presses"]
             knobs: [knob("value", "x", 0.0, 1.0, "press Learn, then move it")]
         }
@@ -352,6 +359,14 @@ priv fn plain_kinds() -> Vec<Kind> {
             ]
         }
         Kind {
+            name: "draw on", group: "Arrange", about: "Lines and outlines draw themselves, and draw away again; letters and pictures are wiped in", job: .Trace, drawings: ["drawing"]
+            words: ["when", "pieces", "feel"]
+            knobs: [
+                knob("beats", "4", 0.1, 128.0, "how long it takes with all pieces, there and away in a loop"), knob("trigger", "x", 0.0, 1.0, "starts it when it passes half, but not a loop"), knob("position", "x", 0.0, 1.0, "how much is drawn, by position")
+                knob("stagger", "0.5", 0.0, 1.0, "how far the pieces are apart"), knob("thickness", "8", 0.5, 60.0, "of the line around filled shapes, before they fill")
+            ]
+        }
+        Kind {
             name: "repeat", group: "Arrange", about: "Copies a drawing around a ring", job: .Repeat, drawings: ["drawing"]
             knobs: [
                 knob("copies", "8", 1.0, 64.0, "how many"), knob("radius", "300", 0.0, 1200.0, "how far out")
@@ -484,6 +499,11 @@ pub fn starting_words(kind: str, word: str) -> str {
     match (kind, word) {
         ("maths", "formula") => "x + y"
         ("image", "file") => "images/livebeat.png"
+        ("curve", "curve") => CURVES[0].1.clone()
+        ("curve", "play") => "loop"
+        ("draw on", "when") => "loop"
+        ("draw on", "pieces") => "first to last"
+        ("draw on", "feel") => "smooth"
         ("sequencer", "a") => "x...x...x...x..."
         ("sequencer", "b") => "....x.......x..."
         ("sequencer", "c") => "..x...x...x...x."
@@ -536,6 +556,10 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         (_, "count") => [COUNTS[i].clone() for i in 0..COUNTS.len]
         ("lfo", "wave") => [WAVES[i].clone() for i in 0..WAVES.len]
         (_, "order") => ["in order", "shuffled"]
+        ("curve", "play") => [CURVE_PLAYS[i].clone() for i in 0..CURVE_PLAYS.len]
+        ("draw on", "when") => [TRACE_WHENS[i].clone() for i in 0..TRACE_WHENS.len]
+        ("draw on", "feel") => [TRACE_FEELS[i].clone() for i in 0..TRACE_FEELS.len]
+        ("draw on", "pieces") => [PIECES[i].clone() for i in 0..PIECES.len]
         ("text", "style") => [STYLES_OF_FONT[i].clone() for i in 0..STYLES_OF_FONT.len]
         ("motion shapes", "design") => [DESIGNS[i].clone() for i in 0..DESIGNS.len]
         ("motion shapes", "when") => [PLAYS[i].clone() for i in 0..PLAYS.len]

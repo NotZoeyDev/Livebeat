@@ -127,6 +127,14 @@ float arc_distance(float2 p, float radius, float half_sweep, float half_width) {
     return (along > 0.0 || half_sweep >= PI ? abs(length(q) - radius) : length(q - end * radius)) - half_width;
 }
 
+// How much shows at `x` across a letter or picture, as `Shape.wiped` in stage/shapes.blood packs it: what `detail` has
+// after the point hides the right side when under a half, or else the left. `soft` is a pixel.
+float wiped(float detail, float x, float soft) {
+    float cut = frac(detail);
+    if (cut == 0.0) return 1.0;
+    return saturate((cut < 0.5 ? 1.0 - cut * 2.0 - x : x - cut * 2.0 + 1.0) / soft + 0.5);
+}
+
 float4 shape_fragment(ShapeVertex i) : SV_Target {
     Shape s = shapes[i.id];
     float2 p = i.local, size = s.size;
@@ -139,13 +147,13 @@ float4 shape_fragment(ShapeVertex i) : SV_Target {
         uint bits = uint(s.inner);
         // Only one part of the picture, as `Shape.part` in stage/shapes.blood packs it.
         float2 parts = float2((bits >> 2) & 31, (bits >> 7) & 31) + 1.0;
-        float shows = 1.0;
+        float shows = wiped(s.detail, uv.x, max(length(across), 1e-3) * 0.5 / size.x);
         if (bits >= 4) {
             // Parts side by side share their edge to the pixel, or there would be seams; turned ones have a soft edge.
             // The hair more gives a pixel with the cut right through its middle to one of the two.
             float2 q = abs(p) - size, at = uv + 0.0005 / size;
-            if (s.turned == 0.0) shows = at.x >= 0.0 && at.x < 1.0 && at.y >= 0.0 && at.y < 1.0 ? 1.0 : 0.0;
-            else shows = saturate(0.5 - max(q.x, q.y) / max(length(across), 1e-3));
+            if (s.turned == 0.0) shows *= at.x >= 0.0 && at.x < 1.0 && at.y >= 0.0 && at.y < 1.0 ? 1.0 : 0.0;
+            else shows *= saturate(0.5 - max(q.x, q.y) / max(length(across), 1e-3));
             uv = (float2((bits >> 12) & 31, (bits >> 17) & 31) + uv) / parts;
         }
         if (bits & 1) uv.x = 1.0 - uv.x; // mirrored
@@ -158,9 +166,10 @@ float4 shape_fragment(ShapeVertex i) : SV_Target {
     [branch] if (s.kind == GLYPH) {
         float2 uv = float2(p.x, -p.y) / size * 0.5 + 0.5;
         float2 share = float2(0.25 / 94.0, 0.5) / size;
+        float shows = wiped(s.detail, uv.x, max(length(across), 1e-3) * 0.5 / size.x);
         // 94 printable characters in one row, each in the middle half of its cell.
-        uv.x = (saturate(uv.x) * 0.5 + 0.25 + s.detail - 33.0) / 94.0;
-        cover = letters.SampleGrad(smooth_mips, uv, across * share, down * share).r;
+        uv.x = (saturate(uv.x) * 0.5 + 0.25 + floor(s.detail) - 33.0) / 94.0;
+        cover = letters.SampleGrad(smooth_mips, uv, across * share, down * share).r * shows;
     } else {
         float d;
         if (s.kind == DISC) d = length(p) - size.x;

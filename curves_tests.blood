@@ -1,0 +1,135 @@
+/// Curves that follow what was drawn, and lines that draw themselves from nothing to all and back.
+namespace livebeat
+
+priv fn is_near(a: f32, b: f32) -> bool { (a - b).abs() < 0.002 }
+
+test "a curve goes through its points, however its text looks" {
+    let swell = curve_of(CURVES[0].1)
+    assert is_near(height_at(swell, 0.0), 0.0) && is_near(height_at(swell, 0.25), 0.5) && is_near(height_at(swell, 0.5), 1.0) && is_near(height_at(swell, 1.0), 0.0)
+    let steps = curve_of(CURVES[4].1)
+    assert is_near(height_at(steps, 0.24), 0.0) && is_near(height_at(steps, 0.26), 0.33) && is_near(height_at(steps, 0.99), 1.0)
+    for c in 0..CURVES.len { assert curve_of(curve_text(curve_of(CURVES[c].1))) == curve_of(CURVES[c].1) }
+    // Out of order, out of bounds, in part unreadable, or nothing at all.
+    let odd = curve_of(" 0.8 7 straight,0.2 0.5  slows   down, nonsense, 0.5, x y ")
+    assert odd.len() == 4 && odd[0].x == 0.0 && odd[0].y == 0.5 && odd[1].ease == 3 && odd[2].y == 1.0 && odd[3].x == 1.0 && odd[3].y == 1.0
+    assert curve_of("").len() == 2 && height_at(curve_of(""), 0.5) == 0.0 && curve_of("0.5 1").len() >= 2 && curve_of("1 1").len() >= 2
+    // Two points above each other are a jump.
+    let jump = curve_of("0 0 straight, 0.5 0 straight, 0.5 1 straight, 1 1")
+    assert is_near(height_at(jump, 0.499), 0.0) && height_at(jump, 0.5) == 1.0
+}
+
+test "points stay between their neighbours and snap to the grid" {
+    let points = curve_of("0 0 smooth, 1 1")
+    let at = add_point(mut points, 0.505, 0.74) ?? 9
+    assert at == 1 && points[1].x == 0.5 && points[1].y == 0.75 && point_at(points, 0.51, 0.76) == .Some(1) && point_at(points, 0.7, 0.2) == .None
+    let other = add_point(mut points, 0.8, 0.1) ?? 9
+    assert other == 2 && is_near(points[2].x, 0.8)
+    move_point(mut points, 1, 0.95, 2.0)
+    assert is_near(points[1].x, 0.8) && points[1].y == 1.0
+    move_point(mut points, 0, 0.4, 0.6)
+    assert points[0].x == 0.0 && is_near(points[0].y, 0.6)
+    while add_point(mut points, 0.3, 0.3) is .Some(_) { }
+    assert points.len() == MOST_POINTS && curve_of(curve_text(points)).len() == MOST_POINTS
+}
+
+test "the window draws a curve by hand, and one drag is one undo" {
+    let d = Desk.new(Settings {}, Graph {}, "graph.json")
+    let id = d.graph.add("curve", 0.0, 0.0)
+    let before = d.graph.nodes[0].clone()
+    let start = curve_of(word_of(before, "curve")).len()
+    d.act(.BendPress { node: id, x: 0.3, y: 0.1 })
+    d.act(.BendDrag { x: 0.32, y: 0.2 })
+    d.act(.BendDrag { x: 0.35, y: 0.4 })
+    d.act(.BendRelease)
+    d.act(.BendDrag { x: 0.1, y: 0.9 })
+    let now = curve_of(word_of(d.graph.nodes[0], "curve"))
+    assert now.len() == start + 1 && is_near(now[1].x, 0.35) && is_near(now[1].y, 0.4) && d.point == .Some((id, 1))
+    d.act(.BendEase { node: id, ease: 4 })
+    assert curve_of(word_of(d.graph.nodes[0], "curve"))[1].ease == 4
+    d.act(.Undo)
+    d.act(.Undo)
+    assert curve_of(word_of(d.graph.nodes[0], "curve")).len() == start
+    d.act(.Redo)
+    d.act(.BendPull { node: id })
+    assert curve_of(word_of(d.graph.nodes[0], "curve")).len() == start && d.point is .None
+    // The ends stay.
+    d.act(.BendPress { node: id, x: 0.0, y: curve_of(word_of(d.graph.nodes[0], "curve"))[0].y })
+    d.act(.BendPull { node: id })
+    assert curve_of(word_of(d.graph.nodes[0], "curve")).len() == start
+}
+
+test "a curve node loops with the beat, plays once on a trigger, or goes where its position says" {
+    let g = Graph {}
+    let id = g.add("curve", 0.0, 0.0)
+    g.set_word(id, "curve", "0 0 straight, 1 1")
+    g.set_knob(id, "high", .Some("10"))
+    g.set_knob(id, "position", .Some("0.3"))
+    provide { std.sys.MemFs, Renderer } {
+        for play in 0..CURVE_PLAYS.len {
+            g.set_word(id, "play", CURVE_PLAYS[play])
+            let (steps, troubles) = prepare(g, built_in_kinds())
+            assert troubles.is_empty()
+            let s = Player.new()
+            s.adopt(move steps)
+            for i in 0u64..3 { work_out(mut s, stage.Music { beat: 5.0, bpm: 120.0, time: i.to_f32() }, 0.5) }
+            // A quarter through its second round, three quarters after three times a beat, or at 0.3.
+            let wanted = [2.5f32, 7.5, 3.0]
+            assert is_near(s.steps[0].numbers[0], wanted[play]) && is_near(s.steps[0].numbers[1], wanted[play] / 10.0)
+        }
+    }
+}
+
+/// Every kind of shape, turned and away from the centre.
+priv fn kinds_of_shapes() -> Vec<stage.Shape> {
+    let plain = [
+        stage.disc(0.0, 0.0, 100.0), stage.disc(0.0, 0.0, 100.0).outline(6.0), stage.rect(0.0, 0.0, 300.0, 100.0), stage.rect(0.0, 0.0, 300.0, 100.0).round(30.0).outline(4.0)
+        stage.polygon(0.0, 0.0, 100.0, 3.0).outline(5.0), stage.star(0.0, 0.0, 100.0, 64.0, 0.5).outline(5.0), stage.arc(0.0, 0.0, 100.0, 8.0, 1.0, 2.0), stage.line(-50.0, 0.0, 80.0, 40.0, 10.0)
+        stage.Shape { w: 30.0, h: 50.0, detail: 65.0, kind: .Glyph }, stage.Shape { w: 300.0, h: 200.0, detail: 40.0, kind: .Picture }
+    ]
+    [s.place(200.0, 100.0, 1.0, 0.7) for s in plain]
+}
+
+test "every shape draws on from nothing to itself, in bounds, and away again" {
+    let out: Vec<stage.Shape> = Vec.filled(256, stage.Shape {})
+    for s in kinds_of_shapes() {
+        assert traced(s, 0.0, 0.0, 8.0, mut out) == 0 && traced(s, 1.0, 1.0, 8.0, mut out) == 0
+        assert traced(s, 0.0, 1.0, 8.0, mut out) == 1 && out[0].kind == s.kind && out[0].x == s.x && out[0].w == s.w && out[0].stroke == s.stroke && out[0].detail == s.detail
+        for i in 1u32..20 {
+            for away in [false, true] {
+                let t = i.to_f32() / 20.0
+                let n = traced(s, if away { t } else { 0.0 }, if away { 1.0 } else { t }, 8.0, mut out)
+                assert n > 0 && n <= 130
+                let reach = std.f32.sqrt(s.w * s.w + s.h * s.h) + 12.0
+                for j in 0..n {
+                    let (dx, dy) = (out[j].x - s.x, out[j].y - s.y)
+                    assert out[j].x.is_finite() && std.f32.sqrt(dx * dx + dy * dy) < reach && out[j].w <= reach && out[j].w >= 0.0
+                }
+            }
+        }
+    }
+}
+
+test "an outline starts on top and goes around clockwise" {
+    let out: Vec<stage.Shape> = Vec.filled(8, stage.Shape {})
+    let square = stage.polygon(0.0, 0.0, 100.0, 4.0).outline(2.0)
+    // The first quarter goes from the top to the right.
+    assert traced(square, 0.0, 0.25, 8.0, mut out) == 1 && is_near(out[0].x, 50.0) && is_near(out[0].y, 50.0)
+    assert traced(stage.disc(0.0, 0.0, 100.0).outline(2.0), 0.0, 0.25, 8.0, mut out) == 1
+    assert out[0].kind == .Arc && is_near(out[0].turned, stage.TAU * 0.125) && is_near(out[0].detail, stage.TAU * 0.125)
+}
+
+test "a letter keeps its code while it is wiped" {
+    let s = stage.Shape { detail: 65.0, kind: .Glyph }
+    for (from, to) in [(0.0f32, 0.01f32), (0.0, 0.5), (0.0, 0.999), (0.01, 1.0), (0.999, 1.0)] {
+        let w = s.wiped(from, to)
+        assert std.f32.floor(w.detail) == 65.0 && w.detail > 65.0 && std.f32.floor(w.wiped(0.0, 0.3).detail) == 65.0
+        assert (std.f32.fract(w.detail) >= 0.5) == (from > 0.0)
+    }
+}
+
+test "pieces draw on one after another, and all are there in between" {
+    for i in 0u64..5 {
+        assert drawn_part(0.0, 0, 0, 0.8, i, 5, 1) == (0.0, 0.0) && drawn_part(1.0, 0, 0, 0.8, i, 5, 1) == (0.0, 1.0) && drawn_part(2.0, 0, 0, 0.8, i, 5, 1) == (1.0, 1.0)
+    }
+    assert drawn_part(0.5, 2, 0, 0.8, 0, 5, 1).1 > drawn_part(0.5, 2, 0, 0.8, 4, 5, 1).1
+}

@@ -1,0 +1,110 @@
+/// The Draw on node: lines draw themselves, and draw away again. Outlines are followed from their start, filled
+/// shapes get theirs first and then fill up, and letters and pictures are wiped in from the left.
+namespace livebeat
+
+/// Its settings, in the order the code numbers them. The first three "when" are those of Animate.
+pub const TRACE_WHENS: [str; 4] = ["loop", "once", "in and out", "by position"]
+pub const TRACE_FEELS: [str; 3] = ["smooth", "snappy", "even"]
+pub const BY_POSITION: u64 = 3
+
+/// The part of piece `i` of `count` that is drawn now, from and to. `at` is 0 before, 1 when all is there and 2 when
+/// all is gone again.
+pub fn drawn_part(at: f32, feel: u64, order: u64, stagger: f32, i: u64, count: u64, seed: u32) -> (f32, f32) {
+    let rank = rank_in(order, i, count, seed)
+    let how: u64 = if feel == 2 { 5 } else { feel }
+    if at > 1.0 { (eased(how, share_of(at - 1.0, rank, stagger)), 1.0) } else { (0.0, eased(how, share_of(at, rank, stagger))) }
+}
+
+/// Follows an outline and draws what lies between two places on it.
+priv struct Pen { from: f32, to: f32, run: f32 = 0.0, like: stage.Shape, width: f32 }
+
+priv fn Pen.line(mut p: Pen, x0: f32, y0: f32, x1: f32, y1: f32, mut out: [stage.Shape], mut n: u64) {
+    let long = std.f32.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0))
+    let (a, b) = (std.f32.max(p.from - p.run, 0.0), std.f32.min(p.to - p.run, long))
+    p.run += long
+    if b - a < 0.01 { return }
+    p.put(stage.line(stage.mix(x0, x1, a / long), stage.mix(y0, y1, a / long), stage.mix(x0, x1, b / long), stage.mix(y0, y1, b / long), p.width), mut out, mut n)
+}
+
+/// Clockwise from the angle `start`, `sweep` radians long.
+priv fn Pen.bow(mut p: Pen, x: f32, y: f32, radius: f32, start: f32, sweep: f32, mut out: [stage.Shape], mut n: u64) {
+    let long = radius * sweep
+    let (a, b) = (std.f32.max(p.from - p.run, 0.0), std.f32.min(p.to - p.run, long))
+    p.run += long
+    if b - a < 0.01 { return }
+    p.put(stage.arc(x, y, radius, p.width, start - (a + b) * 0.5 / radius, (b - a) / radius), mut out, mut n)
+}
+
+priv fn Pen.put(p: Pen, s: stage.Shape, mut out: [stage.Shape], mut n: u64) {
+    let there = s.place(p.like.x, p.like.y, 1.0, p.like.turned)
+    stage.put(mut out, mut n, stage.Shape { color: p.like.color, light: p.like.light, glowing: p.like.glowing, ..there })
+}
+
+/// A shape from `from` to `to` of its way, 0 to 1. `thickness` is that of the outline a filled one gets.
+pub fn traced(s: stage.Shape, from: f32, to: f32, thickness: f32, mut out: [stage.Shape]) -> u64 {
+    let n: u64 = 0
+    if to - from <= 0.001 { return 0 }
+    if from <= 0.0 && to >= 1.0 { stage.put(mut out, mut n, s); return n }
+    if s.kind is .Glyph | .Picture { stage.put(mut out, mut n, s.wiped(from, to)); return n }
+    if s.kind == .Arc {
+        // Clockwise too, from its left end.
+        let half = s.detail * (to - from)
+        stage.put(mut out, mut n, stage.Shape { turned: s.turned + s.detail * (1.0 - from - to), detail: half, ..s })
+        return n
+    }
+    if s.kind == .Box && s.stroke == 0.0 && s.rounded > 0.0 && s.rounded >= s.h - 0.01 && s.w > s.h {
+        // A line with round ends.
+        let reach = s.w - s.h
+        let p = Pen { from: 0.0, to: 1.0e9, like: s, width: s.h * 2.0 }
+        p.line(reach * (2.0 * from - 1.0), 0.0, reach * (2.0 * to - 1.0), 0.0, mut out, mut n)
+        return n
+    }
+    let width = s.stroke
+    if s.stroke == 0.0 {
+        // The outline thins out while the inside fills, so nothing jumps at the end.
+        let full = std.f32.min(std.f32.clamp((to - 0.7) / 0.3, 0.0, 1.0), std.f32.clamp(1.0 - from / 0.3, 0.0, 1.0))
+        width = thickness * (1.0 - full)
+        if full > 0.0 { stage.put(mut out, mut n, s.fade(full)) }
+        if width < 0.05 { return n }
+    }
+    let tau = stage.TAU
+    let p = Pen { from: 0.0, to: 0.0, like: s, width }
+    match s.kind {
+        .Disc => {
+            p.reach(tau * s.w, from, to)
+            p.bow(0.0, 0.0, s.w, tau * 0.25, tau, mut out, mut n)
+        }
+        .Box => {
+            // From the top left corner, clockwise.
+            let r = std.f32.clamp(s.rounded, 0.0, std.f32.min(s.w, s.h))
+            let (w, h) = (s.w - r, s.h - r)
+            p.reach(4.0 * (w + h) + tau * r, from, to)
+            p.line(0.0 - w, s.h, w, s.h, mut out, mut n)
+            if r > 0.0 { p.bow(w, h, r, tau * 0.25, tau * 0.25, mut out, mut n) }
+            p.line(s.w, h, s.w, 0.0 - h, mut out, mut n)
+            if r > 0.0 { p.bow(w, 0.0 - h, r, 0.0, tau * 0.25, mut out, mut n) }
+            p.line(w, 0.0 - s.h, 0.0 - w, 0.0 - s.h, mut out, mut n)
+            if r > 0.0 { p.bow(0.0 - w, 0.0 - h, r, tau * 0.75, tau * 0.25, mut out, mut n) }
+            p.line(0.0 - s.w, 0.0 - h, 0.0 - s.w, h, mut out, mut n)
+            if r > 0.0 { p.bow(0.0 - w, h, r, tau * 0.5, tau * 0.25, mut out, mut n) }
+        }
+        _ => {
+            // From the corner on top, clockwise. A star has a notch after every tip.
+            let star = s.kind == .Star
+            let corners = std.num.min<u64>(std.f32.max(s.detail, 1.0).to_u64(), 64) * (if star { 2 } else { 1 })
+            let turn = tau / corners.to_f32()
+            let (r0, r1) = (s.w, if star { s.w * s.inner } else { s.w })
+            let side = std.f32.sqrt(r0 * r0 + r1 * r1 - 2.0 * r0 * r1 * std.f32.cos(turn))
+            p.reach(side * corners.to_f32(), from, to)
+            for i in 0..corners {
+                let (a, b) = if i % 2 == 0 { (r0, r1) } else { (r1, r0) }
+                let (s0, c0) = std.f32.sin_cos(i.to_f32() * turn)
+                let (s1, c1) = std.f32.sin_cos((i.to_f32() + 1.0) * turn)
+                p.line(a * s0, a * c0, b * s1, b * c1, mut out, mut n)
+            }
+        }
+    }
+    n
+}
+
+priv fn Pen.reach(mut p: Pen, long: f32, from: f32, to: f32) { p.from = long * from; p.to = long * to }

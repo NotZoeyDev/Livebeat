@@ -21,6 +21,14 @@ struct ShapeVertex {
 constant float2 HALF_CANVAS = float2(960.0, 540.0);
 constant float PI = 3.14159265;
 
+// How much shows at `x` across a letter or picture, as `Shape.wiped` in stage/shapes.blood packs it: what `detail` has
+// after the point hides the right side when under a half, or else the left. `soft` is a pixel.
+static float wiped(float detail, float x, float soft) {
+    const float cut = fract(detail);
+    if (cut == 0.0) return 1.0;
+    return saturate((cut < 0.5 ? 1.0 - cut * 2.0 - x : x - cut * 2.0 + 1.0) / soft + 0.5);
+}
+
 static ShapeVertex place(const device Shape &s, float2 local, uint id) {
     float c = cos(s.turned), n = sin(s.turned);
     float2 world = float2(s.at) + float2(local.x * c - local.y * n, local.x * n + local.y * c);
@@ -94,13 +102,13 @@ fragment half4 shape_fragment(ShapeVertex in [[stage_in]], const device Shape *s
         const uint bits = uint(s.inner);
         // Only one part of the picture, as `Shape.part` in stage/shapes.blood packs it.
         float2 parts = float2((bits >> 2) & 31, (bits >> 7) & 31) + 1.0;
-        float shows = 1.0;
+        float shows = wiped(s.detail, uv.x, pixel * 0.5 / size.x);
         if (bits >= 4) {
             // Parts side by side share their edge to the pixel, or there would be seams; turned ones have a soft edge.
             // The hair more gives a pixel with the cut right through its middle to one of the two.
             float2 q = abs(p) - size, at = uv + 0.0005 / size;
-            if (s.turned == 0.0) shows = at.x >= 0.0 && at.x < 1.0 && at.y >= 0.0 && at.y < 1.0 ? 1.0 : 0.0;
-            else shows = saturate(0.5 - max(q.x, q.y) / pixel);
+            if (s.turned == 0.0) shows *= at.x >= 0.0 && at.x < 1.0 && at.y >= 0.0 && at.y < 1.0 ? 1.0 : 0.0;
+            else shows *= saturate(0.5 - max(q.x, q.y) / pixel);
             uv = (float2((bits >> 12) & 31, (bits >> 17) & 31) + uv) / parts;
         }
         if (bits & 1) uv.x = 1.0 - uv.x; // mirrored
@@ -112,9 +120,10 @@ fragment half4 shape_fragment(ShapeVertex in [[stage_in]], const device Shape *s
     }
     if (s.kind == GLYPH) {
         float2 uv = float2(p.x, -p.y) / size * 0.5 + 0.5;
+        const float shows = wiped(s.detail, uv.x, pixel * 0.5 / size.x);
         // 94 printable characters in one row, each in the middle half of its cell.
-        uv.x = (saturate(uv.x) * 0.5 + 0.25 + s.detail - 33.0) / 94.0;
-        cover = letters.sample(smooth, uv).r;
+        uv.x = (saturate(uv.x) * 0.5 + 0.25 + floor(s.detail) - 33.0) / 94.0;
+        cover = letters.sample(smooth, uv).r * half(shows);
     } else {
         float d;
         switch (s.kind) {

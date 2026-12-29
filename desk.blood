@@ -11,6 +11,16 @@ pub struct WindowError {}
 
 pub enum Msg {
     ToggleInputs
+    /// Takes the point of a Curve under the pointer, or puts one there. Both from 0 to 1, `y` upwards.
+    BendPress { node: u64, x: f32, y: f32 }
+    BendDrag { x: f32, y: f32 }
+    BendRelease
+    /// How the curve goes on from the chosen point.
+    BendEase { node: u64, ease: u64 }
+    /// Takes the chosen point out.
+    BendPull { node: u64 }
+    /// One of [[CURVES]].
+    BendInto { node: u64, curve: u64 }
     /// Picks the font of a Text once `text` is one.
     TypeFont { node: u64, text: str }
     /// Lets two inputs of a node trade places, or takes one out and closes the gap.
@@ -227,6 +237,11 @@ pub struct Desk {
     /// The groups in the library.
     pub saved: Vec<Saved> = []
     pub grab: Grab = .Nothing
+    /// The chosen point of a Curve, as node and place, and whether the pointer holds it.
+    pub point: Option<(u64, u64)> = .None
+    pub bending: bool = false
+    /// How many there were, so each is an undo of its own.
+    priv bends: u64 = 0
     pub draft: Option<Draft> = .None
     pub reading: Reading = Reading {}
     /// The input each Switch shows, as node id and place.
@@ -1091,6 +1106,48 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
                 d.changed("")
             }
         }
+        .BendPress { node, x, y } => {
+            let points = d.points_of(node)
+            d.point = .None
+            d.bends += 1
+            if point_at(points, x, y) is .Some(i) { d.point = .Some((node, i)) }
+            else if add_point(mut points, x, y) is .Some(i) {
+                d.point = .Some((node, i))
+                d.bend(node, points)
+            }
+            d.bending = d.point is .Some(_)
+        }
+        .BendDrag { x, y } => {
+            if d.bending && d.point is .Some((node, i)) {
+                let points = d.points_of(node)
+                move_point(mut points, i, x, y)
+                d.bend(node, points)
+            }
+        }
+        .BendRelease => d.bending = false
+        .BendEase { node, ease } => {
+            let points = d.points_of(node)
+            d.bends += 1
+            if d.point is .Some((on, i)) && on == node && i < points.len() && ease < EASES.len {
+                points[i] = CurvePoint { ease, ..points[i] }
+                d.bend(node, points)
+            }
+        }
+        .BendPull { node } => {
+            let points = d.points_of(node)
+            d.bends += 1
+            // The ends stay.
+            if d.point is .Some((on, i)) && on == node && i > 0 && i + 1 < points.len() {
+                let _ = try points.remove(i)
+                d.point = .None
+                d.bend(node, points)
+            }
+        }
+        .BendInto { node, curve } => {
+            d.bends += 1
+            d.point = .None
+            if curve < CURVES.len { d.bend(node, curve_of(CURVES[curve].1)) }
+        }
         .TypeFont { node, text } => {
             // Only a whole name changes the text, or it would flicker through others while someone types.
             let wanted = text.trim()
@@ -1110,6 +1167,14 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             }
         }
     }
+}
+
+/// The points of a Curve node.
+pub fn Desk.points_of(d: Desk, node: u64) -> Vec<CurvePoint> { if d.graph.at(node) is .Some(i) { curve_of(word_of(d.graph.nodes[i], "curve")) } else { curve_of("") } }
+
+priv fn Desk.bend(mut d: Desk, node: u64, points: Vec<CurvePoint>) {
+    d.graph.set_word(node, "curve", curve_text(points))
+    d.changed("curve $node ${d.bends}")
 }
 
 /// Waits for a control to move, or no longer when it did already.

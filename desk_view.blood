@@ -457,6 +457,7 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
         if word == "words" { return draw_lines(n, word, mut v) }
         if n.kind == "sequencer" { return draw_track(d, n, word, mut v) }
         if word == "font" { return draw_font(d, n, mut v) }
+        if n.kind == "curve" { return draw_curve(d, n, mut v) }
         if word == "file" || word == "folder" { ui.kit.button(mut v, "choose", "Choose...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickFile { word: word.clone(), node: n.id }) }
         let look = field_style(mut v, false)
         v.field("${n.id} $word", label(word), word_of(n, word), .{ style: look }) { move text => .Word { word: word.clone(), text: move text, node: n.id } }
@@ -540,6 +541,95 @@ priv fn draw_track(d: Desk, n: Node, word: str, mut v: ui.View<Msg>) {
 
 /// 16 of them in four groups fill the panel.
 priv const STEP_W: f32 = (RIGHT - 3.0 * 8.0 - 12.0 * 3.0) / 16.0
+
+/// How high the picture of a Curve is, and the room around it for points on its edge.
+priv const CURVE_H: f32 = 170.0
+priv const CURVE_EDGE: f32 = 10.0
+
+/// Where a place on a Curve is in its picture.
+priv fn across(x: f32) -> f32 { CURVE_EDGE + x * (RIGHT - 2.0 * CURVE_EDGE) }
+priv fn up(y: f32) -> f32 { CURVE_EDGE + (1.0 - y) * (CURVE_H - 2.0 * CURVE_EDGE) }
+
+/// A Curve to draw with the mouse, with where it is now, and what the chosen point can do.
+priv fn draw_curve(d: Desk, n: Node, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let points = d.points_of(n.id)
+    let (w, h, id) = (RIGHT - 2.0 * CURVE_EDGE, CURVE_H - 2.0 * CURVE_EDGE, n.id)
+    let chosen: Option<u64> = if d.point is .Some((on, i)) && on == n.id && i < points.len() { .Some(i) } else { .None }
+    let floor = v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, clip_children: true, border_w: 1.0, border: .Some(t.border) })
+    v.stack("curve", ui.Box { w: .Fixed { pt: RIGHT }, h: .Fixed { pt: CURVE_H }, style: floor }) { mut v =>
+        v.stack("grid", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            for i in 0u64..9 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(across(i.to_f32() / 8.0), CURVE_EDGE, 1.0, h), fill: t.border }) }
+            for i in 0u64..5 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(CURVE_EDGE, up(i.to_f32() / 4.0), w, 1.0), fill: t.border }) }
+        }
+        v.canvas("line", ui.Size { w: RIGHT, h: CURVE_H }) { mut c, _ =>
+            let ink = ui.canvas.StrokeStyle { width: 2.0, ink: violet() }
+            for i in 1..points.len() {
+                let (a, b) = (points[i - 1], points[i])
+                let third = (b.x - a.x) / 3.0
+                // Where the line points at both ends. These are the very curves the number follows.
+                let (from, to) = match a.ease {
+                    0 => (a.y, b.y)
+                    1 => (a.y + (b.y - a.y) / 3.0, b.y - (b.y - a.y) / 3.0)
+                    2 => (a.y, a.y + (b.y - a.y) / 3.0)
+                    3 => (b.y - (b.y - a.y) / 3.0, b.y)
+                    _ => (a.y, a.y)
+                }
+                let end = if a.ease == 4 { a.y } else { b.y }
+                c.cubic_bezier(ui.canvas.Pt.new(across(a.x), up(a.y)), ui.canvas.Pt.new(across(a.x + third), up(from)), ui.canvas.Pt.new(across(b.x - third), up(to)), ui.canvas.Pt.new(across(b.x), up(end)), ink)
+            }
+        }
+        v.stack("dots", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            for i in 1..points.len() {
+                let (a, b) = (points[i - 1], points[i])
+                if a.ease == 4 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(across(b.x) - 1.0, std.f32.min(up(a.y), up(b.y)), 2.0, (up(a.y) - up(b.y)).abs()), fill: violet() }) }
+            }
+            // Only the node the panel shows has its numbers here.
+            if d.only() == .Some(n.id) && d.reading.numbers.len() == 2 {
+                let place = std.f32.clamp(d.reading.numbers[1], 0.0, 1.0)
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(across(place) - 0.5, CURVE_EDGE, 1.0, h), fill: cyan() })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(across(place) - 4.0, up(height_at(points, place)) - 4.0, 8.0, 8.0), fill: cyan(), radius: 4.0 })
+            }
+            for i in 0..points.len() {
+                let half: f32 = if chosen == .Some(i) { 6.5 } else { 5.0 }
+                let at = ui.Rect.new(across(points[i].x) - half, up(points[i].y) - half, 2.0 * half, 2.0 * half)
+                let _ = v.paint_rect(ui.PaintRect { at, fill: if chosen == .Some(i) { t.text } else { t.bg }, radius: half, border_w: 2.0, border_color: violet() })
+            }
+        }
+    }
+    v.on_input { move ev =>
+        let (x, y) = (std.f32.clamp((ev.x - CURVE_EDGE) / w, 0.0, 1.0), std.f32.clamp(1.0 - (ev.y - CURVE_EDGE) / h, 0.0, 1.0))
+        match ev.kind {
+            .Down { button: .Left, .. } => .Send(.BendPress { node: id, x, y })
+            .Move => { if d.bending { .Send(.BendDrag { x, y }) } else { .Pass } }
+            .Up { .. } | .Cancel => { if d.bending { .Send(.BendRelease) } else { .Pass } }
+            _ => .Pass
+        }
+    }
+    if chosen is .Some(i) {
+        let last = i + 1 == points.len()
+        v.row("point", ui.Box { align: .Center }) { mut v =>
+            note(mut v, "place", "Point at ${short(points[i].x, 3)}, ${short(points[i].y, 3)} high${if last { "" } else { ", and from there" }}", t.muted)
+            v.space()
+            if i > 0 && !last { ui.kit.button(mut v, "pull", "Remove", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .BendPull { node: n.id }) }
+        }
+        if !last {
+            for row in 0u64..2 {
+                v.row("eases $row", ui.Box { gap: 6.0 }) { mut v =>
+                    for e in row * 3..std.num.min<u64>(row * 3 + 3, EASES.len) { chip(mut v, "ease $e", label(EASES[e]), points[i].ease == e, THIRD, .BendEase { node: n.id, ease: e }) }
+                }
+            }
+        }
+    } else { note(mut v, "hint", if points.len() < MOST_POINTS { "Click to add a point, and drag points around" } else { "Drag points around. There is no room for more" }, t.muted) }
+    note(mut v, "from", "Start from", t.muted)
+    for row in 0u64..2 {
+        v.row("curves $row", ui.Box { gap: 6.0 }) { mut v =>
+            for c in row * 3..row * 3 + 3 { chip(mut v, "curve $c", label(CURVES[c].0), curve_of(CURVES[c].1) == points, THIRD, .BendInto { node: n.id, curve: c }) }
+        }
+    }
+}
 
 /// A field to type a font's name in, with those that fit so far.
 priv fn draw_font(d: Desk, n: Node, mut v: ui.View<Msg>) {

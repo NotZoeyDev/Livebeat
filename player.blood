@@ -136,6 +136,8 @@ pub struct Step {
     priv face: Typeface
     /// The rows of a Sequencer, as bits.
     priv tracks: [u32; 4]
+    /// The points of a Curve.
+    priv curve: Vec<CurvePoint>
     /// The formula of a Maths node.
     priv maths: Formula
     /// The slot of an image, video or folder, or the place of a shader.
@@ -251,7 +253,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
         }
         let s = Step {
             id, scene: n.scene, job: kind.job, formulas: [], lows: [k.low for k in kind.knobs], highs: [k.high for k in kind.knobs], wires: [], drawings: []
-            lines: [], face: Typeface {}, tracks: [0; 4], maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
+            lines: [], face: Typeface {}, tracks: [0; 4], curve: [], maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
             values: Vec.filled(kind.knobs.len(), 0.0f32), numbers: Vec.filled(kind.numbers.len(), 0.0f32), drawn: Range { first: 0, count: 0 }
         }
         for k in kind.knobs {
@@ -317,6 +319,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
                 }
             }
             .Sequencer => { for t in 0..TRACKS.len { s.tracks[t] = steps_of(word_of(n, TRACKS[t])) } }
+            .Curve => s.curve = curve_of(word_of(n, "curve"))
             .Maths => {
                 s.maths = try { g.parse(word_of(n, "formula"))? } catch { FormulaError { message } => {
                     troubles.push(Trouble { node: id, message })
@@ -448,7 +451,7 @@ priv fn begin_with_scene(mut s: Step, live: bool) {
         if s.job == .Text { s.memory.turn = Turn {}; s.memory.since = 0.0 }
         if s.job == .Video { s.memory.reel.fresh = true }
         // A trigger that is still held does not count again.
-        if s.job is .Animate | .Paint | .Arrange | .Moving { s.memory.stand.at = 0.0; s.memory.stand.way = 0.0 }
+        if s.job is .Animate | .Paint | .Arrange | .Moving | .Trace | .Curve { s.memory.stand.at = 0.0; s.memory.stand.way = 0.0 }
     }
     s.memory.on_screen = live
 }
@@ -481,6 +484,12 @@ priv fn give_numbers(mut s: Step, music: stage.Music, seconds: f32) {
             let (step, left) = step_at(music.beat, k[0], k[1])
             for t in 0..TRACKS.len { s.numbers[t] = if s.tracks[t] >> step.to_u32() & 1 == 1 { left } else { 0.0 } }
             s.numbers[TRACKS.len] = step.to_f32()
+        }
+        .Curve => {
+            m.stand.follow(ONCE, k[1], seconds * music.bpm / 60.0 / k[0])
+            let place = if s.picks[1] == 1 { m.stand.at } else if s.picks[1] == 2 { k[2] } else { std.f32.fract(music.beat / k[0]) }
+            s.numbers[0] = k[3] + (k[4] - k[3]) * height_at(s.curve, place)
+            s.numbers[1] = place
         }
         .Control => {
             let down = k[0] > 0.5
@@ -882,6 +891,10 @@ priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 50
             let (beats, trigger, when) = (s.steps[i].values[0], s.steps[i].values[1], s.steps[i].picks[1])
             s.steps[i].memory.stand.follow(when, trigger, seconds * music.bpm / 60.0 / beats)
         }
+        .Trace => {
+            let (beats, trigger, when) = (s.steps[i].values[0], s.steps[i].values[1], s.steps[i].picks[0])
+            s.steps[i].memory.stand.follow(when, trigger, seconds * music.bpm / 60.0 / beats)
+        }
         .Moving => {
             let (beats, trigger) = (s.steps[i].values[0], s.steps[i].values[1])
             s.steps[i].memory.stand.follow(ONCE, trigger, seconds * music.bpm / 60.0 / beats)
@@ -963,7 +976,7 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
             }
             let picture = s.arena[source.first]
             // Anything but one whole picture becomes one first.
-            if source.count > 1 || picture.kind != .Picture || picture.inner >= 4.0 {
+            if source.count > 1 || picture.kind != .Picture || picture.inner >= 4.0 || std.f32.fract(picture.detail) != 0.0 {
                 if !claim_pictures(mut s, i, 1) {
                     s.crowded = true
                     pass_on(mut s, source, 1.0)
@@ -977,6 +990,19 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
             let k = [s.steps[i].values[2], s.steps[i].values[3], s.steps[i].values[4]]
             let (columns, rows) = (s.steps[i].values[0].to_u64(), s.steps[i].values[1].to_u64())
             for j in 0..columns * rows { let piece = shattered(picture, k, j, columns, rows, s.steps[i].id.to_u32() % 1000); put(mut s, piece) }
+        }
+        .Trace => {
+            let source = incoming(s, i, 0)
+            let (when, order, feel, seed) = (s.steps[i].picks[0], s.steps[i].picks[1], s.steps[i].picks[2], s.steps[i].id.to_u32() % 1000)
+            let (beats, position, stagger, thick) = (s.steps[i].values[0], s.steps[i].values[2], s.steps[i].values[3], s.steps[i].values[4])
+            let at = if when == LOOP { loop_stand(stage.loop_phase(music, beats)) } else if when == BY_POSITION { position } else { s.steps[i].memory.stand.at }
+            let room = s.arena.len()
+            for j in 0..source.count {
+                let shape = s.arena[source.first + j]
+                let (from, to) = drawn_part(at, feel, order, stagger, j, source.count, seed)
+                let used = s.used
+                s.used += traced(shape, from, to, thick, mut s.arena.items.slice_mut(used, room))
+            }
         }
         .Echo => {
             let source = incoming(s, i, 0)
@@ -1029,7 +1055,7 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
             if t.slot != NONE { let shape = picture_shape(t.slot, t.values, t.fit, t.aspect, 0.0); put(mut s, shape) }
         }
         .Video | .Folder | .Camera | .Receive => draw_media(mut s, i, job, music, seconds)
-        .Output | .AudioIn | .Maths | .Smooth | .Lfo | .Envelope | .Counter | .Random | .Sequencer | .Control => ()
+        .Output | .AudioIn | .Maths | .Smooth | .Lfo | .Envelope | .Counter | .Random | .Sequencer | .Curve | .Control => ()
         _ if job.is_effect() => run_effect(mut s, i, job, music, seconds)
         _ => {
             let room = s.arena.len()
@@ -1059,7 +1085,7 @@ priv fn as_picture(mut s: Player, shapes: Range, gather: u64) -> u32 {
     if shapes.count == 1 {
         let only = s.arena[shapes.first]
         let same = whole(only.detail.to_u64())
-        if only.kind == .Picture && only.detail >= FIRST_RESULT.to_f32() && only.x == 0.0 && only.y == 0.0 && only.w == same.w && only.h == same.h
+        if only.kind == .Picture && only.detail >= FIRST_RESULT.to_f32() && only.detail == same.detail && only.x == 0.0 && only.y == 0.0 && only.w == same.w && only.h == same.h
             && only.turned == 0.0 && only.color == same.color && only.light == 0.0 && only.inner == 0.0 { return only.detail.to_u32() }
     }
     add_pass(mut s, Pass { kind: .Draw, target: gather.to_u32(), first: shapes.first.to_u32(), count: shapes.count.to_u32() })

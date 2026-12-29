@@ -52,6 +52,7 @@ These make or change numbers between Audio in and a knob.
 | **Counter** | Counts kicks, beats, drops and more, and starts over at the wrap |
 | **Random** | A new random number every so often |
 | **Sequencer** | A drum machine for visuals. See [Sequencer](#sequencer) |
+| **Curve** | Follows a line you draw. See [Curve](#curve) |
 | **MIDI in** | One control of your MIDI controller, for as many cables as you like |
 | **OSC in** | The same for an OSC message |
 
@@ -60,6 +61,14 @@ These make or change numbers between Audio in and a knob.
 Click the steps you want in its four rows, **A** to **D**. Each row is a trigger that jumps to 1 on its steps and falls until the next, so cable it to a **Trigger**, a **Size** or anything else. The 16 steps take 4 beats at first, which makes each a sixteenth note. **Swing** makes every second one late.
 
 It keeps going in quiet parts, when there is no kick to react to.
+
+### Curve
+
+Draw a line, and its number follows it. Click to add a point and drag points around; they snap to sixteenths across and quarters up. Click a point to choose how the line goes on from there: **Smooth**, **Straight**, **Speeds up**, **Slows down** or **Hold**. The light line shows where it is now.
+
+**Play** says what moves it along: **Loop** goes on with the beat, **Once** plays when the scene comes and on every trigger, and **By position** follows the **Position** knob. Cable a Counter, a MIDI fader or `build` into that to bend it to your taste.
+
+**Low** and **High** are what the bottom and the top stand for. **Duck** with **Once** and `kick` as the trigger pumps like a sidechain.
 
 ## Media
 
@@ -155,6 +164,7 @@ Cable a drawing into one of these and it goes on the faces, the model or the wal
 | **Arrange** | Lays out copies or pieces as a line, grid, ring, spiral or wave, and glides between two layouts |
 | **Echo** | Leaves copies behind that fade away, in time with the beat |
 | **Shatter** | Cuts a picture, a video or any drawing into pieces and blows them apart. See [Shatter](#shatter) |
+| **Draw on** | Lines and outlines draw themselves, and draw away again. See [Draw on](#draw-on) |
 | **Repeat** | Copies a drawing around a ring, each turned outwards |
 | **Opacity** | Fades a whole drawing |
 
@@ -190,6 +200,14 @@ These three work on pieces too, so they go well before or behind Animate.
 **Columns** and **Rows** say how many pieces there are, up to 32 of each. **Burst** blows them outwards, and at 0 the picture is whole again. It reacts to the kick and the drop at first.
 
 The pieces are pieces for the other nodes too. Set **Burst** to 0 and put **Animate** behind it, and a logo or video builds itself up tile by tile. With **Arrange** on **Pieces**, the tiles fly to another layout and back.
+
+### Draw on
+
+Put it right behind a Shape, a Waveform, Motion shapes, a Repeat or a node of your own. Outlines and lines are followed from start to end, clockwise from the top. Filled shapes get an outline first, **Thickness** wide, and then fill up. Letters, pictures and videos are wiped in from left to right; their edges are not traced.
+
+**When**, **Pieces** and **Stagger** work as in [Animate](#animate). **By position** draws as much as the **Position** knob says: with `build` in it, the picture finishes right on the drop.
+
+A trail, glow or other effect makes one picture out of everything, so put those behind Draw on.
 
 ## Effects
 
