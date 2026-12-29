@@ -50,6 +50,13 @@ pub enum Msg {
     ShowModes { node: u64, input: str }
     /// Smooths what a knob says over that many seconds, or no longer with 0.
     Soften { node: u64, knob: str, seconds: f32 }
+    /// Opens or closes the list of shared values a knob can move with.
+    OpenMoves { node: u64, knob: str }
+    /// Lets it move with one; 0 makes a new one.
+    MoveWith { node: u64, knob: str, shared: u64 }
+    /// What it is with that at 0, or at 1 with `far`.
+    MoveEnd { node: u64, knob: str, far: bool, value: f32 }
+    StopMoving { node: u64, knob: str }
     /// Draws a stroke of a Drawn line, in points from the centre of the picture.
     SketchPress { node: u64, x: f32, y: f32 }
     SketchDrag { x: f32, y: f32 }
@@ -327,6 +334,8 @@ pub struct Desk {
     pub panel: u64 = 0
     /// The rule whose list of places to go is open, 0 for none.
     pub goals_open: u64 = 0
+    /// The knob whose list of shared values is open.
+    pub moves_open: Option<(u64, str)> = .None
     /// The shared values of the last frame.
     pub shared: [f32; 32] = [0.0; 32]
     /// Where between its snapshots the scene on the canvas is.
@@ -886,6 +895,8 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
     d.rates_open = false
     d.inputs_open = false
     d.goals_open = 0
+    let moves_open = d.moves_open.clone()
+    d.moves_open = .None
     match move msg {
         .ToggleInputs => {
             d.inputs_open = !inputs_open
@@ -1357,6 +1368,43 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             }
         }
         .ShowModes { node, input } => { let same = d.mixing == .Some((node, input.clone())); d.mixing = if same { .None } else { .Some((node, input)) } }
+        .OpenMoves { node, knob } => { if moves_open is .Some(open) && open.0 == node && open.1 == knob { return }; d.moves_open = .Some((node, knob)) }
+        .MoveWith { node, knob, shared } => {
+            let .Some(k) = d.knob_of(node, knob) else { return }
+            let .Some(i) = d.graph.at(d.meaning(node) ?? 0) else { return }
+            let text = formula_of(d.graph.nodes[i], k)
+            let by = if d.graph.shared_at(shared) is .Some(s) { d.graph.shared[s].name.clone() } else {
+                if d.graph.shared.len() >= MOST_SHARED { d.notice = "A project has at most $MOST_SHARED shared values"; return }
+                let q: u64 = 1
+                while !d.graph.name_problem(0, "macro_$q").is_empty() { q += 1 }
+                // At 0, so nothing changes before someone moves it.
+                let _ = d.graph.add_shared("macro_$q", "0")
+                "macro_$q"
+            }
+            let moves = if moves_of(text) is .Some(m) { Moves { by, ..m.clone() } } else {
+                let from = last_step(text)
+                let is_set: Option<f64> = try std.num.parse_f64(from)
+                let now = if is_set is .Some(x) { x.to_f32() } else { k.low }
+                // The end that is farther away, unless that is out of all reason.
+                let to = if k.high - k.low >= 5000.0 { now + 1.0 } else if k.high - now >= now - k.low { k.high } else { k.low }
+                Moves { from, to: short(to, 3), by }
+            }
+            d.type_formula(node, knob, with_moves(text, .Some(moves)))
+        }
+        .MoveEnd { node, knob, far, value } => {
+            let .Some(k) = d.knob_of(node, knob) else { return }
+            let .Some(i) = d.graph.at(d.meaning(node) ?? 0) else { return }
+            let text = formula_of(d.graph.nodes[i], k)
+            let .Some(m) = moves_of(text) else { return }
+            let end = short(std.f32.clamp(value, k.low, k.high), if k.high - k.low > 20.0 { 0 } else { 2 })
+            d.type_formula(node, knob, with_moves(text, .Some(if far { Moves { to: end, ..m.clone() } } else { Moves { from: end, ..m.clone() } })))
+        }
+        .StopMoving { node, knob } => {
+            let .Some(k) = d.knob_of(node, knob) else { return }
+            let .Some(i) = d.graph.at(d.meaning(node) ?? 0) else { return }
+            let text = formula_of(d.graph.nodes[i], k)
+            if moves_of(text) is .Some(_) { d.type_formula(node, knob, with_moves(text, .None)) }
+        }
         .Soften { node, knob, seconds } => {
             if d.meaning(node) is .Some(id) && d.graph.at(id) is .Some(i) && d.knob_of(node, knob) is .Some(k) { d.type_formula(node, knob, with_smoothing(formula_of(d.graph.nodes[i], k), seconds)) }
         }

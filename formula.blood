@@ -179,6 +179,51 @@ pub fn with_smoothing(text: str, seconds: f32) -> str {
     if seconds < 0.01 { "$steps$gap$last" } else { "$steps${gap}smooth($last, ${short(seconds, 2)})" }
 }
 
+/// How a knob moves with a shared value: what it says with that at 0, what at 1, and the name of the value.
+@derive(Show)
+pub struct Moves { pub from: str, pub to: str, pub by: str }
+
+/// That of a formula which is `mix(from, to, name)`, smoothed or not, or none for any other.
+pub fn moves_of(text: str) -> Option<Moves> {
+    let (_, last, _) = smooth_parts(text)
+    if !last.starts_with("mix(") || !last.ends_with(")") { return .None }
+    let (depth, commas) = (0u64, [0u64; 2])
+    let count: u64 = 0
+    for i in 3..last.len() {
+        match last.byte(i) {
+            40 => depth += 1
+            41 => {
+                if depth == 0 { return .None }
+                depth -= 1
+                if depth == 0 && i + 1 < last.len() { return .None }
+            }
+            44 if depth == 1 => {
+                if count == 2 { return .None }
+                commas[count] = i
+                count += 1
+            }
+            _ => ()
+        }
+    }
+    if count != 2 || depth != 0 { return .None }
+    let by = last[commas[1] + 1..last.len() - 1].trim()
+    if !is_word(by) { return .None }
+    .Some(Moves { from: last[4..commas[0]].trim(), to: last[commas[0] + 1..commas[1]].trim(), by })
+}
+
+/// The formula with its last step moved by a shared value instead, or as it was before with none.
+pub fn with_moves(text: str, moves: Option<Moves>) -> str {
+    let (steps, last, over) = smooth_parts(text)
+    let gap = if steps.is_empty() || steps.ends_with("\n") { "" } else { " " }
+    let plain = if moves_of(text) is .Some(m) { m.from.clone() } else { last }
+    let new = if moves is .Some(m) { "mix(${m.from}, ${m.to}, ${m.by})" } else { plain }
+    let whole = "$steps$gap$new"
+    if over > 0.0 { with_smoothing(whole, over) } else { whole }
+}
+
+/// What the last step of a formula says, without its smoothing.
+pub fn last_step(text: str) -> str { smooth_parts(text).1 }
+
 priv fn Call.inputs(c: Call) -> u64 {
     match c {
         .Abs | .Sin | .Cos | .Sqrt | .Floor | .Round | .Fract | .Random | .Every | .Toggle => 1

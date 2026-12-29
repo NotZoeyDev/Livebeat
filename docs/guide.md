@@ -158,6 +158,12 @@ All the names and functions are in the [node reference](nodes.md#formulas).
 
 Want one colour in the whole show? Click an empty spot on the canvas, then **Shared**, then **+ Add**. Give the value a name, such as `main_hue`, and type that name in any knob of any scene. Change it once, and everything follows.
 
+### One fader for many knobs
+
+A shared value can also move knobs without any typing. Click **Move with** on a knob, then **A new one**. The knob now goes from what it was, with the value at 0, to its far end at 1. Drag **At 0** and **At 1** to set how far, also the wrong way round. Do the same with more knobs and pick the value you made.
+
+Then click an empty spot, **Shared**, and **Learn** on the value, and move a fader on your controller. One move can now make a whole scene brighter, faster and wilder. The value's card lists all the knobs it moves. A knob that already follows the music does so at 0 as before, and **Let go** gives it its old formula back.
+
 ## Scenes
 
 A scene is one look, with its own nodes. Make one for every song, or for the quiet and the loud parts.
