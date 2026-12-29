@@ -78,7 +78,7 @@ pub fn called_in_room(n: Node) -> str {
 }
 
 /// The formula of a knob, or none while a cable or control moves it.
-priv fn Desk.free_knob(d: Desk, node: u64, name: str) -> Option<str> {
+pub fn Desk.free_knob(d: Desk, node: u64, name: str) -> Option<str> {
     let (node, name) = d.knob_behind(node, name)
     let .Some(i) = d.graph.at(node) else { return .None }
     let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return .None }

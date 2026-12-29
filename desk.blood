@@ -12,12 +12,12 @@ pub struct WindowError {}
 /// A number held by the mouse. `value` is where it would be without its limits and rounding.
 pub struct NumberPull { pub node: u64, pub knob: str, pub field: ui.Id, pub start: f32, pub x: f32, pub value: f32, pub moved: bool }
 
-/// A field someone clicked into, whether it has the keys yet, and whether another click still makes it a double one.
+/// A field someone clicked into, and whether it has the keys yet.
 @derive(Copy)
-pub struct Editing { pub field: ui.Id, pub there: bool, pub at: u64, pub fresh: bool = true }
+pub struct Editing { pub field: ui.Id, pub there: bool }
 
-/// How long the second click of a double one can take, as `ui` counts them.
-priv const TWICE: u64 = 400_000_000
+/// Values copied from a node, by the names of their knobs, and its choices, which only go to another of its kind.
+pub struct Values { pub kind: str, pub knobs: Vec<Setting>, pub words: Vec<Setting> }
 
 pub enum Msg {
     ToggleInputs
@@ -175,6 +175,9 @@ pub enum Msg {
     LeaveNumber
     /// Puts a number back to what its kind starts with.
     ResetNumber { node: u64, knob: str }
+    /// Copies the values of the node selected, or of three knobs shown as one, and puts them into others.
+    CopyValues { trio: Option<u64> }
+    PasteValues { trio: Option<u64> }
     /// The same for the knobs shown as one, but not those with a cable or control.
     ResetTrio { node: u64, trio: u64 }
     /// Shows only what is connected or everything again, and puts in order, of the nodes selected or of all.
@@ -359,6 +362,9 @@ pub struct Desk {
     pub pull: Option<NumberPull> = .None
     pub over_number: Option<ui.Id> = .None
     pub editing: Option<Editing> = .None
+    /// Whether the last press on a number dragged it, which is no first half of a double click.
+    pub pulled: bool = false
+    pub values: Option<Values> = .None
     /// The minimized node that is open because a cable is held over it, 0 for none.
     pub opened: u64 = 0
     /// The drawing of a Blend whose modes show, as node and input.
@@ -1131,6 +1137,7 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         }
         .OverNumber { over } => d.over_number = .Some(over)
         .PullNumber { node, knob, field, x } => {
+            d.pulled = false
             let .Some(i) = d.graph.at(node) else { return }
             let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return }
             let .Some(k) = kind.knob_at(knob) else { return }
@@ -1142,10 +1149,12 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         }
         .PullTo { x, speed } => d.pull_to(x, speed)
         .DropNumber => {
-            if d.pull is .Some(p) && !p.moved { d.editing = .Some(Editing { field: p.field, there: false, at: std.perf.now_ns() }) }
+            if d.pull is .Some(p) && !p.moved { d.editing = .Some(Editing { field: p.field, there: false }) }
             d.pull = .None
         }
         .LeaveNumber => d.pull = .None
+        .CopyValues { trio } => d.copy_values(trio)
+        .PasteValues { trio } => d.paste_values(trio)
         .ResetTrio { node, trio } => {
             let .Some(i) = d.graph.at(node) else { return }
             let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return }
@@ -1787,6 +1796,7 @@ priv fn Desk.pull_to(mut d: Desk, x: f32, speed: f32) {
     // A click is allowed to tremble.
     if !p.moved && (x - p.start).abs() < 3.0 { return }
     let (node, knob, field, start) = (p.node, p.knob.clone(), p.field, p.start)
+    d.pulled = true
     let .Some(i) = d.graph.at(node) else { return }
     let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return }
     let .Some(at) = kind.knob_at(knob) else { return }
@@ -1799,13 +1809,62 @@ priv fn Desk.pull_to(mut d: Desk, x: f32, speed: f32) {
     d.type_formula(node, knob, shown)
 }
 
+/// The names under which three knobs shown as one are copied, so a position also fits a target; or all of a node.
+priv fn values_of(k: Kind, trio: Option<u64>) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = []
+    if trio is .Some(t) {
+        let own = k.trio_knobs(t)
+        for q in 0u64..3 { if own.contains(TRIO_KNOBS[t][q]) { all.push((TRIO_KNOBS[t][q].clone(), TRIO_GIVES[t][q].clone())) } }
+    } else { for b in k.knobs { if b.name != SKIP { all.push((b.name.clone(), b.name.clone())) } } }
+    all
+}
+
+/// Copies what is set by hand. A knob with a cable or control has no value of its own.
+priv fn Desk.copy_values(mut d: Desk, trio: Option<u64>) {
+    let .Some(i) = d.selected_node() else { return }
+    let n = d.graph.nodes[i].clone()
+    let .Some(kind) = kind_named(d.kinds, n.kind) else { return }
+    let copied = Values { kind: n.kind.clone(), knobs: [], words: [] }
+    for (own, name) in values_of(kind, trio) { if d.free_knob(n.id, own) is .Some(value) { copied.knobs.push(Setting { name: name.clone(), value }) } }
+    if trio is .None { for w in kind.words { if !word_choices(n.kind, w).is_empty() { copied.words.push(Setting { name: w.clone(), value: word_of(n, w) }) } } }
+    d.values = .Some(move copied)
+}
+
+/// The knobs of a node the copied values go to, each with its node, and the values.
+priv fn Desk.landing(d: Desk, id: u64, trio: Option<u64>) -> Vec<(u64, str, str)> {
+    let all: Vec<(u64, str, str)> = []
+    let .Some(v) = d.values else { return all }
+    let .Some(i) = d.graph.at(id) else { return all }
+    let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return all }
+    for (own, name) in values_of(kind, trio) {
+        if setting_in(v.knobs, name) is .Some(value) && d.free_knob(id, own) is .Some(_) { let (node, knob) = d.knob_behind(id, own); all.push((node, knob, value)) }
+    }
+    all
+}
+
+/// Whether anything copied fits one of the nodes selected.
+pub fn Desk.can_paste_values(d: Desk, trio: Option<u64>) -> bool { d.values is .Some(_) && d.picked().any { id => !d.landing(id, trio).is_empty() } }
+
+priv fn Desk.paste_values(mut d: Desk, trio: Option<u64>) {
+    if !d.can_paste_values(trio) { return }
+    d.draft = .None
+    d.editing = .None
+    for id in d.picked() {
+        for (node, knob, value) in d.landing(id, trio) { d.graph.set_knob(node, knob, .Some(value.clone())) }
+        let .Some(i) = d.graph.at(id) else { continue }
+        let words: Vec<Setting> = if trio is .None && d.values is .Some(v) && v.kind == d.graph.nodes[i].kind { v.words.clone() } else { [] }
+        for w in words { d.graph.set_word(id, w.name, w.value) }
+    }
+    d.changed("")
+}
+
 /// The field to put the keys into now, once after a click on its number.
 pub fn Desk.wants_keys(mut d: Desk) -> Option<ui.Id> { if d.editing is .Some(e) && !e.there { .Some(e.field) } else { .None } }
 
 /// Whether the keys are still in the field someone clicked into. If not, its number can be dragged again.
-pub fn Desk.mind_editing(mut d: Desk, focused: ui.Id, now: u64) {
+pub fn Desk.mind_editing(mut d: Desk, focused: ui.Id) {
     let .Some(e) = d.editing else { return }
-    if focused == e.field { d.editing = .Some(Editing { there: true, fresh: e.fresh && now < e.at + TWICE, ..e }) } else if e.there { d.editing = .None }
+    if focused == e.field { d.editing = .Some(Editing { there: true, ..e }) } else if e.there { d.editing = .None }
 }
 
 priv fn Desk.type_formula(mut d: Desk, node: u64, knob: str, move text: str) {
@@ -2084,7 +2143,7 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
                 if d.wants_keys() is .Some(field) { cmds.focus(field) }
                 move cmds
             }
-            desk.mind_editing(scene.focused(), std.perf.now_ns())
+            desk.mind_editing(scene.focused())
             desk.roll_tabs(std.perf.now_ns())
             move_list(mut desk, mut scene)
             desk.measure_lists(scene)

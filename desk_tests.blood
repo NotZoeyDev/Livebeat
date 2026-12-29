@@ -777,14 +777,20 @@ test "a number is dragged to the sides, and a click goes into it" {
     let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
     // Somewhere under the picture on the left is X, and to its right Y.
     let right = scene.rect_of(ui.key("root").child("right")) ?? ui.Rect.zero()
-    let (x, y) = (right.x + 40.0, right.y)
-    while y < right.y + right.h && !(pointer_look(d, scene) is .Sideways) {
-        y += 6.0
-        scene.input_with(mut d, .Move { x, y }, draw_desk, on_message)
+    let x = right.x + 40.0
+    let ends: Vec<f32> = []
+    let was = false
+    for step in 0u64..390 {
+        let at = right.y + step.to_f32() * 2.0
+        scene.input_with(mut d, .Move { x, y: at }, draw_desk, on_message)
         let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        let is_on = pointer_look(d, scene) is .Sideways
+        if is_on != was { ends.push(at) }
+        was = is_on
     }
-    assert pointer_look(d, scene) is .Sideways
-    y += 8.0
+    // Its name, and under it the number.
+    assert ends.len() >= 4
+    let (name, y) = ((ends[0] + ends[1]) * 0.5, (ends[2] + ends[3]) * 0.5)
     drag_by_mouse(mut scene, mut d, mut shell, (x, y), (x + 100.0, y))
     let moved = setting_in(d.graph.nodes[0].knobs, "x")
     assert moved == .Some("2") || moved == .Some("2.0") || moved == .Some("2.01")
@@ -793,29 +799,27 @@ test "a number is dragged to the sides, and a click goes into it" {
     d.act(.Undo)
     // A click without moving.
     drag_by_mouse(mut scene, mut d, mut shell, (x, y), (x + 1.0, y))
-    let clicked = std.perf.now_ns()
-    d.mind_editing(scene.focused(), clicked)
-    assert is_typing(scene) && d.editing is .Some(e) && e.there && e.fresh
-    // Too late for a double click, it is only a field.
-    d.mind_editing(scene.focused(), clicked + 500_000_000)
-    scene.invalidate()
-    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
-    scene.input_with(mut d, .Move { x: x + 3.0, y }, draw_desk, on_message)
-    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
-    assert pointer_look(d, scene) is .Beam
-    // The keys elsewhere, it can be dragged again.
-    d.mind_editing(ui.Id.none(), clicked)
-    assert d.editing is .None
-    scene.invalidate()
-    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
-    // Clicked twice, it is the default again, and that is one step back.
+    // The keys are in it and the pointer says so at once, before the mouse moves.
+    d.mind_editing(scene.focused())
+    assert is_typing(scene) && d.editing is .Some(e) && e.there && pointer_look(d, scene) is .Beam
+    // Clicking it again, as many do to edit, leaves the value alone.
     d.graph.set_knob(1, "x", .Some("4"))
     scene.invalidate()
-    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
     drag_by_mouse(mut scene, mut d, mut shell, (x, y), (x, y))
-    d.mind_editing(scene.focused(), std.perf.now_ns())
     drag_by_mouse(mut scene, mut d, mut shell, (x, y), (x, y))
-    assert setting_in(d.graph.nodes[0].knobs, "x") is .None && d.editing is .None && d.pull is .None
+    assert setting_in(d.graph.nodes[0].knobs, "x") == .Some("4")
+    // The keys elsewhere, it can be dragged again.
+    d.mind_editing(ui.Id.none())
+    assert d.editing is .None
+    // Its name is above it. Two clicks there put back the default, of a formula as well.
+    for text in ["4", "beat / 4"] {
+        d.graph.set_knob(1, "x", .Some(text.clone()))
+        d.editing = .None
+        scene.invalidate()
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        for _ in 0u64..2 { drag_by_mouse(mut scene, mut d, mut shell, (x, name), (x, name)) }
+        assert setting_in(d.graph.nodes[0].knobs, "x") is .None && d.editing is .None && d.pull is .None
+    }
 }
 
 test "dragging a number keeps to its limits, goes fast and fine, and leaves formulas alone" {
@@ -848,6 +852,34 @@ test "a position goes back to its default in one step, but for what a control mo
     d.graph.nodes[0].controls = [Setting { name: "y", value: "osc /y" }]
     d.act(.ResetTrio { node: 1, trio: 0 })
     assert [k.name.clone() for k in d.graph.nodes[0].knobs] == ["y", "to x"]
+}
+
+test "values are copied from node to node, by their names" {
+    let d = desk_with(["3d shape", "3d shape", "3d light", "blur", "lfo"])
+    for (knob, value) in [("x", "2"), ("y", "beat / 4"), ("spin", "0.5"), ("hue", "x"), ("width", "3")] { d.graph.set_knob(1, knob, .Some(value.clone())) }
+    d.graph.set_word(1, "shape", "ball")
+    d.graph.connect(d.kinds, Cable { from: 5, output: "result", to: 1, input: "hue" })?
+    d.select([1])
+    d.act(.CopyValues { trio: .None })
+    // The position of the second is a node of its own, which gets it. What a cable moved stays as it was.
+    d.act(.GiveHelper { node: 2, kind: SPOT_NODE, input: POSITION })
+    let spot = d.selected[0]
+    d.select([2, 4])
+    d.act(.PasteValues { trio: .None })
+    let two = d.graph.nodes[d.graph.at(2) ?? 0].clone()
+    let at = d.graph.nodes[d.graph.at(spot) ?? 0].clone()
+    assert setting_in(at.knobs, "x") == .Some("2") && setting_in(at.knobs, "y") == .Some("beat / 4") && setting_in(two.knobs, "spin") == .Some("0.5") && word_of(two, "shape") == "ball"
+    assert setting_in(two.knobs, "hue") is .None
+    // A position fits where a light shines to, and nothing else of the light changes.
+    d.select([1])
+    d.act(.CopyValues { trio: .Some(0) })
+    d.select([3])
+    assert d.can_paste_values(.Some(3)) && !d.can_paste_values(.Some(1))
+    d.act(.PasteValues { trio: .Some(3) })
+    let light = d.graph.nodes[d.graph.at(3) ?? 0].clone()
+    assert setting_in(light.knobs, "to x") == .Some("2") && setting_in(light.knobs, "to y") == .Some("beat / 4") && setting_in(light.knobs, "x") is .None
+    d.select([5])
+    assert !d.can_paste_values(.None)
 }
 
 test "what there is no half of is set in whole numbers, and beats in quarters" {
