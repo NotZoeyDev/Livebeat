@@ -103,6 +103,8 @@ For titles, lyrics and shapes that move, look at [Animate](nodes.md#animate) and
 
 The pictures here are from Windows. On a Mac, the File, Edit, Scenes and View menus are in the menu bar at the top of the screen. On Linux they are at the top of the window, with the recent projects right in the File menu.
 
+The list on the left has every node. Type in **Search nodes** to find one by its name or by what it does, such as `blur` or `letters`. A bar beside a list shows there is more; scroll, or drag it.
+
 ### Finding your way on the canvas
 
 | To | Do this |
@@ -162,6 +164,7 @@ A scene is one look, with its own nodes. Make one for every song, or for the qui
 
 - **+ Copy** makes another one like this, and **+ Empty** a new one.
 - Click its tab to show it, or press Ctrl and its number, 1 to 9.
+- Click its tab with the middle mouse button to delete it. If there is something in it, Livebeat asks first.
 
 With nothing selected, the tabs on the right are for the scene and the whole project:
 

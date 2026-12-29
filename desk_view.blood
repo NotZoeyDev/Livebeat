@@ -5,6 +5,8 @@ namespace livebeat
 priv const LEFT: f32 = 184.0
 priv const RIGHT: f32 = 360.0
 priv const GAP: f32 = 12.0
+/// The strip right of a list, wide enough to take hold of its bar.
+priv const BAR_W: f32 = 16.0
 /// Room for the window buttons of a Mac. The system also takes clicks up there to move the window. On Windows they
 /// have a bar of their own, and on Linux the menus are here.
 priv const TOP: f32 = if ON_WINDOWS { GAP } else if ON_LINUX { MENU_BAR } else { 36.0 }
@@ -24,8 +26,9 @@ priv fn amber() -> ui.Color { ui.Color.from_rgb(0xe0ae57, 1.0) }
 priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let size = v.vp()
-    let middle = ui.Size { w: std.f32.max(size.w - LEFT - RIGHT - 4.0 * GAP, 320.0), h: std.f32.max(size.h - TOP - STRIP - GAP, 320.0) }
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets { top: TOP, ..ui.Insets.all(GAP) } })
+    let middle = ui.Size { w: std.f32.max(size.w - LEFT - RIGHT - 2.0 * GAP - 2.0 * BAR_W, 320.0), h: std.f32.max(size.h - TOP - STRIP - GAP, 320.0) }
+    // The scrollbars stand in the gaps right of the lists, the last one in the edge of the window.
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets { top: TOP, right: 0.0, ..ui.Insets.all(GAP) } })
     v.key(.Backspace, ui.Mods {}, .Delete)
     v.key(.Delete, ui.Mods {}, .Delete)
     let cmd = ui.Mods { cmd: true }
@@ -47,7 +50,7 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 61 }, cmd, .Zoom { by: 1.25, x, y })
     v.key(.Char { ch: 45 }, cmd, .Zoom { by: 0.8, x, y })
     v.key(.Char { ch: 48 }, cmd, .Fit { w: middle.w, h: middle.h })
-    v.row("root", ui.Box { h: .Fill, gap: GAP, style: root }) { mut v =>
+    v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
         v.col("left", ui.Box { w: .Fixed { pt: LEFT }, h: .Fill, gap: 18.0 }) { mut v =>
             draw_project(d, mut v)
             draw_input(d, mut v)
@@ -55,15 +58,18 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
             draw_controls(d, mut v)
             draw_library(d, mut v)
         }
+        draw_scrollbar(d, 0, mut v)
         v.col("middle", ui.Box { h: .Fill }) { mut v =>
             draw_scenes(d, mut v, middle.w)
             if d.large_sketch() is .Some(i) { draw_large_sketch(d, d.graph.nodes[i], mut v, middle) } else { draw_canvas(d, mut v, middle) }
         }
+        v.spacer("between", .Fixed { pt: GAP }, .Fill)
         v.col("right", ui.Box { w: .Fixed { pt: RIGHT }, h: .Fill, gap: 10.0 }) { mut v =>
             draw_picture(d, mut v, RIGHT)
             draw_sound(d, mut v, RIGHT)
             draw_inspector(d, mut v)
         }
+        draw_scrollbar(d, 1, mut v)
     }
     if ON_LINUX { draw_menus(d, mut v) }
 }
@@ -151,17 +157,108 @@ priv fn drag_bar(mut v: ui.View<Msg>, key: str, label: str, level: f32, width: f
     }
 }
 
+/// A list that scrolls when it is too long, with its bar in the strip beside it.
+priv fn scrolled(mut v: ui.View<Msg>, key: str, gap: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.scroll(key, ui.Box { h: .Fill }) { mut v => v.col("inside", ui.Box { gap }) { mut v => body(mut v) } }
+}
+
+/// The lists on the right, of which one is there at a time.
+priv const RIGHT_LISTS: [str; 8] = ["settings", "group settings", "scene settings", "shots", "colours", "transitions", "rules", "values"]
+
+/// The list on the left or right that is there now.
+priv fn list_on(scene: ui.Scene<Msg>, side: u64) -> ui.Id {
+    if side == 0 { return ui.key("root").child("left").child("library") }
+    let right = ui.key("root").child("right")
+    for name in RIGHT_LISTS { if scene.rect_of(right.child(name)) is .Some(_) { return right.child(name) } }
+    right
+}
+
+/// Looks how long both lists turned out and how far they are scrolled, for the bars of the next frame.
+pub fn Desk.measure_lists(mut d: Desk, scene: ui.Scene<Msg>) {
+    for side in 0u64..2 {
+        let id = list_on(scene, side)
+        d.lists[side] = if scene.rect_of(id) is .Some(room) && scene.rect_of(id.child("inside")) is .Some(all) && all.h > room.h + 1.0 {
+            let most = all.h - room.h
+            ListPlace { top: room.y - TOP, room: room.h, most, at: std.f32.clamp(scene.scroll_of(id), 0.0, most) }
+        } else { ListPlace {} }
+    }
+}
+
+/// Scrolls a list to where its bar was dragged.
+priv fn move_list(mut d: Desk, mut scene: ui.Scene<Msg>) {
+    let .Some((side, to)) = d.errands.scroll else { return }
+    d.errands.scroll = .None
+    let id = list_on(scene, side)
+    let _ = scene.eph.scroll_by(id, to - scene.scroll_of(id), d.lists[side].most, std.perf.now_ns())
+}
+
+/// The strip right of a list, with a bar while there is more than fits.
+priv fn draw_scrollbar(d: Desk, side: u64, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let p = d.lists[side]
+    v.col(if side == 0 { "left bar" } else { "right bar" }, ui.Box { w: .Fixed { pt: BAR_W }, h: .Fill }) { mut v =>
+        if p.most <= 0.0 || p.room < 40.0 { return }
+        let thumb = std.f32.max(p.room * p.room / (p.room + p.most), 28.0)
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+        let look = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.border, t.text, 0.35)), radius: 2.0 })
+        v.spacer("above", .Fill, .Fixed { pt: p.top })
+        v.stack("track", ui.Box { w: .Fill, h: .Fixed { pt: p.room } }) { mut v =>
+            v.button_box("grab", "", .Fill, .Fill, clear, .ScrollList { side, to: p.at })
+            v.describe_click_label(if side == 0 { "Scroll the nodes" } else { "Scroll the settings" })
+            v.on_drag { ev => if ev.kind is .Cancel { .None } else { .Some(.ScrollList { side, to: std.f32.clamp((ev.y - ev.rect.y - thumb * 0.5) / std.f32.max(p.room - thumb, 1.0), 0.0, 1.0) * p.most }) } }
+            v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                v.decorative()
+                v.spacer("before", .Fill, .Fixed { pt: (p.room - thumb) * p.at / p.most })
+                v.rect("thumb", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: thumb }, style: look })
+            }
+        }
+    }
+}
+
+/// What the search finds: nodes by their name first, then by their group or what they say they do. Reusable ones
+/// come with `true`.
+pub fn Desk.found(d: Desk, text: str) -> Vec<(str, bool)> {
+    let wanted = text.trim().lower()
+    let all: Vec<(str, bool)> = []
+    for pass in 0u64..3 {
+        for name in d.folders { if rank_of(label(name).lower(), "", wanted) == .Some(pass) { all.push((name.clone(), false)) } }
+        for s in d.saved { if rank_of(s.name.lower(), "", wanted) == .Some(pass) { all.push((s.name.clone(), true)) } }
+        for k in d.kinds { if !(k.job is .Custom { .. }) && rank_of(label(k.name).lower(), "${k.group} ${k.about}".lower(), wanted) == .Some(pass) { all.push((k.name.clone(), false)) } }
+    }
+    all
+}
+
+/// 0 when the name begins with what is wanted, 1 when it has all of its words, 2 when the rest has them.
+priv fn rank_of(name: str, more: str, wanted: str) -> Option<u64> {
+    if name.starts_with(wanted) { return .Some(0) }
+    let words = [w.clone() for w in wanted.split(" ") if !w.is_empty()]
+    if words.all({ w => name.contains(w) }) { return .Some(1) }
+    if words.all({ w => name.contains(w) || more.contains(w) }) { .Some(2) } else { .None }
+}
+
 priv fn draw_library(d: Desk, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
-    v.scroll("library", ui.Box { h: .Fill, gap: 3.0 }) { mut v =>
+    v.row("search", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        let look = field_style(mut v, false)
+        v.field("search nodes", "Search nodes", d.search, .{ style: look }) { move text => .Search { text: move text } }
+        if !d.search.is_empty() { ui.kit.button(mut v, "clear", "Clear", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Search { text: "" }) }
+    }
+    if !d.search.trim().is_empty() {
+        let found = d.found(d.search)
+        scrolled(mut v, "library", 3.0) { mut v =>
+            if found.is_empty() { note(mut v, "nothing", "No node is called that", t.muted) }
+            for f in found { if f.1 { draw_saved(mut v, f.0) } else { draw_entry(mut v, f.0, folder_state(d, f.0)) } }
+        }
+        return
+    }
+    scrolled(mut v, "library", 3.0) { mut v =>
         v.row("yours", ui.Box { align: .Center }) { mut v =>
             ui.kit.section_heading(mut v, "title", "Yours", .Dark)
             v.space()
             ui.kit.button(mut v, "reload", "Reload", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Reload)
         }
         for name in d.folders {
-            let state = if d.building.contains(name) { "building" } else if setting_in(d.failures, name) is .Some(_) { "broken" } else { "" }
-            draw_entry(mut v, name, state)
+            draw_entry(mut v, name, folder_state(d, name))
         }
         if d.folders.is_empty() { note(mut v, "none", "Nothing in nodes/ yet", t.muted) }
         if !d.saved.is_empty() {
@@ -195,6 +292,9 @@ priv fn draw_saved(mut v: ui.View<Msg>, name: str) {
     let row = entry_style(mut v, false)
     v.button_box("saved $name", name, .Fill, .Fixed { pt: 25.0 }, row, .AddSaved { name: name.clone() })
 }
+
+/// What is the matter with a node from `nodes/`, or nothing.
+priv fn folder_state(d: Desk, name: str) -> str { if d.building.contains(name) { "building" } else if setting_in(d.failures, name) is .Some(_) { "broken" } else { "" } }
 
 /// A kind of node in the list; a click adds one.
 priv fn draw_entry(mut v: ui.View<Msg>, name: str, state: str) {
@@ -407,7 +507,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         ui.kit.button(mut v, "copy", "Duplicate", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Duplicate)
         ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Delete)
     }
-    v.scroll("settings", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+    scrolled(mut v, "settings", 10.0) { mut v =>
         let trouble = d.trouble_with(n.id)
         if !trouble.is_empty() {
             let card = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.surface, red(), 0.10)), radius: 8.0, pad: ui.Insets.all(10.0) })
@@ -826,7 +926,7 @@ priv fn draw_group(d: Desk, g: Group, mut v: ui.View<Msg>) {
         ui.kit.button(mut v, "unfold", "Ungroup", ghost, .Dark, .Unfold)
         ui.kit.button(mut v, "delete", "Delete", ghost, .Dark, .Delete)
     }
-    v.scroll("group settings", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+    scrolled(mut v, "group settings", 10.0) { mut v =>
         let look = field_style(mut v, false)
         v.field("group ${g.id}", "Name of the group", g.name, .{ style: look }) { move text => .NameGroup { text: move text } }
         draw_link(d, g, mut v)
@@ -913,7 +1013,7 @@ priv fn draw_scene(d: Desk, mut v: ui.View<Msg>) {
         ui.kit.button(mut v, "right", "Right", ui.kit.ButtonStyle { disabled: i == last, ..ghost }, .Dark, .ShiftScene { right: true })
         ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { disabled: last == 0, ..ghost }, .Dark, .CloseScene)
     }
-    v.scroll("scene settings", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+    scrolled(mut v, "scene settings", 10.0) { mut v =>
         let look = field_style(mut v, false)
         v.field("scene ${s.id}", "Name of the scene", s.name, .{ style: look }) { move text => .NameScene { text: move text } }
         let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
@@ -951,7 +1051,7 @@ priv fn draw_snapshots(d: Desk, mut v: ui.View<Msg>) {
         v.space()
         violet_button(mut v, "take", "+ Take one", false, .TakeSnapshot)
     }
-    v.scroll("shots", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+    scrolled(mut v, "shots", 10.0) { mut v =>
         note(mut v, "about", "Keeps every knob of this scene as it is now, to go back to later", t.muted)
         let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
         let bold = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
@@ -1026,7 +1126,7 @@ priv fn draw_palette(d: Desk, mut v: ui.View<Msg>) {
         v.space()
         violet_button(mut v, "on", if p.on { "On" } else { "Off" }, p.on, .PaletteOn)
     }
-    v.scroll("colours", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+    scrolled(mut v, "colours", 10.0) { mut v =>
         note(mut v, "about", "Every node in every scene takes its colour from these five", t.muted)
         v.row("inks", ui.Box { gap: 6.0 }) { mut v =>
             for i in 0..INKS {
@@ -1098,7 +1198,7 @@ priv fn draw_transition(d: Desk, mut v: ui.View<Msg>) {
     let now = d.graph.transition
     let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     v.text("transition", "Transition", title)
-    v.scroll("transitions", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+    scrolled(mut v, "transitions", 10.0) { mut v =>
         note(mut v, "about", "Every scene of the project comes in this way", t.muted)
         v.col("styles", ui.Box { gap: 6.0 }) { mut v =>
             for row in 0..(STYLES.len + 2) / 3 {
@@ -1142,7 +1242,7 @@ priv fn draw_rules(d: Desk, mut v: ui.View<Msg>) {
         v.space()
         violet_button(mut v, "on", if d.graph.auto { "On" } else { "Off" }, d.graph.auto, .Auto)
     }
-    v.scroll("rules", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+    scrolled(mut v, "rules", 10.0) { mut v =>
         note(mut v, "about", "Changes the scene when a formula rises over half. Add one:", t.muted)
         v.row("add", ui.Box { gap: 6.0 }) { mut v => for i in 0..RULES.len { chip(mut v, RULES[i].0, RULES[i].0, false, THIRD, .AddRule { formula: RULES[i].1.clone() }) } }
         let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
@@ -1192,7 +1292,7 @@ priv fn draw_shared(d: Desk, mut v: ui.View<Msg>) {
         v.space()
         violet_button(mut v, "add", "+ Add", false, .AddShared)
     }
-    v.scroll("values", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+    scrolled(mut v, "values", 10.0) { mut v =>
         note(mut v, "about", "Type the name in the formula of any knob, in any scene", t.muted)
         let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
         for i in 0..d.graph.shared.len() {

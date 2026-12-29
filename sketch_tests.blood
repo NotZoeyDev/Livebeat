@@ -62,6 +62,23 @@ test "a drawn line draws itself on as one, stroke after stroke, without asking f
     }
 }
 
+test "a double click on a drawn line opens the large pad, and on other nodes does not" {
+    let d = Desk.new(Settings {}, Graph {}, "graph.json")
+    let (pen, other) = (d.graph.add("drawn line", 100.0, 20.0), d.graph.add("shape", 400.0, 20.0))
+    for twice in [false, true] {
+        d.act(.Press { x: 430.0, y: 30.0, twice })
+        d.act(.Release { x: 430.0, y: 30.0 })
+    }
+    assert d.selected == [other] && d.large_sketch() is .None
+    d.act(.Press { x: 130.0, y: 30.0 })
+    d.act(.Release { x: 130.0, y: 30.0 })
+    assert d.large_sketch() is .None
+    d.act(.Press { x: 130.0, y: 30.0, twice: true })
+    assert d.selected == [pen] && d.large_sketch() is .Some(_) && d.grab is .Nothing && d.stroke.is_empty()
+    d.act(.SketchLarge)
+    assert d.large_sketch() is .None
+}
+
 test "the mouse draws strokes, the first in place of the example, and each is one undo" {
     let d = Desk.new(Settings {}, Graph {}, "graph.json")
     let id = d.graph.add("drawn line", 0.0, 0.0)

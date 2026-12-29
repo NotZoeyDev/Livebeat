@@ -259,7 +259,7 @@ test "a double click opens a group" {
     let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
     let shell = ui.FakeShell {}
     // The canvas starts at the first scene's left edge, under the row of scenes.
-    let (x, y) = (LEFT + 2.0 * GAP + 300.0, TOP + STRIP + 32.0)
+    let (x, y) = (LEFT + GAP + BAR_W + 300.0, TOP + STRIP + 32.0)
     for _ in 0u64..2 {
         let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
         scene.input_with(mut d, .Down { x, y }, draw_desk, on_message)

@@ -143,7 +143,7 @@ A project remembers a font by its name or file, so take it along to other comput
 
 ### Drawn line
 
-Hold the mouse down on the pad and draw; the pad is the whole picture. **Draw large** puts it in place of the canvas, for finer lines. Each time you hold down makes another stroke. End one where it began, and it closes.
+Hold the mouse down on the pad and draw; the pad is the whole picture. **Draw large**, or a double click on the node, puts it in place of the canvas, for finer lines. **Done** or Escape brings the canvas back. Each time you hold down makes another stroke. End one where it began, and it closes.
 
 **Smooth** rounds the line, **Straight** makes corners. **Spread** runs the colours along it.
 

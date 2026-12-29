@@ -261,7 +261,7 @@ test "real mouse, wheel and key events reach the canvas" {
     let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
-    let (left, top) = (LEFT + 2.0 * GAP, TOP + STRIP)
+    let (left, top) = (LEFT + GAP + BAR_W, TOP + STRIP)
     let (a, b) = (d.dot(1, "kick", false) ?? (0.0, 0.0), d.dot(2, "size", true) ?? (0.0, 0.0))
     drag_by_mouse(mut scene, mut d, mut shell, (left + a.0, top + a.1), (left + b.0, top + b.1))
     assert d.graph.cable_into(2, "size") == .Some(Cable { from: 1, output: "kick", to: 2, input: "size" })
@@ -316,6 +316,69 @@ test "the whole window lays out without faults whatever is selected" {
     }
 }
 
+test "any tab can be closed, an empty one at once, and the canvas stays where it is" {
+    let d = Desk.new(Settings {}, Graph.starter(), "graph.json")
+    let first = d.graph.scene
+    let (empty, full) = (d.graph.add_scene("Empty"), d.graph.copy_scene(first, "Full"))
+    d.act(.CloseTab { scene: empty })
+    assert d.graph.scene_at(empty) is .None && d.errands.close_scene is .None && d.graph.scene == first && d.live == first && !d.errands.show
+    // One with something in it asks first.
+    d.act(.CloseTab { scene: full })
+    assert d.graph.scene_at(full) is .Some(_) && d.errands.close_scene == .Some(full)
+    d.act(.RemoveTab { scene: full })
+    assert d.graph.scenes.len() == 1 && !(d.graph.nodes.any { n => n.scene == full }) && d.graph.scene == first
+    d.act(.Undo)
+    assert d.graph.scene_at(full) is .Some(_)
+    // The last one stays, and one that is gone does nothing.
+    d.act(.RemoveTab { scene: full })
+    d.act(.CloseTab { scene: first })
+    d.act(.CloseTab { scene: 999 })
+    d.act(.RemoveTab { scene: first })
+    assert d.graph.scenes.len() == 1
+    // While another scene is prepared on the canvas, closing the one on screen moves the show on.
+    let other = d.graph.add_scene("Other")
+    d.graph.scene = other
+    d.cueing = true
+    d.act(.RemoveTab { scene: first })
+    assert d.live == other && d.graph.scene == other && d.errands.show
+}
+
+test "both lists get a bar when they are too long, and none when they fit" {
+    let d = Desk.new(Settings {}, Graph.starter(), "graph.json")
+    let scene = ui.Scene.open<Msg>(1024, 1080.0, 700.0)
+    let shell = ui.FakeShell {}
+    for step in 0u64..5 {
+        if step == 1 { d.act(.Search { text: "blur" }) }
+        if step == 2 { d.act(.Search { text: "" }); d.select([d.graph.nodes[2].id]) }
+        if step == 3 { d.act(.ScrollList { side: 0, to: 1.0e6 }) }
+        if step == 4 { d.act(.ScrollList { side: 1, to: 50.0 }) }
+        for _ in 0u64..3 {
+            scene.invalidate()
+            let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+            move_list(mut d, mut scene)
+            d.measure_lists(scene)
+        }
+        let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+        if findings.len() > 0 { provide { std.sys.SystemStdio } { for f in findings { std.sys.Stdio.eprintln("$step: ${f.detail} ${f.rect.x} ${f.rect.y} ${f.rect.w} ${f.rect.h} ${f.measured}") } } }
+        assert findings.is_empty()
+        let (left, right) = (d.lists[0], d.lists[1])
+        assert (left.most > 0.0) == (step != 1) && (step != 2 || right.most > 0.0)
+        if step == 3 { assert left.at == left.most }
+        if step == 4 { assert right.at == 50.0 }
+    }
+}
+
+test "the search finds nodes by name first, then by what they do" {
+    let d = Desk.new(Settings {}, Graph {}, "graph.json")
+    d.folders = ["neon_rings"]
+    assert d.found("Drawn")[0].0 == "drawn line" && d.found(" 3d ")[0].0 == "3d shape" && d.found("neon")[0].0 == "neon_rings"
+    let draw = d.found("draw")
+    assert draw[0].0 == "drawn line" && draw[1].0 == "draw on" && draw.len() > 5
+    assert d.found("path follow")[0].0 == "follow path" && d.found("numbers").len() > 5 && d.found("zebra").is_empty()
+    // Each once.
+    for i in 0..draw.len() { for j in 0..i { assert draw[i].0 != draw[j].0 } }
+}
+
 test "a canvas has room for its share of cables, however long and bent they are" {
     let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 8192.0, 8192.0), 0)
     for i in 0..CABLES_EACH { cable_line(mut c, (4000.0, i.to_f32() * 9.0), (0.0, 4000.0), ZOOM_MAX, violet()) }
@@ -366,8 +429,8 @@ test "a resize moves everything at once, without drawing anew" {
         assert kind is .Relayout
         let root = ui.key("root")
         let (canvas, right) = (scene.rect_of(root.child("middle").child("canvas")) ?? ui.Rect.zero(), scene.rect_of(root.child("right")) ?? ui.Rect.zero())
-        assert (canvas.w - (w - LEFT - RIGHT - 4.0 * GAP)).abs() < 1.0 && (canvas.h - (h - TOP - STRIP - GAP)).abs() < 1.0
-        assert (right.x + right.w - (w - GAP)).abs() < 1.0
+        assert (canvas.w - (w - LEFT - RIGHT - 2.0 * GAP - 2.0 * BAR_W)).abs() < 1.0 && (canvas.h - (h - TOP - STRIP - GAP)).abs() < 1.0
+        assert (right.x + right.w - (w - BAR_W)).abs() < 1.0
     }
 }
 
@@ -660,15 +723,15 @@ test "the pointer is a hand over buttons and nodes, a beam over text fields and 
 test "a new scene closes at once, one with something in it only after a question" {
     let d = desk_with(["shape"])
     d.act(.CloseScene)
-    assert d.graph.scenes.len() == 1 && !d.errands.close_scene
+    assert d.graph.scenes.len() == 1 && d.errands.close_scene is .None
     d.act(.AddScene { copy: false })
     d.act(.CloseScene)
-    assert d.graph.scenes.len() == 1 && !d.errands.close_scene
+    assert d.graph.scenes.len() == 1 && d.errands.close_scene is .None
     d.act(.Undo)
     assert d.graph.scenes.len() == 2
     d.act(.ShowPlace { place: 0 })
     d.act(.CloseScene)
-    assert d.graph.scenes.len() == 2 && d.errands.close_scene
+    assert d.graph.scenes.len() == 2 && d.errands.close_scene is .Some(_)
 }
 
 test "the output's size and rate are picked from lists that close each other, and are remembered" {
@@ -779,7 +842,7 @@ test "many scenes scroll by wheel, bar and key without faults, also in the small
     for (w, h) in [(1480.0f32, 860.0f32), (1080.0, 700.0)] {
         let scene = ui.Scene.open<Msg>(2048, w, h)
         let shell = ui.FakeShell {}
-        let left = LEFT + 2.0 * GAP
+        let left = LEFT + GAP + BAR_W
         d.act(.ShowPlace { place: 0 })
         for step in 0u64..5 {
             // A little at a time, so tabs are cut on both sides.

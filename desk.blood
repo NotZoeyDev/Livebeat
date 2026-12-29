@@ -11,6 +11,10 @@ pub struct WindowError {}
 
 pub enum Msg {
     ToggleInputs
+    /// What the list of nodes shows only.
+    Search { text: str }
+    /// Scrolls the list on the left, 0, or the right, 1.
+    ScrollList { side: u64, to: f32 }
     /// Keeps all knobs of the scene on the canvas as they are now.
     TakeSnapshot
     /// Glides to a snapshot.
@@ -149,6 +153,9 @@ pub enum Msg {
     /// These change the scene on the canvas. The first asks before it removes one with something in it.
     CloseScene
     RemoveScene
+    /// The same for any scene, wherever the canvas is.
+    CloseTab { scene: u64 }
+    RemoveTab { scene: u64 }
     NameScene { text: str }
     ShiftScene { right: bool }
     LearnScene
@@ -210,6 +217,11 @@ pub enum Ask { Nothing, New, Open, SaveAs }
 /// What waits for a MIDI or OSC control to move.
 @derive(Eq)
 pub enum Learner { Knob { node: u64, knob: str }, Scene { scene: u64 }, Shared { id: u64 }, Snapshot { id: u64 }, Morph { scene: u64 } }
+
+/// A list that is longer than its room: how far below the top it starts, how high the room is, how much more there
+/// is, and how far it is scrolled. Without more there is no bar.
+@derive(Copy, Show)
+pub struct ListPlace { pub top: f32 = 0.0, pub room: f32 = 0.0, pub most: f32 = 0.0, pub at: f32 = 0.0 }
 
 /// Where the canvas was in a scene or a group in it.
 @derive(Copy)
@@ -314,6 +326,9 @@ pub struct Desk {
     pub own: Vec<OwnPalette> = []
     pub own_picked: Option<u64> = .None
     pub own_problem: str = ""
+    /// What the list of nodes is searched for, and how the lists on both sides are scrolled.
+    pub search: str = ""
+    pub lists: [ListPlace; 2] = [ListPlace {}; 2]
     pub midi: Vec<str> = []
     /// Whether the output's own window is open.
     pub screen: bool = false
@@ -349,7 +364,7 @@ pub struct Desk {
     priv counted_at: u64 = 0
 }
 
-pub struct Errands { pub open: Option<str> = .None, pub menu: bool = false, pub close_scene: bool = false, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
+pub struct Errands { pub open: Option<str> = .None, pub menu: bool = false, pub close_scene: Option<u64> = .None, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub scroll: Option<(u64, f32)> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
 
 pub fn Desk.new(move settings: Settings, move graph: Graph, project: str) -> Desk {
     let live = graph.scene
@@ -385,10 +400,11 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         d.errands.ask = .Nothing
         let _ = d.ask_for(ask)
     }
-    if d.errands.close_scene {
-        d.errands.close_scene = false
-        let name = d.graph.scene_name(d.graph.scene)
-        if Host.ask("Delete the scene \"$name\"?", "Everything on its canvas goes with it. Undo brings it back.", "Delete", "") == 1 { d.act(.RemoveScene) }
+    if d.errands.close_scene is .Some(scene) {
+        d.errands.close_scene = .None
+        let name = d.graph.scene_name(scene)
+        let more = if scene == d.live { "It is on screen now. " } else { "" }
+        if Host.ask("Delete the scene \"$name\"?", "${more}Everything on its canvas goes with it. Undo brings it back.", "Delete", "") == 1 { d.act(.RemoveTab { scene }) }
     }
     if d.errands.open is .Some(wanted) {
         let path = wanted.clone()
@@ -927,6 +943,12 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         .Seek { share } => { if d.only() is .Some(id) { d.errands.seek = .Some((id, share)) } }
         .Press { x, y, more, twice } => {
             if twice && d.hit(x, y) is .Body { id, .. } && d.graph.group_at(id) is .Some(_) { return d.open_group(id) }
+            if twice && d.hit(x, y) is .Body { id, .. } && d.graph.at(id) is .Some(i) && d.graph.nodes[i].kind == "drawn line" {
+                d.select([id])
+                d.grab = .Nothing
+                d.sketch_large = true
+                return
+            }
             d.press(x, y, more)
         }
         .Pan { x, y } => d.grab = .Canvas { x: x - d.pan_x, y: y - d.pan_y }
@@ -1020,18 +1042,29 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
                 let _ = d.graph.add("output", 712.0, 16.0)
             }
         }
-        .CloseScene => {
-            if d.graph.scenes.len() == 1 { return }
+        .CloseScene => d.answer(.CloseTab { scene: d.graph.scene })
+        .CloseTab { scene } => {
+            if d.graph.scenes.len() == 1 || d.graph.scene_at(scene) is .None { return }
             // A new scene comes with these two.
-            let here = d.graph.scene
-            if d.graph.nodes.any({ n => n.scene == here && n.kind != AUDIO_IN && n.kind != "output" }) { d.errands.close_scene = true } else { d.answer(.RemoveScene) }
+            if d.graph.nodes.any({ n => n.scene == scene && n.kind != AUDIO_IN && n.kind != "output" }) { d.errands.close_scene = .Some(scene) } else { d.answer(.RemoveTab { scene }) }
         }
-        .RemoveScene => {
+        .RemoveScene => d.answer(.RemoveTab { scene: d.graph.scene })
+        .RemoveTab { scene } => {
+            let .Some(at) = d.graph.scene_at(scene) else { return }
             if d.graph.scenes.len() == 1 { return }
-            let old = d.graph.scene
-            d.graph.remove_scene(old)
-            let next = if old == d.live { d.graph.scene } else { d.live }
-            d.graph.scene = old
+            let here = d.graph.scene
+            d.graph.remove_scene(scene)
+            if scene != here {
+                // The canvas stays where it is; only the show may have to move on.
+                d.views.retain { w => w.scene != scene }
+                if scene == d.live {
+                    d.live = d.graph.scenes[std.num.min<u64>(at, d.graph.scenes.len() - 1)].id
+                    d.errands.show = true
+                }
+                return d.changed("")
+            }
+            let next = if scene == d.live { d.graph.scene } else { d.live }
+            d.graph.scene = scene
             d.leave_removed(next)
             d.changed("")
         }
@@ -1194,6 +1227,8 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
                 d.changed("")
             }
         }
+        .Search { text } => d.search = text.replace("\n", " ")
+        .ScrollList { side, to } => d.errands.scroll = .Some((side, to))
         .TakeSnapshot => {
             if d.graph.snapshots.len() >= MOST_SNAPSHOTS { d.notice = "A project holds $MOST_SNAPSHOTS snapshots"; return }
             let _ = d.graph.take_snapshot(d.graph.scene, "")
@@ -1751,6 +1786,8 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
                 d.act(move msg)
                 move cmds
             }
+            move_list(mut desk, mut scene)
+            desk.measure_lists(scene)
             show_look(mut window, pointer_look(desk, scene))
             let (off, on) = desk.menu_state(is_typing(scene))
             Host.menu_state(off, on)
@@ -1764,7 +1801,7 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
             else if menu_key(item) is .Some((key, mods)) { let _ = window.post_event(ui.engine.EV_KEY, mods, key, 0) }
             else if desk.menu_message(item) is .Some(msg) { desk.act(msg) }
             if Host.take_pinch(mut pinch) == 1 {
-                let (x, y) = (pinch[1] - LEFT - 2.0 * GAP, pinch[2] - TOP - STRIP)
+                let (x, y) = (pinch[1] - LEFT - GAP - BAR_W, pinch[2] - TOP - STRIP)
                 if x > 0.0 && y > 0.0 { desk.act(.Zoom { by: pinch[0], x, y }) }
             }
             if !open && (!window.is_open() || desk.may_quit()) { Renderer.request_stop() }
