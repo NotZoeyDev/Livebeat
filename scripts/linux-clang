@@ -1,0 +1,8 @@
+#!/bin/sh
+# The C compiler Blood has to use on Linux: BLOOD_CC="$PWD/scripts/linux-clang" blood build ...
+# Blood's own `ui` package draws with wgpu-native. The library is in native/vendor; its headers have to be in the system's
+# own folders, as Blood lets a package read no others: see docs/building.md.
+# Where the headers of the system's libraries are differs from one Linux to the next, so pkg-config says that.
+vendor=$(cd "$(dirname "$0")/../native/vendor" && pwd) || exit 1
+exec "${LIVEBEAT_CLANG:-clang}" -DUI_LINUX_HAS_WGPU=1 -L"$vendor/lib" -Wno-unused-command-line-argument \
+  $(pkg-config --cflags libpipewire-0.3 freetype2 harfbuzz dbus-1) "$@"

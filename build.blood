@@ -21,16 +21,20 @@ pub fn node_folders() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError }
 }
 
 /// The folder a packed app works in, with its nodes, projects and settings: the one the program is in or, for
-/// `Livebeat.app`, one in Application Support, because an update replaces the whole app. Empty for one built in
-/// the project folder.
+/// `Livebeat.app` and an AppImage, one in the user's own, because an update replaces the whole app. Empty for one built
+/// in the project folder.
 pub fn packed_folder() -> str needs { Renderer, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let program = program_path()
     let folder = program[0..(program.rfind("/") ?? 0)].clone()
     if folder.is_empty() { return "" }
     if std.sys.Fs.exists("$folder/stage/stage.blood")? { return folder }
-    if !folder.ends_with(".app/Contents/MacOS") { return "" }
-    let resources = "${folder[0..folder.rfind("/") ?? 0]}/Resources"
-    let home = "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Livebeat"
+    let user = std.sys.Env.var("HOME") ?? ""
+    let above = folder[0..folder.rfind("/") ?? 0].clone()
+    let (resources, home) = if ON_LINUX && folder.ends_with("/usr/bin") {
+        let data = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+        ("$above/share/livebeat", "${if data.starts_with("/") { data } else { "$user/.local/share" }}/livebeat")
+    } else { ("$above/Resources", "$user/Library/Application Support/Livebeat") }
+    if !folder.ends_with(".app/Contents/MacOS") && !(ON_LINUX && std.sys.Fs.exists("$resources/build-id")?) { return "" }
     unpack("$resources/folder", home, std.sys.Fs.read_text("$resources/build-id") ?? "")?
     home
 }

@@ -3,6 +3,7 @@
 Livebeat listens to music and turns it into a moving picture. You decide what that picture is by placing **nodes** and joining them with **cables**. No code needed.
 
 - [Setting up a Mac](#setting-up-a-mac)
+- [Setting up Linux](#setting-up-linux)
 - [Your first show](#your-first-show)
 - [The window](#the-window)
 - [Nodes and cables](#nodes-and-cables)
@@ -21,7 +22,7 @@ On a Mac, press Command where this guide says Ctrl.
 
 ## Setting up a Mac
 
-On Windows you can skip this. A Mac needs three things once.
+On Windows and Linux you can skip this. A Mac needs three things once.
 
 ### Open it the first time
 
@@ -51,9 +52,30 @@ macOS calls every sound input a microphone, BlackHole too. Click **Allow** when 
 
 If you said no, switch Livebeat on in **System Settings > Privacy & Security**, under **Microphone** or **Camera**, and start it again.
 
+## Setting up Linux
+
+The AppImage is the whole app in one file. Allow it to run, then open it:
+
+```sh
+chmod +x Livebeat-*-x86_64.AppImage
+./Livebeat-*-x86_64.AppImage
+```
+
+It needs:
+
+- a system about as new as Ubuntu 24.04, Debian 13 or Fedora 40, on a processor from 2013 or later
+- **PipeWire** with WirePlumber, which is where sound, cameras and other apps' pictures come from. Most desktops have it already
+- a graphics driver with **Vulkan 1.3**. On Debian and Ubuntu that is `mesa-vulkan-drivers` for AMD and Intel, or NVIDIA's own driver
+
+If it says that FUSE is missing, start it with `--appimage-extract-and-run` behind its name.
+
+There is nothing to set up for sound: Livebeat hears what your PC plays. To listen to something else, pick it under **Listening to**. Each output is there too, marked **(what it plays)**.
+
+Wayland shows the right icon only for apps in the menu. To put Livebeat there, use a tool such as Gear Lever or AppImageLauncher.
+
 ## Your first show
 
-1. **Play some music.** On Windows, Livebeat hears what your PC plays. On a Mac, [set up BlackHole](#let-it-hear-your-music) first. What it listens to is under **Listening to**, top left. The meters on the right should move.
+1. **Play some music.** On Windows and Linux, Livebeat hears what your PC plays. On a Mac, [set up BlackHole](#let-it-hear-your-music) first. What it listens to is under **Listening to**, top left. The meters on the right should move.
 2. **Start fresh** with **File > New Project** and give it a name. You get two nodes: **Audio in**, which is the music, and **Output**, which is the picture.
 3. **Add a shape:** scroll the list on the left to **Draw** and click **Shape**. Drag it by its name to where you want it.
 4. **Connect it:** drag from the purple **Drawing** dot of the Shape to the **Drawing** dot of the Output. The shape shows up in the picture.
@@ -77,7 +99,7 @@ That is all there is to it: something that draws, effects behind each other, and
 6. **The meters.** How loud the music is, how fast, and what is happening in it. If these do not move, Livebeat hears nothing.
 7. **The settings** of what you selected. With nothing selected, they are about the scene and the project.
 
-The pictures here are from Windows. On a Mac, the File, Edit, Scenes and View menus are in the menu bar at the top of the screen.
+The pictures here are from Windows. On a Mac, the File, Edit, Scenes and View menus are in the menu bar at the top of the screen. On Linux they are at the top of the window, with the recent projects right in the File menu.
 
 ### Finding your way on the canvas
 
@@ -171,7 +193,7 @@ When the canvas gets full, select some nodes and press **Ctrl+G**. They become o
 
 If your own screen goes black on a Mac when you do this, turn on **Displays have separate Spaces** in **System Settings > Desktop & Dock**, then log out and in again.
 
-**In OBS or other visuals software:** Livebeat always sends its picture as **Visuals**, through Spout on Windows and Syphon on a Mac. OBS needs a plugin for Spout. On a Mac it needs none: add a **Syphon Client** source and choose **Visuals**. Livebeat can receive as well, with the **Spout in** or **Syphon in** node.
+**In OBS or other visuals software:** Livebeat always sends its picture as **Visuals**, through Spout on Windows, Syphon on a Mac and PipeWire on Linux. OBS needs a plugin for Spout. On a Mac it needs none: add a **Syphon Client** source and choose **Visuals**. On Linux it needs none either: add a **Video Capture Device (PipeWire)** source, choose **Visuals** and then a **Video Format**, any of them. After another size or frame rate in Livebeat, choose the format again. Livebeat looks like a camera there, so browsers and video calls that use PipeWire for cameras can show it too. Livebeat can receive as well, with the **Spout in**, **Syphon in** or **PipeWire in** node.
 
 **Size and speed:** pick them under **Output** on the left. 1920 x 1080 at 60 FPS suits most screens. If frames are missed, choose a smaller size, or lower **Resolution** on Shader nodes.
 
@@ -201,6 +223,7 @@ Projects only remember where your pictures, videos, shaders and models are. If y
 |---|---|
 | **Windows** | `projects`, in the folder Livebeat is in. Installed, that is `%LOCALAPPDATA%\Programs\Livebeat` |
 | **Mac** | `~/Library/Application Support/Livebeat/projects` |
+| **Linux** | `~/.local/share/livebeat/projects` |
 
 Reusable nodes are in `groups`, right beside it.
 
@@ -223,7 +246,8 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 | Ctrl+=, Ctrl+-, Ctrl+0 | Zoom in, zoom out, show everything |
 | Ctrl+N, Ctrl+O | New project, open a project |
 | Ctrl+S, Ctrl+Shift+S | Save, save as |
-| F11 (Windows), Control+Command+F (Mac) | Full screen |
+| F11 (Windows, Linux), Control+Command+F (Mac) | Full screen |
+| Ctrl+Q (Linux) | Quit |
 | Shift+Command+W (Mac) | Close the window, because Command+W deletes the scene |
 
 ## When something is wrong
@@ -235,6 +259,10 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 - Livebeat is on in **System Settings > Privacy & Security > Microphone**. Start it again after you change this.
 
 **The camera stays black on a Mac.** Click the Camera node to see why. Livebeat has to be on in **System Settings > Privacy & Security > Camera**, and another app may be holding the camera.
+
+**On Linux it says that PipeWire does not answer.** `systemctl --user status pipewire wireplumber` tells whether both run. If sound works in other apps without them, your system uses PulseAudio or JACK alone, which Livebeat cannot hear.
+
+**On Linux it does not start, or says that no card has a driver for Vulkan 1.3.** Install the Vulkan driver of your graphics card. `vulkaninfo --summary` lists what there is.
 
 **It says "No beat yet".** It needs a few seconds of music with a clear beat.
 

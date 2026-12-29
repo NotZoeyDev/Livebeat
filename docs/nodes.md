@@ -62,12 +62,14 @@ These make or change numbers between Audio in and a knob.
 | **Image folder** | The pictures of a folder one after another, by beats, seconds or hits |
 | **Video** | A video that repeats, without its sound. It can run at its own speed or be locked to a number of beats |
 | **Camera** | What a camera sees. It stays on as long as the project has this node |
-| **Spout in** (Windows), **Syphon in** (Mac) | The live picture of another app |
+| **Spout in** (Windows), **Syphon in** (Mac), **PipeWire in** (Linux) | The live picture of another app |
 | **Shader** | A GLSL picture from Shadertoy or GLSL Sandbox, from a file. Lower **Resolution** when it is too heavy |
 
 Shaders can hear the music: `iChannel0` holds the spectrum and the waveform, as on Shadertoy. Cable a drawing in, and it holds that instead.
 
-Videos play in the formats your system knows. On a Mac that includes ProRes, on Windows it does not.
+Videos play in the formats your system knows. On a Mac that includes ProRes, on Windows it does not. On Linux, Livebeat brings its own decoders: H.264, HEVC, VP9, AV1, ProRes, DNxHD, HAP and most others. They run on the processor, so prefer 1080p over 4K there.
+
+Pictures can be PNG, JPEG, WebP, GIF, BMP or TIFF. HEIC photos from iPhones open on a Mac and on Windows, but not on Linux.
 
 On a Mac, the camera needs [your permission](guide.md#allow-the-microphone-and-the-camera).
 
@@ -152,7 +154,7 @@ Effects take a drawing in and give a changed one out. Put several behind each ot
 
 ## Output
 
-**Output** sends the picture to the preview, its own window, and Spout or Syphon. Every scene has one. Its **Brightness** is handy for fading to black by hand.
+**Output** sends the picture to the preview, its own window, and Spout, Syphon or PipeWire. Every scene has one. Its **Brightness** is handy for fading to black by hand.
 
 ## Formulas
 

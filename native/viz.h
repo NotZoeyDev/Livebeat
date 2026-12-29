@@ -1,5 +1,5 @@
-// C ABI between Blood and the native layer: the files beside this one on macOS, those in win/ on Windows.
-// One output per process. Where this says Syphon, Windows has Spout.
+// C ABI between Blood and the native layer: the files in mac/, those in win/ on Windows and those in linux/ on Linux.
+// One output per process. Where this says Syphon, Windows has Spout and Linux PipeWire.
 //
 // Threads: `viz_pump` belongs to the main thread (Syphon discovery arrives on its run loop).
 // `viz_clock_start`, `viz_clock_wait` and `viz_render` belong to one render thread.
@@ -184,8 +184,9 @@ uint64_t viz_snapshot(const uint8_t *path, size_t path_len, uint32_t width);
 // The first call turns it on. Read it again for every window frame: it alternates between textures, so the one
 // being shown is never the one being drawn.
 uint64_t viz_preview_texture(uint32_t which);
-// Windows only, where the app's window cannot show a texture of ours: the same copy as BGRA pixels, VIZ_PANE_WIDTH by
-// VIZ_PANE_HEIGHT, top row first. Returns 0 and leaves `out` alone when there is no new one since the last call.
+// Windows and Linux, where the app's window cannot show a texture of ours: the same copy as pixels, BGRA on Windows and
+// RGBA on Linux, VIZ_PANE_WIDTH by VIZ_PANE_HEIGHT, top row first. Returns 0 and leaves `out` alone when there is no new
+// one since the last call.
 enum { VIZ_PANE_WIDTH = 960, VIZ_PANE_HEIGHT = 540 };
 uint64_t viz_preview_pixels(uint32_t which, uint8_t *out, size_t cap);
 
@@ -215,7 +216,10 @@ void viz_menu_make(void);
 // The items that would do nothing now, and those that are on, as bits by their number.
 void viz_menu_state(uint64_t off, uint64_t on);
 void viz_menu_recent(const uint8_t *paths, size_t len);
-// What was picked since the last call, or 0. VIZ_MENU_RECENT is the first recent project, the next ones follow.
+// What was picked since the last call, or 0. VIZ_MENU_RECENT is the first recent project, the next ones follow. On Linux
+// the app draws its menus itself, and this gives what was typed in the output's window instead: VIZ_MENU_KEY with the key
+// and its modifiers << 16, as `ui_host_abi.h` in Blood's `ui` numbers them.
+enum { VIZ_MENU_KEY = 1 << 24 };
 uint64_t viz_menu_take(void);
 
 // How many frames in a row, up to the last finished one, had a cue and took too long to keep up.
@@ -253,7 +257,7 @@ uint64_t viz_ask(const uint8_t *question, size_t question_len, const uint8_t *mo
 // Main thread: the trackpad pinch since the last call as [factor, x, y], in points from the window's
 // top left. Returns 0 when there was none.
 uint64_t viz_take_pinch(float *out, size_t cap);
-// The text on the system's clipboard. Reading returns its length and copies it only when it fits.
+// The text on the system's clipboard, not on Linux. Reading returns its length and copies it only when it fits.
 void viz_clipboard_write(const uint8_t *text, size_t len);
 uint64_t viz_clipboard_read(uint8_t *out, size_t cap);
 void viz_request_stop(void);
@@ -300,5 +304,12 @@ id<MTLTexture> viz_media_texture(int index, NSMutableArray *held);
 bool viz_write_picture(id<MTLTexture> bgra, NSString *path, uint32_t width, bool bottom_first);
 #endif
 void viz_fail(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+#ifdef __linux__
+// Returns malloc'd SPIR-V, or NULL: of a GLSL fragment shader, or with an `entry` of that part of HLSL. `stage` is 'v',
+// 'f' or 'c'. HLSL's registers become bindings: b as they are, the others from these on.
+enum { VIZ_AT_SAMPLERS = 4, VIZ_AT_TEXTURES = 10, VIZ_AT_BUFFERS = 22 }; // glslang takes buffers of t and u for one kind
+uint32_t *viz_spirv(const char *source, const char *entry, char stage, size_t *count);
+#else
 // Returns a malloc'd MSL, on Windows HLSL, string whose fragment function is `viz_fragment`, or NULL.
 char *viz_translate(const char *glsl);
+#endif

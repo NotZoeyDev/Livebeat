@@ -28,6 +28,10 @@ pub enum Msg {
     ForgetRecent
     Save
     SaveAs
+    /// The menus of Linux: opens one of [[MENUS]] or closes it, and does what an item says.
+    OpenMenu { which: u64 }
+    CloseMenu
+    PickMenu { item: u64 }
     Add { kind: str }
     Delete
     SelectAll
@@ -230,7 +234,14 @@ pub struct Desk {
     pub midi: Vec<str> = []
     /// Whether the output's own window is open.
     pub screen: bool = false
-    /// The cameras there are and the apps sending Syphon or Spout, to pick from.
+    /// The menu that is open, the item picked for the window to see to, and what [[Desk.menu_state]] said last.
+    pub menu_open: Option<u64> = .None
+    pub menu_picked: u64 = 0
+    pub menu_off: u64 = 0
+    pub menu_on: u64 = 0
+    /// The live pictures as the window knows them, on Linux.
+    pub panes: [ui.ImageId; 2] = [ui.ImageId { raw: 0 }; 2]
+    /// The cameras there are and the apps sending Syphon, Spout or PipeWire, to pick from.
     pub cameras: Vec<str> = []
     pub sources: Vec<str> = []
     /// What is wrong with cameras and those apps, which come and go while the graph stays the same.
@@ -737,7 +748,8 @@ pub fn Desk.act(mut d: Desk, move msg: Msg) {
 }
 
 priv fn Desk.answer(mut d: Desk, move msg: Msg) {
-    let (inputs_open, goals_open, heights_open, rates_open) = (d.inputs_open, d.goals_open, d.heights_open, d.rates_open)
+    let (inputs_open, goals_open, heights_open, rates_open, menu_open) = (d.inputs_open, d.goals_open, d.heights_open, d.rates_open, d.menu_open)
+    d.menu_open = .None
     d.heights_open = false
     d.rates_open = false
     d.inputs_open = false
@@ -786,6 +798,9 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.errands.save = true
         }
         .SaveAs => d.errands.ask = .SaveAs
+        .OpenMenu { which } => d.menu_open = if menu_open is .Some(open) && open == which { .None } else { .Some(which) }
+        .CloseMenu => ()
+        .PickMenu { item } => d.menu_picked = item
         .Save => { if d.is_unnamed() { d.errands.ask = .SaveAs } else { d.errands.save = true } }
         .Add { kind } => {
             if d.inside != 0 && kind == "output" { d.notice = "Output stays outside of groups"; return }
@@ -1291,13 +1306,37 @@ pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
 priv const PANE_WIDTH: u64 = 960
 priv const PANE_HEIGHT: u64 = 540
 
+/// The live picture for the window, or the cue for `which` 1.
+pub fn Desk.pane(d: Desk, which: u64) -> ui.ImageId {
+    if ON_LINUX { d.panes[which] } else { ui.ImageId.external(if which == 0 { PREVIEW_SLOT } else { CUE_SLOT }) }
+}
+
 /// Puts the newest copy of the output, or of the cue for `which` 1, in the window. A Mac window shows the texture
-/// itself. On Windows `ui` cannot yet, so there the pixels go through `pane`.
-priv fn show_pane(mut window: ui.Window, which: u32, slot: ui.ExternalSlot, mut pane: Vec<u8>) needs { Renderer, ui.WindowHost, ui.MacUnsafeHost } {
-    if std.os.target() is .Windows {
-        if pane.is_empty() { pane = Vec.filled(PANE_WIDTH * PANE_HEIGHT * 4, 0u8) }
-        if Renderer.preview_pixels(which, mut pane) == 1 { let _ = window.upload_external(slot, pane, PANE_WIDTH, PANE_HEIGHT, .Bgra8) }
-    } else { let _ = window.bind_external(slot, .MetalTexture, Renderer.preview_texture(which), true) }
+/// itself. On Windows and Linux `ui` cannot yet, so there the pixels go through `pane`, on Linux as an image like any other.
+priv fn show_pane(mut d: Desk, mut window: ui.Window, which: u32, mut pane: Vec<u8>) needs { Renderer, ui.WindowHost, ui.MacUnsafeHost } {
+    let slot = if which == 0 { PREVIEW_SLOT } else { CUE_SLOT }
+    if ON_MAC {
+        let _ = window.bind_external(slot, .MetalTexture, Renderer.preview_texture(which), true)
+        return
+    }
+    if pane.is_empty() { pane = Vec.filled(PANE_WIDTH * PANE_HEIGHT * 4, 0u8) }
+    if Renderer.preview_pixels(which, mut pane) != 1 { return }
+    if ON_LINUX {
+        let image = window.replace_image(d.panes[which.to_u64()], pane, PANE_WIDTH, PANE_HEIGHT)
+        if !image.is_none() { d.panes[which.to_u64()] = image }
+    } else { let _ = window.upload_external(slot, pane, PANE_WIDTH, PANE_HEIGHT, .Bgra8) }
+}
+
+/// Copies and pastes through the window, which on Linux is the only one that may.
+priv fn use_clipboard(mut d: Desk, window: ui.Window) needs { ui.WindowHost } {
+    if d.errands.copy is .Some(text) {
+        let _ = window.clipboard_write(text)
+        d.errands.copy = .None
+    }
+    if d.errands.paste is .Some((w, h)) {
+        d.errands.paste = .None
+        d.paste(window.clipboard_read() ?? "", w, h)
+    }
 }
 
 /// Opens the window and runs the show until it closes.
@@ -1332,10 +1371,11 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
         let saved_at = std.perf.now_ns()
         while Renderer.stop_requested() == 0 {
             desk.answer_agent(e, mut question)
+            if ON_LINUX { use_clipboard(mut desk, window) }
             desk.settle(e)
             desk.refresh(e)
-            show_pane(mut window, 0, PREVIEW_SLOT, mut pane)
-            if desk.cue() is .Some(_) { show_pane(mut window, 1, CUE_SLOT, mut pane) }
+            show_pane(mut desk, mut window, 0, mut pane)
+            if desk.cue() is .Some(_) { show_pane(mut desk, mut window, 1, mut pane) }
             scene.invalidate()
             let kind = scene.step_host_with(desk, mut window, draw_desk)
             let active = scene.wants_frame()
@@ -1347,8 +1387,14 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
             show_look(mut window, pointer_look(desk, scene))
             let (off, on) = desk.menu_state(is_typing(scene))
             Host.menu_state(off, on)
-            let item = Host.menu_take()
-            if menu_key(item) is .Some((key, mods)) { let _ = window.post_event(ui.engine.EV_KEY, mods, key, 0) }
+            desk.menu_off = off
+            desk.menu_on = on
+            let item = if desk.menu_picked != 0 { desk.menu_picked } else { Host.menu_take() }
+            desk.menu_picked = 0
+            if ON_LINUX && item == MENU_EXIT { open = false }
+            else if ON_LINUX && item == MENU_FULL_SCREEN { let _ = ui.WindowHost.toggle_fullscreen(window.host_handle()) }
+            else if item >= MENU_KEY { let _ = window.post_event(ui.engine.EV_KEY, (item >> 16 & 0xFF).to_u32(), (item & 0xFFFF).to_i32(), 0) }
+            else if menu_key(item) is .Some((key, mods)) { let _ = window.post_event(ui.engine.EV_KEY, mods, key, 0) }
             else if desk.menu_message(item) is .Some(msg) { desk.act(msg) }
             if Host.take_pinch(mut pinch) == 1 {
                 let (x, y) = (pinch[1] - LEFT - 2.0 * GAP, pinch[2] - TOP - STRIP)

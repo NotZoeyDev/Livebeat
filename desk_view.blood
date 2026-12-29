@@ -6,8 +6,8 @@ priv const LEFT: f32 = 184.0
 priv const RIGHT: f32 = 360.0
 priv const GAP: f32 = 12.0
 /// Room for the window buttons of a Mac. The system also takes clicks up there to move the window. On Windows they
-/// have a bar of their own.
-priv const TOP: f32 = if ON_WINDOWS { GAP } else { 36.0 }
+/// have a bar of their own, and on Linux the menus are here.
+priv const TOP: f32 = if ON_WINDOWS { GAP } else if ON_LINUX { MENU_BAR } else { 36.0 }
 
 /// The row of scenes over the canvas, with its scrollbar or empty room under it.
 priv const STRIP: f32 = 42.0
@@ -65,6 +65,7 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
             draw_inspector(d, mut v)
         }
     }
+    if ON_LINUX { draw_menus(d, mut v) }
 }
 
 /// How the pointer looks. The hand points at what a click does something to; it is open over what can be dragged and
@@ -97,8 +98,8 @@ pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
     if scene.slab.v.fields.any({ f => f.id == on }) { .Beam } else { .Hand }
 }
 
-/// Shows it. `ui` has no open and closed hand, so a Mac's own come from the native layer. Windows has none and keeps
-/// its arrow there.
+/// Shows it. `ui` has no open and closed hand, so a Mac's own come from the native layer. The others keep their arrow
+/// there.
 priv fn show_look(mut window: ui.Window, look: Look) needs { Host, ui.WindowHost } {
     if std.os.target() is .MacOs { Host.show_hand(match look { .Open => 1, .Closed => 2, _ => 0 }) }
     let _ = window.set_cursor(match look { .Beam => .Text, .Hand => .Pointer, _ => .Default })
@@ -202,7 +203,7 @@ priv fn draw_entry(mut v: ui.View<Msg>, name: str, state: str) {
 }
 
 /// A name from the code as people read it: `neon_rings` is `Neon rings`. Projects keep one name for `syphon in` on
-/// both systems.
+/// all systems.
 pub fn label(name: str) -> str {
     if name.starts_with("3d ") { return "3D ${name[3..name.len()]}" }
     match name { "bpm" => "BPM", "lfo" => "LFO", "midi in" => "MIDI in", "osc in" => "OSC in", "rgb split" => "RGB split", "ascii" => "ASCII", "old tv" => "Old TV", "syphon in" => "$SHARING in", _ => sentence(name.replace("_", " ")) }
@@ -278,7 +279,7 @@ priv fn draw_controls(d: Desk, mut v: ui.View<Msg>) {
 priv fn live_picture(d: Desk, mut v: ui.View<Msg>, id: ui.Id, size: ui.Size) {
     let hint = "Click to ${if d.screen { "close" } else { "open" }} the preview window"
     v.stack("picture", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } }) { mut v =>
-        v.image("live", size, ui.ImageId.external(PREVIEW_SLOT))
+        v.image("live", size, d.pane(0))
         if v.is_hovered(id) {
             let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.55)), pad: ui.Insets.all(10.0) })
             let words = v.style(ui.Style { font: ui.Font { align: .Center, ..ui.Font.sized(13.0, ui.FACE_SEMIBOLD) }, color: .Some(ui.Theme.dark().text) })
@@ -307,7 +308,7 @@ priv fn draw_picture(d: Desk, mut v: ui.View<Msg>, width: f32) {
                 violet_button(mut v, "go", "Go live", true, .GoLive)
             }
         }
-        v.image("cue", whole, ui.ImageId.external(CUE_SLOT))
+        v.image("cue", whole, d.pane(1))
         v.row("prepared", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             note(mut v, "what", "Cue", violet())
             note(mut v, "name", d.graph.scene_name(scene), t.text)
@@ -590,7 +591,7 @@ priv fn draw_scene(d: Desk, mut v: ui.View<Msg>) {
             }
             note(mut v, "what", if s.control.is_empty() { "Learn a MIDI pad or OSC button that shows this scene" } else { control_label(s.control) }, if s.control.is_empty() { t.muted } else { cyan() })
             note(mut v, "osc", "OSC: /livebeat/scene/${osc_name(s.name).lower()}", t.muted)
-            if i < 9 { note(mut v, "key", "Key: ${if ON_WINDOWS { "Ctrl" } else { "Command" }} ${i + 1}", t.muted) }
+            if i < 9 { note(mut v, "key", "Key: $COMMAND ${i + 1}", t.muted) }
         }
         note(mut v, "none", "Click a node to change it. Drag from dot to dot to connect.", t.muted)
     }

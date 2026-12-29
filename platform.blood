@@ -1,18 +1,22 @@
-/// What differs between macOS and Windows outside the native layer.
+/// What differs between macOS, Windows and Linux outside the native layer.
 namespace livebeat
 
 pub const ON_WINDOWS: bool = std.os.windows()
+pub const ON_LINUX: bool = std.os.target() is .Linux
+pub const ON_MAC: bool = !ON_WINDOWS && !ON_LINUX
 /// What other apps get the picture through.
-pub const SHARING: str = if ON_WINDOWS { "Spout" } else { "Syphon" }
+pub const SHARING: str = if ON_WINDOWS { "Spout" } else if ON_LINUX { "PipeWire" } else { "Syphon" }
 /// What the user sits at.
-pub const COMPUTER: str = if ON_WINDOWS { "PC" } else { "Mac" }
-/// The input of someone who never chose one. Windows can hear what it plays itself (`ALL_IT_PLAYS` in
-/// `native/win/audio.c`); a Mac needs a virtual cable for that.
-pub const FIRST_INPUT: str = if ON_WINDOWS { "What this PC plays" } else { "BlackHole 2ch" }
-/// The models `native/mac/mesh.m` and `native/win/mesh.c` read.
-pub const MODEL_FILES: str = if ON_WINDOWS { "obj, stl or ply" } else { "obj, stl, ply, usdz or abc" }
+pub const COMPUTER: str = if ON_MAC { "Mac" } else { "PC" }
+/// The key shortcuts start with.
+pub const COMMAND: str = if ON_MAC { "Command" } else { "Ctrl" }
+/// The input of someone who never chose one. Windows and Linux can hear what they play themselves (`ALL_IT_PLAYS` in
+/// `native/win/audio.c` and `native/linux/audio.c`); a Mac needs a virtual cable for that.
+pub const FIRST_INPUT: str = if ON_MAC { "BlackHole 2ch" } else { "What this PC plays" }
+/// The models `native/mac/mesh.m`, `native/win/mesh.c` and `native/linux/mesh.c` read.
+pub const MODEL_FILES: str = if ON_MAC { "obj, stl, ply, usdz or abc" } else { "obj, stl or ply" }
 /// How the libraries of nodes end.
-pub const LIBRARY_END: str = if ON_WINDOWS { ".dll" } else { ".dylib" }
+pub const LIBRARY_END: str = if ON_WINDOWS { ".dll" } else if ON_LINUX { ".so" } else { ".dylib" }
 
 /// `path` with `/` between its parts, as the rest of the app expects. Windows takes those as well.
 pub fn slashed(path: str) -> str { if ON_WINDOWS { path.replace("\\", "/") } else { path.clone() } }

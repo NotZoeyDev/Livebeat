@@ -33,11 +33,19 @@ static const char *library_error(void) {
 }
 #else
 #include <dlfcn.h>
+#ifdef __linux__
+#include <pthread.h>
+typedef pthread_mutex_t Lock;
+#define LOCK_INIT PTHREAD_MUTEX_INITIALIZER
+#define lock_take pthread_mutex_lock
+#define lock_leave pthread_mutex_unlock
+#else
 #include <os/lock.h>
 typedef os_unfair_lock Lock;
 #define LOCK_INIT OS_UNFAIR_LOCK_INIT
 #define lock_take os_unfair_lock_lock
 #define lock_leave os_unfair_lock_unlock
+#endif
 #define symbol(library, name) dlsym(library, name)
 #define library_open(file) dlopen(file, RTLD_NOW | RTLD_LOCAL)
 #define library_close dlclose

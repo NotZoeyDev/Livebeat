@@ -1,9 +1,11 @@
-// GLSL -> SPIR-V (glslang) -> MSL or, on Windows, HLSL (SPIRV-Cross).
+// GLSL -> SPIR-V (glslang) -> MSL or, on Windows, HLSL (SPIRV-Cross). Linux stops at SPIR-V, and makes it of HLSL as well.
 #include "viz.h"
 
 #include <glslang/Include/glslang_c_interface.h>
 #include <glslang/Public/resource_limits_c.h>
+#ifndef __linux__
 #include <spirv_cross/spirv_cross_c.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -20,9 +22,12 @@ enum { BACKEND = SPVC_BACKEND_HLSL };
 static pthread_once_t glslang_once = PTHREAD_ONCE_INIT;
 static void glslang_start(void) { glslang_initialize_process(); }
 #define glslang_ready() pthread_once(&glslang_once, glslang_start)
+#ifndef __linux__
 enum { BACKEND = SPVC_BACKEND_MSL };
 #endif
+#endif
 
+#ifndef __linux__
 static bool set_options(spvc_compiler_options options) {
 #ifdef _WIN32
     return spvc_compiler_options_set_uint(options, SPVC_COMPILER_OPTION_HLSL_SHADER_MODEL, 50) == SPVC_SUCCESS;
@@ -31,6 +36,7 @@ static bool set_options(spvc_compiler_options options) {
         && spvc_compiler_options_set_bool(options, SPVC_COMPILER_OPTION_MSL_ENABLE_DECORATION_BINDING, SPVC_TRUE) == SPVC_SUCCESS;
 #endif
 }
+#endif
 
 // GLSL names such as `char` or `plus` are keywords or library functions in Metal. Without debug
 // names SPIRV-Cross invents its own, so nothing can collide. Returns the new word count.
@@ -50,19 +56,20 @@ static size_t strip_names(uint32_t *words, size_t count) {
     return kept;
 }
 
-static uint32_t *to_spirv(const char *glsl, size_t *count) {
+// With an `entry` the source is HLSL, or else a GLSL fragment shader.
+static uint32_t *to_spirv(const char *source, const char *entry, glslang_stage_t stage, size_t *count) {
     glslang_ready();
     const glslang_input_t input = {
-        .language = GLSLANG_SOURCE_GLSL,
-        .stage = GLSLANG_STAGE_FRAGMENT,
+        .language = entry ? GLSLANG_SOURCE_HLSL : GLSLANG_SOURCE_GLSL,
+        .stage = stage,
         .client = GLSLANG_CLIENT_VULKAN,
         .client_version = GLSLANG_TARGET_VULKAN_1_0,
         .target_language = GLSLANG_TARGET_SPV,
         .target_language_version = GLSLANG_TARGET_SPV_1_0,
-        .code = glsl,
-        .default_version = 450,
+        .code = source,
+        .default_version = entry ? 500 : 450,
         .default_profile = GLSLANG_NO_PROFILE,
-        .messages = GLSLANG_MSG_SPV_RULES_BIT | GLSLANG_MSG_VULKAN_RULES_BIT,
+        .messages = GLSLANG_MSG_SPV_RULES_BIT | GLSLANG_MSG_VULKAN_RULES_BIT | (entry ? GLSLANG_MSG_READ_HLSL_BIT | GLSLANG_MSG_HLSL_OFFSETS_BIT : 0),
         .resource = glslang_default_resource(),
     };
     uint32_t *words = NULL;
@@ -72,17 +79,24 @@ static uint32_t *to_spirv(const char *glsl, size_t *count) {
         viz_fail("glslang could not create a shader");
         return NULL;
     }
+    if (entry) {
+        glslang_shader_set_entry_point(shader, entry);
+        // Direct3D counts each kind of thing on its own, Vulkan all of them together. The places in linux/engine.c.
+        glslang_shader_shift_binding(shader, GLSLANG_RESOURCE_TYPE_SAMPLER, VIZ_AT_SAMPLERS);
+        glslang_shader_shift_binding(shader, GLSLANG_RESOURCE_TYPE_TEXTURE, VIZ_AT_TEXTURES);
+        glslang_shader_shift_binding(shader, GLSLANG_RESOURCE_TYPE_SSBO, VIZ_AT_BUFFERS);
+    }
     if (!glslang_shader_preprocess(shader, &input) || !glslang_shader_parse(shader, &input)) {
         viz_fail("%s", glslang_shader_get_info_log(shader));
         goto done;
     }
     program = glslang_program_create();
     glslang_program_add_shader(program, shader);
-    if (!glslang_program_link(program, input.messages)) {
+    if (!glslang_program_link(program, input.messages) || (entry && !glslang_program_map_io(program))) {
         viz_fail("%s", glslang_program_get_info_log(program));
         goto done;
     }
-    glslang_program_SPIRV_generate(program, GLSLANG_STAGE_FRAGMENT);
+    glslang_program_SPIRV_generate(program, stage);
     size_t size = glslang_program_SPIRV_get_size(program);
     words = malloc(size * sizeof *words);
     if (!words) {
@@ -102,9 +116,14 @@ done:
     return words;
 }
 
+#ifdef __linux__
+uint32_t *viz_spirv(const char *source, const char *entry, char stage, size_t *count) {
+    return to_spirv(source, entry, stage == 'v' ? GLSLANG_STAGE_VERTEX : stage == 'c' ? GLSLANG_STAGE_COMPUTE : GLSLANG_STAGE_FRAGMENT, count);
+}
+#else
 char *viz_translate(const char *glsl) {
     size_t count = 0;
-    uint32_t *words = to_spirv(glsl, &count);
+    uint32_t *words = to_spirv(glsl, NULL, GLSLANG_STAGE_FRAGMENT, &count);
     if (!words) return NULL;
 
     char *result = NULL;
@@ -134,3 +153,4 @@ char *viz_translate(const char *glsl) {
     free(words);
     return result;
 }
+#endif

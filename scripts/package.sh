@@ -2,6 +2,7 @@
 # Builds Livebeat for other computers, for the system it runs on, into target/dist:
 #   macOS    Livebeat.app for Apple silicon, in a .dmg whose window asks to drag it into Applications
 #   Windows  the installer and the zip of scripts/package.ps1
+#   Linux    the AppImage of scripts/package-linux.sh
 # Needs what building needs (see docs/building.md). dmgbuild, which lays out the .dmg, is fetched once into target/tools.
 set -eu
 IDENTIFIER=moe.panties.livebeat
@@ -14,7 +15,8 @@ fail() { echo "$1" >&2; exit 1; }
 case $(uname -s) in
   Darwin) ;;
   MINGW* | MSYS* | CYGWIN*) exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$root/scripts/package.ps1")" ;;
-  *) fail 'Livebeat runs on macOS and Windows only' ;;
+  Linux) exec "$root/scripts/package-linux.sh" "$@" ;;
+  *) fail 'Livebeat runs on macOS, Windows and Linux only' ;;
 esac
 [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || fail 'This needs a Mac with Apple silicon'
 

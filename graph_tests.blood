@@ -730,6 +730,6 @@ test "displace reads its second drawing, and far moves stay exact" {
 }
 
 test "a picture from another app is turned the right way up, and flipping still flips" {
-    assert [live_turn(.Receive, c) for c in [0u64, 1, 2]] == (if ON_WINDOWS { [0.0f32, 1.0, 2.0] } else { [2.0f32, 3.0, 0.0] })
+    assert [live_turn(.Receive, c) for c in [0u64, 1, 2]] == (if ON_MAC { [2.0f32, 3.0, 0.0] } else { [0.0f32, 1.0, 2.0] })
     assert [live_turn(.Camera, c) for c in [0u64, 1, 2]] == [0.0f32, 1.0, 2.0]
 }

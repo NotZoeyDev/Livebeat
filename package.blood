@@ -33,5 +33,13 @@ Package {
             // Spout can show dialogs that need a newer version of this than programs get unasked. It never does here.
             ld_flags: ["-Lnative/vendor/lib", "-Wl,/DELAYLOAD:comctl32.dll"]
         }
+        linux: Link {
+            c_sources: ["native/linux/agent.c", "native/linux/audio.c", "native/linux/control.c", "native/linux/engine.c", "native/linux/files.c", "native/linux/media.c", "native/linux/mesh.c", "native/linux/pipe.c", "native/linux/probe.c", "native/linux/share.c", "native/linux/window.c", "native/translate.c", "native/node.c"]
+            include_dirs: ["native/vendor/include"]
+            // `scripts/linux-clang` adds where the system's own headers are.
+            c_flags: ["-std=gnu23", "-O2", "-D_GNU_SOURCE", "-D_REENTRANT"]
+            libs: ["glslang", "glslang-default-resource-limits", "avformat", "avcodec", "swscale", "swresample", "avutil", "dav1d", "SDL3", "z", "pipewire-0.3", "vulkan", "asound", "freetype", "dbus-1", "fontconfig", "stdc++", "m"]
+            ld_flags: ["-Lnative/vendor/lib"]
+        }
     }
 }

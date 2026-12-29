@@ -3,12 +3,12 @@ namespace livebeat
 priv const VERSION: str = "0.1.0"
 priv const REPORT_NS: u64 = 5_000_000_000
 
-/// Live music visuals into Syphon or Spout. Opens the window; with --headless it runs
+/// Live music visuals into Syphon, Spout or PipeWire. Opens the window; with --headless it runs
 /// the project in the terminal instead. `livebeat mcp` lets agents work on the open show, and
 /// `livebeat preview` renders pictures away from it.
 @derive(cli.Command)
 priv struct Cli {
-    @cli.Command(value_name: "NAME", help: "What other apps see the output as, through Syphon or Spout (default: Visuals)")
+    @cli.Command(value_name: "NAME", help: "What other apps see the output as, through Syphon, Spout or PipeWire (default: Visuals)")
     priv name: Option<str>
     @cli.Command(value_name: "FILE", complete: "files", help: "Project to open and save (default: the last one open)")
     priv graph: Option<str>

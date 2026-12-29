@@ -2,7 +2,7 @@
   <img src="docs/images/readme/banner.jpg" alt="Livebeat: live visuals that dance to your music" width="100%">
 </p>
 
-Livebeat is an app for Mac and Windows I made to play visuals along with music. It listens to what's playing, finds the beat, and makes everything on screen move with it: kicks flash, build-ups tighten, drops explode.
+Livebeat is an app for Mac, Windows and Linux I made to play visuals along with music. It listens to what's playing, finds the beat, and makes everything on screen move with it: kicks flash, build-ups tighten, drops explode.
 
 <table>
   <tr>
@@ -23,7 +23,7 @@ Livebeat is an app for Mac and Windows I made to play visuals along with music. 
 - 🧩 **Connects like toys:** drop blocks on a canvas and join them with cables, no code needed
 - ✨ **Mixes anything:** shapes, text, photos, videos, cameras, 3D and shaders, with glow, trails, glitch and more on top
 - 🎬 **Plays a whole set:** make a scene for each song and fade between them
-- 🎛️ **Goes on stage:** play it from a MIDI controller, put it on a projector, or send it to other apps through Syphon (Mac) or Spout (Windows)
+- 🎛️ **Goes on stage:** play it from a MIDI controller, put it on a projector, or send it to other apps through Syphon (Mac), Spout (Windows) or PipeWire (Linux)
 
 ## Try it
 
@@ -34,9 +34,10 @@ Get it from the **[latest release](https://github.com/NotZoeyDev/Livebeat/releas
   <tr><td><b>Windows</b></td><td><code>Livebeat-x.x.x-setup.exe</code></td></tr>
   <tr><td><b>Windows, portable</b></td><td><code>Livebeat-x.x.x-portable.zip</code></td></tr>
   <tr><td><b>Mac</b></td><td><code>Livebeat-x.x.x-arm64.dmg</code></td></tr>
+  <tr><td><b>Linux</b></td><td><code>Livebeat-x.x.x-x86_64.AppImage</code></td></tr>
 </table>
 
-The Mac version needs Apple silicon and macOS 15 or newer.
+The Mac version needs Apple silicon and macOS 15 or newer. The Linux version needs PipeWire and a graphics driver with Vulkan 1.3, which any system from 2024 on has: [Setting up Linux](docs/guide.md#setting-up-linux).
 
 To hear what your Mac plays, Livebeat needs BlackHole, a free virtual cable. [Setting up a Mac](docs/guide.md#setting-up-a-mac) shows how.
 

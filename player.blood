@@ -49,7 +49,7 @@ priv const LONGEST_REST: u64 = 3600
 @derive(Copy)
 priv enum Wire { Number { step: u64, number: u64 }, Control { place: u64 } }
 
-/// Room for the values of all controls, `MAX_CONTROLS` in `native/mac/control.m`.
+/// Room for the values of all controls, `MAX_CONTROLS` in `native/mac/control.m` and its twins.
 priv const CONTROLS: u64 = 1024
 
 /// Shapes in the arena.
@@ -926,8 +926,8 @@ priv fn draw_media(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
 }
 
 /// How a live picture is turned, for a "flip" choice: 1 mirrors it and 2 puts it upside down. What comes over
-/// Syphon starts with its bottom row, so that is upside down already; Spout starts with the top one.
-pub fn live_turn(job: Job, choice: u64) -> f32 { if job == .Receive && !ON_WINDOWS { [2.0f32, 3.0, 0.0][choice % 3] } else { choice.to_f32() } }
+/// Syphon starts with its bottom row, so that is upside down already; Spout and PipeWire start with the top one.
+pub fn live_turn(job: Job, choice: u64) -> f32 { if job == .Receive && ON_MAC { [2.0f32, 3.0, 0.0][choice % 3] } else { choice.to_f32() } }
 
 /// The picture that follows `now` at the `n`th change: the next in line, or any other one.
 priv fn picture_after(now: u64, n: f32, count: u64, shuffled: bool) -> u64 {
