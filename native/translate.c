@@ -79,6 +79,7 @@ static uint32_t *to_spirv(const char *source, const char *entry, glslang_stage_t
         viz_fail("glslang could not create a shader");
         return NULL;
     }
+#ifdef __linux__
     if (entry) {
         glslang_shader_set_entry_point(shader, entry);
         // Direct3D counts each kind of thing on its own, Vulkan all of them together. The places in linux/engine.c.
@@ -86,6 +87,7 @@ static uint32_t *to_spirv(const char *source, const char *entry, glslang_stage_t
         glslang_shader_shift_binding(shader, GLSLANG_RESOURCE_TYPE_TEXTURE, VIZ_AT_TEXTURES);
         glslang_shader_shift_binding(shader, GLSLANG_RESOURCE_TYPE_SSBO, VIZ_AT_BUFFERS);
     }
+#endif
     if (!glslang_shader_preprocess(shader, &input) || !glslang_shader_parse(shader, &input)) {
         viz_fail("%s", glslang_shader_get_info_log(shader));
         goto done;
