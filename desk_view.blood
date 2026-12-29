@@ -428,6 +428,8 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             else { ui.kit.button(mut v, "leave", "Make it the group's output", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .GiveOut { node: n.id }) }
         }
         if kind.job == .Switch || kind.job == .Text && lines_of(word_of(n, "words")).len() > 1 { ui.kit.button(mut v, "next", "Show the next one now", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Next) }
+        if kind.job == .Video && d.reading.length > 0.0 { draw_film(d, n, mut v) }
+        if kind.grows { draw_inputs(d, n, kind, mut v) }
         for word in kind.words { draw_word(d, n, word, label(word), mut v) }
         for k in 0..kind.knobs.len() { draw_knob(d, n, kind.knobs[k], label(kind.knobs[k].name), if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v) }
         if !kind.knobs.is_empty() { note(mut v, "osc", "OSC: /livebeat/${osc_name(n.kind)}-${n.id}/${kind.knobs[0].name}, 0 to 1", t.muted) }
@@ -453,11 +455,90 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
         let choices = word_choices(n.kind, word)
         if !choices.is_empty() { return draw_choices(mut v, n.id, word, choices, word_of(n, word)) }
         if word == "words" { return draw_lines(n, word, mut v) }
+        if n.kind == "sequencer" { return draw_track(d, n, word, mut v) }
         if word == "file" || word == "folder" { ui.kit.button(mut v, "choose", "Choose...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickFile { word: word.clone(), node: n.id }) }
         let look = field_style(mut v, false)
         v.field("${n.id} $word", label(word), word_of(n, word), .{ style: look }) { move text => .Word { word: word.clone(), text: move text, node: n.id } }
     }
 }
+
+/// What a node that grows takes, in its order, to move and take out.
+priv fn draw_inputs(d: Desk, n: Node, kind: Kind, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
+    let used: Vec<(str, str)> = []
+    for name in d.graph.inputs_of(kind, n.id) {
+        if d.graph.cable_into(n.id, name) is .Some(c) { used.push((name.clone(), if d.graph.at(c.from) is .Some(i) { label(d.graph.nodes[i].kind) } else { "" })) }
+    }
+    v.col("inputs", ui.Box { gap: 4.0 }) { mut v =>
+        note(mut v, "title", if kind.job == .Layers { "Layers, from the bottom to the top" } else { "Drawings, in their order" }, t.muted)
+        if used.is_empty() { note(mut v, "none", "Connect a drawing. There is always room for one more", t.muted) }
+        for i in 0..used.len() {
+            v.row_ix(i, ui.Box { align: .Center }) { mut v =>
+                note(mut v, "name", "${used[i].0}  ${used[i].1}", t.text)
+                v.space()
+                if i > 0 { ui.kit.button(mut v, "up", "Up", ghost, .Dark, .SwapInputs { node: n.id, a: used[i].0.clone(), b: used[i - 1].0.clone() }) }
+                if i + 1 < used.len() { ui.kit.button(mut v, "down", "Down", ghost, .Dark, .SwapInputs { node: n.id, a: used[i].0.clone(), b: used[i + 1].0.clone() }) }
+                ui.kit.button(mut v, "out", "Remove", ghost, .Dark, .PullInput { node: n.id, input: used[i].0.clone() })
+            }
+        }
+    }
+}
+
+/// Play and pause, and a bar to drag a Video along.
+priv fn draw_film(d: Desk, n: Node, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let (at, length) = (d.reading.second, d.reading.length)
+    let play = formula_of_named(d.kinds, n, "play")
+    let playing = d.reading.values.len() > 7 && d.reading.values[7] > 0.5
+    let led = word_of(n, "timing") == TIMINGS[2]
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
+    v.col("film", ui.Box { gap: 7.0, style: card }) { mut v =>
+        v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            // A formula or cable that plays it is not overwritten.
+            if is_number(play) && !led { violet_button(mut v, "play", if playing { "Pause" } else { "Play" }, playing, .Maths { knob: "play", text: if playing { "0" } else { "1" }, node: n.id }) }
+            else { note(mut v, "state", if led { "Position leads it" } else if playing { "Playing, by its formula" } else { "Paused, by its formula" }, cyan()) }
+            if !led { ui.kit.button(mut v, "again", "From the start", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Seek { share: 0.0 }) }
+            v.space()
+            note(mut v, "time", "${clock(at)} / ${clock(length)}", t.text)
+        }
+        let inner = RIGHT - 24.0
+        if led { v.col("place", ui.Box { h: .Fixed { pt: 18.0 }, justify: .Center }) { mut v => bar(mut v, "bar", at / length, inner, 6.0, cyan()) } }
+        else { drag_bar(mut v, "place", "Place in the video", at / length, inner) { r => .Seek { share: std.f32.clamp(r, 0.0, 1.0) } } }
+    }
+}
+
+/// What a knob of `n` says, by its name.
+priv fn formula_of_named(kinds: [Kind], n: Node, name: str) -> str {
+    if kind_named(kinds, n.kind) is .Some(kind) && kind.knob_at(name) is .Some(k) { formula_of(n, kind.knobs[k]) } else { "" }
+}
+
+/// A row of a Sequencer: a button for each step, in fours, with the one playing now marked.
+priv fn draw_track(d: Desk, n: Node, word: str, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let row = word_of(n, word)
+    let bits = steps_of(row)
+    let playing = if d.reading.numbers.len() > TRACKS.len { d.reading.numbers[TRACKS.len].to_u64() } else { STEPS }
+    v.row("steps", ui.Box { gap: 8.0 }) { mut v =>
+        for four in 0..STEPS / 4 {
+            v.row_ix(four, ui.Box { gap: 3.0 }) { mut v =>
+                for i in four * 4..four * 4 + 4 {
+                    let on = bits >> i.to_u32() & 1 == 1
+                    let color = if on { violet() } else { t.surface }
+                    let look = v.style(ui.Style {
+                        radius: 4.0, bg: .Some(if i == playing { ui.Color.over_srgb(color, t.text, 0.35) } else { color }), hover_bg: .Some(ui.Color.over_srgb(color, t.text, 0.2))
+                        pad: ui.Insets.zero(), border_w: 1.0, border: .Some(t.border)
+                    })
+                    v.button_box("step $i", "", .Fixed { pt: STEP_W }, .Fixed { pt: 26.0 }, look, .Word { word: word.clone(), text: flip_step(row, i), node: n.id })
+                    v.describe_click_label("Step ${i + 1} of row ${label(word)}, ${if on { "on" } else { "off" }}")
+                }
+            }
+        }
+    }
+}
+
+/// 16 of them in four groups fill the panel.
+priv const STEP_W: f32 = (RIGHT - 3.0 * 8.0 - 12.0 * 3.0) / 16.0
 
 /// A field for each line of a Text, which take turns.
 priv fn draw_lines(n: Node, word: str, mut v: ui.View<Msg>) {
@@ -537,7 +618,7 @@ priv fn draw_group(d: Desk, g: Group, mut v: ui.View<Msg>) {
             let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { continue }
             v.col_ix(m, ui.Box { gap: 5.0 }) { mut v =>
                 note(mut v, "node", label(kind.name), t.muted)
-                let all: Vec<(str, bool)> = [(name.clone(), false) for name in kind.drawings]
+                let all: Vec<(str, bool)> = [(name.clone(), false) for name in d.graph.inputs_of(kind, m)]
                 for w in kind.words { all.push((w.clone(), true)) }
                 for b in kind.knobs { all.push((b.name.clone(), false)) }
                 for row in 0..(all.len() + 2) / 3 {

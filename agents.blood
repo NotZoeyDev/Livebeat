@@ -83,17 +83,21 @@ priv fn Desk.meant_group(d: Desk, who: std.json.Value, labels: [(str, u64)]) -> 
 }
 
 /// The input meant when none is named: the only drawing a node takes.
-priv fn input_of(kind: Kind, input: str) -> str fails { GraphError } {
+priv fn input_of(g: Graph, kind: Kind, id: u64, input: str) -> str fails { GraphError } {
     if !input.is_empty() {
-        if !kind.drawings.contains(input) && kind.knob_at(input) is .None { refuse("${kind.name} has no input \"$input\"; it has ${std.text.join(inputs_of(kind), ", ")}")? }
+        if !kind.takes(input) && kind.knob_at(input) is .None { refuse("${kind.name} has no input \"$input\"; it has ${std.text.join(inputs_of(kind), ", ")}")? }
         return input.clone()
+    }
+    if kind.grows {
+        if g.free_input(kind, id) is .Some(free) { return free }
+        refuse("${kind.name} takes $MOST_INPUTS drawings and has them all")?
     }
     if kind.drawings.len() != 1 { refuse("say which input of ${kind.name}: ${std.text.join(inputs_of(kind), ", ")}")? }
     kind.drawings[0].clone()
 }
 
 priv fn inputs_of(kind: Kind) -> Vec<str> {
-    let all = kind.drawings.clone()
+    let all: Vec<str> = if kind.grows { ["1 to $MOST_INPUTS"] } else { kind.drawings.clone() }
     for k in kind.knobs { all.push(k.name.clone()) }
     all
 }
@@ -130,7 +134,7 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
             let kind = d.kind_at(i)?
             if d.graph.nodes[i].group == 0 { refuse("that node is in no group")? }
             let is_word = kind.words.contains(c.knob)
-            if !is_word && !kind.drawings.contains(c.knob) && kind.knob_at(c.knob) is .None { refuse("${kind.name} has no \"${c.knob}\"")? }
+            if !is_word && !kind.takes(c.knob) && kind.knob_at(c.knob) is .None { refuse("${kind.name} has no \"${c.knob}\"")? }
             let id = d.graph.nodes[i].id
             if c.action == "show_on_group" { d.graph.show_port(id, c.knob, is_word) } else { d.graph.hide_port(id, c.knob, is_word) }
         }
@@ -176,7 +180,7 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
         "connect" => {
             let (a, b) = (d.meant(c.from, labels)?, d.meant(c.to, labels)?)
             let giver = d.kind_at(a)?
-            let input = input_of(d.kind_at(b)?, c.input)?
+            let input = input_of(d.graph, d.kind_at(b)?, d.graph.nodes[b].id, c.input)?
             let outputs = giver.output_names()
             if c.output.is_empty() && outputs.len() != 1 { refuse("say which output of ${giver.name}: ${std.text.join(outputs, ", ")}")? }
             let output = if c.output.is_empty() { outputs[0].clone() } else { c.output.clone() }
@@ -185,8 +189,9 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
         }
         "disconnect" => {
             let i = d.meant(c.to, labels)?
-            let input = input_of(d.kind_at(i)?, c.input)?
             let id = d.graph.nodes[i].id
+            if c.input.is_empty() && d.kind_at(i)?.grows { refuse("say which input to disconnect")? }
+            let input = input_of(d.graph, d.kind_at(i)?, id, c.input)?
             if d.graph.cable_into(id, input) is .None { refuse("nothing is connected to $input there")? }
             d.graph.unplug(id, input)
         }
@@ -345,7 +350,8 @@ pub fn Desk.describe_kinds(d: Desk) -> str {
     let out = "Formulas can read ${std.text.join([SIGNALS[i].clone() for i in 0..SOUNDS], ", ")}, the shared values of the project by name, scene_beats and scene_time, which count since the scene came, and x, which is what a cable brings (0 without one).\nEvery node but audio in and output also has the knob skip: 1 leaves it out.\n"
     for k in d.kinds {
         out = "$out\n${k.name} (${k.group}): ${k.about}\n"
-        if !k.drawings.is_empty() { out = "$out  takes drawings: ${std.text.join(k.drawings, ", ")}\n" }
+        if k.grows { out = "$out  takes drawings: 1, 2, 3 and on, up to $MOST_INPUTS; connect without an input to use the next free one\n" }
+        else if !k.drawings.is_empty() { out = "$out  takes drawings: ${std.text.join(k.drawings, ", ")}\n" }
         if k.job != .Output { out = "$out  gives: ${if k.draws() { "a drawing" } else { "numbers ${std.text.join(k.numbers, ", ")}" }}\n" }
         for b in k.knobs { if b.name != SKIP { out = "$out  knob ${b.name} = ${b.start}  [${short(b.low, 3)} to ${short(b.high, 3)}] ${b.about}\n" } }
         for w in k.words {

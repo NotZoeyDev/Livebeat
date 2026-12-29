@@ -51,8 +51,15 @@ These make or change numbers between Audio in and a knob.
 | **Envelope** | A trigger sends it up, it stays a moment, then falls. Good for making a short hit last longer |
 | **Counter** | Counts kicks, beats, drops and more, and starts over at the wrap |
 | **Random** | A new random number every so often |
+| **Sequencer** | A drum machine for visuals. See [Sequencer](#sequencer) |
 | **MIDI in** | One control of your MIDI controller, for as many cables as you like |
 | **OSC in** | The same for an OSC message |
+
+### Sequencer
+
+Click the steps you want in its four rows, **A** to **D**. Each row is a trigger that jumps to 1 on its steps and falls until the next, so cable it to a **Trigger**, a **Size** or anything else. The 16 steps take 4 beats at first, which makes each a sixteenth note. **Swing** makes every second one late.
+
+It keeps going in quiet parts, when there is no kick to react to.
 
 ## Media
 
@@ -60,7 +67,7 @@ These make or change numbers between Audio in and a knob.
 |---|---|
 | **Image** | A picture from a file. See-through PNGs stay see-through |
 | **Image folder** | The pictures of a folder one after another, by beats, seconds or hits |
-| **Video** | A video that repeats, without its sound. It can run at its own speed or be locked to a number of beats |
+| **Video** | A video to play, pause, seek and repeat, without its sound. See [Playing videos](#playing-videos) |
 | **Camera** | What a camera sees. It stays on as long as the project has this node |
 | **Spout in** (Windows), **Syphon in** (Mac), **PipeWire in** (Linux) | The live picture of another app |
 | **Shader** | A GLSL picture from Shadertoy or GLSL Sandbox, from a file. Lower **Resolution** when it is too heavy |
@@ -68,6 +75,21 @@ These make or change numbers between Audio in and a knob.
 Shaders can hear the music: `iChannel0` holds the spectrum and the waveform, as on Shadertoy. Cable a drawing in, and it holds that instead.
 
 Videos play in the formats your system knows. On a Mac that includes ProRes, on Windows it does not. On Linux, Livebeat brings its own decoders: H.264, HEVC, VP9, AV1, ProRes, DNxHD, HAP and most others. They run on the processor, so prefer 1080p over 4K there.
+
+### Playing videos
+
+Click the node for **Pause** and a bar to drag the video along. All of it can move with the music too:
+
+| Setting | What it does |
+|---|---|
+| **Timing** | **Own speed**, **Locked to beats**, so it lasts exactly that many, or **By position**, where the **Position** knob leads it: put an LFO or a MIDI fader on that to scratch |
+| **Repeat** | **Loop**, **Back and forth**, or **Once**, which holds the last picture and starts over with its scene |
+| **Play** | Over half it plays. `1 - breakdown` holds it while the bass is away |
+| **Jump** | Goes to **Position** on a hit. Type `kick` here, and `random(beat)` in Position, for cuts on the kick |
+| **Start**, **End** | The part that plays, from 0 to 1. Good for a short loop out of a long video |
+| **Speed** | Under 0 it plays backwards |
+
+Most videos are made to run forwards. Backwards, and in many jumps, they show fewer pictures a second. Short videos, or ones saved with every frame as a keyframe, do it best.
 
 Pictures can be PNG, JPEG, WebP, GIF, BMP or TIFF. HEIC photos from iPhones open on a Mac and on Windows, but not on Linux.
 
@@ -114,17 +136,20 @@ Cable a drawing into one of these and it goes on the faces, the model or the wal
 
 | Node | What it does |
 |---|---|
-| **Layers** | Puts up to six drawings on top of each other |
+| **Layers** | Puts as many drawings as you like on top of each other |
 | **Blend** | Mixes two drawings by their light: add, screen, multiply, difference and more |
 | **Mask** | Shows a drawing only where another one is bright |
-| **Switch** | Shows one of up to eight drawings and moves on by beats, seconds or hits |
+| **Switch** | Shows one of as many drawings as you like, and moves on by beats, seconds or hits |
 | **Move** | Shifts, grows and turns a drawing |
 | **Animate** | Moves the letters, copies or shapes of a drawing one after another. See [Animate](#animate) |
 | **Colour pieces** | Gives every piece its own colour, and sends a flash through them. See [Colour, layout and echo](#colour-layout-and-echo) |
 | **Arrange** | Lays out copies or pieces as a line, grid, ring, spiral or wave, and glides between two layouts |
 | **Echo** | Leaves copies behind that fade away, in time with the beat |
+| **Shatter** | Cuts a picture, a video or any drawing into pieces and blows them apart. See [Shatter](#shatter) |
 | **Repeat** | Copies a drawing around a ring, each turned outwards |
 | **Opacity** | Fades a whole drawing |
+
+**Layers** and **Switch** grow as you connect: there is always a free input below the last one, up to 64. You can also drop a cable on the node's name. Click the node to move its drawings **Up** and **Down** or remove one.
 
 ### Animate
 
@@ -150,6 +175,12 @@ These three work on pieces too, so they go well before or behind Animate.
 **Arrange** has two layouts, **Layout** and **Then**. Each trigger glides to the other one. With **Place** on **Copies** it lays out the whole drawing many times. On **Pieces** it moves the letters or shapes that are there already, and **As it was** is where they came from. So **Scattered** and then **As it was** puts a word together out of loose letters.
 
 **Echo** keeps a copy of the drawing every **Gap** beats. It repeats up to 256 pieces.
+
+### Shatter
+
+**Columns** and **Rows** say how many pieces there are, up to 32 of each. **Burst** blows them outwards, and at 0 the picture is whole again. It reacts to the kick and the drop at first.
+
+The pieces are pieces for the other nodes too. Set **Burst** to 0 and put **Animate** behind it, and a logo or video builds itself up tile by tile. With **Arrange** on **Pieces**, the tiles fly to another layout and back.
 
 ## Effects
 

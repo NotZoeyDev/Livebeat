@@ -136,11 +136,24 @@ float4 shape_fragment(ShapeVertex i) : SV_Target {
     float cover;
     [branch] if (s.kind == PICTURE) {
         float2 uv = float2(p.x, -p.y) / size * 0.5 + 0.5;
-        if (uint(s.inner) & 1) uv.x = 1.0 - uv.x; // mirrored
-        if (uint(s.inner) & 2) uv.y = 1.0 - uv.y; // upside down
+        uint bits = uint(s.inner);
+        // Only one part of the picture, as `Shape.part` in stage/shapes.blood packs it.
+        float2 parts = float2((bits >> 2) & 31, (bits >> 7) & 31) + 1.0;
+        float shows = 1.0;
+        if (bits >= 4) {
+            // Parts side by side share their edge to the pixel, or there would be seams; turned ones have a soft edge.
+            // The hair more gives a pixel with the cut right through its middle to one of the two.
+            float2 q = abs(p) - size, at = uv + 0.0005 / size;
+            if (s.turned == 0.0) shows = at.x >= 0.0 && at.x < 1.0 && at.y >= 0.0 && at.y < 1.0 ? 1.0 : 0.0;
+            else shows = saturate(0.5 - max(q.x, q.y) / max(length(across), 1e-3));
+            uv = (float2((bits >> 12) & 31, (bits >> 17) & 31) + uv) / parts;
+        }
+        if (bits & 1) uv.x = 1.0 - uv.x; // mirrored
+        if (bits & 2) uv.y = 1.0 - uv.y; // upside down
         // Premultiplied already, and light in it that covers nothing must stay that way.
-        float4 texel = shown.SampleGrad(smooth_mips, uv, across / size * 0.5, down / size * 0.5);
-        return float4(texel.rgb * color.rgb, texel.a * (1.0 - s.light)) * color.a;
+        float2 share = 0.5 / (size * parts);
+        float4 texel = shown.SampleGrad(smooth_mips, uv, across * share, down * share);
+        return float4(texel.rgb * color.rgb, texel.a * (1.0 - s.light)) * color.a * shows;
     }
     [branch] if (s.kind == GLYPH) {
         float2 uv = float2(p.x, -p.y) / size * 0.5 + 0.5;

@@ -1,0 +1,92 @@
+/// Pictures cut into parts that fit together again, and rows of steps that keep time.
+namespace livebeat
+
+test "parts of a picture fill it exactly, also turned and mirrored, and unpack to where they were" {
+    let picture = stage.Shape { x: 30.0, y: -20.0, w: 400.0, h: 200.0, inner: 1.0, detail: 50.0, kind: .Picture }
+    for (columns, rows) in [(1u64, 1u64), (4, 2), (32, 32), (1, 7)] {
+        let (area, x, y): (f32, f32, f32) = (0.0, 0.0, 0.0)
+        for i in 0..columns * rows {
+            let s = shattered(picture, [0.0, 1.0, 0.0], i, columns, rows, 5)
+            area += s.w * s.h
+            x += s.x
+            y += s.y
+            // As the shaders read it.
+            let bits = s.inner.to_u32()
+            assert bits & 3 == 1 && (bits >> 2 & 31) + 1 == columns.to_u32() && (bits >> 7 & 31) + 1 == rows.to_u32()
+            assert (bits >> 12 & 31) == (i % columns).to_u32() && (bits >> 17 & 31) == (i / columns).to_u32()
+        }
+        let count = (columns * rows).to_f32()
+        assert (area / 80000.0 - 1.0).abs() < 0.001 && (x / count - 30.0).abs() < 0.05 && (y / count + 20.0).abs() < 0.05
+    }
+    // Top left first.
+    let first = shattered(picture, [0.0, 1.0, 0.0], 0, 4, 2, 5)
+    assert first.x == -270.0 && first.y == 80.0
+    let upright = shattered(stage.Shape { x: 0.0, y: 0.0, ..picture }.turn(stage.TAU * 0.25), [0.0, 1.0, 0.0], 0, 4, 2, 5)
+    assert (upright.x + 100.0).abs() < 0.01 && (upright.y + 300.0).abs() < 0.01
+}
+
+test "a burst starts from the whole picture without a jump" {
+    let picture = stage.Shape { w: 960.0, h: 540.0, detail: 50.0, kind: .Picture }
+    for i in 0u64..84 {
+        let (rest, close) = (shattered(picture, [0.0, 1.0, 0.0], i, 12, 7, 5), shattered(picture, [0.0001, 1.0, 0.0], i, 12, 7, 5))
+        assert (rest.x - close.x).abs() < 0.1 && (rest.y - close.y).abs() < 0.1 && (rest.turned - close.turned).abs() < 0.001
+    }
+}
+
+priv fn passes_with(kinds: [Kind], from: str, columns: str) -> (u64, u64) needs { std.sys.Fs, Renderer } fails { GraphError } {
+    let g = Graph {}
+    let (source, cut, output) = (g.add(from, 0.0, 0.0), g.add("shatter", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.connect(kinds, Cable { from: source, output: "drawing", to: cut, input: "drawing" })?
+    g.connect(kinds, Cable { from: cut, output: "drawing", to: output, input: "drawing" })?
+    g.set_knob(cut, "columns", .Some(columns.clone()))
+    let (steps, _) = prepare(g, kinds)
+    let s = Player.new()
+    s.set_cues(cues_of(g))
+    s.cut_to(g.scene)
+    s.adopt(move steps)
+    work_out(mut s, stage.Music {}, 0.01)
+    (s.passes_view().len, s.steps[s.step_of(cut) ?? 99].drawn.count)
+}
+
+test "a picture is cut without another pass, and anything else takes one" {
+    let kinds = built_in_kinds()
+    provide { std.sys.MemFs, Renderer } {
+        // The gradient, the pieces and the finish; and a pass more for the letters.
+        assert passes_with(kinds, "gradient", "4")? == (3, 28)
+        assert passes_with(kinds, "text", "4")? == (3, 28)
+        assert passes_with(kinds, "text", "32")? == (3, 224)
+    }
+}
+
+test "rows of steps read as typed, repeat when short, and flip one at a time" {
+    assert steps_of("x...x...x...x...") == 0x1111 && steps_of("x...") == 0x1111 && steps_of("x... | x...") == 0x1111
+    assert steps_of("") == 0 && steps_of("  ") == 0 && steps_of("X1x.") == 0x7777 && steps_of("x...............xxxx") == 1
+    assert flip_step("x...", 1) == "xx..x...x...x..." && flip_step(flip_step("x..x", 15), 15) == "x..xx..xx..xx..x" && flip_step("", 15) == "...............x"
+}
+
+test "steps keep time, and neighbours are two triggers" {
+    for i in 0u64..32 {
+        let (step, left) = step_at(i.to_f32() * 0.25, 4.0, 0.0)
+        assert step == i % 16 && left == 1.0
+        assert step_at(i.to_f32() * 0.25 + 0.24, 4.0, 0.0).1 < 0.5
+    }
+    // Swung, the second comes late and still ends before the next.
+    assert step_at(0.3, 4.0, 0.5).0 == 0 && step_at(0.3, 4.0, 0.5).1 == 0.0
+    assert step_at(0.376, 4.0, 0.5).0 == 1 && step_at(0.376, 4.0, 0.5).1 > 0.9 && step_at(0.499, 4.0, 0.5).1 < 0.1
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    let (seq, shape, output) = (g.add("sequencer", 0.0, 0.0), g.add("shape", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.connect(kinds, Cable { from: seq, output: "b", to: shape, input: "size" })?
+    g.connect(kinds, Cable { from: shape, output: "drawing", to: output, input: "drawing" })?
+    g.set_knob(shape, "size", .Some("x * 100"))
+    provide { std.sys.MemFs, Renderer } {
+        let (steps, troubles) = prepare(g, kinds)
+        assert troubles.is_empty()
+        let s = Player.new()
+        s.adopt(move steps)
+        for (beat, size) in [(0.0f32, 0.0f32), (1.0, 100.0), (1.125, 50.0), (2.0, 0.0), (3.0, 100.0), (5.0, 100.0)] {
+            work_out(mut s, stage.Music { beat }, 0.01)
+            assert s.steps[s.step_of(shape) ?? 99].values[0] == size
+        }
+    }
+}

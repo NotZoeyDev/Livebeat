@@ -1,0 +1,105 @@
+/// Where a Video is: playing, paused, sought, repeating, locked to beats or led by a knob.
+namespace livebeat
+
+/// The settings of a Video, in the order the code numbers them.
+pub const TIMINGS: [str; 3] = ["own speed", "locked to beats", "by position"]
+pub const REPEATS: [str; 3] = ["loop", "back and forth", "once"]
+priv const LOCKED: u64 = 1
+priv const LED: u64 = 2
+priv const TO_AND_FRO: u64 = 1
+pub const PLAY_ONCE: u64 = 2
+/// The shortest part that can repeat, in seconds.
+priv const SHORTEST: f64 = 0.04
+
+/// What a Video remembers from frame to frame.
+@derive(Copy)
+pub struct Reel {
+    /// The second of the film it is at.
+    pub at: f64 = 0.0
+    /// How often it went on from its end to its start without a jump. The decoders have that ready.
+    priv laps: f64 = 0.0
+    /// On its way back, for back and forth.
+    priv back: bool = false
+    /// How many rounds it has gone when locked to beats, and how far that is from the beat's own.
+    priv line: f64 = 0.0
+    priv shift: f64 = 0.0
+    priv high: bool = false
+    /// Someone dragged it here, as a share of the film.
+    pub asked: Option<f32> = .None
+    /// Its scene just came.
+    pub fresh: bool = false
+}
+
+/// What the settings say now. `position`, `start` and `end` are shares, the first one of the part from start to end.
+@derive(Copy)
+pub struct Reeling {
+    pub timing: u64 = 0
+    pub repeat: u64 = 0
+    pub speed: f32 = 1.0
+    pub beats: f32 = 16.0
+    pub play: f32 = 1.0
+    pub position: f32 = 0.0
+    pub jump: f32 = 0.0
+    pub start: f32 = 0.0
+    pub end: f32 = 1.0
+}
+
+/// Goes on by `seconds` in a film `length` seconds long. Returns the second to show, on a line that runs on through
+/// every whole repeat, as `viz_video_want` takes it.
+pub fn Reel.run(mut r: Reel, k: Reeling, length: f64, beat: f32, bpm: f32, seconds: f32) -> f64 {
+    if !(length > 0.0) { return 0.0 }
+    let low = std.f64.clamp(k.start.to_f64() * length, 0.0, std.f64.max(length - SHORTEST, 0.0))
+    let high = std.f64.min(std.f64.max(k.end.to_f64() * length, low + SHORTEST), length)
+    let span = high - low
+    let led = low + std.f32.clamp(k.position, 0.0, 1.0).to_f64() * span
+    let up = k.jump > 0.5
+    let hit = up && !r.high
+    r.high = up
+    let to: Option<f64> = if r.asked is .Some(share) { .Some(std.f32.clamp(share, 0.0, 1.0).to_f64() * length) } else if hit { .Some(led) } else if r.fresh && k.repeat == PLAY_ONCE { .Some(low) } else { .None }
+    r.asked = .None
+    r.fresh = false
+    if to is .Some(place) {
+        r.at = std.f64.clamp(place, low, high)
+        r.back = false
+    }
+    let playing = k.play > 0.5
+    if k.timing == LED { r.at = led }
+    else if k.timing == LOCKED && k.repeat != PLAY_ONCE {
+        let whole: f64 = if k.repeat == TO_AND_FRO { 2.0 } else { 1.0 }
+        let turns = beat.to_f64() / std.f32.max(k.beats, 0.01).to_f64()
+        if to is .Some(_) { r.line = std.f64.floor(r.line / whole) * whole + std.f64.min((r.at - low) / span, 0.999999) }
+        // Paused or moved, it goes on from there and not from where the beat would be.
+        if to is .Some(_) || !playing { r.shift = r.line - turns }
+        // A listener that starts over has beats before those it went on from.
+        if turns + r.shift < 0.0 { r.shift = std.f64.rem_euclid(turns + r.shift, whole) - turns }
+        r.line = turns + r.shift
+        let round = std.f64.rem_euclid(r.line, whole)
+        r.at = low + (if round > 1.0 { 2.0 - round } else { round }) * span
+        if k.repeat != TO_AND_FRO && span == length { r.laps = std.f64.floor(r.line) }
+    } else if playing {
+        let step = if k.timing == LOCKED { span * (seconds * bpm / 60.0 / std.f32.max(k.beats, 0.01)).to_f64() } else { (seconds * k.speed).to_f64() }
+        match k.repeat {
+            0 => {
+                let along = r.at + step - low
+                let rounds = std.f64.floor(along / span)
+                r.at = low + along - rounds * span
+                if span == length && rounds > 0.0 { r.laps += rounds }
+            }
+            1 => {
+                r.at = std.f64.clamp(r.at, low, high) + (if r.back { 0.0 - step } else { step })
+                if r.at > high { r.at = std.f64.max(2.0 * high - r.at, low); r.back = !r.back }
+                else if r.at < low { r.at = std.f64.min(2.0 * low - r.at, high); r.back = !r.back }
+            }
+            _ => r.at = std.f64.clamp(r.at + step, low, high)
+        }
+    } else { r.at = std.f64.clamp(r.at, low, high) }
+    // Right on the end is the first picture of the next round.
+    r.laps * length + std.f64.min(r.at, length - 0.002)
+}
+
+/// `83.4` as `1:23`.
+pub fn clock(seconds: f32) -> str {
+    let all = std.f32.max(seconds, 0.0).to_u64()
+    let rest = all % 60
+    "${all / 60}:${if rest < 10 { "0" } else { "" }}$rest"
+}

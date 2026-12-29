@@ -82,6 +82,17 @@ pub fn Shape.grown(s: Shape, by: f32) -> Shape {
     Shape { w: s.w * by, h: s.h * by, rounded: s.rounded * by, stroke: s.stroke * by, glowing: s.glowing * by, ..s }
 }
 
+/// One part of a picture cut into up to 32 columns and rows, where it is in the whole. Column 0 is on the left and row 0
+/// on top.
+pub fn Shape.part(s: Shape, column: u64, row: u64, columns: u64, rows: u64) -> Shape {
+    let (c, r) = (columns.to_f32(), rows.to_f32())
+    let (across, up) = ((2.0 * column.to_f32() + 1.0 - c) / c * s.w, (r - 1.0 - 2.0 * row.to_f32()) / r * s.h)
+    let (sn, cs) = std.f32.sin_cos(s.turned)
+    // The shaders take this apart again, 5 bits each.
+    let place = 4 * ((columns - 1) + 32 * (rows - 1) + 1024 * column + 32768 * row)
+    Shape { x: s.x + across * cs - up * sn, y: s.y + across * sn + up * cs, w: s.w / c, h: s.h / r, inner: s.inner + place.to_f32(), ..s }
+}
+
 /// Moves the shape about the origin: grows it by `scale`, turns it by `angle`, then shifts it.
 pub fn Shape.place(s: Shape, x: f32, y: f32, scale: f32, angle: f32) -> Shape {
     let (sn, cs) = std.f32.sin_cos(angle)

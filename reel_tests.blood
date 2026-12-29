@@ -1,0 +1,93 @@
+/// Films that play, pause, jump and repeat where they should.
+namespace livebeat
+
+priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.01 }
+
+test "a film runs on through its repeats, as before" {
+    let r = Reel {}
+    let line: f64 = 0.0
+    for _ in 0u64..50 { line = r.run(Reeling {}, 10.0, 0.0, 120.0, 0.5) }
+    assert near(line, 25.0) && near(r.at, 5.0)
+    // Locked to beats it follows the beat itself.
+    let k = Reeling { timing: 1, beats: 16.0 }
+    let l = Reel {}
+    assert near(l.run(k, 10.0, 8.0, 120.0, 0.1), 5.0) && near(l.run(k, 10.0, 40.0, 120.0, 0.1), 25.0)
+}
+
+test "pause holds, and it goes on from there, also when locked to beats" {
+    for timing in [0u64, 1] {
+        for repeat in 0..REPEATS.len {
+            let r = Reel {}
+            let k = Reeling { timing, repeat, beats: 20.0 }
+            let still = Reeling { play: 0.0, ..k }
+            // At 120 BPM, 20 beats are the 10 seconds of the film, so all go at the same pace.
+            for i in 0u32..9 { let _ = r.run(k, 10.0, i.to_f32(), 120.0, 0.5) }
+            let held = r.at
+            assert held > 3.99 && held < 4.51
+            for i in 9u32..99 { assert near(r.run(still, 10.0, i.to_f32(), 120.0, 0.5), held) }
+            let _ = r.run(k, 10.0, 99.0, 120.0, 0.5)
+            assert near(r.at, held + 0.5)
+        }
+    }
+}
+
+test "a listener that starts over does no harm to a locked film" {
+    let r = Reel {}
+    let k = Reeling { timing: 1, beats: 16.0 }
+    let _ = r.run(k, 10.0, 500.0, 120.0, 0.1)
+    let _ = r.run(Reeling { play: 0.0, ..k }, 10.0, 900.0, 120.0, 0.1)
+    for i in 0u32..200 { let line = r.run(k, 10.0, i.to_f32() * 0.37, 120.0, 0.1); assert line >= 0.0 && r.at >= 0.0 && r.at <= 10.0 }
+}
+
+test "seeking and jumping land where they say, whatever else is set" {
+    for timing in [0u64, 1] {
+        for repeat in 0..REPEATS.len {
+            let r = Reel {}
+            let k = Reeling { timing, repeat, position: 0.5, start: 0.2, end: 0.6 }
+            r.asked = .Some(0.3)
+            assert near(r.run(k, 10.0, 33.3, 120.0, 0.0), 3.0)
+            // Held down is one jump, to a share of the part that plays.
+            assert near(r.run(Reeling { jump: 1.0, ..k }, 10.0, 33.3, 120.0, 0.0), 4.0)
+            assert r.run(Reeling { jump: 1.0, ..k }, 10.0, 34.3, 120.0, 0.5) > 4.1
+            // Outside of the part it stays inside.
+            r.asked = .Some(0.9)
+            assert near(r.run(k, 10.0, 34.3, 120.0, 0.0), 6.0) || near(r.run(k, 10.0, 34.3, 120.0, 0.0), 2.0)
+        }
+    }
+}
+
+test "every way to repeat stays inside its part, forwards and backwards" {
+    for repeat in 0..REPEATS.len {
+        for speed in [-4.0f32, -0.7, 0.0, 1.0, 4.0] {
+            for timing in 0..TIMINGS.len {
+                let r = Reel {}
+                for i in 0u32..400 {
+                    let line = r.run(Reeling { timing, repeat, speed, start: 0.25, end: 0.5, beats: 3.0, position: 0.4 }, 8.0, i.to_f32() * 0.3, 140.0, 0.13)
+                    assert line >= 1.99 && line <= 4.01
+                }
+            }
+        }
+    }
+    // A part the wrong way around, or a film shorter than any part.
+    let r = Reel {}
+    for _ in 0u64..9 { let line = r.run(Reeling { start: 1.0, end: 0.0 }, 8.0, 0.0, 120.0, 0.1); assert line >= 7.9 && line < 8.0 }
+    let e = Reel {}
+    assert e.run(Reeling {}, 0.0, 0.0, 120.0, 0.1) == 0.0
+    let tiny = e.run(Reeling {}, 0.01, 0.0, 120.0, 0.1)
+    assert tiny.is_finite() && tiny >= 0.0
+}
+
+test "back and forth turns at both ends, once stays at the end and starts over with its scene" {
+    let r = Reel {}
+    let seen: Vec<f64> = []
+    for _ in 0u64..8 { seen.push(r.run(Reeling { repeat: 1 }, 2.0, 0.0, 120.0, 0.5)) }
+    for (i, want) in [(0u64, 0.5f64), (2, 1.5), (3, 2.0), (4, 1.5), (7, 0.0)] { assert near(seen[i], want) }
+    let o = Reel {}
+    for _ in 0u64..9 { let _ = o.run(Reeling { repeat: 2 }, 2.0, 0.0, 120.0, 0.5) }
+    let last = o.run(Reeling { repeat: 2 }, 2.0, 0.0, 120.0, 0.5)
+    assert last < 2.0 && near(last, 2.0)
+    o.fresh = true
+    assert near(o.run(Reeling { repeat: 2 }, 2.0, 0.0, 120.0, 0.5), 0.5)
+}
+
+test "the clock reads well" { assert clock(0.0) == "0:00" && clock(83.9) == "1:23" && clock(-3.0) == "0:00" && clock(3600.0) == "60:00" }

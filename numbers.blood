@@ -46,6 +46,40 @@ pub fn Tally.due(mut t: Tally, what: Count, every: f32, trigger: f32, music: sta
     true
 }
 
+/// The rows of a Sequencer, which are its settings and what it gives.
+pub const TRACKS: [str; 4] = ["a", "b", "c", "d"]
+pub const STEPS: u64 = 16
+
+/// The steps of a row such as `x...x...`, as bits. Shorter ones repeat, and spaces and bars are only for reading.
+pub fn steps_of(row: str) -> u32 {
+    let on: Vec<bool> = []
+    for i in 0..row.len() {
+        let c = row.byte(i)
+        if c != 32 && c != 124 { on.push(c == 120 || c == 88 || c == 49) }
+    }
+    let bits: u32 = 0
+    if on.is_empty() { return bits }
+    for i in 0..STEPS { if on[i % on.len()] { bits |= 1u32 << i.to_u32() } }
+    bits
+}
+
+/// The row with one step the other way.
+pub fn flip_step(row: str, at: u64) -> str {
+    let bits = steps_of(row) ^ (1u32 << at.to_u32())
+    let text = ""
+    for i in 0..STEPS { text = "$text${if bits >> i.to_u32() & 1 == 1 { "x" } else { "." }}" }
+    text
+}
+
+/// The step at `beat` of a pattern `beats` long, and how much of it is left, 1 to 0. `swing` makes every second one late.
+pub fn step_at(beat: f32, beats: f32, swing: f32) -> (u64, f32) {
+    let place = std.f32.fract(beat / beats) * STEPS.to_f32()
+    let pair = std.num.min<u64>((place * 0.5).to_u64(), STEPS / 2 - 1)
+    let along = place - pair.to_f32() * 2.0
+    let late = 1.0 + swing
+    if along < late { (pair * 2, std.f32.clamp(1.0 - along, 0.0, 1.0)) } else { (pair * 2 + 1, std.f32.clamp(1.0 - (along - late) / (1.0 - swing), 0.0, 1.0)) }
+}
+
 /// The shapes an LFO can have.
 @derive(Copy, Eq)
 pub enum Wave { Sine, Ramp, Triangle, Square }

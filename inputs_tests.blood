@@ -1,0 +1,118 @@
+/// Nodes that take as many drawings as someone connects.
+namespace livebeat
+
+/// Shapes of 1, 2, 3 and on into one node, and that into the output. The node is 1, the output 2, the shapes follow.
+priv fn many(kind: str, count: u64) -> Graph fails { GraphError } {
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    let (node, output) = (g.add(kind, 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.connect(kinds, Cable { from: node, output: "drawing", to: output, input: "drawing" })?
+    for i in 0..count {
+        let shape = g.add("shape", 0.0, 0.0)
+        g.set_knob(shape, "size", .Some("${i + 1}"))
+        g.connect(kinds, Cable { from: shape, output: "drawing", to: node, input: "${i + 1}" })?
+    }
+    g
+}
+
+priv fn sizes(g: Graph) -> Vec<f32> needs { Renderer, std.sys.Fs } {
+    let (steps, _) = prepare(g, built_in_kinds())
+    let s = Player.new()
+    s.adopt(move steps)
+    work_out(mut s, stage.Music {}, 0.1)
+    [shape.w for shape in s.shapes_view(s.steps[s.step_of(1) ?? 99].drawn)]
+}
+
+priv fn inputs(g: Graph, id: u64) -> Vec<str> {
+    let kinds = built_in_kinds()
+    let .Some(i) = g.at(id) else { return [] }
+    if kind_named(kinds, g.nodes[i].kind) is .Some(k) { g.inputs_of(k, id) } else { [] }
+}
+
+test "there is always a free input behind the last, up to the most there can be" {
+    let kinds = built_in_kinds()
+    assert inputs(many("layers", 0)?, 1) == ["1", "2"] && inputs(many("layers", 1)?, 1) == ["1", "2"]
+    assert inputs(many("switch", 12)?, 1).len() == 13
+    let full = many("layers", MOST_INPUTS)?
+    let k = kinds.find_index { x => x.name == "layers" } ?? 0
+    assert inputs(full, 1).len() == MOST_INPUTS && full.free_input(kinds[k], 1) is .None
+    for bad in ["0", "65", "01", "back", "", "-1", "1.5"] {
+        assert !kinds[k].takes(bad)
+        assert (try full.connect(kinds, Cable { from: 3, output: "drawing", to: 1, input: bad.clone() })) is .Err(_)
+    }
+    provide { std.sys.MemFs, Renderer } { assert sizes(full) == [(i + 1).to_f32() for i in 0..MOST_INPUTS] }
+    // A free one in the middle stays free, and the next goes behind the last.
+    let g = many("layers", 4)?
+    g.unplug(1, "2")
+    assert inputs(g, 1).len() == 5 && g.free_input(kinds[k], 1) == .Some("5")
+}
+
+test "inputs trade places and close ranks, also on a group" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = many("layers", 4)?
+        g.swap_inputs(1, "1", "4")
+        assert sizes(g) == [4.0, 2.0, 3.0, 1.0]
+        g.pull_input(1, "2")
+        assert sizes(g) == [4.0, 3.0, 1.0] && inputs(g, 1).len() == 4 && g.cable_into(1, "3") is .Some(_) && g.cable_into(1, "4") is .None
+        let h = many("layers", 3)?
+        let q = h.fold(built_in_kinds(), [1], "Stack")?
+        let at = h.group_at(q) ?? 9
+        assert h.groups[at].inputs.len() == 3
+        h.pull_input(1, "1")
+        h.mend()
+        assert [p.name.clone() for p in h.groups[at].inputs] == ["1", "2"] && sizes(h) == [2.0, 3.0]
+    }
+}
+
+test "a switch with many inputs goes through them all, and loses the one it shows without harm" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = many("switch", 12)?
+        g.set_knob(1, "every", .Some("1"))
+        let (steps, _) = prepare(g, built_in_kinds())
+        let s = Player.new()
+        s.adopt(move steps)
+        for i in 0u32..24 {
+            work_out(mut s, stage.Music { beat: i.to_f32() }, 0.1)
+            assert s.shapes_view(s.steps[s.step_of(1) ?? 99].drawn)[0].w == (i % 12 + 1).to_f32()
+        }
+        for i in 4u64..12 { g.unplug(1, "${i + 1}") }
+        let (fewer, _) = prepare(g, built_in_kinds())
+        s.adopt(move fewer)
+        work_out(mut s, stage.Music { beat: 24.0 }, 0.1)
+        assert s.shapes_view(s.steps[s.step_of(1) ?? 99].drawn).len == 1
+    }
+}
+
+test "projects and reusable nodes with the six inputs of old open as they were" {
+    let kinds = built_in_kinds()
+    provide { std.sys.MemFs, Renderer } {
+        let g = many("layers", 3)?
+        g.rename_inputs(1, [("3", "front"), ("1", "back"), ("2", "4")])
+        g.save("old.json")?
+        let back = Graph.load("old.json")?
+        assert sizes(back) == [1.0, 2.0, 3.0] && inputs(back, 1) == ["1", "2", "3", "4"]
+        // A reusable node of that time is still the same as its file, and one that was changed still is that.
+        let id = g.fold(kinds, [1], "Stack")?
+        g.keep(kinds, saved_groups(), id)?
+        g.save("linked.json")?
+        let linked = Graph.load("linked.json")?
+        assert linked.link_of(saved_groups(), id) == .Same && sizes(linked) == [1.0, 2.0, 3.0]
+        g.set_knob(1, SKIP, .Some("0.2"))
+        g.save("changed.json")?
+        assert Graph.load("changed.json")?.link_of(saved_groups(), id) == .Changed
+    }
+}
+
+test "a cable dropped on the name takes the next free input, and agents may leave the input out" {
+    let d = Desk.new(Settings {}, many("layers", 2)?, "graph.json")
+    let shape = d.graph.add("shape", 400.0, 300.0)
+    d.graph.nodes[d.graph.at(1) ?? 9].y = 600.0
+    let (.Some(from), .Some(to)) = (d.dot(shape, "drawing", false), d.dot(1, "1", true)) else { assert false; return }
+    d.act(.Press { x: from.0, y: from.1 })
+    d.act(.Drag { x: to.0 + 60.0, y: to.1 - 20.0 })
+    d.act(.Release { x: to.0 + 60.0, y: to.1 - 20.0 })
+    assert d.graph.cable_into(1, "3") is .Some(c) && c.from == shape
+    let a = told(mut d, r#"{"ask":"Edit","changes":[{"action":"add","kind":"shape","label":"s"},{"action":"connect","from":"s","to":1}]}"#)
+    assert a.ok && d.graph.cable_into(1, "4") is .Some(_)
+    assert !told(mut d, r#"{"ask":"Edit","changes":[{"action":"disconnect","to":1}]}"#).ok
+}

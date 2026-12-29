@@ -11,6 +11,11 @@ pub struct WindowError {}
 
 pub enum Msg {
     ToggleInputs
+    /// Lets two inputs of a node trade places, or takes one out and closes the gap.
+    SwapInputs { node: u64, a: str, b: str }
+    PullInput { node: u64, input: str }
+    /// Takes the selected Video to a share of its film. Nothing of the project changes.
+    Seek { share: f32 }
     /// Opens the output's window, or closes it, full screen or not.
     ToggleScreen
     PickInput { input: u64 }
@@ -159,7 +164,8 @@ priv struct View { scene: u64, group: u64, pan_x: f32, pan_y: f32, zoom: f32 }
 pub struct Draft { pub node: u64, pub knob: str, pub text: str, pub problem: str }
 
 /// The one selected node's numbers in the last frame. Of a group, `values` are those of the inputs it shows.
-pub struct Reading { pub values: Vec<f32> = [], pub numbers: Vec<f32> = [], pub shapes: u64 = 0, pub screens: f32 = 0.0 }
+/// `second` is where a Video is and `length` how long it is, in seconds.
+pub struct Reading { pub values: Vec<f32> = [], pub numbers: Vec<f32> = [], pub shapes: u64 = 0, pub screens: f32 = 0.0, pub second: f32 = 0.0, pub length: f32 = 0.0 }
 
 pub struct Desk {
     pub settings: Settings
@@ -266,7 +272,7 @@ pub struct Desk {
     priv counted_at: u64 = 0
 }
 
-pub struct Errands { pub open: Option<str> = .None, pub menu: bool = false, pub close_scene: bool = false, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
+pub struct Errands { pub open: Option<str> = .None, pub menu: bool = false, pub close_scene: bool = false, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
 
 pub fn Desk.new(move settings: Settings, move graph: Graph, project: str) -> Desk {
     let live = graph.scene
@@ -379,6 +385,10 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         d.errands.next = .None
         e.player.with { mut p => p.ask_next(id) }
     }
+    if d.errands.seek is .Some((id, share)) {
+        d.errands.seek = .None
+        e.player.with { mut p => p.seek(id, share) }
+    }
     if d.errands.prepare {
         d.errands.prepare = false
         let (steps, troubles) = prepare(d.graph, d.kinds)
@@ -441,7 +451,7 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
     d.crowded = e.player.with { mut p => p.crowded }
     d.shared = e.player.with { mut p => p.shared }
     d.reading = e.player.with { mut p => match p.step_of(wanted) {
-        .Some(i) => Reading { values: p.steps[i].values.clone(), numbers: p.steps[i].numbers.clone(), shapes: p.steps[i].drawn.count, screens: p.screens(p.steps[i].drawn) }
+        .Some(i) => Reading { values: p.steps[i].values.clone(), numbers: p.steps[i].numbers.clone(), shapes: p.steps[i].drawn.count, screens: p.screens(p.steps[i].drawn), second: p.steps[i].film_now().0, length: p.steps[i].film_now().1 }
         .None => Reading {}
     } }
     if d.selected_group() is .Some(q) {
@@ -819,6 +829,7 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         }
         .SelectAll => { let all = [c.id for c in d.cards()]; d.select(move all) }
         .Next => d.errands.next = d.only()
+        .Seek { share } => { if d.only() is .Some(id) { d.errands.seek = .Some((id, share)) } }
         .Press { x, y, more, twice } => {
             if twice && d.hit(x, y) is .Body { id, .. } && d.graph.group_at(id) is .Some(_) { return d.open_group(id) }
             d.press(x, y, more)
@@ -1075,6 +1086,8 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
                 d.changed("")
             }
         }
+        .SwapInputs { node, a, b } => { d.graph.swap_inputs(node, a, b); d.changed("") }
+        .PullInput { node, input } => { d.graph.pull_input(node, input); d.changed("") }
         .Word { word, text, node } => {
             if d.meaning(node) is .Some(id) {
                 d.graph.set_word(id, word, text)
@@ -1213,6 +1226,11 @@ priv fn Desk.release(mut d: Desk, x: f32, y: f32) {
         (.Loose { from, output, .. }, .Input { id, name }) => .Some(Cable { from, output: output.clone(), to: id, input: name })
         // Anywhere on an input's row will do.
         (.Loose { from, output, .. }, .Body { row: .Some((id, name)), .. }) => .Some(Cable { from, output: output.clone(), to: id, input: name })
+        // On the name of a node that grows, it takes the next free input.
+        (.Loose { from, output, .. }, .Body { id, row: .None }) => {
+            let free: Option<str> = if d.graph.at(id) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { d.graph.free_input(k, id) } else { .None }
+            if free is .Some(input) { .Some(Cable { from, output: output.clone(), to: id, input }) } else { .None }
+        }
         (.Seeking { to, input, .. }, .Output { id, name }) => .Some(Cable { from: id, output: name, to, input: input.clone() })
         _ => .None
     }

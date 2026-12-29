@@ -26,14 +26,14 @@ pub enum Hit {
     Body { id: u64, row: Option<(u64, str)> }
 }
 
-priv fn Desk.takes_drawing(d: Desk, i: u64, input: str) -> bool { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.drawings.contains(input) } else { false } }
+priv fn Desk.takes_drawing(d: Desk, i: u64, input: str) -> bool { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.takes(input) } else { false } }
 priv fn Desk.gives_drawing(d: Desk, i: u64) -> bool { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.draws() } else { true } }
 
 pub fn Desk.face(d: Desk, i: u64) -> Face {
     let n = d.graph.nodes[i]
     let (inputs, outputs): (Vec<str>, Vec<str>) = ([], [])
     if kind_named(d.kinds, n.kind) is .Some(k) {
-        inputs = k.drawings.clone()
+        inputs = d.graph.inputs_of(k, n.id)
         for knob in k.knobs { if knob.name != SKIP { inputs.push(knob.name.clone()) } }
         if k.job != .Output { outputs = k.output_names() }
     } else {

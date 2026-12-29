@@ -32,7 +32,7 @@ priv fn fingerprint(text: str) -> str {
 
 /// Tells one version of a reusable node from another. What each copy has for itself does not count, nor do
 /// places on the canvas.
-priv fn Part.print(p: Part) -> str {
+pub fn Part.print(p: Part) -> str {
     let q = p.groups[0]
     let lines: Vec<str> = []
     for n in p.nodes {
@@ -54,7 +54,7 @@ priv fn Part.print(p: Part) -> str {
 }
 
 /// A group as its file has it. Nodes it does not know yet get ids from `next` on.
-priv fn Graph.library_part(g: Graph, group: u64, next: u64) -> Part {
+pub fn Graph.library_part(g: Graph, group: u64, next: u64) -> Part {
     let part = g.part_of(g.members(group), "")
     let free = next
     let ids: Vec<(u64, u64)> = []
@@ -144,7 +144,7 @@ pub fn Graph.keep(mut g: Graph, kinds: [Kind], saved: [Saved], group: u64) needs
     part.groups[0].print = part.print()
     for p in part.groups[0].inputs {
         let .Some(i) = part.nodes.find_index { n => n.id == p.node } else { continue }
-        if kind_named(kinds, part.nodes[i].kind) is .Some(k) && k.drawings.contains(p.name) { part.drawings.push(p.clone()) }
+        if kind_named(kinds, part.nodes[i].kind) is .Some(k) && k.takes(p.name) { part.drawings.push(p.clone()) }
     }
     write_saved(name, part)?
     // The nodes come out in the order they went in.

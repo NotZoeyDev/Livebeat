@@ -5,8 +5,8 @@ namespace livebeat
 /// GPU passes over a whole picture.
 @derive(Copy, Eq)
 pub enum Job {
-    AudioIn, Maths, Smooth, Lfo, Envelope, Counter, Random, Control
-    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Background, Move, Animate, Paint, Arrange, Echo, Repeat, Layers, Switch
+    AudioIn, Maths, Smooth, Lfo, Envelope, Counter, Random, Sequencer, Control
+    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Repeat, Layers, Switch
     /// From here to Shader a whole picture on the GPU.
     Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Tunnel, Shader
     Output
@@ -28,6 +28,8 @@ pub struct Kind {
     pub job: Job
     /// Drawings it takes in.
     pub drawings: Vec<str> = []
+    /// Whether it takes as many as someone connects, called 1, 2 and on. `drawings` are those it has at least.
+    pub grows: bool = false
     pub knobs: Vec<KnobKind> = []
     /// Settings that are text, such as a file.
     pub words: Vec<str> = []
@@ -41,6 +43,18 @@ pub const SKIP: str = "skip"
 priv fn with_skip(move k: Kind) -> Kind {
     if k.job != .AudioIn && k.job != .Output { k.knobs.push(knob(SKIP, "0", 0.0, 1.0, "over half leaves this node out")) }
     move k
+}
+
+/// The most drawings a node that grows takes.
+pub const MOST_INPUTS: u64 = 64
+
+/// Whether `input` is a drawing it can take.
+pub fn Kind.takes(k: Kind, input: str) -> bool { if k.grows { place_of_input(input) is .Some(_) } else { k.drawings.contains(input) } }
+
+/// The place of an input of a node that grows, from 1.
+pub fn place_of_input(input: str) -> Option<u64> {
+    let n: Option<u64> = try std.num.parse_u64(input)
+    if n is .Some(place) && place >= 1 && place <= MOST_INPUTS && "$place" == input { n } else { .None }
 }
 
 /// The name of the one output of a node that draws.
@@ -169,6 +183,11 @@ priv fn plain_kinds() -> Vec<Kind> {
             knobs: { let all = counting("1"); all.push(anything("low", "0", "its lowest")); all.push(anything("high", "1", "its highest")); all }
         }
         Kind {
+            name: "sequencer", group: "Numbers", about: "A drum machine: four rows of 16 steps, each a trigger to cable", job: .Sequencer, numbers: ["a", "b", "c", "d", "step"]
+            words: [TRACKS[i].clone() for i in 0..TRACKS.len]
+            knobs: [knob("beats", "4", 2.0, 64.0, "how long all 16 steps take"), knob("swing", "0", 0.0, 0.6, "how late every second step is")]
+        }
+        Kind {
             name: "midi in", group: "Numbers", about: "A MIDI knob, fader or pad, for as many cables as you like", job: .Control, numbers: ["value", "presses"]
             knobs: [knob("value", "x", 0.0, 1.0, "press Learn, then move it")]
         }
@@ -202,11 +221,19 @@ priv fn plain_kinds() -> Vec<Kind> {
             knobs: { let all = counting("4"); all.push(knob("width", "1920", 0.0, 1920.0, "how wide they are, by width")); placing(all) }
         }
         Kind {
-            name: "video", group: "Media", about: "A film that repeats, without its sound", job: .Video, words: ["file", "fit", "timing"]
-            knobs: placing([
-                knob("speed", "1", 0.0, 4.0, "how fast, at its own speed"), knob("beats", "16", 1.0, 256.0, "how many it lasts, locked to beats")
-                knob("width", "1920", 0.0, 1920.0, "how wide it is, by width")
-            ])
+            name: "video", group: "Media", about: "A film to play, pause, seek and repeat, without its sound", job: .Video, words: ["file", "fit", "timing", "repeat"]
+            knobs: {
+                let all = placing([
+                    knob("speed", "1", -4.0, 4.0, "how fast, at its own speed; under 0 is backwards"), knob("beats", "16", 1.0, 256.0, "how many it lasts, locked to beats")
+                    knob("width", "1920", 0.0, 1920.0, "how wide it is, by width")
+                ])
+                all.push(knob("play", "1", 0.0, 1.0, "over half it plays, or else it holds"))
+                all.push(knob("position", "0", 0.0, 1.0, "where it is, by position, or where Jump leads"))
+                all.push(knob("jump", "x", 0.0, 1.0, "goes to Position when it passes half"))
+                all.push(knob("start", "0", 0.0, 1.0, "where the part that plays begins"))
+                all.push(knob("end", "1", 0.0, 1.0, "where it ends"))
+                all
+            }
         }
         Kind {
             name: CAMERA, group: "Media", about: "What a camera sees. It is on as long as the project has a node with it", job: .Camera, words: [CAMERA, "fit", "flip"]
@@ -310,16 +337,23 @@ priv fn plain_kinds() -> Vec<Kind> {
             ]
         }
         Kind {
+            name: "shatter", group: "Arrange", about: "Cuts a picture, a video or any drawing into pieces and blows them apart", job: .Shatter, drawings: ["drawing"]
+            knobs: [
+                knob("columns", "12", 1.0, 32.0, "how many pieces side by side"), knob("rows", "7", 1.0, 32.0, "how many on top of each other"), knob("burst", "kick * 0.08 + drop * 0.6", 0.0, 2.0, "how far they fly; 0 is whole again")
+                knob("tumble", "1", 0.0, 4.0, "how much they turn on the way"), knob("gap", "0", 0.0, 0.95, "space between them")
+            ]
+        }
+        Kind {
             name: "repeat", group: "Arrange", about: "Copies a drawing around a ring", job: .Repeat, drawings: ["drawing"]
             knobs: [
                 knob("copies", "8", 1.0, 64.0, "how many"), knob("radius", "300", 0.0, 1200.0, "how far out")
                 knob("turn", "beat / 16", -10000.0, 10000.0, "full turns of the ring"), knob("scale", "1", 0.0, 5.0, "size of each copy")
             ]
         }
-        Kind { name: "layers", group: "Arrange", about: "Stacks drawings, the last on top", job: .Layers, drawings: ["back", "2", "3", "4", "5", "front"] }
+        Kind { name: "layers", group: "Arrange", about: "Stacks as many drawings as you like, the last on top", job: .Layers, drawings: ["1", "2"], grows: true }
         Kind {
             name: "switch", group: "Arrange", about: "Shows one drawing at a time and moves on by itself", job: .Switch
-            drawings: ["1", "2", "3", "4", "5", "6", "7", "8"], words: ["count", "order"]
+            drawings: ["1", "2"], grows: true, words: ["count", "order"]
             knobs: [
                 knob("every", "16", 1.0, 128.0, "how many until the next"), knob("fade", "0", 0.0, 8.0, "seconds to blend over")
                 knob("trigger", "x", 0.0, 1.0, "counts when it passes half")
@@ -442,6 +476,10 @@ pub fn starting_words(kind: str, word: str) -> str {
     match (kind, word) {
         ("maths", "formula") => "x + y"
         ("image", "file") => "images/livebeat.png"
+        ("sequencer", "a") => "x...x...x...x..."
+        ("sequencer", "b") => "....x.......x..."
+        ("sequencer", "c") => "..x...x...x...x."
+        ("sequencer", "d") => "................"
         ("text", "words") => "LIVEBEAT"
         ("text", "effect") => "none"
         ("animate", "motion") => "slide"
@@ -462,6 +500,7 @@ pub fn starting_words(kind: str, word: str) -> str {
         (_, "fit") => "fill"
         (_, "flip") => "no"
         ("video", "timing") => "own speed"
+        ("video", "repeat") => "loop"
         ("spectrum" | "waveform" | "gradient", "shape") => "line"
         ("particles", "from") => "centre"
         ("3d shape", "shape") => "cube"
@@ -497,7 +536,8 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         (_, "fit") => ["by width", "fill", "whole"]
         // In the order the GPU numbers them.
         (_, "flip") => ["no", "mirrored", "upside down"]
-        ("video", "timing") => ["own speed", "locked to beats"]
+        ("video", "timing") => [TIMINGS[i].clone() for i in 0..TIMINGS.len]
+        ("video", "repeat") => [REPEATS[i].clone() for i in 0..REPEATS.len]
         ("spectrum" | "waveform" | "gradient", "shape") => ["line", "ring"]
         // In the order the GPU numbers them.
         ("blend", "mode") => ["add", "screen", "lighten", "multiply", "darken", "overlay", "difference", "cover"]

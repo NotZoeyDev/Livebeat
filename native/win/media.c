@@ -36,7 +36,7 @@ typedef struct {
     uint32_t queued;
     Picture spare[SPARES]; // to decode the next ones into
     double start, shown_place;
-    bool jump, broken;
+    bool jump, landed, broken; // `landed`: a picture came since the last jump
     // Folder
     wchar_t **files;
     uint64_t count, now;
@@ -320,6 +320,7 @@ static void read_through(Decoder *d, double repeat, double from) {
         const bool stop = m->closed || m->jump;
         if (made && !stop) {
             m->queue[m->queued++] = next;
+            m->landed = true;
             frames++;
             WakeAllConditionVariable(&m->changed);
         } else if (made) give_back(m, &next.picture);
@@ -419,8 +420,16 @@ void viz_video_want(uint64_t slot, double place) {
         const double newest = m->queued ? m->queue[m->queued - 1].place : m->start;
         // Back in time, or so far ahead that decoding up to there would take longer than a jump.
         const bool behind = m->shown.view && place < m->shown_place - 0.05;
-        if (!m->jump && (behind || place > newest + 1.5)) {
-            for (uint32_t i = 0; i < m->queued; i++) give_back(m, &m->queue[i].picture);
+        // One jump ends before the next begins, and what it found is shown even if the place moved on since. Dragged or
+        // played backwards, the picture would otherwise never change.
+        if (!m->jump && (m->landed || !m->shown.view) && (behind || place > newest + 1.5)) {
+            uint32_t used = 0;
+            if (m->queued && floor(m->queue[0].place / m->duration) == floor(place / m->duration)) {
+                give_back(m, &m->shown);
+                m->shown = m->queue[used++].picture;
+            }
+            m->landed = false;
+            for (uint32_t i = used; i < m->queued; i++) give_back(m, &m->queue[i].picture);
             m->queued = 0;
             m->start = place;
             m->jump = true;

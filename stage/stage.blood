@@ -65,7 +65,8 @@ pub struct Shape {
     pub color: Color = Color { r: 1.0, g: 1.0, b: 1.0 }
     /// Sides, points, half sweep, character code or picture slot.
     pub detail: f32 = 0.0
-    /// Star inner radius as a share of the outer one. A picture is mirrored with 1 and upside down with 2.
+    /// Star inner radius as a share of the outer one. A picture is mirrored with 1 and upside down with 2;
+    /// from 4 on it also says which part of the picture shows, see [[Shape.part]].
     pub inner: f32 = 0.0
     /// 0 covers what is below, 1 adds light to it.
     pub light: f32 = 0.0

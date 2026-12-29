@@ -100,7 +100,7 @@ id<MTLTexture> viz_read_image(NSString *file, int largest) {
     AVAssetTrack *track;
     NSMutableArray<VizPicture *> *queue;
     double start;
-    bool jump, broken;
+    bool jump, landed, broken; // `landed`: a picture came since the last jump
     // Folder
     NSArray<NSString *> *files;
     NSMutableDictionary<NSNumber *, VizPicture *> *loaded;
@@ -191,6 +191,7 @@ static void read_through(VizMedia *m, CVMetalTextureCacheRef cache, double repea
             bool stop = m->closed || m->jump;
             if (!stop) {
                 [m->queue addObject:picture];
+                m->landed = true;
                 pthread_cond_broadcast(&m->changed);
             }
             pthread_mutex_unlock(&m->lock);
@@ -317,7 +318,11 @@ void viz_video_want(uint64_t slot, double place) {
         double newest = m->queue.count ? m->queue.lastObject->place : m->start;
         // Back in time, or so far ahead that decoding up to there would take longer than a jump.
         bool behind = m->shown && place < m->shown->place - 0.05;
-        if (!m->jump && (behind || place > newest + 1.5)) {
+        // One jump ends before the next begins, and what it found is shown even if the place moved on since. Dragged or
+        // played backwards, the picture would otherwise never change.
+        if (!m->jump && (m->landed || !m->shown) && (behind || place > newest + 1.5)) {
+            if (m->queue.count && floor(m->queue[0]->place / m->duration) == floor(place / m->duration)) m->shown = m->queue[0];
+            m->landed = false;
             [m->queue removeAllObjects];
             m->start = place;
             m->jump = true;

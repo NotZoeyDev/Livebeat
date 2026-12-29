@@ -16,11 +16,11 @@ test "an agent's edit is one step, with labels, and undo takes all of it back" {
         {"action":"knob","node":"star","knob":"star","formula":"0.5"},
         {"action":"connect","from":1,"output":"snare","to":"star","input":"size"},
         {"action":"connect","from":"star","to":"6","input":"3"},
-        {"action":"disconnect","to":"#6","input":"front"},
+        {"action":"disconnect","to":"#6","input":"2"},
         {"action":"remove","node":5}]}"##)
     assert a.ok && a.text == "Done. star is #9."
     assert d.graph.nodes.len() == nodes && d.told == "a star"
-    assert d.graph.cable_into(9, "size") is .Some(_) && d.graph.cable_into(6, "3") is .Some(_) && d.graph.cable_into(6, "front") is .None
+    assert d.graph.cable_into(9, "size") is .Some(_) && d.graph.cable_into(6, "3") is .Some(_) && d.graph.cable_into(6, "2") is .None
     assert d.errands.prepare && d.errands.save && d.past.len() == 1
     assert told(mut d, r#"{"ask":"Undo"}"#).ok
     assert d.graph.nodes.len() == nodes && d.graph.cables.len() == cables && d.graph.at(9) is .None && d.graph.at(5) is .Some(_)

@@ -106,7 +106,7 @@ pub fn Graph.starter() -> Graph {
     g.cables = [
         Cable { from: sound, output: "kick", to: rings, input: "punch" }, Cable { from: rings, output: "drawing", to: trails, input: "drawing" }
         Cable { from: trails, output: "drawing", to: glow, input: "drawing" }, Cable { from: glow, output: "drawing", to: edges, input: "drawing" }
-        Cable { from: edges, output: "drawing", to: layers, input: "back" }, Cable { from: logo, output: "drawing", to: layers, input: "front" }
+        Cable { from: edges, output: "drawing", to: layers, input: "1" }, Cable { from: logo, output: "drawing", to: layers, input: "2" }
         Cable { from: layers, output: "drawing", to: output, input: "drawing" }
     ]
     g.set_knob(rings, "punch", .Some("x"))
@@ -155,6 +155,71 @@ pub fn word_of(n: Node, word: str) -> str { setting_in(n.words, word) ?? startin
 pub fn Graph.cable_into(g: Graph, to: u64, input: str) -> Option<Cable> {
     for c in g.cables { if c.to == to && c.input == input { return .Some(c.clone()) } }
     .None
+}
+
+/// The drawings node `id` can take now. One that grows always has a free one behind the last in use.
+pub fn Graph.inputs_of(g: Graph, kind: Kind, id: u64) -> Vec<str> {
+    if !kind.grows { return kind.drawings.clone() }
+    let last: u64 = 1
+    for c in g.cables { if c.to == id && place_of_input(c.input) is .Some(place) { last = std.num.max<u64>(last, place) } }
+    ["${i + 1}" for i in 0..std.num.min<u64>(last + 1, MOST_INPUTS)]
+}
+
+/// The first input behind all in use of a node that grows, if there is one left.
+pub fn Graph.free_input(g: Graph, kind: Kind, id: u64) -> Option<str> {
+    if !kind.grows { return .None }
+    let all = g.inputs_of(kind, id)
+    for back in 0..all.len() {
+        if g.cable_into(id, all[all.len() - 1 - back]) is .None { continue }
+        return if back > 0 { .Some(all[all.len() - back].clone()) } else { .None }
+    }
+    .Some(all[0].clone())
+}
+
+/// Gives inputs of a node other names, for its cables and on its group.
+pub fn Graph.rename_inputs(mut g: Graph, id: u64, names: [(str, str)]) {
+    for i in 0..g.cables.len() { if g.cables[i].to == id { g.cables[i].input = renamed(g.cables[i].input, names) } }
+    for q in 0..g.groups.len() { for p in 0..g.groups[q].inputs.len() { if g.groups[q].inputs[p].node == id { g.groups[q].inputs[p].name = renamed(g.groups[q].inputs[p].name, names) } } }
+}
+
+priv fn renamed(name: str, names: [(str, str)]) -> str {
+    for i in 0..names.len { if names[i].0 == name { return names[i].1.clone() } }
+    name.clone()
+}
+
+/// Lets two inputs of a node trade places.
+pub fn Graph.swap_inputs(mut g: Graph, id: u64, a: str, b: str) { g.rename_inputs(id, [(a.clone(), b.clone()), (b.clone(), a.clone())]) }
+
+/// Takes the cable out of an input of a node that grows, and moves those behind it up.
+pub fn Graph.pull_input(mut g: Graph, id: u64, input: str) {
+    let .Some(place) = place_of_input(input) else { return }
+    g.unplug(id, input)
+    // The group would show the freed place twice otherwise.
+    for q in 0..g.groups.len() { g.groups[q].inputs.retain { p => p.node != id || p.name != input } }
+    g.rename_inputs(id, [("${i + 1}", "$i") for i in place..MOST_INPUTS])
+}
+
+/// Layers had six inputs once, called back, 2 to 5 and front.
+priv const OLD_LAYERS: [str; 6] = ["back", "2", "3", "4", "5", "front"]
+
+priv fn old_layers(cables: [Cable], groups: [Group], id: u64) -> Vec<(str, str)> {
+    let used: Vec<str> = []
+    for name in OLD_LAYERS {
+        if (cables.any { c => c.to == id && c.input == name }) || (groups.any { q => q.inputs.any { p => p.node == id && p.name == name } }) { used.push(name.clone()) }
+    }
+    if !used.contains("back") && !used.contains("front") { return [] }
+    [(used[i].clone(), "${i + 1}") for i in 0..used.len()]
+}
+
+/// Brings what a file from an older version calls its inputs up to date. A reusable node that was the same as in
+/// the library still is, as both are renamed alike.
+priv fn Graph.update_inputs(mut g: Graph) {
+    let same = [q.id for q in g.groups if !q.from.is_empty() && g.library_part(q.id, 1).print() == q.print]
+    for id in [n.id for n in g.nodes if n.kind == "layers"] {
+        let names = old_layers(g.cables, g.groups, id)
+        if !names.is_empty() { g.rename_inputs(id, names) }
+    }
+    for id in same { if g.group_at(id) is .Some(q) { let print = g.library_part(id, 1).print(); g.groups[q].print = print } }
 }
 
 pub fn Graph.reads_x(g: Graph, formula: str) -> bool { (try g.parse(formula)) is .Ok(f) && f.reads(X) }
@@ -291,7 +356,7 @@ pub fn Graph.connect(mut g: Graph, kinds: [Kind], cable: Cable) fails { GraphErr
         fail GraphError { message: "that node is not built" }
     }
     if g.nodes[a].scene != g.nodes[b].scene { fail GraphError { message: "they are in different scenes" } }
-    let wants_drawing = taker.drawings.contains(cable.input)
+    let wants_drawing = taker.takes(cable.input)
     let knob = taker.knob_at(cable.input)
     if !wants_drawing && knob is .None { fail GraphError { message: "${taker.name} has no input called ${cable.input}" } }
     if !giver.output_names().contains(cable.output) { fail GraphError { message: "${giver.name} has no output called ${cable.output}" } }
@@ -392,8 +457,23 @@ priv fn has(ids: [u64], id: u64) -> bool {
 
 /// Reads what [[Graph.part_of]] gave, from text.
 pub fn Part.read(text: str) -> Option<Part> {
-    let part: Option<Part> = try std.json.decode<Part>(text)
-    if part is .Some(p) && p.livebeat == PART && !p.nodes.is_empty() { part } else { .None }
+    let read: Option<Part> = try std.json.decode<Part>(text)
+    let .Some(part) = read else { return .None }
+    if part.livebeat != PART || part.nodes.is_empty() { return .None }
+    part.update_inputs()
+    .Some(part)
+}
+
+/// The same as [[Graph.update_inputs]] does.
+priv fn Part.update_inputs(mut p: Part) {
+    let same = p.groups.len() == 1 && !p.made.is_empty() && p.print() == p.groups[0].print
+    for id in [n.id for n in p.nodes if n.kind == "layers"] {
+        let names = old_layers(p.cables, p.groups, id)
+        for i in 0..p.cables.len() { if p.cables[i].to == id { p.cables[i].input = renamed(p.cables[i].input, names) } }
+        for q in 0..p.groups.len() { for o in 0..p.groups[q].inputs.len() { if p.groups[q].inputs[o].node == id { p.groups[q].inputs[o].name = renamed(p.groups[q].inputs[o].name, names) } } }
+        for o in 0..p.drawings.len() { if p.drawings[o].node == id { p.drawings[o].name = renamed(p.drawings[o].name, names) } }
+    }
+    if same { let print = p.print(); p.groups[0].print = print }
 }
 
 /// Puts copies of a part's nodes in a scene, moved by `dx`, `dy`, and returns their ids. Cables from
@@ -477,6 +557,7 @@ pub fn Graph.load(path: str) -> Graph needs { std.sys.Fs } fails { GraphError, s
     if g.rules.len() > MOST_RULES { g.rules.truncate(MOST_RULES) }
     if g.scene_at(g.scene) is .None { g.scene = g.scenes[0].id }
     for i in 0..g.nodes.len() { if g.scene_at(g.nodes[i].scene) is .None { g.nodes[i].scene = g.scenes[0].id } }
+    g.update_inputs()
     g.mend()
     g
 }

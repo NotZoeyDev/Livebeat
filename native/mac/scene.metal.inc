@@ -85,16 +85,30 @@ fragment half4 shape_fragment(ShapeVertex in [[stage_in]], const device Shape *s
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_zero);
     const device Shape &s = shapes[in.id];
     float2 p = in.local, size = s.size;
-    const float pixel = max(length(dfdx(p)), 1e-3); // in points; asked for here as it must not depend on the kind
+    const float2 across = dfdx(p), down = dfdy(p); // asked for here as they must not depend on the kind
+    const float pixel = max(length(across), 1e-3); // in points
     half4 color = half4(float4(s.color));
     half cover;
     if (s.kind == PICTURE) {
         float2 uv = float2(p.x, -p.y) / size * 0.5 + 0.5;
-        if (uint(s.inner) & 1) uv.x = 1.0 - uv.x; // mirrored
-        if (uint(s.inner) & 2) uv.y = 1.0 - uv.y; // upside down
+        const uint bits = uint(s.inner);
+        // Only one part of the picture, as `Shape.part` in stage/shapes.blood packs it.
+        float2 parts = float2((bits >> 2) & 31, (bits >> 7) & 31) + 1.0;
+        float shows = 1.0;
+        if (bits >= 4) {
+            // Parts side by side share their edge to the pixel, or there would be seams; turned ones have a soft edge.
+            // The hair more gives a pixel with the cut right through its middle to one of the two.
+            float2 q = abs(p) - size, at = uv + 0.0005 / size;
+            if (s.turned == 0.0) shows = at.x >= 0.0 && at.x < 1.0 && at.y >= 0.0 && at.y < 1.0 ? 1.0 : 0.0;
+            else shows = saturate(0.5 - max(q.x, q.y) / pixel);
+            uv = (float2((bits >> 12) & 31, (bits >> 17) & 31) + uv) / parts;
+        }
+        if (bits & 1) uv.x = 1.0 - uv.x; // mirrored
+        if (bits & 2) uv.y = 1.0 - uv.y; // upside down
         // Premultiplied already, and light in it that covers nothing must stay that way.
-        half4 texel = pictures[min(uint(s.detail), SLOTS - 1)].sample(smooth, uv);
-        return half4(texel.rgb * color.rgb, texel.a * half(1.0 - s.light)) * color.a;
+        float2 share = 0.5 / (size * parts);
+        half4 texel = pictures[min(uint(s.detail), SLOTS - 1)].sample(smooth, uv, gradient2d(across * share, down * share));
+        return half4(texel.rgb * color.rgb, texel.a * half(1.0 - s.light)) * color.a * half(shows);
     }
     if (s.kind == GLYPH) {
         float2 uv = float2(p.x, -p.y) / size * 0.5 + 0.5;

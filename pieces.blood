@@ -96,6 +96,21 @@ pub fn Arranging.spot(a: Arranging, i: u64, count: u64, own: (f32, f32)) -> (f32
     (stage.mix(from.0, to.0, t), stage.mix(from.1, to.1, t))
 }
 
+// ── Shatter ──
+
+/// Piece `i` of a picture in `columns` and `rows`. `k` is how far they are blown out, how much they tumble
+/// on the way, and the gap between them.
+pub fn shattered(whole: stage.Shape, k: [f32], i: u64, columns: u64, rows: u64, seed: u32) -> stage.Shape {
+    let s = whole.part(i % columns, i / columns, columns, rows)
+    let lane = i.to_u32()
+    let (burst, gap) = (k[0], 1.0 - k[2])
+    if burst <= 0.0 { return s.grown(gap) }
+    let way = std.f32.atan2(s.y - whole.y, s.x - whole.x) + (stage.random(lane, 900 + seed) - 0.5) * 0.9
+    let far = 900.0 * burst * (0.3 + 0.7 * stage.random(lane, 1900 + seed))
+    let (sn, cs) = std.f32.sin_cos(way)
+    stage.Shape { x: s.x + far * cs, y: s.y + far * sn, ..s }.grown(gap).turn((stage.random(lane, 2900 + seed) - 0.5) * stage.TAU * burst * k[1])
+}
+
 // ── Echo ──
 
 pub const MOST_ECHOES: u64 = 12

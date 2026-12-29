@@ -39,8 +39,8 @@ test "layers keep their order, move and repeat work on any drawing" {
     g.set_knob(ring, "copies", .Some("3"))
     wire(mut g, kinds, a, "drawing", moved, "drawing")?
     wire(mut g, kinds, moved, "drawing", ring, "drawing")?
-    wire(mut g, kinds, ring, "drawing", layers, "front")?
-    wire(mut g, kinds, b, "drawing", layers, "back")?
+    wire(mut g, kinds, ring, "drawing", layers, "2")?
+    wire(mut g, kinds, b, "drawing", layers, "1")?
     wire(mut g, kinds, layers, "drawing", output, "drawing")?
     provide { std.sys.MemFs, Renderer } {
         let (steps, _) = prepare(g, kinds)
@@ -622,7 +622,7 @@ test "only so many nodes have particles at once, and the show takes them from th
         let layers = g.add("layers", 0.0, 0.0)
         let output = g.add("output", 0.0, 0.0)
         g.connect(built_in_kinds(), Cable { from: layers, output: "drawing", to: output, input: "drawing" })?
-        for input in ["back", "2", "3", "4", "5"] {
+        for input in ["1", "2", "3", "4", "5"] {
             let id = g.add("particles", 0.0, 0.0)
             g.connect(built_in_kinds(), Cable { from: id, output: "drawing", to: layers, input: input.clone() })?
         }
