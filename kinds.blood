@@ -82,7 +82,7 @@ pub const DRAWING: str = "drawing"
 pub fn Kind.draws(k: Kind) -> bool { k.numbers.is_empty() && !(k.job is .Output | .Eye | .Lamp | .Material | .Deform | .Movement | .Placed | .Position | .Stretch | .Rotation) }
 
 /// What an input takes. Knobs take numbers.
-pub fn Kind.wants(k: Kind, input: str) -> Sort { if !k.takes(input) { .Number } else if k.gathers || k.job == .Deform { .Object } else if input == DEFORM { .Deform } else if input == ANIMATION { .Animation } else if input == TRANSFORM { .Transform } else if input == POSITION { .Position } else if input == STRETCH { .Stretch } else if input == ROTATION { .Rotation } else if k.job is .Solid | .Model | .Letters | .Board && input.starts_with(MATERIAL) { .Material } else { .Drawing } }
+pub fn Kind.wants(k: Kind, input: str) -> Sort { if !k.takes(input) { .Number } else if k.gathers || k.job == .Deform { .Object } else if input == DEFORM { .Deform } else if input == ANIMATION { .Animation } else if input == TRANSFORM { .Transform } else if input == POSITION || input == TARGET { .Position } else if input == STRETCH { .Stretch } else if input == ROTATION { .Rotation } else if k.job is .Solid | .Model | .Letters | .Board && input.starts_with(MATERIAL) { .Material } else { .Drawing } }
 
 /// What an output gives.
 pub fn Kind.gives(k: Kind, output: str) -> Sort { if k.job is .Eye | .Lamp || k.job is .Solid | .Model | .Letters | .Board && output == OBJECT { .Object } else if k.job == .Material { .Material } else if k.job == .Deform { .Deform } else if k.job == .Movement { .Animation } else if k.job == .Placed { .Transform } else if k.job == .Position { .Position } else if k.job == .Stretch { .Stretch } else if k.job == .Rotation { .Rotation } else if k.draws() { .Drawing } else { .Number } }
@@ -457,7 +457,7 @@ priv fn plain_kinds() -> Vec<Kind> {
             ]
         }
         Kind {
-            name: "3d light", group: "3D", about: "A light for a 3D scene, up to $MOST_LAMPS in one. Connect it there; the first sun or spot throws shadows", job: .Lamp, drawings: [POSITION.clone()], words: ["kind", "shadow"], knobs: [
+            name: "3d light", group: "3D", about: "A light for a 3D scene, up to $MOST_LAMPS in one. Connect it there; the first sun or spot throws shadows", job: .Lamp, drawings: [POSITION.clone(), TARGET.clone()], words: ["kind", "shadow"], knobs: [
                 knob("x", "3", -100.0, 100.0, "where it is, to the right"), knob("y", "5", -100.0, 100.0, "up"), knob("z", "4", -100.0, 100.0, "towards you")
                 knob("to x", "0", -100.0, 100.0, "where a sun or spot shines to, to the right"), knob("to y", "0", -100.0, 100.0, "up"), knob("to z", "0", -100.0, 100.0, "towards you")
                 knob("strength", "1", 0.0, 20.0, "how bright it is"), knob("reach", "20", 0.1, 200.0, "how far a lamp or spot gets"), knob("width", "50", 1.0, 160.0, "how wide a spot opens, in degrees"), knob("softness", "0.4", 0.0, 1.0, "how soft the edge of a spot is")

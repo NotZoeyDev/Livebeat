@@ -79,7 +79,7 @@ pub fn called_in_room(n: Node) -> str {
 
 /// The formula of a knob, or none while a cable or control moves it.
 priv fn Desk.free_knob(d: Desk, node: u64, name: str) -> Option<str> {
-    let node = d.placer(node, name)
+    let (node, name) = d.knob_behind(node, name)
     let .Some(i) = d.graph.at(node) else { return .None }
     let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return .None }
     let .Some(k) = kind.knob_at(name) else { return .None }
@@ -173,8 +173,8 @@ pub fn Desk.room_drag(mut d: Desk, x: f32, y: f32, up: bool) {
             let .Some(formula) = d.free_knob(thing.id, name) else { return }
             let next = if tool == SIZING { with_factor(formula, value) } else { with_offset(formula, value, if tool == TURNING { 3 } else { 2 }) }
             let key = "room ${thing.id} ${d.room.taken}"
-            let on = d.placer(thing.id, name)
-            d.graph.set_knob(on, name, .Some(next))
+            let (on, knob) = d.knob_behind(thing.id, name)
+            d.graph.set_knob(on, knob, .Some(next))
             d.draft = .None
             d.changed(key)
         }
@@ -188,8 +188,8 @@ pub fn Desk.room_drag(mut d: Desk, x: f32, y: f32, up: bool) {
                 // Along the floor nothing goes up or down.
                 if !up && name.ends_with("y") && (to.1 - from.1).abs() < 0.001 { continue }
                 let .Some(formula) = d.free_knob(id, name) else { bound.push(name.upper()); continue }
-                let on = d.placer(id, name)
-                d.graph.set_knob(on, name, .Some(with_offset(formula, std.f32.clamp(value, 0.0 - ROOM_ENDS, ROOM_ENDS), 2)))
+                let (on, knob) = d.knob_behind(id, name)
+                d.graph.set_knob(on, knob, .Some(with_offset(formula, std.f32.clamp(value, 0.0 - ROOM_ENDS, ROOM_ENDS), 2)))
             }
             if !bound.is_empty() { d.notice = if bound.len() == 1 { "A cable moves ${bound[0]}, so it stays" } else { "Cables move ${std.text.join(bound, " and ")}, so they stay" } }
             d.draft = .None

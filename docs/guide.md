@@ -131,6 +131,11 @@ The list on the left has every node. Type in **Search nodes** to find one by its
 | Zoom | Ctrl and scroll, or the buttons at the bottom right |
 | See everything | Click **Fit** |
 | Select several nodes | Drag a box around them, or click with Shift |
+| Hide what a node does not use | Click the **-** at its top right, and the **+** to see everything again |
+| Do that for many | Select them, or none for all, and click **Minimize** at the bottom right |
+| Put the nodes in order | Click **Tidy up**. With several selected, only those move |
+
+A minimized node still takes cables: hold one over it, and it opens to let you choose where it goes.
 
 ## Nodes and cables
 
@@ -291,6 +296,8 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 | Ctrl+A | Select everything |
 | Delete | Delete what is selected |
 | Ctrl+B | Skip, or take in again |
+| Ctrl+E | Minimize, or show everything again |
+| Ctrl+L | Tidy up |
 | Ctrl+G, Ctrl+Shift+G | Group, ungroup |
 | Ctrl+=, Ctrl+-, Ctrl+0 | Zoom in, zoom out, show everything |
 | Ctrl+N, Ctrl+O | New project, open a project |

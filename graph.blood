@@ -17,6 +17,8 @@ pub struct Node {
     pub group: u64 = 0
     /// Its id in the file its group is linked to, 0 for none.
     pub twin: u64 = 0
+    /// Whether the canvas only shows what is connected to it.
+    pub small: bool = false
     /// Formulas that differ from the kind's own.
     pub knobs: Vec<Setting> = []
     pub words: Vec<Setting> = []
@@ -368,13 +370,17 @@ pub fn Graph.hand_over(mut g: Graph, kinds: [Kind], id: u64, kind: str, input: s
     g.nodes[last].scene = n.scene
     g.nodes[last].group = n.group
     let names = if kind == PLACE_NODE { body.placed_knobs() } else if TRIOS.find_index({ t => t == input }) is .Some(t) { body.trio_knobs(t) } else { [k.name.clone() for k in helper.knobs if k.name != SKIP] }
+    let trio = TRIOS.find_index { t => t == input }
     for name in names {
-        let .Some(at) = helper.knob_at(name) else { continue }
+        // What the new node calls it.
+        let theirs = name.clone()
+        if trio is .Some(t) { for q in 0u64..3 { if TRIO_KNOBS[t][q] == name { theirs = TRIO_GIVES[t][q].clone() } } }
+        let .Some(at) = helper.knob_at(theirs) else { continue }
         let start = helper.knobs[at].start.clone()
         // A file from before may have knobs its kind no longer has.
         let own = if body.knob_at(name) is .Some(k) { body.knobs[k].start.clone() } else { start.clone() }
         let now = setting_in(n.knobs, name) ?? own.clone()
-        if now != start { g.nodes[last].knobs.push(Setting { name: name.clone(), value: now }) }
+        if now != start { g.nodes[last].knobs.push(Setting { name: theirs.clone(), value: now }) }
         for s in 0..g.snapshots.len() {
             let held = g.snapshots[s].nodes.clone()
             let .Some(h) = held.find_index { q => q.node == id } else { continue }
@@ -384,18 +390,64 @@ pub fn Graph.hand_over(mut g: Graph, kinds: [Kind], id: u64, kind: str, input: s
                 .Some(there) => there
                 .None => { g.snapshots[s].nodes.push(Held { node: made }); g.snapshots[s].nodes.len() - 1 }
             }
-            if value != start { g.snapshots[s].nodes[place].knobs.push(Setting { name: name.clone(), value }) }
+            if value != start { g.snapshots[s].nodes[place].knobs.push(Setting { name: theirs.clone(), value }) }
         }
-        for c in n.controls { if c.name == name { g.nodes[last].controls.push(c.clone()) } }
-        for c in 0..g.cables.len() { if g.cables[c].to == id && g.cables[c].input == name { g.cables[c].to = made } }
-        for q in 0..g.groups.len() { for p in 0..g.groups[q].inputs.len() { if g.groups[q].inputs[p].node == id && g.groups[q].inputs[p].name == name { g.groups[q].inputs[p].node = made } } }
+        for c in n.controls { if c.name == name { g.nodes[last].controls.push(Setting { name: theirs.clone(), value: c.value.clone() }) } }
+        for c in 0..g.cables.len() { if g.cables[c].to == id && g.cables[c].input == name { g.cables[c].to = made; g.cables[c].input = theirs.clone() } }
+        for q in 0..g.groups.len() { for p in 0..g.groups[q].inputs.len() { if g.groups[q].inputs[p].node == id && g.groups[q].inputs[p].name == name { g.groups[q].inputs[p].node = made; g.groups[q].inputs[p].name = theirs.clone() } } }
     }
     // Those behind it go along to a 3D transform.
     if kind == PLACE_NODE { for c in 0..g.cables.len() { if g.cables[c].to == id && TRIOS.any({ t => t == g.cables[c].input }) { g.cables[c].to = made } } }
     g.nodes[i].knobs.retain { k => !names.contains(k.name) }
     g.nodes[i].controls.retain { k => !names.contains(k.name) }
-    g.cables.push(Cable { from: made, output: input.clone(), to: id, input: input.clone() })
+    g.cables.push(Cable { from: made, output: helper.output_names()[0].clone(), to: id, input: input.clone() })
     .Some(made)
+}
+
+/// The other way: `id` takes over what the node at its `input` says, with its cables, controls and snapshots, and that
+/// node goes unless something else needs it.
+pub fn Graph.take_back(mut g: Graph, kinds: [Kind], id: u64, input: str) {
+    let .Some(cable) = g.cable_into(id, input) else { return }
+    let (.Some(i), .Some(j)) = (g.at(id), g.at(cable.from)) else { return }
+    let h = g.nodes[j].clone()
+    let (.Some(body), .Some(helper)) = (kind_named(kinds, g.nodes[i].kind), kind_named(kinds, h.kind)) else { return }
+    let pairs: Vec<(str, str)> = []
+    if input == TRANSFORM { for name in body.placed_knobs() { pairs.push((name.clone(), name.clone())) } }
+    else if TRIOS.find_index({ t => t == input }) is .Some(t) {
+        let own = body.trio_knobs(t)
+        for q in 0u64..3 { if own.contains(TRIO_KNOBS[t][q]) { pairs.push((TRIO_KNOBS[t][q].clone(), TRIO_GIVES[t][q].clone())) } }
+    } else { return }
+    let shared = g.cables.any { c => c.from == h.id && !(c.to == id && c.input == input) }
+    let coming = [c.clone() for c in g.cables if c.to == h.id]
+    for (own, theirs) in pairs {
+        let (.Some(k), .Some(at)) = (body.knob_at(own), helper.knob_at(theirs)) else { continue }
+        let start = body.knobs[k].start.clone()
+        let now = formula_of(h, helper.knobs[at])
+        put_setting(mut g.nodes[i].knobs, own, if now == start { .None } else { .Some(now) })
+        put_setting(mut g.nodes[i].controls, own, setting_in(h.controls, theirs))
+        for s in 0..g.snapshots.len() {
+            let held = g.snapshots[s].nodes.clone()
+            let .Some(from) = held.find_index { q => q.node == h.id } else { continue }
+            let value = setting_in(held[from].knobs, theirs) ?? helper.knobs[at].start.clone()
+            let place = match held.find_index({ q => q.node == id }) {
+                .Some(there) => there
+                .None => { g.snapshots[s].nodes.push(Held { node: id }); g.snapshots[s].nodes.len() - 1 }
+            }
+            put_setting(mut g.snapshots[s].nodes[place].knobs, own, if value == start { .None } else { .Some(value) })
+        }
+        g.cables.retain { c => c.to != id || c.input != own }
+        for c in coming { if c.input == theirs { g.cables.push(Cable { from: c.from, output: c.output.clone(), to: id, input: own.clone() }) } }
+        if !shared { for q in 0..g.groups.len() { for p in 0..g.groups[q].inputs.len() { if g.groups[q].inputs[p].node == h.id && g.groups[q].inputs[p].name == theirs { g.groups[q].inputs[p] = Port { node: id, name: own.clone() } } } } }
+    }
+    // What went into a 3D transform goes into the thing itself.
+    if input == TRANSFORM {
+        for t in TRIOS {
+            g.cables.retain { c => c.to != id || c.input != t || !helper.takes(t) }
+            for c in coming { if c.input == t { g.cables.push(Cable { from: c.from, output: c.output.clone(), to: id, input: t.clone() }) } }
+        }
+    }
+    g.cables.retain { c => c.to != id || c.input != input }
+    if !shared { g.remove(h.id) }
 }
 
 /// A 3D model had its movements itself at first.

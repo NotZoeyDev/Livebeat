@@ -1,0 +1,119 @@
+/// Merging nodes back, minimizing and tidying up.
+namespace livebeat
+
+test "tidied cards do not touch, and cables run to the right" {
+    // Two chains into one end, a long way past them, a part of its own, and two without a cable.
+    let highs: Vec<f32> = [80.0f32, 500.0, 120.0, 60.0, 90.0, 300.0, 70.0, 70.0, 50.0]
+    let links: Vec<Wired> = []
+    for (from, to, into) in [(0u64, 1u64, 200.0f32), (1, 2, 40.0), (3, 2, 60.0), (0, 2, 80.0), (4, 5, 30.0)] { links.push(Wired { from, to, out: 35.0, into }) }
+    let at = in_columns(highs, links)
+    for l in links { assert at[l.from].0 < at[l.to].0 }
+    for a in 0..highs.len() { for b in 0..a {
+        assert (at[a].0 - at[b].0).abs() >= NODE_W + 10.0 || at[a].1 >= at[b].1 + highs[b] + 10.0 || at[b].1 >= at[a].1 + highs[a] + 10.0
+    } }
+    // One alone beside another has a straight cable.
+    assert at[4].1 + 35.0 == at[5].1 + 30.0
+    // Folded groups can lead to each other in a circle.
+    let round = in_columns([50.0f32, 50.0], [Wired { from: 0, to: 1, out: 0.0, into: 0.0 }, Wired { from: 1, to: 0, out: 0.0, into: 0.0 }])
+    assert round[0] != round[1]
+    assert in_columns([], []).is_empty()
+}
+
+priv fn lit() -> Desk {
+    let g = Graph {}
+    for kind in ["3d light", "3d shape", "3d scene", "audio in", "lfo", "output"] { let _ = g.add(kind, 0.0, 0.0) }
+    g.cables = [
+        Cable { from: 1, output: LIGHT_OUT.clone(), to: 3, input: "2" }, Cable { from: 2, output: OBJECT.clone(), to: 3, input: "1" }
+        Cable { from: 5, output: "result", to: 2, input: "spin" }, Cable { from: 3, output: DRAWING.clone(), to: 6, input: DRAWING.clone() }
+    ]
+    g.set_knob(1, "to x", .Some("beat / 8"))
+    g.set_knob(1, "y", .Some("7"))
+    g.set_knob(2, "x", .Some("2"))
+    g.set_knob(2, "width", .Some("3"))
+    g.nodes[1].controls = [Setting { name: "z", value: "osc /z" }]
+    let _ = g.take_snapshot(0, "As it was")
+    Desk.new(Settings {}, move g, "graph.json")
+}
+
+priv fn same_node(a: Node, b: Node) -> bool { same_settings(a.knobs, b.knobs) && same_settings(a.controls, b.controls) }
+
+test "what became a node of its own can be merged back, and all is as it was" {
+    let d = lit()
+    let was = d.graph.clone()
+    d.act(.GiveHelper { node: 1, kind: SPOT_NODE, input: POSITION })
+    d.act(.GiveHelper { node: 1, kind: SPOT_NODE, input: TARGET })
+    let .Some(target) = d.graph.cable_into(1, TARGET) else { assert false; return }
+    let .Some(t) = d.graph.at(target.from) else { assert false; return }
+    // It calls it X, and the handles in the room find it there.
+    assert setting_in(d.graph.nodes[t].knobs, "x") == .Some("beat / 8") && target.output == POSITION && d.knob_behind(1, "to x") == (target.from, "x")
+    d.act(.GiveHelper { node: 2, kind: STRETCH_NODE, input: STRETCH })
+    d.act(.GiveHelper { node: 2, kind: ROTATION_NODE, input: ROTATION })
+    d.act(.GiveHelper { node: 2, kind: PLACE_NODE, input: TRANSFORM })
+    assert d.graph.nodes.len() == was.nodes.len() + 5 && d.graph.cable_into(2, "spin") is .None
+    // The transform first, whose stretch and rotation then go into the shape.
+    d.act(.TakeBack { node: 2, input: TRANSFORM })
+    assert d.graph.cable_into(2, STRETCH) is .Some(_) && d.graph.cable_into(2, ROTATION) is .Some(_)
+    d.act(.TakeBack { node: 2, input: STRETCH })
+    let .Some(turns) = d.graph.cable_into(2, ROTATION) else { assert false; return }
+    d.act(.MergeHelper { node: turns.from })
+    d.act(.TakeBack { node: 1, input: POSITION })
+    d.act(.TakeBack { node: 1, input: TARGET })
+    assert d.graph.nodes.len() == was.nodes.len() && d.graph.cables.len() == was.cables.len()
+    for c in was.cables { assert d.graph.cables.contains(c) }
+    for n in was.nodes { let .Some(i) = d.graph.at(n.id) else { assert false; return }; assert same_node(n, d.graph.nodes[i]) }
+    for h in was.snapshots[0].nodes {
+        let .Some(k) = d.graph.snapshots[0].nodes.find_index { q => q.node == h.node } else { assert false; return }
+        assert same_settings(h.knobs, d.graph.snapshots[0].nodes[k].knobs)
+    }
+}
+
+test "a node that others need stays when one takes it back" {
+    let d = lit()
+    d.act(.GiveHelper { node: 1, kind: SPOT_NODE, input: TARGET })
+    let .Some(c) = d.graph.cable_into(1, TARGET) else { assert false; return }
+    d.graph.connect(d.kinds, Cable { from: c.from, output: POSITION.clone(), to: 2, input: POSITION.clone() })?
+    d.act(.TakeBack { node: 1, input: TARGET })
+    assert d.graph.at(c.from) is .Some(_) && d.graph.cable_into(2, POSITION) is .Some(_) && setting_in(d.graph.nodes[d.graph.at(1) ?? 0].knobs, "to x") == .Some("beat / 8")
+    d.act(.MergeHelper { node: c.from })
+    assert d.graph.at(c.from) is .None && setting_in(d.graph.nodes[d.graph.at(2) ?? 0].knobs, "x") == .Some("beat / 8")
+}
+
+test "a light shines at the 3D position in its target, and stays where its own position is" {
+    provide { std.sys.MemFs, Renderer } {
+        let d = lit()
+        d.act(.GiveHelper { node: 1, kind: SPOT_NODE, input: TARGET })
+        d.graph.set_knob(d.graph.nodes[d.graph.nodes.len() - 1].id, "x", .Some("4"))
+        let s = Player.new()
+        s.set_cues(cues_of(d.graph))
+        let (steps, _) = prepare(d.graph, d.kinds)
+        s.adopt(move steps)
+        let _ = passes_of(mut s, 1.0)
+        let k = s.steps[s.step_of(1) ?? 0].values.clone()
+        assert k[0] == 3.0 && k[1] == 7.0 && k[2] == 4.0 && k[3] == 4.0 && k[4] == 0.0
+        for i in 0u64..3 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
+    }
+}
+
+test "a minimized node shows what is connected, and opens for a cable held over it" {
+    let d = lit()
+    let shape = d.graph.at(2) ?? 0
+    let full = d.face(shape).inputs.len()
+    d.act(.Minimize)
+    let f = d.face(d.graph.at(2) ?? 0)
+    // The cable and the MIDI control.
+    assert [i.name.clone() for i in f.inputs] == ["z", "spin"] && [o.name.clone() for o in f.outputs] == [OBJECT.clone()]
+    assert d.face(d.graph.at(4) ?? 0).outputs.len() == 1 && !d.would_minimize()
+    d.act(.Tidy { w: 1000.0, h: 700.0 })
+    let n = d.graph.nodes[d.graph.at(2) ?? 0].clone()
+    let (x, y) = ((n.x + 40.0) * d.zoom + d.pan_x, (n.y + 10.0) * d.zoom + d.pan_y)
+    d.grab = .Loose { from: 5, output: "result", old: .None, x, y }
+    d.act(.Drag { x, y })
+    assert d.opened == 2 && d.face(d.graph.at(2) ?? 0).inputs.len() == full
+    // Dropped on a row of it, which stays in sight.
+    let row = d.face(d.graph.at(2) ?? 0).inputs.find_index({ i => i.name == "hue" }) ?? 0
+    d.act(.Release { x, y: (n.y + HEADER + ROW * (row.to_f32() + 0.5)) * d.zoom + d.pan_y })
+    assert d.opened == 0 && d.graph.cable_into(2, "hue") is .Some(_) && d.face(d.graph.at(2) ?? 0).inputs.len() == 3
+    // The button on the node itself.
+    d.act(.Press { x: (n.x + NODE_W - 10.0) * d.zoom + d.pan_x, y, more: false, twice: false })
+    assert !d.graph.nodes[d.graph.at(2) ?? 0].small && d.would_minimize()
+}

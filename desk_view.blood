@@ -37,6 +37,8 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     let shift = ui.Mods { cmd: true, shift: true }
     v.key(.Char { ch: 97 }, cmd, .SelectAll)
     v.key(.Char { ch: 98 }, cmd, .Skip)
+    v.key(.Char { ch: 101 }, cmd, .Minimize)
+    v.key(.Char { ch: 108 }, cmd, .Tidy { w: middle.w, h: middle.h })
     v.key(.Char { ch: 99 }, cmd, .Copy)
     v.key(.Char { ch: 120 }, cmd, .Cut)
     v.key(.Char { ch: 118 }, cmd, .Paste { w: middle.w, h: middle.h })
@@ -537,6 +539,9 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             let there = d.graph.hero_scenes(n)
             note(mut v, "there", if there.is_empty() { "No other scene has a hero of this name yet" } else { "Flies to and from ${std.text.join(there, ", ")}" }, if there.is_empty() { t.muted } else { cyan() })
         }
+        if kind.job is .Placed | .Position | .Stretch | .Rotation && d.graph.cables.any({ c => c.from == n.id }) {
+            ui.kit.button(mut v, "merge", "Merge it back", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .MergeHelper { node: n.id })
+        }
         if kind.job == .Movement { draw_clips(d, n, mut v) }
         if kind.job == .Model { draw_model_notes(d, n, mut v); draw_coats(d, n, mut v) }
         if kind.job == .Video && d.reading.length > 0.0 { draw_film(d, n, mut v) }
@@ -548,10 +553,10 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         // The modes of a Blend are beside its drawings.
         for word in kind.words { if word != "modes" && word != MOVES_WORD && word != PARTS_WORD { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else { label(word) }, mut v) } }
         if !kind.placed_knobs().is_empty() {
-            if d.graph.cable_into(n.id, TRANSFORM) is .Some(_) { note(mut v, "placed", "Its 3D transform says where it is, how large and how it is turned", t.muted) }
+            if d.graph.cable_into(n.id, TRANSFORM) is .Some(_) { back_row(mut v, "placed", "Its 3D transform places it", n.id, TRANSFORM) }
             else { helper_button(mut v, "place", "Place it with a 3D transform", n.id, PLACE_NODE, TRANSFORM) }
         }
-        let shown = [false; 3]
+        let shown = [false; 4]
         for k in kind.knob_order() {
             let name = kind.knobs[k].name.clone()
             if kind.trio_of(name) is .Some(trio) && !shown[trio] && d.graph.cable_into(n.id, TRANSFORM) is .None { shown[trio] = true; draw_trio(d, n, kind, trio, mut v) }
@@ -568,6 +573,15 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
     }
 }
 
+/// Which node says something of a 3D thing, and the way to take it back.
+priv fn back_row(mut v: ui.View<Msg>, id: str, text: str, node: u64, input: str) {
+    v.row(id, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        note(mut v, "text", text, ui.Theme.dark().muted)
+        v.space()
+        ui.kit.button(mut v, "back", "Merge it back", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .TakeBack { node, input: input.clone() })
+    }
+}
+
 priv fn helper_button(mut v: ui.View<Msg>, id: str, text: str, node: u64, kind: str, input: str) {
     ui.kit.button(mut v, id, text, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .GiveHelper { node, kind: kind.clone(), input: input.clone() })
 }
@@ -576,7 +590,7 @@ priv fn helper_button(mut v: ui.View<Msg>, id: str, text: str, node: u64, kind: 
 priv fn draw_trio(d: Desk, n: Node, kind: Kind, trio: u64, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let input = TRIOS[trio].clone()
-    if d.graph.cable_into(n.id, input) is .Some(_) { return note(mut v, "by $input", "Its ${label(TRIO_NODES[trio])} says ${["where it is", "how it is stretched", "how it is turned"][trio]}", t.muted) }
+    if d.graph.cable_into(n.id, input) is .Some(_) { return back_row(mut v, "by $input", "Its ${label(TRIO_NODES[trio])} says ${["where it is", "how it is stretched", "how it is turned", "where it shines to"][trio]}", n.id, input) }
     let free = [name.clone() for name in kind.trio_knobs(trio) if d.in_trio(n, kind, name)]
     if free.is_empty() { return }
     let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })

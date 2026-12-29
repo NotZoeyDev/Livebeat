@@ -1,0 +1,82 @@
+/// Puts cards on the canvas in columns, so that cables run from left to right.
+namespace livebeat
+
+/// A cable between two cards by their places, and how far below the top of each it ends.
+pub struct Wired { pub from: u64, pub to: u64, pub out: f32, pub into: f32 }
+
+/// From one column to the next, between two cards in a column, and between what is not connected.
+priv const COLUMN: f32 = 210.0
+priv const BETWEEN: f32 = 22.0
+priv const APART: f32 = 60.0
+/// How many cards without a cable go side by side.
+priv const LOOSE_IN_ROW: u64 = 6
+
+/// Where each card goes, given how high they are. What is connected stays together, with its end on the right; each
+/// card is as near as it can be to what it goes into, and beside the input it goes into. No two touch.
+pub fn in_columns(highs: Vec<f32>, links: Vec<Wired>) -> Vec<(f32, f32)> {
+    let count = highs.len()
+    let places: Vec<(f32, f32)> = Vec.filled(count, (0.0f32, 0.0f32))
+    // How many steps each is from an end, by the longest way. Folded groups can make a circle, which has to stop.
+    let steps: Vec<u64> = Vec.filled(count, 0)
+    let part: Vec<u64> = [i for i in 0..count]
+    for _ in 0..count {
+        let settled = true
+        for l in links {
+            if steps[l.from] < steps[l.to] + 1 && steps[l.to] + 1 < count { steps[l.from] = steps[l.to] + 1; settled = false }
+            let least = std.num.min<u64>(part[l.from], part[l.to])
+            if part[l.from] != least || part[l.to] != least { part[l.from] = least; part[l.to] = least; settled = false }
+        }
+        if settled { break }
+    }
+    let (base, done): (f32, Vec<bool>) = (0.0, Vec.filled(count, false))
+    for first in 0..count {
+        // The parts by their first card, each once.
+        if part[first] != first || !links.any({ l => l.from == first || l.to == first }) { continue }
+        let members = [i for i in 0..count if part[i] == first]
+        let far: u64 = 0
+        for i in members { far = std.num.max<u64>(far, steps[i]) }
+        let (top, bottom) = (std.f32.MAX, 0.0 - std.f32.MAX)
+        for step in 0..far + 1 {
+            // Beside the input of the next column, the nearest to where it goes.
+            let column: Vec<(u64, f32)> = []
+            for i in members {
+                if steps[i] != step { continue }
+                let (wish, found) = (0.0f32, false)
+                for l in links {
+                    if l.from != i || steps[l.to] + 1 != step { continue }
+                    let y = places[l.to].1 + l.into - l.out
+                    if !found || y < wish { wish = y; found = true }
+                }
+                let at = column.len()
+                column.push((i, wish))
+                while at > 0 && column[at - 1].1 > wish { column.swap(at - 1, at); at -= 1 }
+            }
+            if column.is_empty() { continue }
+            let (y, off): (f32, f32) = (0.0 - std.f32.MAX, 0.0)
+            for (i, wish) in column {
+                let at = std.f32.max(wish, y)
+                places[i] = ((far - step).to_f32() * COLUMN, at)
+                off += at - wish
+                y = at + highs[i] + BETWEEN
+            }
+            // Pushed apart to both sides, not only down.
+            off = off / column.len().to_f32()
+            for (i, _) in column {
+                places[i] = (places[i].0, places[i].1 - off)
+                top = std.f32.min(top, places[i].1)
+                bottom = std.f32.max(bottom, places[i].1 + highs[i])
+            }
+        }
+        for i in members { places[i] = (places[i].0, std.f32.round(places[i].1 - top + base)); done[i] = true }
+        base += bottom - top + APART
+    }
+    let (slot, tall): (u64, f32) = (0, 0.0)
+    for i in 0..count {
+        if done[i] { continue }
+        if slot == LOOSE_IN_ROW { slot = 0; base += tall + BETWEEN; tall = 0.0 }
+        places[i] = (slot.to_f32() * (COLUMN - 30.0), std.f32.round(base))
+        tall = std.f32.max(tall, highs[i])
+        slot += 1
+    }
+    places
+}

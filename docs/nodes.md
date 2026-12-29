@@ -187,7 +187,9 @@ A 3D shape or 3D model has two outputs. **Drawing** is a picture of just that on
 
 **X**, **Y** and **Z** say where it is, and **Size** how large. **Width**, **Height** and **Depth** stretch it on top of that, so a cube can be a wall or a pillar. The **Depth** of a 3D text is how thick its letters are.
 
-The panel has these as three lines with a field for each value, which takes numbers and formulas: **Position** (X, Y, Z), **Stretch** (Width, Height, Depth) and **Rotation** (Spin, Tumble, Lean). To move them with cables, sliders, MIDI or OSC, click **Its own node**: a **3D position**, **3D stretch** or **3D rotation** then has them, one by one. A 3D transform has the same three, and cameras and lights have a position.
+The panel has these as three lines with a field for each value, which takes numbers and formulas: **Position** (X, Y, Z), **Stretch** (Width, Height, Depth) and **Rotation** (Spin, Tumble, Lean). To move them with cables, sliders, MIDI or OSC, click **Its own node**: a **3D position**, **3D stretch** or **3D rotation** then has them, one by one. A 3D transform has the same three. Cameras and lights have a position, and a light also a **Target**, where it shines to. Connect one 3D position to a thing and to the target of a light, and the light follows it.
+
+**Merge it back** undoes that: the values, cables and controls go back into the thing, and the extra node is gone, unless something else is connected to it.
 
 To keep all that apart from the thing itself, click **Place it with a 3D transform**, or connect a **3D transform** to its **Transform**. Those knobs then move over and nothing looks different. Whatever moves or turns things in the room below works on the transform. One transform on several things puts them all in the same place.
 

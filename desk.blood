@@ -153,6 +153,12 @@ pub enum Msg {
     GiveOut { node: u64 }
     /// Puts a 3D animation or transform in front of a 3D thing.
     GiveHelper { node: u64, kind: str, input: str }
+    /// Takes one back into a 3D thing, and one into everything it is connected to.
+    TakeBack { node: u64, input: str }
+    MergeHelper { node: u64 }
+    /// Shows only what is connected, of the nodes selected or of all, and puts them in order.
+    Minimize
+    Tidy { w: f32, h: f32 }
     /// Makes the selected group a reusable node, or a new version of the one it is.
     SaveGroup
     AddSaved { name: str }
@@ -328,6 +334,8 @@ pub struct Desk {
     /// The projects of the Examples menu.
     pub examples: Vec<str> = []
     pub grab: Grab = .Nothing
+    /// The minimized node that is open because a cable is held over it, 0 for none.
+    pub opened: u64 = 0
     /// The drawing of a Blend whose modes show, as node and input.
     pub mixing: Option<(u64, str)> = .None
     /// The chosen point of a Curve, as node and place, and whether the pointer holds it.
@@ -1018,6 +1026,10 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         .Next => d.errands.next = d.only()
         .Seek { share } => { if d.only() is .Some(id) { d.errands.seek = .Some((id, share)) } }
         .Press { x, y, more, twice } => {
+            if d.button_at(x, y) is .Some(id) && d.graph.at(id) is .Some(i) {
+                d.graph.nodes[i].small = !d.graph.nodes[i].small
+                return d.changed("")
+            }
             if twice && d.hit(x, y) is .Body { id, .. } && d.graph.group_at(id) is .Some(_) { return d.open_group(id) }
             if twice && d.hit(x, y) is .Body { id, .. } && d.graph.at(id) is .Some(i) && d.graph.nodes[i].kind == "drawn line" {
                 d.select([id])
@@ -1029,9 +1041,9 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.press(x, y, more)
         }
         .Pan { x, y } => d.grab = .Canvas { x: x - d.pan_x, y: y - d.pan_y }
-        .Drag { x, y } => d.drag(x, y)
-        .Release { x, y } => d.release(x, y)
-        .LetGo => d.grab = .Nothing
+        .Drag { x, y } => { d.drag(x, y); d.peek_into(x, y) }
+        .Release { x, y } => { d.release(x, y); d.opened = 0 }
+        .LetGo => { d.grab = .Nothing; d.opened = 0 }
         .Scroll { dx, dy } => { d.pan_x -= dx; d.pan_y -= dy }
         .Zoom { by, x, y } => d.zoom_by(by, x, y)
         .Fit { w, h } => d.fit(w, h)
@@ -1084,6 +1096,19 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.graph.give_out(node)
             d.changed("")
         }
+        .TakeBack { node, input } => {
+            d.graph.take_back(d.kinds, node, input)
+            d.draft = .None
+            d.changed("")
+        }
+        .MergeHelper { node } => {
+            let into = [c.clone() for c in d.graph.cables if c.from == node]
+            for c in into { d.graph.take_back(d.kinds, c.to, c.input) }
+            d.draft = .None
+            if !into.is_empty() { d.select([into[0].to]); d.changed("") }
+        }
+        .Minimize => d.minimize()
+        .Tidy { w, h } => d.tidy(w, h)
         .GiveHelper { node, kind, input } => {
             let .Some(id) = d.graph.hand_over(d.kinds, node, kind, input) else { return }
             d.draft = .None
