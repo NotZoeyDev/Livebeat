@@ -454,7 +454,7 @@ Pieces bump into each other as if they were round, so letters in a pile overlap 
 Something that two scenes share, such as a logo or a title, can fly from its place in one to its place in the other while they change:
 
 1. Put a **Hero** behind the logo, before any effects.
-2. Click **+ Copy** above the canvas, and move, turn, resize or recolour the logo in the new scene.
+2. Right-click the scene's tab and choose **Duplicate Scene**, and move, turn, resize or recolour the logo in the new scene.
 3. Show one scene, then the other.
 
 What counts is the **Name**: heroes with the same one belong together, so a scene can have several. They need not show the same thing: a circle can become a word. **If different** says how. **By outlines** lets the lines of one flow into the other, as [Morph shapes](#morph-shapes) does, and **Fade** blends them while they move. Pictures, videos and texts without a **Font** of their own have no outlines, so those always fade.

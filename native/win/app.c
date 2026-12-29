@@ -263,12 +263,13 @@ void viz_menu_make(void) {
         {VIZ_MENU_GROUP, L"&Group\tCtrl+G"}, {VIZ_MENU_UNGROUP, L"U&ngroup\tCtrl+Shift+G"}, {VIZ_MENU_SKIP, L"&Skip\tCtrl+B"},
     };
     static const MenuLine scenes[] = {
-        {VIZ_MENU_NEW_SCENE, L"&New Scene\tCtrl+T"}, {VIZ_MENU_COPY_SCENE, L"&Copy Scene"}, {VIZ_MENU_DELETE_SCENE, L"&Delete Scene\tCtrl+W"}, {0},
+        {VIZ_MENU_NEW_SCENE, L"&New Scene\tCtrl+T"}, {VIZ_MENU_COPY_SCENE, L"D&uplicate Scene"}, {VIZ_MENU_DELETE_SCENE, L"&Delete Scene\tCtrl+W"}, {0},
         {VIZ_MENU_SCENE_LEFT, L"Move &Left"}, {VIZ_MENU_SCENE_RIGHT, L"Move &Right"}, {0},
         {VIZ_MENU_CUE, L"C&ue"}, {VIZ_MENU_GO_LIVE, L"&Go Live\tCtrl+Enter"}, {VIZ_MENU_AUTO, L"Change &Automatically"},
     };
     static const MenuLine view[] = {
         {VIZ_MENU_PREVIEW, L"Open &Preview"}, {VIZ_MENU_FULL_SCREEN, L"&Full Screen\tF11"}, {0},
+        {VIZ_MENU_LEFT_BAR, L"&Left Side Bar"}, {VIZ_MENU_RIGHT_BAR, L"Ri&ght Side Bar"}, {VIZ_MENU_ONLY_CANVAS, L"Only the &Canvas\tCtrl+Shift+F"}, {0},
         {VIZ_MENU_ZOOM_IN, L"Zoom &In\tCtrl+="}, {VIZ_MENU_ZOOM_OUT, L"Zoom &Out\tCtrl+-"}, {VIZ_MENU_FIT, L"Fit &Everything\tCtrl+0"}, {0},
         {VIZ_MENU_TIDY, L"&Tidy Up\tCtrl+L"}, {VIZ_MENU_TIDY_SELECTION, L"Tidy Up &Selection\tCtrl+Shift+L"}, {0},
         {VIZ_MENU_MINIMIZE, L"&Minimize Selection\tCtrl+E"}, {VIZ_MENU_EXPAND, L"E&xpand Selection\tCtrl+Shift+E"},

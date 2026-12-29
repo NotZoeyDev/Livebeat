@@ -200,7 +200,7 @@ Then click an empty spot, **Shared**, and **Learn** on the value, and move a fad
 
 A scene is one look, with its own nodes. Make one for every song, or for the quiet and the loud parts.
 
-- **+ Copy** makes another one like this, and **+ Empty** a new one.
+- **+** after the last tab makes a new one. **Duplicate Scene**, in the menu of a right click on a tab, makes another one like it.
 - Click its tab to show it, or press Ctrl and its number, 1 to 9.
 - Drag its tab to put it elsewhere in the row. Held at the end of a long row, it scrolls.
 - Click its tab with the middle mouse button to delete it. If there is something in it, Livebeat asks first.
@@ -245,6 +245,8 @@ Turn on **Cue** next to the scenes. Now a scene you click opens only for you. Th
 **Right-click the dot of an input** for what suits it: for a number **Follow Kick** or an **LFO**, for **Position** its **3D position**, for a 3D scene shapes, lights and cameras. **Add Something Else...** lists all that fit.
 
 **Drag a node on the canvas** onto a cable to put it in there. This only happens with nodes that are not connected to a chain yet, so arranging nodes never changes how they are connected.
+
+**Drag a cable onto empty canvas** for a menu of nodes that go on from there, or into there if you drag from an input. The new node lands where you let go. A cable you pull off a dot is still just unplugged.
 
 **Right-click a node** and take **Replace With** to see what another one does in its place. Cables, controls and all knobs both have stay as they are.
 
@@ -324,6 +326,7 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 | Ctrl+=, Ctrl+-, Ctrl+0 | Zoom in, zoom out, show everything |
 | Ctrl+N, Ctrl+O | New project, open a project |
 | Ctrl+S, Ctrl+Shift+S | Save, save as |
+| Ctrl+Shift+F | Hide both side bars, show them again. **View** has each on its own |
 | F11 (Windows, Linux), Control+Command+F (Mac) | Full screen |
 | Ctrl+Q (Linux) | Quit |
 | Shift+Command+W (Mac) | Close the window, because Command+W deletes the scene |

@@ -188,7 +188,12 @@ pub enum Msg {
     CopyText { text: str }
     /// Puts a node into a cable, or in front of one.
     Inject { cable: Cable, kind: str }
-    AddBefore { node: u64, kind: str, input: str }
+    AddBefore { node: u64, kind: str, input: str, place: Option<(f32, f32)> }
+    AddAfter { node: u64, output: str, kind: str, place: (f32, f32) }
+    /// As `GiveHelper`, at a place on the canvas.
+    GiveAt { node: u64, kind: str, input: str, place: (f32, f32) }
+    /// Which side bars there are.
+    Sides { left: bool, right: bool }
     Plug { cable: Cable }
     /// Drags a node out of the list: where in the window and on the canvas, and whether it is over that.
     CarryKind { name: str, saved: bool, left: f32, top: f32, x: f32, y: f32, over: bool }
@@ -1062,7 +1067,21 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         .DropKind => d.put_carried()
         .LeaveKind => d.carry = .None
         .Inject { cable, kind } => { if d.inject(cable, kind) is .Some(id) { d.select([id]); d.changed("") } }
-        .AddBefore { node, kind, input } => { if d.add_into(node, input, kind) is .Some(id) { d.select([id]); d.changed("") } }
+        .AddBefore { node, kind, input, place } => { if d.add_into(node, input, kind, place) is .Some(id) { d.select([id]); d.changed("") } }
+        .AddAfter { node, output, kind, place } => { if d.add_after(node, output, kind, place) is .Some(id) { d.select([id]); d.changed("") } }
+        .GiveAt { node, kind, input, place } => {
+            let was = d.graph.nodes.len()
+            d.answer(.GiveHelper { node, kind, input })
+            if d.graph.nodes.len() > was { let last = d.graph.nodes.len() - 1; d.graph.nodes[last].x = place.0 - NODE_W; d.graph.nodes[last].y = place.1 - HEADER - ROW * 0.5 }
+        }
+        .Sides { left, right } => {
+            // The nodes stay where they are in the window.
+            let was = d.canvas_left()
+            d.settings.hide_left = !left
+            d.settings.hide_right = !right
+            d.pan_x += was - d.canvas_left()
+            d.errands.save = true
+        }
         .Plug { cable } => { d.graph.connect(d.kinds, cable) catch { GraphError { message } => { d.notice = "Not connected: $message"; return } }; d.draft = .None; d.changed("") }
         .Choose { goal } => {
             let .Some(p) = popup else { return }
@@ -2138,6 +2157,17 @@ priv fn Desk.release(mut d: Desk, x: f32, y: f32) {
         _ => .None
     }
     let old: Option<Cable> = if grab is .Loose { old: .Some(c), .. } { .Some(c.clone()) } else { .None }
+    if wanted is .None && old is .None && d.hit(x, y) is .Nothing {
+        // On nothing it asks what to put there, unless it hardly left its dot.
+        let place = ((x - d.pan_x) / d.zoom, (y - d.pan_y) / d.zoom)
+        let (dot, on): (Option<(f32, f32)>, MenuOn) = match grab {
+            .Loose { from, output, .. } => (d.dot(from, output, false), .After { node: from, output: output.clone(), place })
+            .Seeking { to, input, .. } => (d.dot(to, input, true), .Before { node: to, input: input.clone(), place })
+            _ => return
+        }
+        if dot is .Some(o) && (o.0 - x).abs() + (o.1 - y).abs() > 40.0 && !d.popup_items(on, 0.0, 0.0).is_empty() { d.popup = .Some(Popup { on: move on, x: d.canvas_left() + x, y: TOP + STRIP + y }) }
+        return
+    }
     if old == wanted { return }
     d.draft = .None
     if wanted is .Some(asked) {
@@ -2200,9 +2230,12 @@ pub fn Desk.menu_state(d: Desk, typing: bool) -> (u64, u64) {
         (32, d.is_bare()), (33, d.selected.len() < 2), (34, !shrinks.0), (35, !shrinks.1), (36, !shrinks.2), (37, !shrinks.3)
     ] { if dead { off |= 1u64 << item } }
     let on: u64 = 0
-    for (item, lit) in [(23u64, d.cueing), (25, d.graph.auto), (26, d.screen)] { if lit { on |= 1u64 << item } }
+    for (item, lit) in [(23u64, d.cueing), (25, d.graph.auto), (26, d.screen), (38, !d.settings.hide_left), (39, !d.settings.hide_right), (40, d.settings.hide_left && d.settings.hide_right)] { if lit { on |= 1u64 << item } }
     (off, on)
 }
+
+/// Hides both side bars, or brings them back.
+pub fn Desk.only_canvas(d: Desk) -> Msg { let back = d.settings.hide_left && d.settings.hide_right; .Sides { left: back, right: back } }
 
 /// What an item of the menus does, as numbered in `native/viz.h`.
 pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
@@ -2230,6 +2263,9 @@ pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
         35 => .Some(.Shrink { on: false, all: false })
         36 => .Some(.Shrink { on: true, all: true })
         37 => .Some(.Shrink { on: false, all: true })
+        38 => .Some(.Sides { left: d.settings.hide_left, right: !d.settings.hide_right })
+        39 => .Some(.Sides { left: !d.settings.hide_left, right: d.settings.hide_right })
+        40 => .Some(d.only_canvas())
         _ => if item >= MENU_EXAMPLE && item - MENU_EXAMPLE < d.examples.len() { .Some(.OpenExample { name: d.examples[item - MENU_EXAMPLE].clone() }) }
             else if item >= MENU_RECENT && item - MENU_RECENT < d.settings.recent.len() { .Some(.OpenRecent { path: d.settings.recent[item - MENU_RECENT].clone() }) }
             else { .None }
@@ -2345,7 +2381,7 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
             else if menu_key(item) is .Some((key, mods)) { let _ = window.post_event(ui.engine.EV_KEY, mods, key, 0) }
             else if desk.menu_message(item) is .Some(msg) { desk.act(msg) }
             if Host.take_pinch(mut pinch) == 1 {
-                let (x, y) = (pinch[1] - LEFT - GAP - BAR_W, pinch[2] - TOP - STRIP)
+                let (x, y) = (pinch[1] - desk.canvas_left(), pinch[2] - TOP - STRIP)
                 if x > 0.0 && y > 0.0 { desk.act(.Zoom { by: pinch[0], x, y }) }
             }
             if !open && (!window.is_open() || desk.may_quit()) { Renderer.request_stop() }

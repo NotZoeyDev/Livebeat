@@ -1,8 +1,9 @@
 /// Trying out nodes: which ones fit into a cable, which can stand in for another, and putting them there.
 namespace livebeat
 
-/// What someone chooses a node for: to go into a cable, in the place of one there is, or into an input.
-pub enum TryAt { Between { cable: Cable }, Instead { node: u64 }, Into { node: u64, input: str } }
+/// What someone chooses a node for: to go into a cable, in the place of one there is, into an input, or to
+/// go on from an output. `place` is where on the canvas a cable was let go for it.
+pub enum TryAt { Between { cable: Cable }, Instead { node: u64 }, Into { node: u64, input: str, place: Option<(f32, f32)> }, After { node: u64, output: str, place: (f32, f32) } }
 
 /// The list to choose from while it is open. Each try starts from `base`, so nothing is lost on the way.
 pub struct Chooser { pub goal: TryAt, pub base: Graph, pub search: str = "", pub picked: str = "" }
@@ -254,8 +255,57 @@ pub fn Desk.inject(mut d: Desk, cable: Cable, kind: str) -> Option<u64> {
     d.graph.put_between(d.kinds, cable, kind, x, y, d.inside)
 }
 
-/// Puts a node in front of an input, to the left of its dot.
-pub fn Desk.add_into(mut d: Desk, node: u64, input: str, kind: str) -> Option<u64> {
+/// The input by which a node goes on from an output: `None` if it cannot.
+priv fn Graph.way_on(g: Graph, kinds: [Kind], node: u64, output: str, new: Kind) -> Option<str> {
+    let .Some(i) = g.at(node) else { return .None }
+    let .Some(giver) = kind_named(kinds, g.nodes[i].kind) else { return .None }
+    let sort = giver.gives(output)
+    if new.job == .AudioIn { return .None }
+    if new.job == .Output && g.nodes.any({ n => n.kind == "output" && n.scene == g.nodes[i].scene }) { return .None }
+    if giver.job == .Eye { return if new.job == .Space { .Some(MAIN_CAMERA.clone()) } else { .None } }
+    if sort == .Object && new.gathers { return .Some("1") }
+    // What a deform reaches for are bodies, and a light has none.
+    if sort == .Object && giver.job == .Lamp { return .None }
+    if new.way_in(sort) is .Some(input) { return .Some(input) }
+    if sort is .Number | .Drawing { return .None }
+    for name in new.drawings { if new.wants(name) == sort { return .Some(name.clone()) } }
+    .None
+}
+
+/// The nodes that can go on from an output.
+pub fn Graph.fits_after(g: Graph, kinds: [Kind], node: u64, output: str) -> Vec<str> { [k.name.clone() for k in kinds if g.way_on(kinds, node, output, k) is .Some(_)] }
+
+/// The few of them to try first.
+pub fn Graph.good_after(g: Graph, kinds: [Kind], node: u64, output: str) -> Vec<str> {
+    let fitting = g.fits_after(kinds, node, output)
+    let .Some(i) = g.at(node) else { return [] }
+    let .Some(giver) = kind_named(kinds, g.nodes[i].kind) else { return [] }
+    let list = match giver.gives(output) {
+        .Number => if output is "kick" | "snare" | "hat" | "drop" | "presses" { "envelope,smooth,counter,maths,curve" } else { "smooth,maths,envelope,counter,curve" }
+        .Drawing => if giver.job is .Text { "output,animate,draw on,echo,glow,layers" } else { "output,glow,trails,kaleidoscope,colour,layers,particles" }
+        .Object => "3d scene"
+        _ => return fitting
+    }
+    [name.clone() for name in list.split(",") if fitting.contains(name) && name != giver.name]
+}
+
+/// A new node of `kind` that goes on from an output, with its input at a place.
+pub fn Desk.add_after(mut d: Desk, node: u64, output: str, kind: str, place: (f32, f32)) -> Option<u64> {
+    let (.Some(i), .Some(new)) = (d.graph.at(node), kind_named(d.kinds, kind)) else { return .None }
+    let .Some(input) = d.graph.way_on(d.kinds, node, output, new) else { return .None }
+    if d.inside != 0 && new.job == .Output { d.notice = "Output stays outside of groups"; return .None }
+    let scene = d.graph.nodes[i].scene
+    let id = d.graph.add(kind, place.0, place.1 - HEADER - ROW * 0.5)
+    let last = d.graph.nodes.len() - 1
+    d.graph.nodes[last].scene = scene
+    d.graph.nodes[last].group = d.inside
+    d.graph.connect(d.kinds, Cable { from: node, output: output.clone(), to: id, input }) catch { GraphError { .. } => { d.graph.remove(id); return .None } }
+    .Some(id)
+}
+
+/// Puts a node in front of an input, to the left of its dot or with its right edge at a place.
+pub fn Desk.add_into(mut d: Desk, node: u64, input: str, kind: str, place: Option<(f32, f32)>) -> Option<u64> {
+    if place is .Some(at) { return d.graph.put_before(d.kinds, node, kind, input, at.0 - NODE_W, at.1 - HEADER - ROW * 0.5, d.inside) }
     let (x, y) = d.dot(node, input, true) ?? (d.pan_x + 400.0, d.pan_y + 40.0)
     d.graph.put_before(d.kinds, node, kind, input, (x - d.pan_x) / d.zoom - 190.0, (y - d.pan_y) / d.zoom - HEADER - ROW * 0.5, d.inside)
 }
@@ -385,6 +435,7 @@ pub fn Desk.choices(d: Desk) -> Vec<(str, str)> {
     // Those most like what is asked for come before the others.
     let near: Vec<str> = ["Effects", "Arrange"]
     if c.goal is .Into { .. } { near = ["Numbers", "Draw", "Media"] }
+    if c.goal is .After { .. } { near = ["Effects", "Arrange", "Numbers", "3D"] }
     if c.goal is .Instead { node } && c.base.at(node) is .Some(i) && kind_named(d.kinds, c.base.nodes[i].kind) is .Some(k) { near = [k.group.clone()] }
     let (names, first, heading): (Vec<str>, u64, str) = match c.goal {
         .Between { cable } => {
@@ -399,7 +450,13 @@ pub fn Desk.choices(d: Desk) -> Vec<(str, str)> {
             let count = count_alike(d.kinds, old, all)
             (move all, count, "Similar")
         }
-        .Into { node, input } => {
+        .After { node, output, .. } => {
+            let good = c.base.good_after(d.kinds, node, output)
+            let count = good.len()
+            for name in c.base.fits_after(d.kinds, node, output) { if !good.contains(name) { good.push(name.clone()) } }
+            (move good, count, "Goes well here")
+        }
+        .Into { node, input, .. } => {
             let good = c.base.good_into(d.kinds, node, input)
             let count = good.len()
             for name in c.base.fits_into(d.kinds, node, input) { if !good.contains(name) { good.push(name.clone()) } }
@@ -428,10 +485,11 @@ pub fn Desk.choose(mut d: Desk, kind: str) {
     let made: Option<u64> = if kind.is_empty() { .None } else { match goal {
         .Between { cable } => d.inject(cable, kind)
         .Instead { node } => if d.graph.replace(d.kinds, node, kind) { .Some(node) } else { .None }
-        .Into { node, input } => d.add_into(node, input, kind)
+        .Into { node, input, place } => d.add_into(node, input, kind, place)
+        .After { node, output, place } => d.add_after(node, output, kind, place)
     } }
     d.draft = .None
-    d.select(match made { .Some(id) => [id], .None => match goal { .Instead { node } => [node], .Between { .. } => [], .Into { node, .. } => [node] } })
+    d.select(match made { .Some(id) => [id], .None => match goal { .Instead { node } => [node], .Between { .. } => [], .Into { node, .. } | .After { node, .. } => [node] } })
     if d.chooser is .Some(now) { d.chooser = .Some(Chooser { goal, base: now.base.clone(), search: now.search.clone(), picked: kind.clone() }) }
     d.join_steps(again)
     d.changed("choosing")

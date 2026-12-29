@@ -236,3 +236,79 @@ test "the camera of a 3D scene moves into its own node and back" {
     try { d.graph.connect(d.kinds, Cable { from: shape, output: OBJECT.clone(), to: 1, input: MAIN_CAMERA.clone() })?; assert false } catch { GraphError { .. } => () }
     assert kind_named(d.kinds, "3d scene") is .Some(kind) && d.graph.free_input(kind, 1) == .Some("1")
 }
+
+test "a cable let go on nothing asks what to put there" {
+    let d = desk_with(["shape", "3d model", "3d camera"])
+    put_at(mut d, 2, 700.0, 0.0)
+    put_at(mut d, 3, 0.0, 900.0)
+    let a = d.dot(1, DRAWING, false) ?? (0.0, 0.0)
+    // Hardly away from its dot it does nothing.
+    d.grab = .Loose { from: 1, output: DRAWING.clone(), old: .None, x: a.0, y: a.1 }
+    let (x, y) = (a.0 + 120.0, a.1 + 300.0)
+    d.act(.Release { x, y })
+    assert d.popup is .Some(p) && p.on is .After { node: 1, place, .. } && p.x == d.canvas_left() + x
+    let place = ((x - d.pan_x) / d.zoom, (y - d.pan_y) / d.zoom)
+    let items = d.popup_items(.After { node: 1, output: DRAWING.clone(), place }, 0.0, 0.0)
+    assert items.any({ i => i.name == "Add Output" }) && items.any({ i => i.name == "Add Glow" })
+    d.act(.AddAfter { node: 1, output: DRAWING.clone(), kind: "glow", place })
+    let glow = d.selected[0]
+    let dot = d.dot(glow, DRAWING, true) ?? (0.0, 0.0)
+    assert d.popup is .None && d.graph.cable_into(glow, DRAWING) is .Some(c) && c.from == 1 && (dot.0 - x).abs() < 1.0 && (dot.1 - y).abs() < 1.0
+    // From an input, with what the node has now.
+    d.graph.set_knob(2, "x", .Some("0.4"))
+    let b = d.dot(2, POSITION, true) ?? (0.0, 0.0)
+    d.grab = .Seeking { to: 2, input: POSITION.clone(), x: b.0, y: b.1 }
+    d.act(.Release { x: b.0 - 60.0, y: b.1 + 500.0 })
+    assert d.popup is .Some(p) && p.on is .Before { node: 2, place, .. }
+    d.act(.GiveAt { node: 2, kind: "3d position", input: POSITION.clone(), place: (640.0, 600.0) })
+    assert d.graph.cable_into(2, POSITION) is .Some(c) && d.graph.at(c.from) is .Some(i) && d.graph.nodes[i].x == 640.0 - NODE_W && setting_in(d.graph.nodes[i].knobs, "x") == .Some("0.4")
+    // One pulled off a dot is unplugged as before.
+    let held = d.graph.cable_into(glow, DRAWING) ?? Cable { from: 0, output: "", to: 0, input: "" }
+    d.grab = .Loose { from: 1, output: DRAWING.clone(), old: .Some(held), x, y }
+    d.act(.Release { x: x + 20.0, y: y + 250.0 })
+    assert d.popup is .None && d.graph.cable_into(glow, DRAWING) is .None
+}
+
+priv fn put_at(mut d: Desk, id: u64, x: f32, y: f32) { if d.graph.at(id) is .Some(i) { d.graph.nodes[i].x = x; d.graph.nodes[i].y = y } }
+
+test "every node offered after an output can be connected" {
+    let d = desk_with(["shape", "audio in", "3d model", "3d camera", "3d light", "3d position", "3d material", "3d deform", "3d animation", "3d transform", "lfo"])
+    for i in 0u64..11 {
+        let (id, name) = (d.graph.nodes[i].id, d.graph.nodes[i].kind.clone())
+        let .Some(kind) = kind_named(d.kinds, name) else { continue }
+        for output in kind.output_names() {
+            let all = d.graph.fits_after(d.kinds, id, output)
+            assert !all.is_empty()
+            for one in all {
+                let was = d.graph.clone()
+                assert d.add_after(id, output, one, (900.0, 500.0)) is .Some(_)
+                d.graph = move was
+            }
+        }
+    }
+    assert d.graph.fits_after(d.kinds, 4, CAMERA_OUT) == ["3d scene"]
+}
+
+test "without side bars the canvas has the window, and the nodes stay where they were" {
+    let d = desk_with(["shape", "output"])
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let canvas = ui.key("root").child("middle").child("canvas")
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    let (full, at) = (scene.rect_of(canvas) ?? ui.Rect.zero(), d.dot(1, DRAWING, false) ?? (0.0, 0.0))
+    d.act(d.menu_message(40) ?? .Save)
+    let (_, on) = d.menu_state(false)
+    assert on >> 38 & 1 == 0 && on >> 39 & 1 == 0 && on >> 40 & 1 == 1
+    scene.invalidate()
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    let (alone, now) = (scene.rect_of(canvas) ?? ui.Rect.zero(), d.dot(1, DRAWING, false) ?? (0.0, 0.0))
+    assert alone.x == d.canvas_left() && (alone.w - (1480.0 - 2.0 * GAP)).abs() < 1.0 && scene.rect_of(ui.key("root").child("left")) is .None
+    assert (full.x + at.0 - alone.x - now.0).abs() < 0.5
+    // One of them back, then the other.
+    d.act(d.menu_message(38) ?? .Save)
+    assert !d.settings.hide_left && d.settings.hide_right
+    d.act(d.menu_message(39) ?? .Save)
+    scene.invalidate()
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    assert scene.rect_of(canvas) is .Some(r) && r.x == full.x && r.w == full.w
+}

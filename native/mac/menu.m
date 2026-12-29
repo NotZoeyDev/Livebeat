@@ -71,7 +71,7 @@ void viz_menu_make(void) {
         add(edit, @"Skip", VIZ_MENU_SKIP, @"b");
         NSMenu *scenes = menu_named(@"Scenes", 3);
         add(scenes, @"New Scene", VIZ_MENU_NEW_SCENE, @"t");
-        add(scenes, @"Copy Scene", VIZ_MENU_COPY_SCENE, @"");
+        add(scenes, @"Duplicate Scene", VIZ_MENU_COPY_SCENE, @"");
         // Free for this because the window opens as `tabbed`, which moves closing it to Shift-Command-W.
         add(scenes, @"Delete Scene", VIZ_MENU_DELETE_SCENE, @"w");
         [scenes addItem:NSMenuItem.separatorItem];
@@ -85,6 +85,10 @@ void viz_menu_make(void) {
         NSMenu *view = menu_named(@"View", 4);
         [view addItem:NSMenuItem.separatorItem];
         add(view, @"Open Preview", VIZ_MENU_PREVIEW, @"");
+        [view addItem:NSMenuItem.separatorItem];
+        add(view, @"Left Side Bar", VIZ_MENU_LEFT_BAR, @"");
+        add(view, @"Right Side Bar", VIZ_MENU_RIGHT_BAR, @"");
+        add_shifted(view, @"Only the Canvas", VIZ_MENU_ONLY_CANVAS, @"f");
         [view addItem:NSMenuItem.separatorItem];
         add(view, @"Zoom In", VIZ_MENU_ZOOM_IN, @"=");
         add(view, @"Zoom Out", VIZ_MENU_ZOOM_OUT, @"-");

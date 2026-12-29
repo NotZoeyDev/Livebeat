@@ -24,12 +24,16 @@ priv fn green() -> ui.Color { ui.Color.from_rgb(0x7ccd8e, 1.0) }
 priv fn sand() -> ui.Color { ui.Color.from_rgb(0xf2e2a0, 1.0) }
 priv fn amber() -> ui.Color { ui.Color.from_rgb(0xe0ae57, 1.0) }
 
+/// Where the canvas begins, and how much is right of it: each side bar with its scrollbar, or just the edge.
+pub fn Desk.canvas_left(d: Desk) -> f32 { if d.settings.hide_left { GAP } else { LEFT + GAP + BAR_W } }
+pub fn Desk.right_room(d: Desk) -> f32 { if d.settings.hide_right { GAP } else { RIGHT + GAP + BAR_W } }
+
 priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let size = v.vp()
-    let middle = ui.Size { w: std.f32.max(size.w - LEFT - RIGHT - 2.0 * GAP - 2.0 * BAR_W, 320.0), h: std.f32.max(size.h - TOP - STRIP - GAP, 320.0) }
+    let middle = ui.Size { w: std.f32.max(size.w - d.canvas_left() - d.right_room(), 320.0), h: std.f32.max(size.h - TOP - STRIP - GAP, 320.0) }
     // The scrollbars stand in the gaps right of the lists, the last one in the edge of the window.
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets { top: TOP, right: 0.0, ..ui.Insets.all(GAP) } })
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets { top: TOP, right: if d.settings.hide_right { GAP } else { 0.0 }, ..ui.Insets.all(GAP) } })
     v.key(.Backspace, ui.Mods {}, .Delete)
     v.key(.Delete, ui.Mods {}, .Delete)
     let cmd = ui.Mods { cmd: true }
@@ -41,6 +45,7 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 101 }, shift, .Shrink { on: false, all: d.selected.is_empty() })
     v.key(.Char { ch: 108 }, cmd, .Tidy { w: middle.w, h: middle.h, all: true })
     v.key(.Char { ch: 108 }, shift, .Tidy { w: middle.w, h: middle.h, all: false })
+    v.key(.Char { ch: 102 }, shift, d.only_canvas())
     v.key(.Char { ch: 99 }, cmd, .Copy)
     v.key(.Char { ch: 99 }, shift, .CopyValues { trio: .None })
     v.key(.Char { ch: 118 }, shift, .PasteValues { trio: .None })
@@ -60,18 +65,21 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 45 }, cmd, .Zoom { by: 0.8, x, y })
     v.key(.Char { ch: 48 }, cmd, .Fit { w: middle.w, h: middle.h })
     v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        v.col("left", ui.Box { w: .Fixed { pt: LEFT }, h: .Fill, gap: 18.0 }) { mut v =>
-            draw_project(d, mut v)
-            draw_input(d, mut v)
-            draw_format(d, mut v)
-            draw_controls(d, mut v)
-            draw_library(d, mut v)
+        if !d.settings.hide_left {
+            v.col("left", ui.Box { w: .Fixed { pt: LEFT }, h: .Fill, gap: 18.0 }) { mut v =>
+                draw_project(d, mut v)
+                draw_input(d, mut v)
+                draw_format(d, mut v)
+                draw_controls(d, mut v)
+                draw_library(d, mut v)
+            }
+            draw_scrollbar(d, 0, mut v)
         }
-        draw_scrollbar(d, 0, mut v)
         v.col("middle", ui.Box { h: .Fill }) { mut v =>
             draw_scenes(d, mut v, middle.w)
             if d.large_sketch() is .Some(i) { draw_large_sketch(d, d.graph.nodes[i], mut v, middle) } else if d.open_room() is .Some(_) { draw_room(d, d.room, mut v, middle) } else { draw_canvas(d, mut v, middle) }
         }
+        if d.settings.hide_right { return }
         v.spacer("between", .Fixed { pt: GAP }, .Fill)
         v.col("right", ui.Box { w: .Fixed { pt: RIGHT }, h: .Fill, gap: 10.0 }) { mut v =>
             draw_picture(d, mut v, RIGHT)
@@ -267,7 +275,7 @@ priv fn draw_library(d: Desk, mut v: ui.View<Msg>) {
         let found = d.found(d.search)
         scrolled(mut v, "library", 3.0) { mut v =>
             if found.is_empty() { note(mut v, "nothing", "No node is called that", t.muted) }
-            for f in found { if f.1 { draw_saved(mut v, f.0) } else { draw_entry(mut v, f.0, folder_state(d, f.0)) } }
+            for f in found { if f.1 { draw_saved(d, mut v, f.0) } else { draw_entry(d, mut v, f.0, folder_state(d, f.0)) } }
         }
         return
     }
@@ -278,13 +286,13 @@ priv fn draw_library(d: Desk, mut v: ui.View<Msg>) {
             ui.kit.button(mut v, "reload", "Reload", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Reload)
         }
         for name in d.folders {
-            draw_entry(mut v, name, folder_state(d, name))
+            draw_entry(d, mut v, name, folder_state(d, name))
         }
         if d.folders.is_empty() { note(mut v, "none", "Nothing in nodes/ yet", t.muted) }
         if !d.saved.is_empty() {
             v.spacer("before groups", .Fill, .Fixed { pt: 9.0 })
             ui.kit.section_heading(mut v, "head groups", "Reusable", .Dark)
-            for s in d.saved { draw_saved(mut v, s.name) }
+            for s in d.saved { draw_saved(d, mut v, s.name) }
         }
         let group = ""
         for k in d.kinds {
@@ -294,7 +302,7 @@ priv fn draw_library(d: Desk, mut v: ui.View<Msg>) {
                 v.spacer("before $group", .Fill, .Fixed { pt: 9.0 })
                 ui.kit.section_heading(mut v, "head $group", group, .Dark)
             }
-            draw_entry(mut v, k.name, "")
+            draw_entry(d, mut v, k.name, "")
         }
     }
 }
@@ -308,10 +316,10 @@ priv fn entry_style(mut v: ui.View<Msg>, wrong: bool) -> ui.StyleId {
 }
 
 /// A reusable node in the list; a click adds one.
-priv fn draw_saved(mut v: ui.View<Msg>, name: str) {
+priv fn draw_saved(d: Desk, mut v: ui.View<Msg>, name: str) {
     let row = entry_style(mut v, false)
     v.button_box("saved $name", name, .Fill, .Fixed { pt: 25.0 }, row, .AddSaved { name: name.clone() })
-    drag_out(mut v, name, true)
+    drag_out(d, mut v, name, true)
     list_menu(mut v, .Saved { name: name.clone() })
 }
 
@@ -319,22 +327,22 @@ priv fn draw_saved(mut v: ui.View<Msg>, name: str) {
 priv fn folder_state(d: Desk, name: str) -> str { if d.building.contains(name) { "building" } else if setting_in(d.failures, name) is .Some(_) { "broken" } else { "" } }
 
 /// A kind of node in the list; a click adds one.
-priv fn draw_entry(mut v: ui.View<Msg>, name: str, state: str) {
+priv fn draw_entry(d: Desk, mut v: ui.View<Msg>, name: str, state: str) {
     let row = entry_style(mut v, state == "broken")
     v.button_box("add $name", if state.is_empty() { label(name) } else { "${label(name)}  ($state)" }, .Fill, .Fixed { pt: 25.0 }, row, .Add { kind: name.clone() })
-    if state.is_empty() { drag_out(mut v, name, false) }
+    if state.is_empty() { drag_out(d, mut v, name, false) }
     list_menu(mut v, .Kind { name: name.clone() })
 }
 
 /// Lets a line of the list be dragged onto the canvas or a cable.
-priv fn drag_out(mut v: ui.View<Msg>, name: str, saved: bool) {
-    let size = v.vp()
+priv fn drag_out(d: Desk, mut v: ui.View<Msg>, name: str, saved: bool) {
+    let (size, right) = (v.vp(), d.right_room())
     v.on_drag { ev => match ev.kind {
         .Move => {
             // A click is allowed to tremble.
             if ev.dx.abs() < 6.0 && ev.dy.abs() < 6.0 { return .None }
             let (x, y) = (ev.x - (LEFT + GAP + BAR_W), ev.y - (TOP + STRIP))
-            .Some(.CarryKind { name: name.clone(), saved, left: ev.x, top: ev.y, x, y, over: x > 0.0 && y > 0.0 && ev.x < size.w - RIGHT - GAP - BAR_W && ev.y < size.h - GAP })
+            .Some(.CarryKind { name: name.clone(), saved, left: ev.x, top: ev.y, x, y, over: x > 0.0 && y > 0.0 && ev.x < size.w - right && ev.y < size.h - GAP })
         }
         .End => .Some(.DropKind)
         .Cancel => .Some(.LeaveKind)

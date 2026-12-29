@@ -418,7 +418,7 @@ priv const TAB_LEAST: f32 = 110.0
 priv const TAB_MOST: f32 = 150.0
 priv const TAB_GAP: f32 = 4.0
 /// The buttons after the scenes, which always stay.
-priv const TAB_BUTTONS: f32 = 236.0
+priv const TAB_BUTTONS: f32 = 150.0
 
 /// Where the tabs of `count` scenes go in a row `room` wide: how wide each is, how far the row can scroll,
 /// and how far it does. It shows tab `now` until someone scrolls it away.
@@ -485,9 +485,13 @@ priv fn draw_scenes(d: Desk, mut v: ui.View<Msg>, wide: f32) {
             _ => .Pass
         } }
         let small = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, disabled: d.graph.scenes.len() >= MOST_SCENES }
-        v.row("more", ui.Box { w: .Fixed { pt: TAB_BUTTONS }, gap: 4.0, align: .Center }) { mut v =>
-            ui.kit.button(mut v, "copy", "+ Copy", small, .Dark, .AddScene { copy: true })
-            ui.kit.button(mut v, "empty", "+ Empty", small, .Dark, .AddScene { copy: false })
+        v.col("add", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, justify: .Center }) { mut v =>
+            ui.kit.button(mut v, "new", "+", small, .Dark, .AddScene { copy: false })
+            v.describe_click_label("New scene")
+        }
+        v.space()
+        // What is about all scenes stands apart, at the far end.
+        v.row("more", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 4.0, align: .Center }) { mut v =>
             violet_button(mut v, "cue", "Cue", d.cueing, .Cue)
             violet_button(mut v, "auto", "Auto", d.graph.auto, .Auto)
         }
@@ -509,6 +513,7 @@ priv fn draw_tab(d: Desk, i: u64, slot: u64, cut: f32, width: f32, shown: f32, r
         hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), if on { 0.45 } else { 0.2 }))
     })
     let clip = v.style(ui.Style { clip_children: true, radius: 6.0 })
+    let left = d.canvas_left()
     v.stack_at("tab", s.id, ui.Box { w: .Fixed { pt: shown }, h: .Fill, style: clip }) { mut v =>
         // The last sliver of one is no use as a button.
         if shown < 20.0 { v.rect("part", ui.Box { w: .Fill, h: .Fill, style: look }) }
@@ -516,7 +521,7 @@ priv fn draw_tab(d: Desk, i: u64, slot: u64, cut: f32, width: f32, shown: f32, r
             v.button_box("show", "", .Fill, .Fill, look, .Show { scene: s.id })
             v.describe_click_label(s.name)
             v.on_drag { ev => match ev.kind {
-                .Move => if held || ev.dx.abs() > 6.0 { .Some(.DragTab { scene: id, x: ev.x - (LEFT + GAP + BAR_W), room, at }) } else { .None }
+                .Move => if held || ev.dx.abs() > 6.0 { .Some(.DragTab { scene: id, x: ev.x - left, room, at }) } else { .None }
                 .End => .Some(.DropTab { scene: id })
                 .Cancel => .Some(.LeaveTab)
                 _ => .None
@@ -547,6 +552,11 @@ priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
                 .Loose { from, output, x, y, .. } => { if d.dot(from, output, false) is .Some(a) { cable_line(mut c, a, (x, y), d.zoom, t.text) } }
                 .Seeking { to, input, x, y } => { if d.dot(to, input, true) is .Some(b) { cable_line(mut c, (x, y), b, d.zoom, t.text) } }
                 _ => ()
+            }
+            // It stays while one picks what it goes to.
+            if d.popup is .Some(p) {
+                if p.on is .After { node, output, place } && d.dot(node, output, false) is .Some(a) { cable_line(mut c, a, (place.0 * d.zoom + d.pan_x, place.1 * d.zoom + d.pan_y), d.zoom, t.text) }
+                if p.on is .Before { node, input, place } && d.dot(node, input, true) is .Some(b) { cable_line(mut c, (place.0 * d.zoom + d.pan_x, place.1 * d.zoom + d.pan_y), b, d.zoom, t.text) }
             }
         }
         if d.grab is .Box { x0, y0, x, y, .. } {
@@ -580,6 +590,8 @@ priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
         .Down { button: .Right, .. } => .Send(.RightPress { x: ev.x, y: ev.y, left: ev.rect.x, top: ev.rect.y })
         .Down { .. } => .Send(.Pan { x: ev.x, y: ev.y })
         .Move => { if d.grab is .Nothing { .Pass } else { .Send(.Drag { x: ev.x, y: ev.y }) } }
+        // Beside the canvas there is no place for a node.
+        .Up { .. } if d.grab is .Loose { old: .None, .. } | .Seeking { .. } && (ev.x < 0.0 || ev.y < 0.0 || ev.x > ev.rect.w || ev.y > ev.rect.h) => .Send(.LetGo)
         .Up { .. } => .Send(.Release { x: ev.x, y: ev.y })
         .Cancel => .Send(.LetGo)
         .Wheel { dx, dy, precise } => {

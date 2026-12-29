@@ -9,11 +9,13 @@ priv const EDIT_MENU: [(u64, str, str); 13] = [
     (13, "Delete", "Del"), (14, "Select All", "Ctrl+A"), (0, "", ""), (15, "Group", "Ctrl+G"), (16, "Ungroup", "Ctrl+Shift+G"), (17, "Skip", "Ctrl+B")
 ]
 priv const SCENES_MENU: [(u64, str, str); 10] = [
-    (18, "New Scene", "Ctrl+T"), (19, "Copy Scene", ""), (20, "Delete Scene", "Ctrl+W"), (0, "", ""), (21, "Move Left", ""), (22, "Move Right", ""), (0, "", "")
+    (18, "New Scene", "Ctrl+T"), (19, "Duplicate Scene", ""), (20, "Delete Scene", "Ctrl+W"), (0, "", ""), (21, "Move Left", ""), (22, "Move Right", ""), (0, "", "")
     (23, "Cue", ""), (24, "Go Live", "Ctrl+Enter"), (25, "Change Automatically", "")
 ]
-priv const VIEW_MENU: [(u64, str, str); 16] = [
-    (26, "Open Preview", ""), (27, "Full Screen", "F11"), (0, "", ""), (28, "Zoom In", "Ctrl+="), (29, "Zoom Out", "Ctrl+-"), (30, "Fit Everything", "Ctrl+0"), (0, "", "")
+priv const VIEW_MENU: [(u64, str, str); 20] = [
+    (26, "Open Preview", ""), (27, "Full Screen", "F11"), (0, "", "")
+    (38, "Left Side Bar", ""), (39, "Right Side Bar", ""), (40, "Only the Canvas", "Ctrl+Shift+F"), (0, "", "")
+    (28, "Zoom In", "Ctrl+="), (29, "Zoom Out", "Ctrl+-"), (30, "Fit Everything", "Ctrl+0"), (0, "", "")
     (32, "Tidy Up", "Ctrl+L"), (33, "Tidy Up Selection", "Ctrl+Shift+L"), (0, "", "")
     (34, "Minimize Selection", "Ctrl+E"), (35, "Expand Selection", "Ctrl+Shift+E"), (36, "Minimize All", ""), (37, "Expand All", ""), (0, "", "")
     (31, "Reload Nodes", "")

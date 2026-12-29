@@ -7,6 +7,8 @@ pub enum MenuOn {
     /// A dot on the canvas, or one of the drawings and objects a node lists in the panel.
     Dot { node: u64, input: str }
     Wire { cable: Cable }
+    /// A cable from an output or an input that was let go on nothing, at a place on the canvas.
+    After { node: u64, output: str, place: (f32, f32) }, Before { node: u64, input: str, place: (f32, f32) }
     /// The list to try nodes from, see `swaps.blood`.
     Chooser
     Listed { node: u64, input: str }
@@ -65,6 +67,8 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             all.push(PopupItem { name: "Minimize All", keys: "", msg: if d.can_shrink(true, true) { .Some(.Shrink { on: true, all: true }) } else { .None } })
             all.push(PopupItem { name: "Expand All", keys: "", msg: if d.can_shrink(false, true) { .Some(.Shrink { on: false, all: true }) } else { .None } })
             all.push(PopupItem { name: "Fit Everything", keys: "Ctrl+0", msg: if d.is_bare() { .None } else { .Some(.Fit { w, h }) } })
+            all.push(line.clone())
+            all.push(PopupItem { name: if d.settings.hide_left && d.settings.hide_right { "Show the Side Bars" } else { "Only the Canvas" }, keys: "Ctrl+Shift+F", msg: .Some(d.only_canvas()) })
             if d.inside != 0 { all.push(line); all.push(PopupItem { name: "Leave the Group", keys: "Esc", msg: .Some(.CloseGroup) }) }
         }
         .Node { id } => {
@@ -113,6 +117,12 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             }
         }
         .Chooser => ()
+        .Before { node, input, place } => all = d.items_into(node, input, .Some(place))
+        .After { node, output, place } => {
+            let (good, fitting) = (d.graph.good_after(d.kinds, node, output), d.graph.fits_after(d.kinds, node, output))
+            for name in good { if !(d.inside != 0 && name == "output") { all.push(PopupItem { name: "Add ${label(name)}", keys: "", msg: .Some(.AddAfter { node, output: output.clone(), kind: name.clone(), place }) }) } }
+            if fitting.len() > good.len() { all.push(PopupItem { name: "Add Something Else...", keys: "", msg: .Some(.Choose { goal: .After { node, output: output.clone(), place } }) }) }
+        }
         .Wire { cable } => {
             for name in d.graph.good_between(d.kinds, cable) { all.push(PopupItem { name: "Insert ${label(name)}", keys: "", msg: .Some(.Inject { cable: cable.clone(), kind: name.clone() }) }) }
             if !d.graph.fits_between(d.kinds, cable).is_empty() { all.push(PopupItem { name: "Insert Something Else...", keys: "", msg: .Some(.Choose { goal: .Between { cable: cable.clone() } }) }) }
@@ -121,7 +131,7 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
                 for (input, kind) in [(TRANSFORM.clone(), PLACE_NODE.clone()), (MATERIAL.clone(), "3d material"), (DEFORM.clone(), DEFORM_NODE.clone()), (ANIMATION.clone(), MOVES_NODE.clone())] {
                     if !k.takes(input) || d.graph.cable_into(cable.from, input) is .Some(_) { continue }
                     // A transform takes the place over as it is.
-                    let msg: Msg = if input == TRANSFORM { .GiveHelper { node: cable.from, kind: kind.clone(), input: input.clone() } } else { .AddBefore { node: cable.from, kind: kind.clone(), input: input.clone() } }
+                    let msg: Msg = if input == TRANSFORM { .GiveHelper { node: cable.from, kind: kind.clone(), input: input.clone() } } else { .AddBefore { node: cable.from, kind: kind.clone(), input: input.clone(), place: .None } }
                     all.push(PopupItem { name: "Add a ${label(kind)}", keys: "", msg: .Some(move msg) })
                 }
             }
@@ -134,7 +144,7 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             let is_knob = if d.graph.at(node) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.knob_at(input) is .Some(_) } else { false }
             // With a cable it is the menu of that, and of the value besides.
             if d.graph.cable_into(node, input) is .Some(c) { all = d.popup_items(.Wire { cable: c.clone() }, w, h) }
-            else if control_named(d, node, input) is .None { all = d.items_into(node, input) }
+            else if control_named(d, node, input) is .None { all = d.items_into(node, input, .None) }
             if !is_knob { return all }
             if !all.is_empty() { all.push(line.clone()) }
             for i in d.popup_items(.Value { node, knob: input.clone() }, w, h) { if !(i.name == "Unplug" && d.graph.cable_into(node, input) is .Some(_)) { all.push(PopupItem { name: i.name.clone(), keys: "", msg: i.msg.clone() }) } }
@@ -157,7 +167,7 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             if d.cue() == .Some(scene) { all.push(PopupItem { name: "Go Live", keys: "Ctrl+Enter", msg: .Some(.GoLive) }) }
             all.push(line.clone())
             all.push(PopupItem { name: "New Scene", keys: "Ctrl+T", msg: if full { .None } else { .Some(.AddScene { copy: false }) } })
-            all.push(PopupItem { name: "Copy Scene", keys: "", msg: if full { .None } else { .Some(.CopyTab { scene }) } })
+            all.push(PopupItem { name: "Duplicate Scene", keys: "", msg: if full { .None } else { .Some(.CopyTab { scene }) } })
             all.push(PopupItem { name: "Move Left", keys: "", msg: if i == 0 { .None } else { .Some(.ShiftTab { scene, right: false }) } })
             all.push(PopupItem { name: "Move Right", keys: "", msg: if i == last { .None } else { .Some(.ShiftTab { scene, right: true }) } })
             all.push(line.clone())
@@ -218,14 +228,14 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
 priv fn control_named(d: Desk, node: u64, knob: str) -> Option<str> { if d.graph.at(node) is .Some(i) { control_of(d.graph.nodes[i], knob) } else { .None } }
 
 /// What can go into an input nothing is connected to.
-priv fn Desk.items_into(d: Desk, node: u64, input: str) -> Vec<PopupItem> {
+priv fn Desk.items_into(d: Desk, node: u64, input: str, place: Option<(f32, f32)>) -> Vec<PopupItem> {
     let all: Vec<PopupItem> = []
     let .Some(i) = d.graph.at(node) else { return all }
     let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return all }
     // These take over what the node has now.
     let helper: Option<str> = if input == TRANSFORM { .Some(PLACE_NODE.clone()) } else if input == MAIN_CAMERA { .Some("3d camera") } else if TRIOS.find_index({ t => t == input }) is .Some(t) { .Some(TRIO_NODES[t].clone()) } else { .None }
     if helper is .Some(name) {
-        all.push(PopupItem { name: "Add a ${label(name)}", keys: "", msg: .Some(.GiveHelper { node, kind: name.clone(), input: input.clone() }) })
+        all.push(PopupItem { name: "Add a ${label(name)}", keys: "", msg: .Some(if place is .Some(at) { .GiveAt { node, kind: name.clone(), input: input.clone(), place: at } } else { .GiveHelper { node, kind: name.clone(), input: input.clone() } }) })
         return all
     }
     let sort = kind.wants(input)
@@ -238,8 +248,8 @@ priv fn Desk.items_into(d: Desk, node: u64, input: str) -> Vec<PopupItem> {
         }
     }
     let (good, fitting) = (d.graph.good_into(d.kinds, node, input), d.graph.fits_into(d.kinds, node, input))
-    for name in good { all.push(PopupItem { name: "Add ${label(name)}", keys: "", msg: .Some(.AddBefore { node, kind: name.clone(), input: input.clone() }) }) }
-    if fitting.len() > good.len() { all.push(PopupItem { name: "Add Something Else...", keys: "", msg: .Some(.Choose { goal: .Into { node, input: input.clone() } }) }) }
+    for name in good { all.push(PopupItem { name: "Add ${label(name)}", keys: "", msg: .Some(.AddBefore { node, kind: name.clone(), input: input.clone(), place }) }) }
+    if fitting.len() > good.len() { all.push(PopupItem { name: "Add Something Else...", keys: "", msg: .Some(.Choose { goal: .Into { node, input: input.clone(), place } }) }) }
     all
 }
 
@@ -270,7 +280,7 @@ priv fn draw_popup(d: Desk, mut v: ui.View<Msg>, w: f32, h: f32) {
     for i in items { high += if i.name.is_empty() { POPUP_LINE } else { POPUP_ITEM } }
     let size = v.vp()
     let wide = if chooses { CHOOSER_W } else { popup_width(items) }
-    let (x, y) = (kept_inside(p.x, wide, if chooses { size.w - RIGHT - 2.0 * GAP } else { size.w }), kept_inside(p.y, high, size.h))
+    let (x, y) = (kept_inside(p.x, wide, if chooses { size.w - d.right_room() - GAP } else { size.w }), kept_inside(p.y, high, size.h))
     v.stack("popup", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
         // A click beside the menu closes it and does nothing else.
         v.rect("beside", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
@@ -327,7 +337,7 @@ priv fn draw_chooser(d: Desk, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let was = if c.goal is .Instead { node } && c.base.at(node) is .Some(i) { label(c.base.nodes[i].kind) } else { "" }
     v.row("head", ui.Box { align: .Center, style: v.style(ui.Style { pad: ui.Insets { left: 7.0, top: 3.0, right: 2.0, bottom: 0.0 } }) }) { mut v =>
-        note(mut v, "title", if c.goal is .Into { input, .. } { "Add for ${label(input)}" } else if was.is_empty() { "Insert into the cable" } else { "Replace $was" }, t.muted)
+        note(mut v, "title", if c.goal is .Into { input, .. } { "Add for ${label(input)}" } else if c.goal is .After { output, .. } { "Go on from ${label(output)}" } else if was.is_empty() { "Insert into the cable" } else { "Replace $was" }, t.muted)
         v.space()
         if !c.picked.is_empty() { ui.kit.button(mut v, "back", if was.is_empty() { "Take out" } else { "As it was" }, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .TryKind { kind: "" }) }
         ui.kit.button(mut v, "done", "Done", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ClosePopup)

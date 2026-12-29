@@ -98,7 +98,7 @@ test "the menu of a scene works on that one and leaves the show alone" {
     d.act(.Show { scene: first })
     let last = d.graph.scenes[2].id
     let on = MenuOn.Tab { scene: last }
-    for name in ["Copy Scene", "Move Left"] { if line_of(d, on, name) is .Some(msg) { d.act(msg) } }
+    for name in ["Duplicate Scene", "Move Left"] { if line_of(d, on, name) is .Some(msg) { d.act(msg) } }
     assert d.graph.scenes.len() == 4 && d.graph.scenes[1].id == last && d.graph.scene == first && d.live == first
     if line_of(d, on, "Learn a Pad or Button") is .Some(msg) { d.act(msg) }
     assert d.learning == .Some(Learner.Scene { scene: last })

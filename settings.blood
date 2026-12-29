@@ -25,6 +25,9 @@ pub struct Settings {
     pub input: str = FIRST_INPUT
     /// Where OSC messages arrive.
     pub osc_port: u32 = 8000
+    /// Whether the side bars are away, so there is more canvas.
+    pub hide_left: bool = false
+    pub hide_right: bool = false
     /// The project last open.
     pub project: str = DEFAULT_PROJECT
     /// The projects opened before, the last one first.
