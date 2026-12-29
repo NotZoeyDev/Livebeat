@@ -59,6 +59,25 @@ pub fn Flight.leaning(f: Flight, curve: f32, lean: f32) -> f32 {
     std.f32.atan2(4.0 * curve * up * side, 1.0) * lean * (1.0 - side * side * side * side)
 }
 
+/// The most copies in a trail, and the most shapes both scenes may each spend on one.
+pub const MOST_BEHIND: u64 = 16
+pub const MOST_IN_TRAIL: u64 = 6000
+
+/// Where on its way a hero at `t` was `ago`, a share of the whole flight, or none when it had not set out yet. One that
+/// turned around at some place came from there, and before that the other way.
+pub fn was_at(t: f32, back: bool, turned_at: Option<f32>, ago: f32) -> Option<f32> {
+    let way: f32 = if back { -1.0 } else { 1.0 }
+    let then = t - way * ago
+    if turned_at is .Some(place) {
+        let since = (t - place).abs()
+        if ago > since { then = place + way * (ago - since) }
+    }
+    if then < 0.0 || then > 1.0 { .None } else { .Some(then) }
+}
+
+/// How solid a copy in the trail is, `age` from 0 at the hero to 1 at its end. All of it comes and goes with the flight.
+pub fn trail_light(t: f32, age: f32) -> f32 { 0.4 * (1.05 - age) * std.f32.clamp(std.f32.min(t, 1.0 - t) / 0.2, 0.0, 1.0) }
+
 /// Where its middle is now, without a curve.
 pub fn Flight.middle(f: Flight) -> (f32, f32) { (stage.mix(f.from.x, f.to.x, f.t), stage.mix(f.from.y, f.to.y, f.t)) }
 

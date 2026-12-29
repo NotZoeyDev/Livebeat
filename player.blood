@@ -218,6 +218,8 @@ pub struct Player {
     priv turned: bool
     /// Whether a hero is on its way, and the number of this frame, which counts those the GPU left out too.
     priv flying: bool
+    /// How far the change was when it last turned around, from 0 to 1 as it set out, if it did.
+    priv turned_at: Option<f32>
     priv tick: u64
     /// The seconds and style of the next change.
     priv next_fade: f32
@@ -280,7 +282,7 @@ pub struct Trouble { pub node: u64, pub message: str }
 
 pub fn Player.new() -> Player {
     Player {
-        steps: [], cues: [], scene: 0, left: 0, came: 0.0, fade: 0.0, style: 0, turned: false, flying: false, tick: 1, next_fade: 0.0, next_style: 0, asked: .None, since: Since {}, left_since: Since {}, is_new: true, prior: 0, commons: [], shared: [0.0; 32], pads: [], looked: .None, morphs: [], glide_next: 0.0, glide: 0.0, glided: 0.0, inks: Inks {}, inks_goal: Inks {}, movers: [], auto: false, ruled: Since {}, is_ruled: false, moves: 0, cue: .None, cue_drawn: false, rest: 0, rested: 0, trial: TRIAL, arena: Vec.filled(stage.MAX_SHAPES, stage.Shape {}), used: 0
+        steps: [], cues: [], scene: 0, left: 0, came: 0.0, fade: 0.0, style: 0, turned: false, turned_at: .None, flying: false, tick: 1, next_fade: 0.0, next_style: 0, asked: .None, since: Since {}, left_since: Since {}, is_new: true, prior: 0, commons: [], shared: [0.0; 32], pads: [], looked: .None, morphs: [], glide_next: 0.0, glide: 0.0, glided: 0.0, inks: Inks {}, inks_goal: Inks {}, movers: [], auto: false, ruled: Since {}, is_ruled: false, moves: 0, cue: .None, cue_drawn: false, rest: 0, rested: 0, trial: TRIAL, arena: Vec.filled(stage.MAX_SHAPES, stage.Shape {}), used: 0
         passes: Vec.filled(MAX_PASSES, Pass { kind: .Finish }), pass_count: 0, frame: 0, controls: Vec.filled(CONTROLS, 0.0f32), taken: Vec.filled(SLOTS, false), clouds: [false; 8], crowded: false, sound: Vec.filled(SOUND, 0.0f32)
     }
 }
@@ -810,6 +812,7 @@ priv fn take_cue(mut s: Player, now: Since) {
     if to == s.scene || s.cue_of(to) is .None { return }
     if to == s.left && done < 1.0 {
         // Back to where it came from: the same change the other way.
+        s.turned_at = .Some(if s.turned { 1.0 - done } else { done })
         s.turned = !s.turned
         s.left = s.scene
         s.left_since = s.since
@@ -820,6 +823,7 @@ priv fn take_cue(mut s: Player, now: Since) {
         s.fade = s.next_fade
         s.style = s.next_style
         s.turned = false
+        s.turned_at = .None
         s.came = time
     }
     s.prior = s.scene
@@ -1251,30 +1255,28 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
                 // One that turned around flies the same way back, so it goes on from where it is whatever the feel.
                 let (from, to) = if (s.steps[i].scene == s.scene) != s.turned { (other, i) } else { (i, other) }
                 let t = if s.turned { 1.0 - s.faded(music.time) } else { s.faded(music.time) }
-                let feel = s.steps[to].picks[1]
                 let (a, b) = (s.steps[from].kept_count, s.steps[to].kept_count)
-                let way = flight(s.steps[from].kept.view_of()[0..a], s.steps[to].kept.view_of()[0..b], t, feel)
+                let way = flight(s.steps[from].kept.view_of()[0..a], s.steps[to].kept.view_of()[0..b], t, 0)
+                let ends: Option<[Range; 2]> = .None
                 // The scene it set out for says how, so both do the same.
                 if !way.paired && s.steps[to].picks[2] == 0 && a > 0 && b > 0 {
-                    let ends = [Range { first, count: a }, Range { first: first + a, count: b }]
+                    let both = [Range { first, count: a }, Range { first: first + a, count: b }]
                     for j in 0..a { let shape = s.steps[from].kept[j]; put(mut s, shape) }
                     for j in 0..b { let shape = s.steps[to].kept[j]; put(mut s, shape) }
-                    if s.used == first + a + b && has_outlines(s, ends[0]) && has_outlines(s, ends[1]) {
-                        // Those were only to work from; what shows comes after them.
-                        first = s.used
-                        if t <= 0.0 { pass_on(mut s, ends[0], 1.0) } else if t >= 1.0 { pass_on(mut s, ends[1], 1.0) } else { flow_between(mut s, i, ends, Flowing { t, feel }) }
-                        way.count = 0
-                    } else { s.used = first }
+                    // Those are only to work from; what shows comes after them.
+                    if s.used == first + a + b && has_outlines(s, both[0]) && has_outlines(s, both[1]) { first = s.used; ends = .Some(both) } else { s.used = first }
                 }
-                for j in 0..way.count { let piece = way.piece(s.steps[from].kept.view_of()[0..a], s.steps[to].kept.view_of()[0..b], j); put(mut s, piece) }
-                let (x, y) = way.beside(s.steps[to].values[0])
-                let turn = way.leaning(s.steps[to].values[0], s.steps[to].values[1])
-                if x != 0.0 || y != 0.0 || turn != 0.0 {
-                    let middle = way.middle()
-                    for j in first..s.used {
-                        let shape = s.arena[j]
-                        s.arena[j] = stage.Shape { x: shape.x - middle.0, y: shape.y - middle.1, ..shape }.place(middle.0 + x, middle.1 + y, 1.0, turn)
+                draw_hero(mut s, i, from, to, ends, t, 1.0)
+                let (trail, each) = (s.steps[to].values[2], s.used - first)
+                if trail > 0.0 && each > 0 {
+                    let copies = std.num.min<u64>(MOST_BEHIND, MOST_IN_TRAIL / each)
+                    // Behind it, so they come first, the oldest at the very back.
+                    s.used = first
+                    for g in 0..copies {
+                        let age = (copies - g).to_f32() / copies.to_f32()
+                        if was_at(t, s.turned, s.turned_at, trail * age) is .Some(then) { draw_hero(mut s, i, from, to, ends, then, trail_light(t, age)) }
                     }
+                    draw_hero(mut s, i, from, to, ends, t, 1.0)
                 }
             } else { pass_on(mut s, source, 1.0) }
         }
@@ -1407,6 +1409,25 @@ priv fn flow_between(mut s: Player, i: u64, ends: [Range; 2], how: Flowing) {
     flow.draw(how, mut s.arena.items.slice_mut(0, room), mut used)
     s.used = used
     s.steps[i].flow = move flow
+}
+
+/// Draws a hero as it is at `t` on its way, `opacity` as solid. With `ends`, its outlines flow from the one into the other.
+priv fn draw_hero(mut s: Player, i: u64, from: u64, to: u64, ends: Option<[Range; 2]>, t: f32, opacity: f32) {
+    let first = s.used
+    let (a, b, feel) = (s.steps[from].kept_count, s.steps[to].kept_count, s.steps[to].picks[1])
+    let way = flight(s.steps[from].kept.view_of()[0..a], s.steps[to].kept.view_of()[0..b], t, feel)
+    if ends is .Some(both) {
+        if t <= 0.0 { pass_on(mut s, both[0], 1.0) } else if t >= 1.0 { pass_on(mut s, both[1], 1.0) } else { flow_between(mut s, i, both, Flowing { t, feel }) }
+    } else {
+        for j in 0..way.count { let piece = way.piece(s.steps[from].kept.view_of()[0..a], s.steps[to].kept.view_of()[0..b], j); put(mut s, piece) }
+    }
+    let (curve, lean) = (s.steps[to].values[0], s.steps[to].values[1])
+    let ((x, y), turn, middle) = (way.beside(curve), way.leaning(curve, lean), way.middle())
+    if x == 0.0 && y == 0.0 && turn == 0.0 && opacity == 1.0 { return }
+    for j in first..s.used {
+        let shape = s.arena[j]
+        s.arena[j] = stage.Shape { x: shape.x - middle.0, y: shape.y - middle.1, ..shape }.place(middle.0 + x, middle.1 + y, 1.0, turn).fade(opacity)
+    }
 }
 
 /// Whether all of a drawing has an outline to follow: pictures, videos and the letters of the built-in font have none.

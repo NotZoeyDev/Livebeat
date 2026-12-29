@@ -290,7 +290,9 @@ What counts is the **Name**: heroes with the same one belong together, so a scen
 
 **Feel** is how it flies: **Overshoot** shoots past its place and comes back, **Elastic** wobbles into it, and **Bounce** drops into it. The hero in the scene it flies to decides.
 
-**Curve** bows its way: over 0 upwards, under 0 downwards, and 0 is straight. 0.2 is a gentle arc, and 0.5 goes as far out as half a circle. **Lean** turns it along that curve on the way, like a plane: 1 follows it, and less only tips it a little. It starts and lands just as its scenes have it. The hero it flies to decides these too.
+**Curve** bows its way: over 0 upwards, under 0 downwards, and 0 is straight. 0.2 is a gentle arc, and 0.5 goes as far out as half a circle. **Lean** turns it along that curve on the way, like a plane: 1 follows it, and less only tips it a little. It starts and lands just as its scenes have it.
+
+**Trail** leaves faint copies on the way it came: 0.2 is a short tail, and 1 the whole way. They are gone when it lands. For light that lingers all the time, put [Trails](#effects) behind the Hero instead. The hero it flies to decides all of these.
 
 The flight takes as long as the transition, so set that to a second or more. **Slide**, **Zoom** and **Black** move or hide the whole picture, so they are a **Fade** while a hero flies, and with **Cut** there is no time to fly. A hero of over 2048 shapes stays where it is.
 

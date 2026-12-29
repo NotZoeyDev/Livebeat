@@ -209,6 +209,58 @@ test "a leaning hero turns around its middle, all pieces together" {
     }
 }
 
+test "a trail is where the hero really was, also after it turned around" {
+    assert was_at(0.5, false, .None, 0.2) is .Some(p) && (p - 0.3).abs() < 0.0001 && was_at(0.1, false, .None, 0.2) is .None
+    // Turned around at 0.6 and back at 0.5: it was at 0.6, and before that on its way there.
+    assert was_at(0.5, true, .Some(0.6), 0.05) is .Some(p) && (p - 0.55).abs() < 0.0001
+    assert was_at(0.5, true, .Some(0.6), 0.3) is .Some(p) && (p - 0.4).abs() < 0.0001
+    // Just as it turns, the trail is the one it had.
+    for ago in [0.1f32, 0.3, 0.5] { assert was_at(0.6, true, .Some(0.6), ago) is .Some(p) && was_at(0.6, false, .None, ago) is .Some(q) && (p - q).abs() < 0.0001 }
+    // And turned again at 0.3.
+    assert was_at(0.35, false, .Some(0.3), 0.2) is .Some(p) && (p - 0.45).abs() < 0.0001
+    assert trail_light(0.0, 0.1) == 0.0 && trail_light(1.0, 0.1) == 0.0 && trail_light(0.5, 0.1) > trail_light(0.5, 0.9) && trail_light(0.5, 1.0) > 0.0
+}
+
+test "a hero draws its trail behind itself, alike in both scenes, and none once it is there" {
+    let g = Graph {}
+    let (shape, hero, output) = (g.add("shape", 0.0, 0.0), g.add("hero", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.set_knob(shape, "x", .Some("-500"))
+    g.connect(built_in_kinds(), cable(shape, hero, "drawing"))?
+    g.connect(built_in_kinds(), cable(hero, output, "drawing"))?
+    let first = g.scene
+    let second = g.copy_scene(first, "Second")
+    let far = [n.id for n in g.nodes if n.scene == second && (n.kind == "shape" || n.kind == "hero")]
+    g.set_knob(far[0], "x", .Some("500"))
+    for (knob, text) in [("trail", "0.4"), ("curve", "0.3"), ("lean", "1")] { g.set_knob(far[1], knob, .Some(text.clone())) }
+    g.set_word(far[1], "feel", "even")
+    g.transition.seconds = 1.0
+    for morphs in [false, true] {
+        if morphs { g.set_knob(far[0], "sides", .Some("0")) }
+        provide { std.sys.MemFs, Renderer } {
+            let (steps, _) = prepare(g, built_in_kinds())
+            let s = Player.new()
+            s.set_cues(cues_of(g))
+            s.set_transition(g.transition)
+            s.adopt(move steps)
+            s.cut_to(first)
+            for time in [1.0f32, 1.01] { work_out(mut s, stage.Music { time, bpm: 120.0 }, 0.01) }
+            s.show(second)
+            for time in [10.0f32, 10.01, 10.5] { strict_frame(mut s, stage.Music { time, bpm: 120.0 }) }
+            let (a, b) = (hero_shapes(s, hero), hero_shapes(s, far[1]))
+            assert a.len() == b.len() && a.len() <= MOST_IN_TRAIL * 2
+            for i in 0..a.len() { assert (a[i].x - b[i].x).abs() < 0.01 && a[i].color.a == b[i].color.a }
+            if !morphs {
+                assert a.len() == MOST_BEHIND + 1
+                // From the oldest at 0.1 of the way to itself in the middle on top, ever more solid.
+                assert (a[0].x + 400.0).abs() < 0.5 && a[MOST_BEHIND].x.abs() < 0.5 && a[MOST_BEHIND].color.a == 1.0
+                for i in 1..a.len() { assert a[i].x > a[i - 1].x && a[i].color.a > a[i - 1].color.a }
+            }
+            work_out(mut s, stage.Music { time: 11.5, bpm: 120.0 }, 0.01)
+            assert hero_shapes(s, far[1]).len() == 1
+        }
+    }
+}
+
 test "a hero that turns around flies the same way back, whatever the feel" {
     let g = Graph {}
     let (shape, hero, output) = (g.add("shape", 0.0, 0.0), g.add("hero", 0.0, 0.0), g.add("output", 0.0, 0.0))
