@@ -76,7 +76,13 @@ pub fn was_at(t: f32, back: bool, turned_at: Option<f32>, ago: f32) -> Option<f3
 }
 
 /// How solid a copy in the trail is, `age` from 0 at the hero to 1 at its end. All of it comes and goes with the flight.
-pub fn trail_light(t: f32, age: f32) -> f32 { 0.4 * (1.05 - age) * std.f32.clamp(std.f32.min(t, 1.0 - t) / 0.2, 0.0, 1.0) }
+pub fn trail_light(t: f32, age: f32) -> f32 { 0.4 * (1.05 - age) * aloft(t) }
+
+/// 1 while it flies, and from and to 0 where it sets off and lands, for what only happens on the way.
+priv fn aloft(t: f32) -> f32 { std.f32.clamp(std.f32.min(t, 1.0 - t) / 0.2, 0.0, 1.0) }
+
+/// How large a hero is on its way with a pulse of so much: 0.5 makes it half as large again.
+pub fn pulsing(t: f32, pulse: f32) -> f32 { std.f32.max(1.0 + pulse * aloft(t), 0.0) }
 
 /// Where its middle is now, without a curve.
 pub fn Flight.middle(f: Flight) -> (f32, f32) { (stage.mix(f.from.x, f.to.x, f.t), stage.mix(f.from.y, f.to.y, f.t)) }

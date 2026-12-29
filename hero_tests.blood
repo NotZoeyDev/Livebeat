@@ -261,6 +261,43 @@ test "a hero draws its trail behind itself, alike in both scenes, and none once 
     }
 }
 
+test "a hero pulses with the music on its way, around its middle, and not in its scenes" {
+    assert pulsing(0.0, 2.0) == 1.0 && pulsing(1.0, 2.0) == 1.0 && pulsing(0.5, 0.5) == 1.5 && pulsing(0.5, -1.0) == 0.0 && pulsing(0.1, 1.0) == 1.5
+    let g = Graph {}
+    let (shape, hero, output) = (g.add("shape", 0.0, 0.0), g.add("hero", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    for (knob, text) in [("x", "-500"), ("size", "100")] { g.set_knob(shape, knob, .Some(text.clone())) }
+    for (knob, text) in [("pulse", "kick * 0.5"), ("trail", "0.4")] { g.set_knob(hero, knob, .Some(text.clone())) }
+    g.connect(built_in_kinds(), cable(shape, hero, "drawing"))?
+    g.connect(built_in_kinds(), cable(hero, output, "drawing"))?
+    let first = g.scene
+    let second = g.copy_scene(first, "Second")
+    let far = [n.id for n in g.nodes if n.scene == second && (n.kind == "shape" || n.kind == "hero")]
+    g.set_knob(far[0], "x", .Some("500"))
+    g.transition.seconds = 1.0
+    provide { std.sys.MemFs, Renderer } {
+        let (steps, _) = prepare(g, built_in_kinds())
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        s.set_transition(g.transition)
+        s.adopt(move steps)
+        s.cut_to(first)
+        for time in [1.0f32, 1.01] { work_out(mut s, stage.Music { time, bpm: 120.0, kick: 1.0 }, 0.01) }
+        assert hero_shapes(s, hero)[0].w == 100.0
+        s.show(second)
+        for time in [10.0f32, 10.01] { work_out(mut s, stage.Music { time, bpm: 120.0 }, 0.01) }
+        for kick in [0.0f32, 1.0] {
+            work_out(mut s, stage.Music { time: 10.5, bpm: 120.0, kick }, 0.01)
+            let (a, b) = (hero_shapes(s, hero), hero_shapes(s, far[1]))
+            let (last, own) = (a[a.len() - 1], b[b.len() - 1])
+            assert (last.w - (100.0 + 50.0 * kick)).abs() < 0.01 && last.w == own.w && last.x.abs() < 0.01 && last.x == own.x
+            // The trail keeps its size.
+            assert a.len() > 5 && (a[0].w - 100.0).abs() < 0.01
+        }
+        work_out(mut s, stage.Music { time: 11.5, bpm: 120.0, kick: 1.0 }, 0.01)
+        assert hero_shapes(s, far[1])[0].w == 100.0
+    }
+}
+
 test "a hero that turns around flies the same way back, whatever the feel" {
     let g = Graph {}
     let (shape, hero, output) = (g.add("shape", 0.0, 0.0), g.add("hero", 0.0, 0.0), g.add("output", 0.0, 0.0))

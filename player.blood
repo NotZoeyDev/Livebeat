@@ -1423,10 +1423,12 @@ priv fn draw_hero(mut s: Player, i: u64, from: u64, to: u64, ends: Option<[Range
     }
     let (curve, lean) = (s.steps[to].values[0], s.steps[to].values[1])
     let ((x, y), turn, middle) = (way.beside(curve), way.leaning(curve, lean), way.middle())
-    if x == 0.0 && y == 0.0 && turn == 0.0 && opacity == 1.0 { return }
+    // Only the hero itself; its trail is from before.
+    let size = if opacity == 1.0 { pulsing(t, s.steps[to].values[3]) } else { 1.0 }
+    if x == 0.0 && y == 0.0 && turn == 0.0 && size == 1.0 && opacity == 1.0 { return }
     for j in first..s.used {
         let shape = s.arena[j]
-        s.arena[j] = stage.Shape { x: shape.x - middle.0, y: shape.y - middle.1, ..shape }.place(middle.0 + x, middle.1 + y, 1.0, turn).fade(opacity)
+        s.arena[j] = stage.Shape { x: shape.x - middle.0, y: shape.y - middle.1, ..shape }.place(middle.0 + x, middle.1 + y, size, turn).fade(opacity)
     }
 }
 
