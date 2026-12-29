@@ -294,6 +294,8 @@ uint64_t viz_ask(const uint8_t *question, size_t question_len, const uint8_t *mo
 // Main thread: the trackpad pinch since the last call as [factor, x, y], in points from the window's
 // top left. Returns 0 when there was none.
 uint64_t viz_take_pinch(float *out, size_t cap);
+// Main thread: shows a web address in the browser, or a folder in the system's own window for them.
+void viz_show_link(const uint8_t *link, size_t len);
 // The text on the system's clipboard, not on Linux. Reading returns its length and copies it only when it fits.
 void viz_clipboard_write(const uint8_t *text, size_t len);
 uint64_t viz_clipboard_read(uint8_t *out, size_t cap);

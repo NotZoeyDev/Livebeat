@@ -1337,6 +1337,13 @@ void viz_image_keep(uint64_t slots) {
     os_unfair_lock_unlock(&viz.lock);
 }
 
+void viz_show_link(const uint8_t *link, size_t len) {
+    @autoreleasepool {
+        NSString *asked = viz_string(link, len);
+        [NSWorkspace.sharedWorkspace openURL:[asked hasPrefix:@"https://"] ? [NSURL URLWithString:asked] : [NSURL fileURLWithPath:asked]];
+    }
+}
+
 void viz_clipboard_write(const uint8_t *text, size_t len) {
     @autoreleasepool {
         [NSPasteboard.generalPasteboard clearContents];

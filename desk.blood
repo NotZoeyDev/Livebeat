@@ -175,6 +175,17 @@ pub enum Msg {
     LeaveNumber
     /// Puts a number back to what its kind starts with.
     ResetNumber { node: u64, knob: str }
+    /// A menu under the pointer, for what was clicked with the right button.
+    OpenPopup { on: MenuOn, x: f32, y: f32 }
+    ClosePopup
+    OverPlain { over: ui.Id }
+    RightPress { x: f32, y: f32, left: f32, top: f32 }
+    CopyValue { node: u64, knob: str }
+    PasteValue { node: u64, knob: str }
+    ResetValues
+    ShowDocs { kind: str }
+    ShowFolder { kind: str }
+    ForgetNamed { name: str }
     /// Copies the values of the node selected, or of three knobs shown as one, and puts them into others.
     CopyValues { trio: Option<u64> }
     PasteValues { trio: Option<u64> }
@@ -362,8 +373,11 @@ pub struct Desk {
     pub pull: Option<NumberPull> = .None
     pub over_number: Option<ui.Id> = .None
     pub editing: Option<Editing> = .None
-    /// Whether the last press on a number dragged it, which is no first half of a double click.
-    pub pulled: bool = false
+    /// The menu under the pointer, and the places the pointer was over that only take the right button.
+    pub popup: Option<Popup> = .None
+    pub plain: Vec<ui.Id> = []
+    /// Where on the canvas the right button went down, as long as that can still be a click.
+    pub right_at: Option<(f32, f32, f32, f32)> = .None
     pub values: Option<Values> = .None
     /// The minimized node that is open because a cable is held over it, 0 for none.
     pub opened: u64 = 0
@@ -442,7 +456,7 @@ pub struct Desk {
     priv counted_at: u64 = 0
 }
 
-pub struct Errands { pub open: Option<str> = .None, pub example: Option<str> = .None, pub menu: bool = false, pub close_scene: Option<u64> = .None, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub scroll: Option<(u64, f32)> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
+pub struct Errands { pub put: Option<(u64, str)> = .None, pub link: Option<str> = .None, pub open: Option<str> = .None, pub example: Option<str> = .None, pub menu: bool = false, pub close_scene: Option<u64> = .None, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub scroll: Option<(u64, f32)> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
 
 pub fn Desk.new(move settings: Settings, move graph: Graph, project: str) -> Desk {
     let live = graph.scene
@@ -563,6 +577,15 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
     if d.errands.copy is .Some(text) {
         Host.clipboard_write(text)
         d.errands.copy = .None
+    }
+    if d.errands.put is .Some((node, knob)) {
+        let name = knob.clone()
+        d.errands.put = .None
+        d.put_value(node, name, clipboard_text())
+    }
+    if d.errands.link is .Some(link) {
+        Host.show_link(link)
+        d.errands.link = .None
     }
     if d.errands.paste is .Some((w, h)) {
         d.errands.paste = .None
@@ -979,6 +1002,18 @@ pub fn Desk.act(mut d: Desk, move msg: Msg) {
 }
 
 priv fn Desk.answer(mut d: Desk, move msg: Msg) {
+    // Where the pointer is closes no menu.
+    match msg {
+        .OverNumber { over } => { d.over_number = .Some(over); return }
+        .OverPlain { over } => {
+            // One inside another tells of both.
+            if d.plain.contains(over) { return }
+            if d.plain.len() == 32 { d.plain.clear() }
+            d.plain.push(over)
+            return
+        }
+        _ => ()
+    }
     let (inputs_open, goals_open, heights_open, rates_open, menu_open) = (d.inputs_open, d.goals_open, d.heights_open, d.rates_open, d.menu_open)
     d.menu_open = .None
     d.heights_open = false
@@ -987,7 +1022,31 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
     d.goals_open = 0
     let moves_open = d.moves_open.clone()
     d.moves_open = .None
+    d.popup = .None
     match move msg {
+        .OpenPopup { on, x, y } => {
+            // What the menu is for is what is selected.
+            if on is .Node { id } && !d.selected.contains(id) { d.select([id]) }
+            d.popup = .Some(Popup { on: on.clone(), x, y })
+        }
+        .ClosePopup => ()
+        .RightPress { x, y, left, top } => {
+            d.grab = .Canvas { x: x - d.pan_x, y: y - d.pan_y }
+            d.right_at = .Some((x, y, left, top))
+        }
+        .CopyValue { node, knob } => { if d.free_knob(node, knob) is .Some(value) { d.errands.copy = .Some(value) } }
+        .PasteValue { node, knob } => d.errands.put = .Some((node, knob))
+        .ResetValues => {
+            for id in d.picked() {
+                let .Some(i) = d.graph.at(id) else { continue }
+                for k in d.graph.nodes[i].knobs.clone() { if k.name != SKIP && !d.is_fed(id, k.name) { d.graph.set_knob(id, k.name, .None) } }
+            }
+            d.draft = .None
+            d.changed("")
+        }
+        .ShowDocs { kind } => { if kind_named(d.kinds, kind) is .Some(k) { d.errands.link = .Some(docs_of(k)) } }
+        .ShowFolder { kind } => d.errands.link = .Some("nodes/$kind")
+        .ForgetNamed { name } => d.errands.forget = .Some(name)
         .ToggleInputs => {
             d.inputs_open = !inputs_open
             d.errands.rescan = true
@@ -1069,9 +1128,23 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.press(x, y, more)
         }
         .Pan { x, y } => d.grab = .Canvas { x: x - d.pan_x, y: y - d.pan_y }
-        .Drag { x, y } => { d.drag(x, y); d.peek_into(x, y) }
-        .Release { x, y } => { d.release(x, y); d.opened = 0 }
-        .LetGo => { d.grab = .Nothing; d.opened = 0 }
+        .Drag { x, y } => {
+            // Moving the canvas is no click.
+            if d.right_at is .Some((x0, y0, _, _)) { if (x - x0).abs() < 4.0 && (y - y0).abs() < 4.0 { return }; d.right_at = .None }
+            d.drag(x, y)
+            d.peek_into(x, y)
+        }
+        .Release { x, y } => {
+            if d.right_at is .Some((x0, y0, left, top)) {
+                d.right_at = .None
+                d.grab = .Nothing
+                let on: MenuOn = match d.hit(x0, y0) { .Body { id, .. } => .Node { id }, .Input { .. } | .Output { .. } => { if d.card_at(x0, y0) is .Some(id) { .Node { id } } else { .Canvas } }, .Nothing => .Canvas }
+                return d.answer(.OpenPopup { on, x: left + x0, y: top + y0 })
+            }
+            d.release(x, y)
+            d.opened = 0
+        }
+        .LetGo => { d.grab = .Nothing; d.opened = 0; d.right_at = .None }
         .Scroll { dx, dy } => { d.pan_x -= dx; d.pan_y -= dy }
         .Zoom { by, x, y } => d.zoom_by(by, x, y)
         .Fit { w, h } => d.fit(w, h)
@@ -1135,9 +1208,8 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.draft = .None
             if !into.is_empty() { d.select([into[0].to]); d.changed("") }
         }
-        .OverNumber { over } => d.over_number = .Some(over)
+        .OverNumber { .. } | .OverPlain { .. } => ()
         .PullNumber { node, knob, field, x } => {
-            d.pulled = false
             let .Some(i) = d.graph.at(node) else { return }
             let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return }
             let .Some(k) = kind.knob_at(knob) else { return }
@@ -1762,7 +1834,7 @@ priv fn Desk.leave_removed(mut d: Desk, next: u64) {
 }
 
 /// Whether a node is skipped by hand, not by a cable, control or formula.
-priv fn Desk.is_set_skipped(d: Desk, id: u64) -> bool { if d.graph.at(id) is .Some(i) { setting_in(d.graph.nodes[i].knobs, SKIP) == .Some("1") } else { false } }
+pub fn Desk.is_set_skipped(d: Desk, id: u64) -> bool { if d.graph.at(id) is .Some(i) { setting_in(d.graph.nodes[i].knobs, SKIP) == .Some("1") } else { false } }
 
 pub fn Desk.select(mut d: Desk, move ids: Vec<u64>) {
     if d.selected != ids {
@@ -1796,7 +1868,6 @@ priv fn Desk.pull_to(mut d: Desk, x: f32, speed: f32) {
     // A click is allowed to tremble.
     if !p.moved && (x - p.start).abs() < 3.0 { return }
     let (node, knob, field, start) = (p.node, p.knob.clone(), p.field, p.start)
-    d.pulled = true
     let .Some(i) = d.graph.at(node) else { return }
     let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return }
     let .Some(at) = kind.knob_at(knob) else { return }
@@ -1807,6 +1878,19 @@ priv fn Desk.pull_to(mut d: Desk, x: f32, speed: f32) {
     d.pull = .Some(NumberPull { node, knob: knob.clone(), field, start, x, value, moved: true })
     let shown = short(kind.knobs[at].landed(value, speed < 1.0), if step < 0.01 || kind.knobs[at].step > 0.0 { 3 } else { 2 })
     d.type_formula(node, knob, shown)
+}
+
+/// Puts what was copied into a knob, if it is a number or formula.
+pub fn Desk.put_value(mut d: Desk, node: u64, knob: str, text: str) {
+    let value = text.trim()
+    if value.is_empty() || value.len() > 500 || !d.formula_problem(value).is_empty() { d.notice = "What was copied is no number or formula"; return }
+    let before = d.graph.clone()
+    d.edited = .None
+    d.step = ""
+    d.editing = .None
+    d.type_formula(node, knob, value.clone())
+    if d.edited is .Some(step) { let name = step.clone(); d.remember(move before, name) }
+    d.edited = .None
 }
 
 /// The names under which three knobs shown as one are copied, so a position also fits a target; or all of a node.
@@ -2089,6 +2173,11 @@ priv fn use_clipboard(mut d: Desk, window: ui.Window) needs { ui.WindowHost } {
     if d.errands.copy is .Some(text) {
         let _ = window.clipboard_write(text)
         d.errands.copy = .None
+    }
+    if d.errands.put is .Some((node, knob)) {
+        let name = knob.clone()
+        d.errands.put = .None
+        d.put_value(node, name, window.clipboard_read() ?? "")
     }
     if d.errands.paste is .Some((w, h)) {
         d.errands.paste = .None

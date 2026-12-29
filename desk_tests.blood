@@ -788,9 +788,8 @@ test "a number is dragged to the sides, and a click goes into it" {
         if is_on != was { ends.push(at) }
         was = is_on
     }
-    // Its name, and under it the number.
-    assert ends.len() >= 4
-    let (name, y) = ((ends[0] + ends[1]) * 0.5, (ends[2] + ends[3]) * 0.5)
+    assert ends.len() >= 2
+    let y = (ends[0] + ends[1]) * 0.5
     drag_by_mouse(mut scene, mut d, mut shell, (x, y), (x + 100.0, y))
     let moved = setting_in(d.graph.nodes[0].knobs, "x")
     assert moved == .Some("2") || moved == .Some("2.0") || moved == .Some("2.01")
@@ -811,14 +810,35 @@ test "a number is dragged to the sides, and a click goes into it" {
     // The keys elsewhere, it can be dragged again.
     d.mind_editing(ui.Id.none())
     assert d.editing is .None
-    // Its name is above it. Two clicks there put back the default, of a formula as well.
-    for text in ["4", "beat / 4"] {
-        d.graph.set_knob(1, "x", .Some(text.clone()))
-        d.editing = .None
+    // Its name above it is only a name.
+    scene.invalidate()
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    drag_by_mouse(mut scene, mut d, mut shell, (x, y - 26.0), (x + 60.0, y - 26.0))
+    assert setting_in(d.graph.nodes[0].knobs, "x") == .Some("4")
+    scene.input_with(mut d, .Move { x: x + 3.0, y: y - 26.0 }, draw_desk, on_message)
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    assert pointer_look(d, scene) is .Arrow
+    // Beside its menu a click does nothing but close it, on a button as well.
+    let was = d.graph.nodes.len()
+    d.act(.OpenPopup { on: .Value { node: 1, knob: "x" }, x: 20.0, y: 20.0 })
+    scene.invalidate()
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    drag_by_mouse(mut scene, mut d, mut shell, (right.x + 310.0, y - 58.0), (right.x + 310.0, y - 58.0))
+    assert d.popup is .None && d.graph.nodes.len() == was && d.selected == [1]
+    // The same place without a menu is the button for its own node, so that was a test.
+    drag_by_mouse(mut scene, mut d, mut shell, (right.x + 310.0, y - 58.0), (right.x + 310.0, y - 58.0))
+    assert d.graph.nodes.len() == was + 1
+    d.act(.TakeBack { node: 1, input: POSITION })
+    d.select([1])
+    scene.invalidate()
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    // The lines of its menu can be clicked.
+    for (at, left) in [((x + 30.0, y + 25.0), "4"), ((x + 30.0, y + 25.0 + 2.0 * 25.0), "")] {
+        d.act(.OpenPopup { on: .Value { node: 1, knob: "x" }, x, y })
         scene.invalidate()
         let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
-        for _ in 0u64..2 { drag_by_mouse(mut scene, mut d, mut shell, (x, name), (x, name)) }
-        assert setting_in(d.graph.nodes[0].knobs, "x") is .None && d.editing is .None && d.pull is .None
+        drag_by_mouse(mut scene, mut d, mut shell, at, at)
+        assert d.popup is .None && (setting_in(d.graph.nodes[0].knobs, "x") ?? "") == left
     }
 }
 

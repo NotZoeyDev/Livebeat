@@ -1,0 +1,80 @@
+/// The menus of the right mouse button.
+namespace livebeat
+
+priv fn line_of(d: Desk, on: MenuOn, name: str) -> Option<Msg> {
+    for i in d.popup_items(on, 1000.0, 700.0) { if i.name == name { return i.msg.clone() } }
+    .None
+}
+
+test "every node has a part of the reference that is there" {
+    provide { std.sys.SystemFs } {
+        let text = std.sys.Fs.read_text("docs/nodes.md")?
+        let parts: Vec<str> = []
+        for line in text.lines() {
+            if line.starts_with("## ") || line.starts_with("### ") { parts.push(line.replace("#", "").replace(",", "").trim().lower().replace(" ", "-")) }
+        }
+        for k in built_in_kinds() {
+            let link = docs_of(k).split("#")
+            assert link.len() == 2 && parts.contains(link[1])
+        }
+    }
+}
+
+test "a right click on the canvas opens a menu, and moving it with that button does not" {
+    let d = desk_with(["shape", "glow"])
+    let (x, y) = (d.graph.nodes[1].x * d.zoom + d.pan_x + 40.0, d.graph.nodes[1].y * d.zoom + d.pan_y + 10.0)
+    d.select([1])
+    d.act(.RightPress { x, y, left: 200.0, top: 50.0 })
+    d.act(.Drag { x: x + 2.0, y })
+    d.act(.Release { x: x + 2.0, y })
+    // It is for the node under it, which is selected with that.
+    assert d.popup is .Some(p) && p.on is .Node { id: 2 } && p.x == 200.0 + x && d.selected == [2] && d.grab is .Nothing
+    d.act(.ClosePopup)
+    d.select([1, 2])
+    d.act(.RightPress { x, y, left: 0.0, top: 0.0 })
+    d.act(.Release { x, y })
+    assert d.popup is .Some(_) && d.selected == [1, 2]
+    let was = d.pan_x
+    d.act(.RightPress { x, y, left: 0.0, top: 0.0 })
+    d.act(.Drag { x: x + 50.0, y })
+    d.act(.Release { x: x + 50.0, y })
+    assert d.popup is .None && d.pan_x == was + 50.0
+}
+
+test "where the pointer is closes no menu" {
+    let d = desk_with(["shape"])
+    for msg in [Msg.OverPlain { over: ui.key("a") }, .OverNumber { over: ui.key("b") }] {
+        d.act(.OpenPopup { on: .Canvas, x: 0.0, y: 0.0 })
+        d.act(msg.clone())
+        assert d.popup is .Some(_)
+    }
+    d.act(.OpenMenu { which: 1 })
+    d.act(.OverPlain { over: ui.key("c") })
+    assert d.menu_open == .Some(1) && d.popup is .None
+}
+
+test "menus only offer what can be done" {
+    let d = desk_with(["3d shape", "3d scene", "3d shape"])
+    d.graph.set_knob(1, "x", .Some("2"))
+    d.graph.set_knob(1, "size", .Some("3"))
+    d.select([1])
+    let on = MenuOn.Node { id: 1 }
+    assert line_of(d, on, "Paste Values") is .None && line_of(d, on, "Arrange in 3D") is .None && line_of(d, on, "Open Documentation") is .Some(.ShowDocs { .. })
+    assert line_of(d, .Node { id: 2 }, "Arrange in 3D") is .Some(_)
+    let value = MenuOn.Value { node: 1, knob: "x" }
+    if line_of(d, value, "Copy Value") is .Some(msg) { d.act(msg) }
+    assert d.errands.copy == .Some("2")
+    // What was copied goes into another knob, unless it is something else.
+    d.put_value(3, "y", " 2 \n")
+    d.put_value(3, "z", "{ nodes: }")
+    assert setting_in(d.graph.nodes[2].knobs, "y") == .Some("2") && setting_in(d.graph.nodes[2].knobs, "z") is .None && !d.notice.is_empty()
+    d.act(.Undo)
+    assert setting_in(d.graph.nodes[2].knobs, "y") is .None
+    if line_of(d, value, "Copy Position") is .Some(msg) { d.act(msg) }
+    assert line_of(d, value, "Paste Stretch") is .None && line_of(d, .Value { node: 1, knob: "size" }, "Copy Position") is .None
+    if line_of(d, on, "Reset Values") is .Some(msg) { d.act(msg) }
+    assert d.graph.nodes[0].knobs.is_empty() && line_of(d, on, "Reset Values") is .None && line_of(d, value, "Reset Value") is .None
+    // Of the list on the left.
+    if line_of(d, .Kind { name: "3d light" }, "Open Documentation") is .Some(msg) { d.act(msg) }
+    assert d.errands.link is .Some(link) && link.ends_with("docs/nodes.md#lights-and-materials")
+}

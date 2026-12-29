@@ -13,6 +13,7 @@ pub extern service Host {
     fn agent_answer(text: [u8]) = "viz_agent_answer"
     fn agent_ask(text: [u8], mut out: [u8]) -> u64 = "viz_agent_ask"
     fn enter_folder(path: [u8]) -> u64 = "viz_enter_folder"
+    fn show_link(link: [u8]) = "viz_show_link"
     fn clipboard_write(text: [u8]) = "viz_clipboard_write"
     fn clipboard_read(mut out: [u8]) -> u64 = "viz_clipboard_read"
     fn screen_show(open: u32) = "viz_screen_show"

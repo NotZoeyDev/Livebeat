@@ -1,0 +1,174 @@
+/// The menus of the right mouse button: on nodes, the canvas, the values in the panel and the list of nodes.
+namespace livebeat
+
+/// What a menu is for.
+pub enum MenuOn { Canvas, Node { id: u64 }, Value { node: u64, knob: str }, Kind { name: str }, Saved { name: str } }
+
+/// An open menu, and where in the window.
+pub struct Popup { pub on: MenuOn, pub x: f32, pub y: f32 }
+
+/// One line of it. Without a name it is a line between the others, and without a message it can do nothing now.
+pub struct PopupItem { pub name: str, pub keys: str, pub msg: Option<Msg> }
+
+priv const POPUP_W: f32 = 240.0
+priv const POPUP_ITEM: f32 = 25.0
+priv const POPUP_LINE: f32 = 9.0
+
+priv const DOCS: str = "https://github.com/NotZoeyDev/Livebeat/blob/main/docs/nodes.md"
+
+/// The part of the node reference about a kind.
+pub fn docs_of(k: Kind) -> str {
+    let part = match k.name {
+        "sequencer" | "curve" | "strings" | "animate" | "shatter" | "push" | "physics" | "hero" | "feedback" => k.name.clone()
+        "drawn line" | "3d text" | "draw on" | "follow path" | "morph shapes" => k.name.replace(" ", "-")
+        "video" => "playing-videos"
+        "text" => "words-that-take-turns"
+        "colour pieces" | "arrange" | "echo" => "colour-layout-and-echo"
+        "3d scene" | "3d camera" | "3d transform" | "3d position" | "3d stretch" | "3d rotation" => "3d-scenes"
+        "3d light" | "3d material" => "lights-and-materials"
+        "3d model" | "3d animation" => "models-that-move"
+        "3d picture" => "pictures-in-a-room"
+        "3d deform" => "changing-shapes"
+        _ => k.group.lower()
+    }
+    "$DOCS#$part"
+}
+
+/// The lines of a menu as things are now. `w` and `h` are what the canvas gets.
+pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
+    let all: Vec<PopupItem> = []
+    let line = PopupItem { name: "", keys: "", msg: .None }
+    match on {
+        .Canvas => {
+            all.push(PopupItem { name: "Paste", keys: "Ctrl+V", msg: .Some(.Paste { w, h }) })
+            all.push(PopupItem { name: "Select All", keys: "Ctrl+A", msg: if d.is_bare() { .None } else { .Some(.SelectAll) } })
+            all.push(line.clone())
+            all.push(PopupItem { name: "Tidy Up", keys: "Ctrl+L", msg: if d.is_bare() { .None } else { .Some(.Tidy { w, h, all: true }) } })
+            all.push(PopupItem { name: "Minimize All", keys: "", msg: if d.can_shrink(true, true) { .Some(.Shrink { on: true, all: true }) } else { .None } })
+            all.push(PopupItem { name: "Expand All", keys: "", msg: if d.can_shrink(false, true) { .Some(.Shrink { on: false, all: true }) } else { .None } })
+            all.push(PopupItem { name: "Fit Everything", keys: "Ctrl+0", msg: if d.is_bare() { .None } else { .Some(.Fit { w, h }) } })
+            if d.inside != 0 { all.push(line); all.push(PopupItem { name: "Leave the Group", keys: "Esc", msg: .Some(.CloseGroup) }) }
+        }
+        .Node { id } => {
+            let alone = d.selected.len() == 1
+            let kind: Option<u64> = if d.graph.at(id) is .Some(i) { d.kinds.find_index({ k => k.name == d.graph.nodes[i].kind }) } else { .None }
+            let group = d.selected.any { s => d.graph.group_at(s) is .Some(_) }
+            if alone && group { all.push(PopupItem { name: "Open Group", keys: "", msg: .Some(.OpenGroup { id }) }); all.push(line.clone()) }
+            if alone && kind is .Some(k) && d.kinds[k].job == .Space { all.push(PopupItem { name: "Arrange in 3D", keys: "", msg: .Some(.OpenRoom { node: id }) }); all.push(line.clone()) }
+            all.push(PopupItem { name: "Cut", keys: "Ctrl+X", msg: .Some(.Cut) })
+            all.push(PopupItem { name: "Copy", keys: "Ctrl+C", msg: .Some(.Copy) })
+            all.push(PopupItem { name: "Duplicate", keys: "Ctrl+D", msg: .Some(.Duplicate) })
+            all.push(PopupItem { name: "Delete", keys: "Del", msg: .Some(.Delete) })
+            all.push(line.clone())
+            if alone && !group { all.push(PopupItem { name: "Copy Values", keys: "Ctrl+Shift+C", msg: .Some(.CopyValues { trio: .None }) }) }
+            all.push(PopupItem { name: "Paste Values", keys: "Ctrl+Shift+V", msg: if d.can_paste_values(.None) { .Some(.PasteValues { trio: .None }) } else { .None } })
+            all.push(PopupItem { name: "Reset Values", keys: "", msg: if d.picked().any({ p => d.graph.at(p) is .Some(i) && d.graph.nodes[i].knobs.any { k => k.name != SKIP && !d.is_fed(p, k.name) } }) { .Some(.ResetValues) } else { .None } })
+            if alone && kind is .Some(k) && d.kinds[k].job is .Placed | .Position | .Stretch | .Rotation && d.graph.cables.any({ c => c.from == id }) { all.push(PopupItem { name: "Merge It Back", keys: "", msg: .Some(.MergeHelper { node: id }) }) }
+            all.push(line.clone())
+            if d.picked().any({ p => d.graph.at(p) is .Some(i) && d.can_skip(i) }) { all.push(PopupItem { name: if d.picked().all({ p => d.is_set_skipped(p) }) { "Take In Again" } else { "Skip" }, keys: "Ctrl+B", msg: .Some(.Skip) }) }
+            if d.can_shrink(true, false) { all.push(PopupItem { name: "Minimize", keys: "Ctrl+E", msg: .Some(.Shrink { on: true, all: false }) }) }
+            if d.can_shrink(false, false) { all.push(PopupItem { name: "Expand", keys: "Ctrl+Shift+E", msg: .Some(.Shrink { on: false, all: false }) }) }
+            if !alone { all.push(PopupItem { name: "Tidy Up Selection", keys: "Ctrl+Shift+L", msg: .Some(.Tidy { w, h, all: false }) }) }
+            if d.inside == 0 && !group { all.push(PopupItem { name: "Group", keys: "Ctrl+G", msg: .Some(.Fold) }) }
+            if d.inside == 0 && group { all.push(PopupItem { name: "Ungroup", keys: "Ctrl+Shift+G", msg: .Some(.Unfold) }) }
+            if alone && kind is .Some(k) { all.push(line.clone()); about_kind(d.kinds[k], mut all) }
+        }
+        .Value { node, knob } => {
+            let free = d.free_knob(node, knob) is .Some(_)
+            let own = if d.graph.at(node) is .Some(i) { setting_in(d.graph.nodes[i].knobs, knob) is .Some(_) } else { false }
+            all.push(PopupItem { name: "Copy Value", keys: "", msg: if free { .Some(.CopyValue { node, knob: knob.clone() }) } else { .None } })
+            all.push(PopupItem { name: "Paste Value", keys: "", msg: if free { .Some(.PasteValue { node, knob: knob.clone() }) } else { .None } })
+            all.push(PopupItem { name: "Reset Value", keys: "", msg: if own { .Some(.ResetNumber { node, knob: knob.clone() }) } else { .None } })
+            let trio: Option<u64> = if d.graph.at(node) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.trio_of(knob) } else { .None }
+            if trio is .Some(t) && d.only() == .Some(node) && d.knob_behind(node, knob).0 == node {
+                let name = label(TRIOS[t])
+                all.push(line)
+                all.push(PopupItem { name: "Copy $name", keys: "", msg: .Some(.CopyValues { trio }) })
+                all.push(PopupItem { name: "Paste $name", keys: "", msg: if d.can_paste_values(trio) { .Some(.PasteValues { trio }) } else { .None } })
+                all.push(PopupItem { name: "Reset $name", keys: "", msg: .Some(.ResetTrio { node, trio: t }) })
+                all.push(PopupItem { name: "Give It Its Own Node", keys: "", msg: .Some(.GiveHelper { node, kind: TRIO_NODES[t].clone(), input: TRIOS[t].clone() }) })
+            }
+        }
+        .Kind { name } => {
+            let broken = kind_named(d.kinds, name) is .None
+            all.push(PopupItem { name: "Add to the Canvas", keys: "", msg: if broken { .None } else { .Some(.Add { kind: name.clone() }) } })
+            if kind_named(d.kinds, name) is .Some(k) && !(k.job is .Custom { .. }) { about_kind(k, mut all) }
+            else { all.push(PopupItem { name: "Open Its Folder", keys: "", msg: .Some(.ShowFolder { kind: name.clone() }) }); all.push(PopupItem { name: "Reload", keys: "", msg: .Some(.Reload) }) }
+        }
+        .Saved { name } => {
+            all.push(PopupItem { name: "Add to the Canvas", keys: "", msg: .Some(.AddSaved { name: name.clone() }) })
+            all.push(line)
+            all.push(PopupItem { name: "Delete from the List...", keys: "", msg: .Some(.ForgetNamed { name: name.clone() }) })
+        }
+    }
+    all
+}
+
+priv fn about_kind(k: Kind, mut all: Vec<PopupItem>) {
+    if k.job is .Custom { .. } { all.push(PopupItem { name: "Open Its Folder", keys: "", msg: .Some(.ShowFolder { kind: k.name.clone() }) }) }
+    else { all.push(PopupItem { name: "Open Documentation", keys: "", msg: .Some(.ShowDocs { kind: k.name.clone() }) }) }
+}
+
+/// Opens a menu with the right button on what was just put into the view. `over` is its id, for the pointer.
+priv fn right_click(mut v: ui.View<Msg>, over: ui.Id, on: MenuOn) {
+    v.on_input { move ev => match ev.kind {
+        .Down { button: .Right, .. } => .Send(.OpenPopup { on: on.clone(), x: ev.rect.x + ev.x, y: ev.rect.y + ev.y })
+        .Move => .Send(.OverPlain { over })
+        _ => .Pass
+    } }
+}
+
+/// Where the left or top edge of a menu goes, so all of it is in the window.
+priv fn kept_inside(at: f32, long: f32, room: f32) -> f32 { std.f32.max(std.f32.min(at, room - long - 6.0), 6.0) }
+
+/// The menu that is open, over everything.
+priv fn draw_popup(d: Desk, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let .Some(p) = d.popup else { return }
+    let t = ui.Theme.dark()
+    let items = d.popup_items(p.on, w, h)
+    let high: f32 = 8.0
+    for i in items { high += if i.name.is_empty() { POPUP_LINE } else { POPUP_ITEM } }
+    let size = v.vp()
+    let (x, y) = (kept_inside(p.x, POPUP_W, size.w), kept_inside(p.y, high, size.h))
+    v.stack("popup", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        // A click beside the menu closes it and does nothing else.
+        v.rect("beside", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_click(.ClosePopup)
+        v.on_input { move ev => match ev.kind { .Down { button: .Left, .. } => .Pass, .Down { .. } => .Send(.ClosePopup), _ => .Pass } }
+        v.col("down", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: y })
+            v.row("across", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                v.spacer("left", .Fixed { pt: x }, .Fixed { pt: 1.0 })
+                let panel = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 7.0, pad: ui.Insets.all(4.0) })
+                v.col("panel", ui.Box { w: .Fixed { pt: POPUP_W }, h: .Hug, style: panel }) { mut v =>
+                    for i in 0..items.len() { draw_popup_item(items[i], i, mut v) }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_popup_item(item: PopupItem, i: u64, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    if item.name.is_empty() {
+        let gap = v.style(ui.Style { pad: ui.Insets.xy(4.0, 4.0) })
+        v.col_ix(i, ui.Box { h: .Fixed { pt: POPUP_LINE }, style: gap }) { mut v => v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(t.border) }) }) }
+        return
+    }
+    let off = item.msg is .None
+    let look = v.style(ui.Style {
+        radius: 4.0, pad: ui.Insets.xy(8.0, 4.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(if off { ui.Color.clear() } else { ui.Color.over_srgb(t.surface, violet(), 0.35) })
+        color: .Some(if off { t.subtle } else { t.text }), font: ui.Font.sized(12.5, ui.FACE_REGULAR), clip_children: true
+    })
+    v.stack_ix(i, ui.Box { h: .Fixed { pt: POPUP_ITEM } }) { mut v =>
+        v.button_box("item", item.name, .Fill, .Fill, look, if item.msg is .Some(msg) { msg.clone() } else { .ClosePopup })
+        if off { v.describe(ui.DISABLED, "") }
+        if item.keys.is_empty() { return }
+        v.row("keys", ui.Box { h: .Fill, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
+            v.decorative()
+            v.space()
+            let keys = if ON_MAC { item.keys.replace("Ctrl", "Cmd") } else { item.keys.clone() }
+            v.text("text", keys, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(if off { t.subtle } else { t.muted }) }))
+        }
+    }
+}

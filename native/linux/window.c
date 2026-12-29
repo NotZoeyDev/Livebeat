@@ -7,6 +7,7 @@
 #include <SDL3/SDL_vulkan.h>
 #include <dbus/dbus.h>
 #include <fontconfig/fontconfig.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <time.h>
@@ -504,5 +505,16 @@ void viz_menu_state(uint64_t off, uint64_t on) {}
 void viz_menu_recent(const uint8_t *paths, size_t len) {}
 void viz_menu_examples(const uint8_t *names, size_t len) {}
 uint64_t viz_take_pinch(float *out, size_t cap) { return 0; }
+void viz_show_link(const uint8_t *link, size_t len) {
+    char asked[1024], url[PATH_MAX + 8];
+    snprintf(asked, sizeof asked, "%.*s", (int)len, (const char *)link);
+    if (strncmp(asked, "https://", 8) == 0) { SDL_OpenURL(asked); return; }
+    char *whole = realpath(asked, NULL);
+    if (!whole) return;
+    snprintf(url, sizeof url, "file://%s", whole);
+    free(whole);
+    SDL_OpenURL(url);
+}
+
 void viz_clipboard_write(const uint8_t *text, size_t len) {}
 uint64_t viz_clipboard_read(uint8_t *out, size_t cap) { return 0; }

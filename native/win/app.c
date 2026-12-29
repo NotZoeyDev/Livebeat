@@ -473,6 +473,15 @@ static bool open_clipboard(void) {
     return false;
 }
 
+void viz_show_link(const uint8_t *link, size_t len) {
+    wchar_t *asked = wide(link, len), whole[1024];
+    const wchar_t *to = asked;
+    // The shell looks for folders beside the program and not in the app's own.
+    if (asked && wcsncmp(asked, L"https://", 8) != 0) to = GetFullPathNameW(asked, COUNT(whole), whole, NULL) - 1 < COUNT(whole) - 1 ? whole : NULL;
+    if (to) ShellExecuteW(app_window(), L"open", to, NULL, NULL, SW_SHOWNORMAL);
+    free(asked);
+}
+
 void viz_clipboard_write(const uint8_t *text, size_t len) {
     wchar_t *words = wide(text, len);
     if (words && open_clipboard()) {

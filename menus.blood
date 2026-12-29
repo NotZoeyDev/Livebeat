@@ -85,10 +85,12 @@ pub fn draw_menus(d: Desk, mut v: ui.View<Msg>) {
     v.key(.F { n: 11 }, ui.Mods {}, .PickMenu { item: MENU_FULL_SCREEN })
     if d.menu_open is .Some(_) { v.key(.Escape, ui.Mods {}, .CloseMenu) }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
-    v.stack("menus", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
+    // An overlay has no size to fill of its own.
+    let size = v.vp()
+    v.stack("menus", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: over }) { mut v =>
         if d.menu_open is .Some(_) {
             // A click beside the menu closes it and does nothing else.
-            v.rect("beside", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+            v.rect("beside", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
             v.on_click(.CloseMenu)
         }
         let inset = v.style(ui.Style { pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 0.0 } })

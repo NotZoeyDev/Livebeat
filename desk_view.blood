@@ -49,7 +49,7 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 100 }, cmd, .Duplicate)
     v.key(.Char { ch: 103 }, cmd, .Fold)
     v.key(.Char { ch: 103 }, shift, .Unfold)
-    if d.large_sketch() is .Some(_) { v.key(.Escape, ui.Mods {}, .SketchLarge) } else if d.open_room() is .Some(i) { v.key(.Escape, ui.Mods {}, .OpenRoom { node: d.graph.nodes[i].id }) } else if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
+    if d.popup is .Some(_) { v.key(.Escape, ui.Mods {}, .ClosePopup) } else if d.large_sketch() is .Some(_) { v.key(.Escape, ui.Mods {}, .SketchLarge) } else if d.open_room() is .Some(i) { v.key(.Escape, ui.Mods {}, .OpenRoom { node: d.graph.nodes[i].id }) } else if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
     for i in 0u32..9 { v.key(.Char { ch: 49 + i }, cmd, .ShowPlace { place: i.to_u64() }) }
     v.key(.Enter, cmd, .GoLive)
     // As in other programs for 3D.
@@ -81,6 +81,7 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
         draw_scrollbar(d, 1, mut v)
     }
     if ON_LINUX { draw_menus(d, mut v) }
+    draw_popup(d, mut v, middle.w, middle.h)
 }
 
 /// How the pointer looks. The hand points at what a click does something to; it is open over what can be dragged and
@@ -109,6 +110,7 @@ pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
         if x >= 0.0 && x <= box.w && y >= 0.0 && y <= box.h { return .Beam }
     }
     if d.over_number is .Some(id) && id == on { return .Sideways }
+    if d.plain.contains(on) || on == ui.key("popup").child("beside") { return .Arrow }
     let middle = ui.key("root").child("middle")
     // The canvas and the row of scenes take the mouse as well, but as a floor under their buttons.
     if on.is_none() || on == middle.child("scenes").child("tabs") { return .Arrow }
@@ -307,6 +309,7 @@ priv fn entry_style(mut v: ui.View<Msg>, wrong: bool) -> ui.StyleId {
 priv fn draw_saved(mut v: ui.View<Msg>, name: str) {
     let row = entry_style(mut v, false)
     v.button_box("saved $name", name, .Fill, .Fixed { pt: 25.0 }, row, .AddSaved { name: name.clone() })
+    list_menu(mut v, .Saved { name: name.clone() })
 }
 
 /// What is the matter with a node from `nodes/`, or nothing.
@@ -316,6 +319,12 @@ priv fn folder_state(d: Desk, name: str) -> str { if d.building.contains(name) {
 priv fn draw_entry(mut v: ui.View<Msg>, name: str, state: str) {
     let row = entry_style(mut v, state == "broken")
     v.button_box("add $name", if state.is_empty() { label(name) } else { "${label(name)}  ($state)" }, .Fill, .Fixed { pt: 25.0 }, row, .Add { kind: name.clone() })
+    list_menu(mut v, .Kind { name: name.clone() })
+}
+
+/// The menu of a line in the list, which stays a button.
+priv fn list_menu(mut v: ui.View<Msg>, on: MenuOn) {
+    v.on_input { move ev => match ev.kind { .Down { button: .Right, .. } => .Send(.OpenPopup { on: on.clone(), x: ev.rect.x + ev.x, y: ev.rect.y + ev.y }), _ => .Pass } }
 }
 
 /// A name from the code as people read it: `neon_rings` is `Neon rings`. Projects keep one name for `syphon in` on
@@ -495,7 +504,6 @@ priv fn draw_sound(d: Desk, mut v: ui.View<Msg>, width: f32) {
 priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     if d.selected.len() > 1 {
-        if d.can_paste_values(.None) { ui.kit.button(mut v, "values", "Paste values", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PasteValues { trio: .None }) }
         v.row("many", ui.Box { align: .Center }) { mut v =>
             note(mut v, "count", "${d.selected.len()} selected", t.muted)
             v.space()
@@ -525,6 +533,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         ui.kit.button(mut v, "copy", "Duplicate", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Duplicate)
         ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Delete)
     }
+    right_click(mut v, v.scope_id().child("node"), .Node { id: n.id })
     scrolled(mut v, "settings", 10.0) { mut v =>
         let trouble = d.trouble_with(n.id)
         if !trouble.is_empty() {
@@ -540,12 +549,6 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             return
         }
         note(mut v, "about", sentence(kind.about), t.muted)
-        if kind.knobs.len() > 1 {
-            v.row("values", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                ui.kit.button(mut v, "copy", "Copy values", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .CopyValues { trio: .None })
-                if d.can_paste_values(.None) { ui.kit.button(mut v, "paste", "Paste values", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .PasteValues { trio: .None }) }
-            }
-        }
         if kind.job.is_effect() { note(mut v, "cost", if kind.job == .Blend { "Costs one pass over the whole picture for each drawing after the first" } else if kind.job == .Space { "Costs one pass for every object" } else { "Costs one pass over the whole picture" }, t.muted) }
         else if d.reading.shapes > 0 { note(mut v, "cost", "${d.reading.shapes} shapes covering ${fixed(d.reading.screens.to_f64(), 1)} screens", t.muted) }
         if n.group != 0 && kind.draws() {
@@ -608,37 +611,24 @@ priv fn helper_button(mut v: ui.View<Msg>, id: str, text: str, node: u64, kind: 
 /// The formula of a knob. While it is a plain number, dragging it to the sides changes it and a click goes into it, as in
 /// other programs for 3D.
 priv fn number_field(d: Desk, n: Node, k: KnobKind, typed: str, look: ui.StyleId, mut v: ui.View<Msg>) {
-    let field = field_in(v, n, k)
+    let field = v.scope_id().child("number ${n.id} ${k.name}").child("maths")
     v.stack("number ${n.id} ${k.name}", ui.Box { h: .Fixed { pt: 34.0 } }) { mut v =>
         v.field("maths", "Formula for ${label(k.name)}", typed, .{ style: look }) { move text => .Maths { knob: k.name.clone(), text: move text, node: n.id } }
-        if is_number(typed) && !(d.editing is .Some(e) && e.field == field) { pull_area(d, n, k, field, true, false, mut v) }
-    }
-}
-
-/// The text field [[number_field]] makes in the same container.
-priv fn field_in(v: ui.View<Msg>, n: Node, k: KnobKind) -> ui.Id { v.scope_id().child("number ${n.id} ${k.name}").child("maths") }
-
-/// The name of a knob, which can be dragged like its number. A double click on it puts back the default, far from where
-/// one clicks to type.
-priv fn knob_name(d: Desk, n: Node, k: KnobKind, typed: str, text: str, look: ui.StyleId, field: ui.Id, mut v: ui.View<Msg>) {
-    v.stack("name ${n.id} ${k.name}", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 } }) { mut v =>
-        v.text("text", text, look)
-        pull_area(d, n, k, field, is_number(typed), true, mut v)
+        if is_number(typed) && !(d.editing is .Some(e) && e.field == field) { pull_area(d, n, k, field, mut v) }
     }
 }
 
 /// Takes the mouse for what lies under it.
-priv fn pull_area(d: Desk, n: Node, k: KnobKind, field: ui.Id, drags: bool, resets: bool, mut v: ui.View<Msg>) {
+priv fn pull_area(d: Desk, n: Node, k: KnobKind, field: ui.Id, mut v: ui.View<Msg>) {
     let over = v.scope_id().child("pull")
     v.rect("pull", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
     v.on_input { move ev => match ev.kind {
-        // The one before was a click as well, not the end of dragging it.
-        .Down { button: .Left, clicks } if resets && clicks >= 2 && !d.pulled => .Send(.ResetNumber { node: n.id, knob: k.name.clone() })
+        .Down { button: .Right, .. } => .Send(.OpenPopup { on: .Value { node: n.id, knob: k.name.clone() }, x: ev.rect.x + ev.x, y: ev.rect.y + ev.y })
         .Down { button: .Left, .. } => .Send(.PullNumber { node: n.id, knob: k.name.clone(), field, x: ev.x })
         .Move if d.pull is .Some(_) => .Send(.PullTo { x: ev.x, speed: if ev.mods.shift { 10.0 } else if ev.mods.opt { 0.1 } else { 1.0 } })
-        .Move if drags => .Send(.OverNumber { over })
-        .Up { .. } => .Send(.DropNumber)
-        .Cancel => .Send(.LeaveNumber)
+        .Move => .Send(.OverNumber { over })
+        .Up { button: .Left } => .Send(.DropNumber)
+        .Cancel if d.pull is .Some(_) => .Send(.LeaveNumber)
         _ => .Pass
     } }
 }
@@ -656,8 +646,6 @@ priv fn draw_trio(d: Desk, n: Node, kind: Kind, trio: u64, mut v: ui.View<Msg>) 
         v.row("head", ui.Box { align: .Center }) { mut v =>
             v.text("name", label(input), title)
             v.space()
-            ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .CopyValues { trio: .Some(trio) })
-            if d.can_paste_values(.Some(trio)) { ui.kit.button(mut v, "paste", "Paste", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .PasteValues { trio: .Some(trio) }) }
             if free.any({ name => setting_in(n.knobs, name) is .Some(_) }) { ui.kit.button(mut v, "reset", "Reset", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ResetTrio { node: n.id, trio }) }
             helper_button(mut v, "own", "Its own node", n.id, TRIO_NODES[trio], input)
         }
@@ -668,17 +656,17 @@ priv fn draw_trio(d: Desk, n: Node, kind: Kind, trio: u64, mut v: ui.View<Msg>) 
                 let (typed, problem) = if d.draft is .Some(draft) && draft.node == n.id && draft.knob == name { (draft.text.clone(), draft.problem.clone()) } else { (formula_of(n, kind.knobs[k]), "") }
                 let value = if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }
                 v.col("one $name", ui.Box { w: .Fixed { pt: (RIGHT - 40.0) / 3.0 }, gap: 4.0 }) { mut v =>
-                    let small = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.muted) })
-                    let field = field_in(v, n, kind.knobs[k])
-                    knob_name(d, n, kind.knobs[k], typed, "${label(name)}  ${fixed(value.to_f64(), 2)}", small, field, mut v)
+                    note(mut v, "value", "${label(name)}  ${fixed(value.to_f64(), 2)}", t.muted)
                     let look = field_style(mut v, !problem.is_empty())
                     number_field(d, n, kind.knobs[k], typed, look, mut v)
                 }
+                right_click(mut v, v.scope_id().child("one $name"), .Value { node: n.id, knob: name.clone() })
                 if !problem.is_empty() { problems.push(problem) }
             }
         }
         for i in 0..problems.len() { note(mut v, "problem $i", sentence(problems[i]), red()) }
     }
+    right_click(mut v, v.scope_id().child("$input ${n.id}"), .Value { node: n.id, knob: free[0].clone() })
 }
 
 /// What a model is missing, and the way to its movements.
@@ -1612,9 +1600,8 @@ priv fn draw_knob(d: Desk, n: Node, k: KnobKind, name: str, value: f32, mut v: u
     let (typed, problem) = if d.draft is .Some(draft) && draft.node == n.id && draft.knob == k.name { (draft.text.clone(), draft.problem.clone()) } else { (formula_of(n, k), "") }
     let cable = d.graph.cable_into(n.id, k.name)
     v.col("knob ${n.id} ${k.name}", ui.Box { gap: 7.0, style: card }) { mut v =>
-        let field = field_in(v, n, k)
         v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            knob_name(d, n, k, typed, name, title, field, mut v)
+            v.text("name", name, title)
             v.space()
             note(mut v, "value", fixed(value.to_f64(), 2), t.text)
             let waiting = d.learning == .Some(Learner.Knob { node: n.id, knob: k.name.clone() })
@@ -1656,4 +1643,5 @@ priv fn draw_knob(d: Desk, n: Node, k: KnobKind, name: str, value: f32, mut v: u
         if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
         else { draw_smoothing(d, n, k, typed, mut v) }
     }
+    right_click(mut v, v.scope_id().child("knob ${n.id} ${k.name}"), .Value { node: n.id, knob: k.name.clone() })
 }

@@ -158,7 +158,7 @@ Click a node to see its knobs. Each has a slider and a box:
 ![The Size knob of a shape, with the kick on its cable](images/guide/knob.png)
 
 - **Drag the slider** for a fixed value.
-- **Drag the number** in the box to the left or right, which also goes for the small ones such as X, Y and Z. With Shift it goes faster, with Alt (Option on a Mac) finer. A click goes into the box to type. The name of the knob can be dragged as well, and a double click on the name puts back the default. What there is no half of, such as **Copies**, goes in whole numbers, and **Beats** in quarters.
+- **Drag the number** in the box to the left or right, which also goes for the small ones such as X, Y and Z. With Shift it goes faster, with Alt (Option on a Mac) finer. A click goes into the box to type. What there is no half of, such as **Copies**, goes in whole numbers, and **Beats** in quarters.
 - **Type a formula** into the box, and the knob moves by itself.
 - **Reset** brings back what it had at first.
 
@@ -174,7 +174,11 @@ In a formula, `x` is what comes in through the cable. You do not even need a cab
 | `mix(0.2, 0.9, breakdown)` | One value normally, another in a breakdown |
 | `every(4)` | A flash every 4 beats |
 
-**Copy values** in the panel of a node takes everything that is set on it, and **Paste values** puts that into another node, or into all that are selected. It goes by the names of the knobs, so the nodes need not be of the same kind. Position, Stretch, Rotation and Target have a **Copy** and **Paste** for just those three. A knob with a cable or MIDI control is left out on both sides.
+**Right-click** a value for a menu to copy, paste or reset it. For X, Y and Z and the like, the same menu has all three at once. A right click on a node, or on its name in the panel, has more:
+
+- **Copy Values** takes everything that is set on it, and **Paste Values** puts that into another node, or into all that are selected. It goes by the names of the knobs, so the nodes need not be of the same kind. A knob with a cable or MIDI control is left out on both sides.
+- **Reset Values** puts back all defaults.
+- **Open Documentation** shows what the node does, in your browser. Nodes in the list on the left have this in their menu too.
 
 All the names and functions are in the [node reference](nodes.md#formulas).
 

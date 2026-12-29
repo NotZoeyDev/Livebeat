@@ -223,7 +223,7 @@ pub fn Desk.peek_into(mut d: Desk, x: f32, y: f32) {
 }
 
 /// The topmost card at a point.
-priv fn Desk.card_at(d: Desk, x: f32, y: f32) -> Option<u64> {
+pub fn Desk.card_at(d: Desk, x: f32, y: f32) -> Option<u64> {
     let (left, top, reach) = ((x - d.pan_x) / d.zoom, (y - d.pan_y) / d.zoom, REACH / d.zoom)
     let found: Option<u64> = .None
     for c in d.cards() { if left >= c.x - reach && left <= c.x + NODE_W + reach && top >= c.y && top <= c.y + c.face.height() { found = .Some(c.id) } }
@@ -526,6 +526,7 @@ priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
     }
     v.on_input { move ev => match ev.kind {
         .Down { button: .Left, clicks } => .Send(.Press { x: ev.x, y: ev.y, more: ev.mods.shift || ev.mods.cmd, twice: clicks == 2 })
+        .Down { button: .Right, .. } => .Send(.RightPress { x: ev.x, y: ev.y, left: ev.rect.x, top: ev.rect.y })
         .Down { .. } => .Send(.Pan { x: ev.x, y: ev.y })
         .Move => { if d.grab is .Nothing { .Pass } else { .Send(.Drag { x: ev.x, y: ev.y }) } }
         .Up { .. } => .Send(.Release { x: ev.x, y: ev.y })
