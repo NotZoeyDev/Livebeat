@@ -1,0 +1,77 @@
+/// The handles in the large view of a 3D scene, and formulas moved by hand.
+namespace livebeat
+
+test "moving by hand keeps a formula and changes only the number at its end" {
+    for (formula, by, wanted) in [("2", 3.5f32, "3.5"), ("beat / 8", 0.25, "beat / 8 + 0.25"), ("beat / 8 + 0.25", -0.5, "beat / 8 - 0.5"), ("beat / 8 - 0.5", 0.0, "beat / 8"), ("kick > 0.5", 1.0, "(kick > 0.5) + 1"), ("max(a + 1, 2)", 1.0, "max(a + 1, 2) + 1"), ("sin(beat) * 4 + 1", 2.0, "sin(beat) * 4 + 2")] {
+        assert with_offset(formula, by, 2) == wanted
+        assert offset_of(wanted).1 == by
+    }
+    assert offset_of("a - (b + 1)").1 == 0.0
+    assert with_factor("1", 1.5) == "1.5" && with_factor("1 + kick * 0.12", 1.5) == "(1 + kick * 0.12) * 1.5" && with_factor("(1 + kick * 0.12) * 1.5", 1.0) == "1 + kick * 0.12"
+    assert factor_of("(1 + kick) * 2").1 == 2.0 && factor_of("(1 + kick) * 2 + 1").1 == 1.0
+    let g = Graph.starter()
+    for text in [with_offset("kick > 0.5", 1.0, 2), with_factor("1 + kick * 0.12", 1.5), with_offset("beat / 8", -0.5, 3)] { assert (try g.parse(text)) is .Ok(_) }
+}
+
+test "each arrow moves along its own axis, a ring turns its knob, and the last one sizes" {
+    let g = small_room()?
+    g.set_knob(1, "spin", .Some("beat / 8"))
+    let d = Desk.new(Settings {}, move g, "room.json")
+    d.act(.OpenRoom { node: 4 })
+    d.room.things = [Thing { id: 1, input: 1, x: 2.0, y: 0.0, z: 0.0, reach: 1.0, being: .Body, turns: [0.0f32, 0.1, 0.0] }]
+    d.select([1])
+    let v = d.room.view()
+    for axis in 0u64..3 {
+        let .Some(t) = d.handled() else { assert false; return }
+        let arm = v.arm((t.x, t.y, t.z))
+        let way = axis_of(axis)
+        let (.Some(a), .Some(b)) = (v.shows((2.0 + way.0 * arm * 0.7, way.1 * arm * 0.7, way.2 * arm * 0.7)), v.shows((2.0 + way.0 * (arm * 0.7 + 1.0), way.1 * (arm * 0.7 + 1.0), way.2 * (arm * 0.7 + 1.0)))) else { assert false; return }
+        assert handle_at(t, v, MOVING, a.0, a.1) == .Some(axis)
+        d.act(.RoomPress { x: a.0, y: a.1, push: false })
+        d.act(.RoomDrag { x: b.0, y: b.1, up: false })
+        d.act(.RoomLetGo)
+        for k in 0u64..3 {
+            let now = setting_in(d.graph.nodes[0].knobs, ["x", "y", "z"][k])
+            let was = if k == 0 { "2" } else { "0" }
+            assert (now ?? was) == (if k == axis { if k == 0 { "3" } else { "1" } } else if k == 0 { "2" } else { "0" })
+        }
+        d.act(.Undo)
+    }
+    // The ring for spin, which lies nearly flat around the body.
+    d.act(.RoomTool { place: TURNING })
+    let .Some(t) = d.handled() else { assert false; return }
+    let arm = v.arm((t.x, t.y, t.z))
+    let p0 = ring_point(t, v, 1, 0.05)
+    let p1 = ring_point(t, v, 1, 0.15)
+    let (.Some(a), .Some(b)) = (v.shows((2.0 + p0.0 * arm, p0.1 * arm, p0.2 * arm)), v.shows((2.0 + p1.0 * arm, p1.1 * arm, p1.2 * arm))) else { assert false; return }
+    d.act(.RoomPress { x: a.0, y: a.1, push: false })
+    d.act(.RoomDrag { x: b.0, y: b.1, up: false })
+    d.act(.RoomLetGo)
+    let spin = setting_in(d.graph.nodes[0].knobs, "spin") ?? ""
+    assert spin.starts_with("beat / 8 + 0.") && (offset_of(spin).1 - 0.1).abs() < 0.011
+    d.act(.RoomTool { place: SIZING })
+    let .Some(m) = v.shows((2.0, 0.0, 0.0)) else { assert false; return }
+    let end = size_end((m.0, m.1))
+    d.act(.RoomPress { x: end.0, y: end.1, push: false })
+    d.act(.RoomDrag { x: m.0 + (end.0 - m.0) * 2.0, y: m.1 + (end.1 - m.1) * 2.0, up: false })
+    assert setting_in(d.graph.nodes[0].knobs, "size") == .Some("(1 + kick * 0.12) * 2")
+}
+
+test "looking around draws the room again for the window, with its floor, even one the show does not use" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = small_room()?
+        g.unplug(5, "drawing")
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        run_with_bodies(mut s, g)
+        assert passes_like(mut s, .Space).is_empty()
+        s.peek = .Some((4u64, Sight { orbit: 0.3 }))
+        let rooms = passes_like(mut s, .Space)
+        assert rooms.len() > 0 && (rooms[rooms.len() - 1].d - 0.3).abs() < 0.001
+        let ends = [p for p in passes_like(mut s, .Finish) if p.target == 2]
+        assert ends.len() == 1
+        let bodies = passes_like(mut s, .Solid)
+        assert bodies[bodies.len() - 1].first == GRID.to_u32() && bodies[bodies.len() - 1].second & 2 == 2
+        for i in 0u64..5 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
+    }
+}

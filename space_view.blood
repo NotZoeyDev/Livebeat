@@ -7,7 +7,10 @@ pub enum Hold {
     Nothing
     /// A body or camera: where the pointer took it, where it was then, and what its knobs said. `again` while it
     /// was selected already and did not move.
-    Thing { id: u64, x: f32, y: f32, at: (f32, f32, f32), knobs: (f32, f32, f32), again: bool }
+    Thing { id: u64, aim: bool, x: f32, y: f32, at: (f32, f32, f32), knobs: (f32, f32, f32), again: bool }
+    /// A handle of what is selected, and what its knob said: an offset, or for the size what it is multiplied by.
+    /// `last` is where the pointer was on a ring, or how far along an arrow or from the middle it took hold.
+    Handle { thing: Thing, tool: u64, axis: u64, start: f32, last: f32, total: f32 }
     /// The view, turned around or pushed aside, and where the pointer was last.
     Turn { x: f32, y: f32 }
     Push { x: f32, y: f32 }
@@ -20,6 +23,9 @@ pub struct Room {
     pub look: Sight = Sight { y: 1.8, orbit: 0.08, tilt: 0.06, distance: 14.0, lens: 2.1 }
     pub through: bool = false
     pub hold: Hold = .Nothing
+    /// One of [[TOOLS]], and whether it is for where a light shines instead of the light itself.
+    pub tool: u64 = 0
+    pub aim: bool = false
     /// What is in it now, and what the scene's camera sees.
     pub things: Vec<Thing> = []
     pub camera: Sight = Sight {}
@@ -39,12 +45,26 @@ pub fn Desk.open_room(d: Desk) -> Option<u64> {
 /// How close to the middle of something the pointer has to be.
 priv const TAKES: f32 = 0.07
 
-/// The things under a place of the view, in their order.
+/// What the handles are on: the one thing selected.
+pub fn Desk.handled(d: Desk) -> Option<Thing> {
+    if d.selected.len() != 1 { return .None }
+    for t in d.room.things { if t.id == d.selected[0] && (t.being == .Aim) == d.room.aim { return .Some(t) } }
+    .None
+}
+
+/// The things under a place of the view: those with their middle there in their order, or else the nearest body.
 pub fn Room.things_at(r: Room, x: f32, y: f32) -> Vec<Thing> {
     let all: Vec<Thing> = []
     for t in r.things {
         let .Some(p) = r.view().shows((t.x, t.y, t.z)) else { continue }
         if (p.0 - x) * (p.0 - x) + (p.1 - y) * (p.1 - y) < TAKES * TAKES { all.push(t) }
+    }
+    if !all.is_empty() { return all }
+    let near: f32 = 100000.0
+    for t in r.things {
+        let .Some(p) = r.view().shows((t.x, t.y, t.z)) else { continue }
+        let out = std.f32.min(t.reach * 0.75, 6.0) * r.view().lens / p.2
+        if t.being == .Body && p.2 < near && (p.0 - x) * (p.0 - x) + (p.1 - y) * (p.1 - y) < out * out { all = [t]; near = p.2 }
     }
     all
 }
@@ -57,30 +77,57 @@ pub fn called_in_room(n: Node) -> str {
     if file.is_empty() { label(n.kind) } else { parts[parts.len() - 1].clone() }
 }
 
-/// A knob set by hand, or none while a formula, cable or control moves it.
-priv fn Desk.still_knob(d: Desk, node: u64, name: str) -> Option<f32> {
+/// The formula of a knob, or none while a cable or control moves it.
+priv fn Desk.free_knob(d: Desk, node: u64, name: str) -> Option<str> {
     let .Some(i) = d.graph.at(node) else { return .None }
     let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return .None }
     let .Some(k) = kind.knob_at(name) else { return .None }
     if d.is_fed(node, name) { return .None }
-    let value: Option<f64> = try std.num.parse_f64(formula_of(d.graph.nodes[i], kind.knobs[k]))
-    if value is .Some(v) { .Some(v.to_f32()) } else { .None }
+    .Some(formula_of(d.graph.nodes[i], kind.knobs[k]))
 }
 
 pub fn Desk.room_press(mut d: Desk, x: f32, y: f32, push: bool) {
     let node = d.room.node
     if push { return d.hold_room(.Push { x, y }) }
+    if d.handled() is .Some(t) {
+        let tool = tool_for(t, d.room.tool)
+        if handle_at(t, d.room.view(), tool, x, y) is .Some(axis) { return d.take_handle(t, tool, axis, x, y) }
+    }
     let here = d.room.things_at(x, y)
     if here.is_empty() {
         d.select([node])
         return d.hold_room(.Turn { x, y })
     }
     // The one selected already goes first, so it can be moved out of a pile.
-    let old = here.find_index { t => d.selected.contains(t.id) }
+    let old = here.find_index { t => d.selected.contains(t.id) && (t.being == .Aim) == d.room.aim }
     let t = here[old ?? 0]
     d.select([t.id])
-    let knobs = (d.still_knob(t.id, "x") ?? 0.0, d.still_knob(t.id, "y") ?? 0.0, d.still_knob(t.id, "z") ?? 0.0)
-    d.hold_room(.Thing { id: t.id, x, y, at: (t.x, t.y, t.z), knobs, again: old is .Some(_) })
+    let aim = t.being == .Aim
+    d.room.aim = aim
+    let knobs = (d.offset_at(t.id, place_knob(0, aim)), d.offset_at(t.id, place_knob(1, aim)), d.offset_at(t.id, place_knob(2, aim)))
+    d.hold_room(.Thing { id: t.id, aim, x, y, at: (t.x, t.y, t.z), knobs, again: old is .Some(_) })
+}
+
+/// The knob for x, y or z of a thing, or of where it shines.
+priv fn place_knob(n: u64, aim: bool) -> str { let name = match n { 0 => "x", 1 => "y", _ => "z" }; if aim { "to $name" } else { name } }
+
+priv fn Desk.offset_at(d: Desk, node: u64, name: str) -> f32 { if d.free_knob(node, name) is .Some(f) { offset_of(f).1 } else { 0.0 } }
+
+priv fn Desk.take_handle(mut d: Desk, t: Thing, tool: u64, axis: u64, x: f32, y: f32) {
+    let (v, at) = (d.room.view(), (t.x, t.y, t.z))
+    let name = if tool == SIZING { "size" } else if tool == TURNING { TURNED_BY[axis].clone() } else { place_knob(axis, t.being == .Aim) }
+    let .Some(formula) = d.free_knob(t.id, name) else {
+        d.notice = "A cable moves ${label(name)}, so it stays"
+        return d.hold_room(.Nothing)
+    }
+    let last = if tool == TURNING { on_ring(t, v, axis, x, y, .None).0 } else if tool == MOVING { v.along(at, axis_of(axis), x, y) ?? 0.0 } else { from_middle(v, at, x, y) }
+    d.notice = ""
+    d.hold_room(.Handle { thing: t, tool, axis, start: if tool == SIZING { factor_of(formula).1 } else { offset_of(formula).1 }, last, total: 0.0 })
+}
+
+priv fn from_middle(v: Sight, at: (f32, f32, f32), x: f32, y: f32) -> f32 {
+    let .Some(p) = v.shows(at) else { return 1.0 }
+    std.f32.max(((x - p.0) + (y - p.1)) * 0.5, 0.02)
 }
 
 /// Lets go. A click on what was selected already takes the next thing in the same place.
@@ -101,19 +148,41 @@ pub fn Desk.room_drag(mut d: Desk, x: f32, y: f32, up: bool) {
     let (view, hold) = (d.room.view(), d.room.hold)
     match hold {
         .Nothing => ()
-        .Thing { id, x: x0, y: y0, at, knobs, again } => {
-            if again { d.room.hold = .Thing { id, x: x0, y: y0, at, knobs, again: x == x0 && y == y0 } }
+        .Handle { thing, tool, axis, start, last, total } => {
+            let at = (thing.x, thing.y, thing.z)
+            // With Shift in whole steps.
+            let (name, goes) = if tool == TURNING {
+                // Turned with the body as it was, or the ring would run away from the pointer.
+                let now = on_ring(thing, view, axis, x, y, .Some(last)).0
+                let all = total + short_turn(now - last)
+                d.room.hold = .Handle { thing, tool, axis, start, last: now, total: all }
+                (TURNED_BY[axis].clone(), start + all)
+            } else if tool == MOVING {
+                let .Some(far) = view.along(at, axis_of(axis), x, y) else { return }
+                (place_knob(axis, thing.being == .Aim), std.f32.clamp(start + far - last, 0.0 - ROOM_ENDS, ROOM_ENDS))
+            } else { ("size", std.f32.clamp(start * from_middle(view, at, x, y) / last, 0.0, 5.0)) }
+            let step = if tool == TURNING { 1.0f32 / 24.0 } else { 0.25 }
+            let value = if up { std.f32.round(goes / step) * step } else { goes }
+            let .Some(formula) = d.free_knob(thing.id, name) else { return }
+            let next = if tool == SIZING { with_factor(formula, value) } else { with_offset(formula, value, if tool == TURNING { 3 } else { 2 }) }
+            let key = "room ${thing.id} ${d.room.taken}"
+            d.graph.set_knob(thing.id, name, .Some(next))
+            d.draft = .None
+            d.changed(key)
+        }
+        .Thing { id, aim, x: x0, y: y0, at, knobs, again } => {
+            if again { d.room.hold = .Thing { id, aim, x: x0, y: y0, at, knobs, again: x == x0 && y == y0 } }
             let (from, to) = (view.under(x0, y0, at, up), view.under(x, y, at, up))
             let step = "room $id ${d.room.taken}"
-            let moved = [("x", knobs.0 + to.0 - from.0), ("y", knobs.1 + to.1 - from.1), ("z", knobs.2 + to.2 - from.2)]
+            let moved = [(place_knob(0, aim), knobs.0 + to.0 - from.0), (place_knob(1, aim), knobs.1 + to.1 - from.1), (place_knob(2, aim), knobs.2 + to.2 - from.2)]
             let bound: Vec<str> = []
             for (name, value) in moved {
                 // Along the floor nothing goes up or down.
-                if !up && name == "y" && (to.1 - from.1).abs() < 0.001 { continue }
-                if d.still_knob(id, name) is .None { bound.push(name.upper()); continue }
-                d.graph.set_knob(id, name, .Some(short(std.f32.clamp(value, 0.0 - ROOM_ENDS, ROOM_ENDS), 2)))
+                if !up && name.ends_with("y") && (to.1 - from.1).abs() < 0.001 { continue }
+                let .Some(formula) = d.free_knob(id, name) else { bound.push(name.upper()); continue }
+                d.graph.set_knob(id, name, .Some(with_offset(formula, std.f32.clamp(value, 0.0 - ROOM_ENDS, ROOM_ENDS), 2)))
             }
-            if !bound.is_empty() { d.notice = if bound.len() == 1 { "${bound[0]} moves by itself, so it stays; change its formula instead" } else { "${std.text.join(bound, " and ")} move by themselves, so they stay; change their formulas instead" } }
+            if !bound.is_empty() { d.notice = if bound.len() == 1 { "A cable moves ${bound[0]}, so it stays" } else { "Cables move ${std.text.join(bound, " and ")}, so they stay" } }
             d.draft = .None
             d.changed(step)
         }
@@ -160,7 +229,6 @@ pub fn Desk.toggle_room(mut d: Desk, node: u64) {
 /// How far from the middle of the room things can go, as their knobs say.
 priv const ROOM_ENDS: f32 = 100.0
 priv const LINES_EACH: u64 = 12
-priv const FLOOR: i64 = 5
 
 priv fn body_ink() -> ui.Color { ui.Color.from_rgb(0xff8fc7, 1.0) }
 
@@ -173,9 +241,10 @@ priv fn draw_room(d: Desk, r: Room, mut v: ui.View<Msg>, room: ui.Size) {
     v.col("room", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
         draw_space(d, r, wide, mut v)
         v.row("row", ui.Box { w: .Fixed { pt: wide }, gap: 8.0, align: .Center }) { mut v =>
-            if d.notice.is_empty() { note(mut v, "hint", "Drag things along the floor, with Shift up and down. Drag elsewhere to look around; the wheel goes closer", t.muted) }
+            if d.notice.is_empty() { note(mut v, "hint", "Pull the handles, with Shift in steps, or the thing itself along the floor. Drag elsewhere to look around", t.muted) }
             else { note(mut v, "notice", "${d.notice}.", amber()) }
             v.space()
+            for i in 0..TOOLS.len { violet_button(mut v, TOOLS[i], TOOLS[i], r.tool == i, .RoomTool { place: i }) }
             violet_button(mut v, "through", "Through the camera", r.through, .RoomThrough)
             ui.kit.button(mut v, "reset", "Reset view", ghost, .Dark, .RoomReset)
             violet_button(mut v, "done", "Done", true, .OpenRoom { node })
@@ -188,7 +257,7 @@ priv fn in_view(p: (f32, f32), wide: f32) -> ui.canvas.Pt {
     ui.canvas.Pt.new(wide * 0.5 + std.f32.clamp(p.0, -20.0, 20.0) * half, half - std.f32.clamp(p.1, -20.0, 20.0) * half)
 }
 
-/// The view itself: a floor, and everything in the room with a line down to it.
+/// The view itself: the picture of the room, and over it everything in the room with a line down to it.
 priv fn draw_space(d: Desk, r: Room, wide: f32, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let tall = wide * 9.0 / 16.0
@@ -196,21 +265,19 @@ priv fn draw_space(d: Desk, r: Room, wide: f32, mut v: ui.View<Msg>) {
     let view = r.view()
     let held = !(r.hold is .Nothing)
     let lines: Vec<((f32, f32), (f32, f32), ui.Color)> = []
-    for i in 0 - FLOOR..FLOOR + 1 {
-        let (at, end) = (i.to_f32() * 2.0, FLOOR.to_f32() * 2.0)
-        let ink = if i == 0 { t.muted } else { t.border }
-        if view.line((at, 0.0, 0.0 - end), (at, 0.0, end)) is .Some(l) { lines.push((l.0, l.1, ink)) }
-        if view.line((0.0 - end, 0.0, at), (end, 0.0, at)) is .Some(l) { lines.push((l.0, l.1, ink)) }
-    }
-    for o in r.things { if view.line((o.x, o.y, o.z), (o.x, 0.0, o.z)) is .Some(l) { lines.push((l.0, l.1, if o.being == .Body { body_ink() } else { t.muted })) } }
+    for o in r.things { if d.selected.contains(o.id) && view.line((o.x, o.y, o.z), (o.x, 0.0, o.z)) is .Some(l) { lines.push((l.0, l.1, if o.being == .Body { body_ink() } else { t.muted })) } }
     for o in r.things { if o.to is .Some(to) && view.line((o.x, o.y, o.z), to) is .Some(l) { lines.push((l.0, l.1, sand())) } }
+    let (handles, tips) = handles_of(d.handled(), view, r.tool, if r.hold is .Handle { axis, .. } { .Some(axis) } else { .None })
+    let thin = lines.len()
+    for h in handles { lines.push(h) }
     let floor = v.style(ui.Style { bg: .Some(t.bg), radius: 8.0, clip_children: true, border_w: 1.0, border: .Some(t.border) })
     v.stack("space", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: tall }, style: floor }) { mut v =>
+        v.image("picture", ui.Size { w: wide, h: tall }, d.pane(2))
         for part in 0..(lines.len() + LINES_EACH - 1) / LINES_EACH {
             v.canvas("lines $part", ui.Size { w: wide, h: tall }) { mut c, _ =>
                 for q in part * LINES_EACH..std.num.min<u64>((part + 1) * LINES_EACH, lines.len()) {
                     let (a, b) = (in_view(lines[q].0, wide), in_view(lines[q].1, wide))
-                    c.cubic_bezier(a, a, b, b, ui.canvas.StrokeStyle { width: 1.0, ink: lines[q].2 })
+                    c.cubic_bezier(a, a, b, b, ui.canvas.StrokeStyle { width: if q < thin { 1.0 } else { 2.5 }, ink: lines[q].2 })
                 }
             }
         }
@@ -225,14 +292,14 @@ priv fn draw_space(d: Desk, r: Room, wide: f32, mut v: ui.View<Msg>) {
                 let (x, y) = (wide * 0.5 + p.0 * half, half - p.1 * half)
                 if x < -400.0 || y < -400.0 || x > wide + 400.0 || y > tall + 400.0 { continue }
                 let chosen = d.selected.contains(o.id)
-                let ink = if chosen { violet() } else { match o.being { .Eye => cyan(), .Lamp => sand(), .Body => body_ink() } }
-                let out = std.f32.clamp(o.reach * view.lens / p.2 * half, 6.0, wide)
-                if o.being == .Body { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - out, y - out, out * 2.0, out * 2.0), fill: ui.Color.clear(), radius: out, border_w: if chosen { 2.0 } else { 1.0 }, border_color: ink }) }
-                let dot: f32 = if o.being == .Body { 5.0 } else { 7.0 }
+                let ink = if chosen { violet() } else { match o.being { .Eye => cyan(), .Lamp | .Aim => sand(), .Body => body_ink() } }
+                let dot: f32 = match o.being { .Body => 3.5, .Aim => 4.0, _ => 7.0 }
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - dot, y - dot, dot * 2.0, dot * 2.0), fill: ink, radius: if o.being == .Eye { 2.0 } else { dot } })
+                if o.being == .Aim { continue }
                 let name = if d.graph.at(o.id) is .Some(i) { called_in_room(d.graph.nodes[i]) } else { "" }
                 let _ = v.paint_text("${o.input}  $name", ui.PaintText { at: ui.Rect.new(x + 11.0, y - 8.0 + below, 160.0, 16.0), color: if chosen { t.text } else { t.muted }, font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
             }
+            for (at, ink) in tips { let q = in_view(at, wide); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(q.x - 6.0, q.y - 6.0, 12.0, 12.0), fill: ink, radius: if r.tool == SIZING { 2.0 } else { 6.0 } }) }
             if r.things.is_empty() { let _ = v.paint_text("Connect the Object output of a 3D shape or 3D model to this scene", ui.PaintText { at: ui.Rect.new(0.0, half - 8.0, wide, 16.0), color: t.muted, font: ui.Font { align: .Center, ..ui.Font.sized(12.0, ui.FACE_REGULAR) } }) }
         }
     }

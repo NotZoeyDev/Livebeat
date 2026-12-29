@@ -22,7 +22,10 @@ struct ViewSettings {
 struct SolidSettings {
     float hue, rainbow, colour, light, lines, look, copies, stagger, taken, pixel, arrange, posed;
     float part, part_metal, part_rough, cutoff, part_r, part_g, part_b, part_a, glow_r, glow_g, glow_b, pictures;
-    float painted, picture, faces, part_shown; // a 3D picture: 1 in its own colours or 2 lit, and 1 for its solid part or 2 for the rest
+    float painted, picture, faces, part_shown, seen_orbit, seen_tilt, seen_roll, spare;
+    // What a 3D deform does, see `shaped`, and what the body turns into.
+    float twist, bend, taper, wave, wave_size, moved, noise, noise_size, inflate, explode, shrink, turn, blocky, jitter, melt, morph;
+    float deformed, along, way, all_lines, own_tris, other_first, other_tris, other_bones; // a 3D picture: 1 in its own colours or 2 lit, and 1 for its solid part or 2 for the rest
 };
 enum Arrange : int { IN_RING, IN_BALL, IN_GRID, IN_SPIRAL, IN_CLOUD };
 enum Look : int { SOLID_LOOK, LINES_LOOK, BOTH_LOOK };
@@ -47,9 +50,9 @@ static float3 facing(float3 p, constant ViewSettings &view) {
     return around_z(around_x(around_y(p, -view.orbit * 2.0 * PI), view.tilt * 2.0 * PI), -view.roll * 2.0 * PI);
 }
 
-// And back again.
-static float3 leaving(float3 p, constant ViewSettings &view) {
-    return around_y(around_x(around_z(p, view.roll * 2.0 * PI), -view.tilt * 2.0 * PI), view.orbit * 2.0 * PI);
+// And back again, for the camera even where a light looks.
+static float3 leaving(float3 p, constant SolidSettings &set) {
+    return around_y(around_x(around_z(p, set.seen_roll * 2.0 * PI), -set.seen_tilt * 2.0 * PI), set.seen_orbit * 2.0 * PI);
 }
 
 // Where copy `i` of `count` is, before spreading them out.
@@ -80,28 +83,129 @@ static float3 arranged(int how, uint i, float count) {
 }
 
 // Where up to four bones move a corner: each is three rows of a matrix.
-static void move_by_bones(thread float3 &at, thread float3 &normal, uint which, uint shares, constant float4 *bones) {
+static void move_by_bones(thread float3 &at, thread float3 &normal, uint which, uint shares, uint from_bone, constant float4 *bones) {
     float4 rows[3] = {float4(0.0), float4(0.0), float4(0.0)};
     for (uint n = 0; n < 4; n++) {
         float share = float(shares >> (n * 8) & 255) / 255.0;
-        for (uint r = 0; r < 3; r++) rows[r] += bones[(which >> (n * 8) & 255) * 3 + r] * share;
+        for (uint r = 0; r < 3; r++) rows[r] += bones[((which >> (n * 8) & 255) + from_bone) * 3 + r] * share;
     }
     float4 p = float4(at, 1.0);
     at = float3(dot(rows[0], p), dot(rows[1], p), dot(rows[2], p));
     normal = float3(dot(rows[0].xyz, normal), dot(rows[1].xyz, normal), dot(rows[2].xyz, normal));
 }
 
-// Where a corner of copy `i` is in the room, and its normal there.
-static float3 placed(const device Corner &c, uint i, thread float3 &normal, constant ViewSettings &view, constant SolidSettings &set, constant float4 *bones) {
-    float3 rests = c.at, way = c.normal;
-    if (set.posed > 0.5 && c.weights != 0) move_by_bones(rests, way, c.bones, c.weights, bones);
+// Lumps between 0 and 1 that go on forever.
+static float lumps(float3 p) {
+    float3 cell = floor(p), f = p - cell;
+    f = f * f * (3.0 - 2.0 * f);
+    float sum = 0.0;
+    for (int n = 0; n < 8; n++) {
+        int3 corner = int3(n & 1, n >> 1 & 1, n >> 2 & 1), at = int3(cell) + corner;
+        uint seed = scramble(uint(at.x) * 73856093u ^ uint(at.y) * 19349663u ^ uint(at.z) * 83492791u);
+        float3 share = float3(corner.x == 1 ? f.x : 1.0 - f.x, corner.y == 1 ? f.y : 1.0 - f.y, corner.z == 1 ? f.z : 1.0 - f.z);
+        sum += chance(seed) * share.x * share.y * share.z;
+    }
+    return sum;
+}
+
+// The corner of the body for corner `v` of what is drawn. While it turns into another one, both share as many triangles
+// as the larger has, so all of either are there at the ends.
+static uint own_corner(uint v, constant SolidSettings &set) {
+    if (set.other_tris < 0.5) return v;
+    float all = max(set.own_tris, set.other_tris);
+    return min(uint((float(v / 3) + 0.5) * set.own_tris / all), uint(set.own_tris) - 1u) * 3u + v % 3u;
+}
+static uint other_corner(uint v, constant SolidSettings &set) {
+    float all = max(set.own_tris, set.other_tris);
+    return (uint(set.other_first) + min(uint((float(v / 3) + 0.5) * set.other_tris / all), uint(set.other_tris) - 1u)) * 3u + v % 3u;
+}
+// How far one triangle is on the way there. Some leave sooner than others.
+static float morphed(uint v, constant SolidSettings &set) {
+    uint seed = scramble(v / 3 + 1u);
+    return smoothstep(0.0, 1.0, saturate(set.morph * 1.4 - chance(seed) * 0.4));
+}
+
+// A corner where its bones take it, on the way to the other body.
+static void rested(uint v, thread float3 &at, thread float3 &normal, const device Corner *corners, const device Corner *others, constant SolidSettings &set, constant float4 *bones) {
+    const device Corner &c = corners[own_corner(v, set)];
+    at = c.at; normal = c.normal;
+    if (set.posed > 0.5 && c.weights != 0) move_by_bones(at, normal, c.bones, c.weights, 0u, bones);
+    if (set.other_tris < 0.5) return;
+    const device Corner &o = others[other_corner(v, set)];
+    float3 there = o.at, way = o.normal;
+    if (set.posed > 0.5 && o.weights != 0) move_by_bones(there, way, o.bones, o.weights, uint(set.other_bones), bones);
+    float share = morphed(v, set);
+    at = mix(at, there, share);
+    normal = normalize(mix(normalize(normal), normalize(way), share) + 1e-5);
+}
+
+// Along which side a body is bent: up, across or deep.
+static float3 swapped(float3 p, float along) { return along < 0.5 ? p : along < 1.5 ? p.yxz : p.xzy; }
+
+// Bends a place of a body, whose normal there is `normal`.
+static float3 bent(float3 p, float3 normal, constant SolidSettings &set) {
+    float3 was = p, q = swapped(p, set.along);
+    q.xz *= max(1.0 + set.taper * q.y, 0.0);
+    q = around_y(q, set.twist * 2.0 * PI * q.y);
+    float k = set.bend * 2.0 * PI;
+    if (abs(k) > 1e-3) q = float3(1.0 / k - (1.0 / k - q.x) * cos(k * q.y), (1.0 / k - q.x) * sin(k * q.y), q.z);
+    p = swapped(q, set.along);
+    // Away from the middle where a body has hard edges, or it would come apart there.
+    float3 out_ = set.way < 0.5 ? normalize(was + 1e-5) : set.way < 1.5 ? normal : float3(0.0, 0.0, 1.0);
+    float lift = set.inflate + set.wave * sin(2.0 * PI * ((was.x + 0.35 * was.y + 0.35 * was.z) * set.wave_size - set.moved));
+    if (set.noise != 0.0) lift += set.noise * (lumps(was * set.noise_size + float3(0.0, set.moved, 100.0)) * 2.0 - 1.0);
+    p += out_ * lift;
+    if (set.melt > 0.0) {
+        float low = -1.0, fallen = p.y - set.melt * 2.4 * (0.35 + 0.65 * lumps(was * 3.0 + 50.0));
+        p.y = max(fallen, low + 0.03 * (was.y + 1.0));
+        p.xz *= 1.0 + set.melt * saturate(1.0 - (p.y - low) * 2.5);
+    }
+    if (set.jitter > 0.0) {
+        uint seed = scramble(uint(int(floor(p.y * 9.0)) + 1000) * 977u + uint(int(floor(set.moved * 8.0)) + 100000));
+        float much = chance(seed) - 0.5;
+        if (chance(seed) < 0.4) p.x += much * set.jitter * 2.0;
+    }
+    if (set.blocky > 0.0) { float g = mix(26.0, 2.5, saturate(set.blocky)); p = floor(p * g + 0.5) / g; }
+    return p;
+}
+
+// A corner as the body has it now, with all that changes its shape.
+static void shaped(uint v, thread float3 &at, thread float3 &normal, const device Corner *corners, const device Corner *others, constant SolidSettings &set, constant float4 *bones) {
+    rested(v, at, normal, corners, others, set, bones);
+    if (set.deformed < 0.5) return;
+    // The light follows from how the places right beside it move.
+    float3 was = at, n = normalize(normal), right = normalize(cross(abs(n.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0), n)), up = cross(n, right);
+    at = bent(was, n, set);
+    float3 now = cross(bent(was + right * 0.01, n, set) - at, bent(was + up * 0.01, n, set) - at);
+    normal = dot(now, now) > 1e-14 ? normalize(now) : n;
+    if (set.explode == 0.0 && set.shrink == 0.0 && set.turn == 0.0) return;
+    // Each triangle by itself, around its own middle.
+    float3 middle = float3(0.0, 0.0, 0.0);
+    for (uint k = 0; k < 3; k++) {
+        float3 a, b;
+        rested(v / 3 * 3 + k, a, b, corners, others, set, bones);
+        middle += bent(a, normalize(b), set) / 3.0;
+    }
+    uint seed = scramble(v / 3 + 77u);
+    float3 some = float3(chance(seed), 0.0, 0.0);
+    some.y = chance(seed); some.z = chance(seed);
+    float3 p = (at - middle) * max(1.0 - set.shrink, 0.0), turns = (some - 0.5) * 4.0 * PI * set.turn;
+    p = around_x(around_y(p, turns.x), turns.y);
+    normal = around_x(around_y(normal, turns.x), turns.y);
+    at = middle + p + set.explode * (normalize(middle + 1e-4) * (0.4 + 1.2 * some.z) + (some - 0.5) * 0.6);
+}
+
+// Where corner `v` of copy `i` is in the room, and its normal there.
+static float3 placed(uint v, uint i, thread float3 &normal, constant ViewSettings &view, const device Corner *corners, const device Corner *others, constant SolidSettings &set, constant float4 *bones) {
+    float3 rests, way;
+    shaped(v, rests, way, corners, others, set, bones);
     // Each a little ahead of the one before unless they go alike, and the last one grows as it comes.
     float own = float(i) * 0.137 * set.stagger, grown = saturate(set.copies - float(i));
     float spin = (view.spin + own) * 2.0 * PI, tumble = (view.tumble + own * 0.7) * 2.0 * PI;
     float lean = view.lean * 2.0 * PI;
     float3 at = around_z(around_x(around_y(rests * view.size * grown, spin), tumble), lean);
     normal = around_z(around_x(around_y(way, spin), tumble), lean);
-    if (set.faces > 0.5) { at = leaving(at, view); normal = leaving(normal, view); }
+    if (set.faces > 0.5) { at = leaving(at, set); normal = leaving(normal, set); }
     at += arranged(int(set.arrange), i, set.copies) * view.spread;
     return at + float3(view.x, view.y, view.z);
 }
@@ -118,16 +222,18 @@ static float4 projected(float3 at, constant ViewSettings &view) {
 }
 
 vertex SolidVertex solid_vertex(uint v [[vertex_id]], uint i [[instance_id]], const device Corner *corners [[buffer(0)]],
-                                constant ViewSettings &view [[buffer(1)]], constant SolidSettings &set [[buffer(2)]], constant float4 *bones [[buffer(3)]]) {
-    const device Corner &c = corners[v];
-    float3 normal, at = seen_from(placed(c, i, normal, view, set, bones), view);
+                                constant ViewSettings &view [[buffer(1)]], constant SolidSettings &set [[buffer(2)]], constant float4 *bones [[buffer(3)]], const device Corner *others [[buffer(4)]]) {
+    const device Corner &c = corners[own_corner(v, set)];
+    float3 normal, at = seen_from(placed(v, i, normal, view, corners, others, set, bones), view);
     SolidVertex out;
     out.position = projected(at, view);
     out.normal = facing(normal, view);
     out.eye = -at;
     out.uv = c.uv;
     out.across = float3(v % 3 == 0, v % 3 == 1, v % 3 == 2);
-    out.shows = float3(c.edges & 1, c.edges >> 1 & 1, c.edges >> 2 & 1);
+    uint shows = set.all_lines > 0.5 ? 7u : c.edges;
+    if (set.other_tris > 0.5 && set.all_lines < 0.5 && morphed(v, set) > 0.5) shows = others[other_corner(v, set)].edges;
+    out.shows = float3(shows & 1, shows >> 1 & 1, shows >> 2 & 1);
     out.hue = set.hue + set.rainbow * float(i) / max(ceil(set.copies), 1.0);
     out.depth = -at.z;
     return out;
@@ -143,9 +249,9 @@ struct SkinVertex {
     float4 uv [[user(locn4)]];
 };
 vertex SkinVertex skin_vertex(uint v [[vertex_id]], uint i [[instance_id]], const device Corner *corners [[buffer(0)]],
-                              constant ViewSettings &view [[buffer(1)]], constant SolidSettings &set [[buffer(2)]], constant float4 *bones [[buffer(3)]]) {
-    const device Corner &c = corners[v];
-    float3 normal, room = placed(c, i, normal, view, set, bones), at = seen_from(room, view);
+                              constant ViewSettings &view [[buffer(1)]], constant SolidSettings &set [[buffer(2)]], constant float4 *bones [[buffer(3)]], const device Corner *others [[buffer(4)]]) {
+    const device Corner &c = corners[own_corner(v, set)];
+    float3 normal, room = placed(v, i, normal, view, corners, others, set, bones), at = seen_from(room, view);
     SkinVertex out;
     out.place = float4(float3(c.at), -at.z);
     out.normal = float4(facing(normal, view), set.hue + set.rainbow * float(i) / max(ceil(set.copies), 1.0));
@@ -249,6 +355,14 @@ static float3 lit_body(Stuff stuff, float3 base, float3 at, float3 normal, float
     glare += paint(0.7, hue + 0.12, set.colour) * pow(1.0 - across, 3.0) * stuff.rim + base * stuff.glow;
     if (made == MADE_TOON) { float ink = smoothstep(0.2, 0.3, across); sum *= ink; glare *= ink; }
     return sum;
+}
+
+// The shadow of a 3D picture, where enough of it is there.
+fragment void cutout_fragment(SolidVertex in [[stage_in]], constant SolidSettings &set [[buffer(2)]], texture2d<half> drawing [[texture(0)]]) {
+    constexpr sampler whole(filter::linear, address::clamp_to_edge);
+    float2 uv = in.uv;
+    if (dot(in.normal, in.eye) < 0.0) uv.x = 1.0 - uv.x;
+    if (float(drawing.sample(whole, uv).a) * saturate(set.lines) < 0.5) discard_fragment();
 }
 
 fragment half4 solid_fragment(SolidVertex in [[stage_in]], bool front [[front_facing]], constant ViewSettings &view [[buffer(1)]], constant SolidSettings &set [[buffer(2)]],

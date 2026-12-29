@@ -84,7 +84,7 @@ uint64_t viz_last_error(uint8_t *out, size_t cap) {
 
 // --- State --------------------------------------------------------------------------------
 
-enum { OF_OUTPUT, OF_CUE, FOR_SCREEN, COPIES }; // the last one in full size
+enum { OF_OUTPUT, OF_CUE, OF_ROOM, FOR_SCREEN, COPIES }; // the last one in full size
 enum { PREVIEWS = 4, PREVIEW_WIDTH = 1280, PREVIEW_HEIGHT = 720 };
 enum { FRAMES_IN_FLIGHT = 3, GPU_SAMPLES = 4096, SOUND_WIDTH = 512, BLOOM_LEVELS = 6, GLOW_LEVELS = 4, PICTURE_LIFE = 1800, MAX_RUNS = 512, BAND_SEGMENTS = 48 };
 
@@ -97,7 +97,7 @@ static struct {
     id<MTLCommandQueue> queue;
     id<MTLFunction> screen_vertex, skin_vertex;
     id<MTLComputePipelineState> stir;
-    id<MTLRenderPipelineState> solids, solid_lines, shades, sparks, quads, bands, shrink, stretch, copy, show, turn, effects[VIZ_KINDS];
+    id<MTLRenderPipelineState> solids, solid_lines, shades, cutouts, sparks, quads, bands, shrink, stretch, copy, show, turn, effects[VIZ_KINDS];
     id<MTLTexture> pictures[VIZ_PICTURES]; // made when a pass first needs them
     uint32_t picture_used[VIZ_PICTURES]; // the last frame that did
     id<MTLTexture> bloom[BLOOM_LEVELS];
@@ -110,6 +110,7 @@ static struct {
     id<MTLTexture> sound[FRAMES_IN_FLIGHT];
     id<MTLTexture> target; // made anew when the size changes; other threads read it under `lock`
     id<MTLTexture> cue; // the scene being prepared, made when there first is one
+    id<MTLTexture> room; // a 3D scene as someone looks around in it, the same
     id<MTLTexture> black, clear, letters;
     id<MTLSamplerState> sampler;
     id<MTLBuffer> shapes[FRAMES_IN_FLIGHT];
@@ -253,7 +254,9 @@ static bool make_resources(NSString *name, uint32_t width, uint32_t height) {
     shades.vertexFunction = [library newFunctionWithName:@"solid_vertex"];
     shades.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
     viz.shades = [viz.device newRenderPipelineStateWithDescriptor:shades error:&error];
-    if (!viz.shades) {
+    shades.fragmentFunction = [library newFunctionWithName:@"cutout_fragment"];
+    viz.cutouts = [viz.device newRenderPipelineStateWithDescriptor:shades error:&error];
+    if (!viz.shades || !viz.cutouts) {
         viz_fail("shadows: %s", error.localizedDescription.UTF8String);
         return false;
     }
@@ -366,7 +369,7 @@ uint64_t viz_resize(uint32_t width, uint32_t height) {
         os_unfair_lock_unlock(&viz.lock);
         // Frames on the GPU keep what they use, and the rest is made again when a frame needs it.
         for (int i = 0; i < VIZ_PICTURES; i++) viz.pictures[i] = nil;
-        viz.low = viz.cue = nil;
+        viz.low = viz.cue = viz.room = nil;
         return 1;
     }
 }
@@ -401,7 +404,7 @@ void viz_close(void) {
         viz.nearest = viz.all = nil;
         viz.many = viz.many_depth = viz.shadow = viz.skins[0] = viz.skins[1] = viz.skin_depth = nil;
         viz_model_keep(0);
-        viz.solids = viz.solid_lines = viz.shades = viz.sparks = viz.quads = viz.bands = viz.shrink = viz.stretch = viz.copy = viz.show = viz.turn = nil;
+        viz.solids = viz.solid_lines = viz.cutouts = viz.shades = viz.sparks = viz.quads = viz.bands = viz.shrink = viz.stretch = viz.copy = viz.show = viz.turn = nil;
         for (int i = 0; i < VIZ_KINDS; i++) viz.effects[i] = nil;
         for (int i = 0; i < VIZ_SHADERS; i++) {
             viz.shaders[i] = nil;
@@ -420,7 +423,7 @@ void viz_close(void) {
             viz.shapes[i] = nil;
             viz.sound[i] = nil;
         }
-        viz.target = viz.cue = viz.low = viz.clear = viz.black = viz.letters = nil;
+        viz.target = viz.cue = viz.room = viz.low = viz.clear = viz.black = viz.letters = nil;
         viz.sampler = nil;
         viz.screen_vertex = nil;
         viz.queue = nil;
@@ -664,6 +667,7 @@ typedef struct {
     __unsafe_unretained id<MTLTexture> slots[VIZ_SLOTS];
     float screens;
     float more[MORE_FLOATS]; // of the last VIZ_MORE, and of those before
+    Deforming deform; // of the last VIZ_DEFORM
     float view[ROOM_FLOATS]; // the room bodies are in now, `ViewSettings` in the shader
     float dark[ROOM_FLOATS]; // the same room as the lamp with a shadow sees it
     bool in_room, shadow_begun; // whether one is in it already, and in the shadow
@@ -788,13 +792,32 @@ static void draw_sparks(Frame *frame, const VizPass *pass, id<MTLTexture> target
 }
 
 // The bones of a model at this moment, or nil when it has none. The pose is `at` floats into what came before.
-static id<MTLBuffer> bones_of(Frame *frame, VizBody *body, const VizPass *pass, int at) {
+static id<MTLBuffer> bones_of(Frame *frame, VizBody *body, const VizPass *pass, int at, VizBody *other) {
     static const float still[8] = {-1, 0, -1};
-    const Model *model = body.model;
-    if (!model || model->bone_count == 0) return nil;
-    id<MTLBuffer> bones = [viz.device newBufferWithLength:model->bone_count * BONE_FLOATS * sizeof(float) options:MTLResourceStorageModeShared];
-    if (bones) model_pose(model, pass->second & HAS_POSE ? frame->more + at : still, bones.contents);
+    const Model *own = body.model, *theirs = other ? other.model : NULL;
+    if (!(own && own->bone_count) && !(theirs && theirs->bone_count)) return nil;
+    id<MTLBuffer> bones = [viz.device newBufferWithLength:ALL_BONES * BONE_FLOATS * sizeof(float) options:MTLResourceStorageModeShared];
+    if (bones) all_bones(own, pass->second & HAS_POSE ? frame->more + at : still, theirs, frame->deform.has_pose ? frame->deform.pose : still, bones.contents);
     return bones;
+}
+
+// What a body turns into, if anything.
+static VizBody *deform_of(Frame *frame, const VizPass *pass, float *set) {
+    if (!(pass->second & DEFORMED)) return nil;
+    set_deform(set, &frame->deform);
+    return set[DEFORM_AT + 15] > 0 && frame->deform.other != UINT32_MAX ? viz_body(frame->deform.other) : nil;
+}
+
+static uint32_t corner_count(VizBody *body) { return body ? (uint32_t)(body.corners.length / sizeof(VizCorner)) : 0; }
+
+// Draws a body or a part of it. The vertices count from where it begins, as they do on the other systems.
+static void draw_body(id<MTLRenderCommandEncoder> encoder, float *set, VizBody *body, const ModelPart *part, VizBody *other, uint32_t copies) {
+    const uint32_t all = corner_count(body), first = part ? part->first : 0;
+    const uint32_t count = set_share(set, first, part ? part->count : all, all, corner_count(other));
+    [encoder setVertexBuffer:body.corners offset:first * sizeof(VizCorner) atIndex:0];
+    [encoder setVertexBuffer:other ? other.corners : body.corners offset:0 atIndex:4];
+    [encoder setVertexBytes:set length:BODY_FLOATS * sizeof(float) atIndex:2];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:count instanceCount:copies];
 }
 
 // Begins the shadow of a lamp anew.
@@ -827,16 +850,22 @@ static void draw_shadow(Frame *frame, const VizPass *pass) {
         float set[BODY_FLOATS] = {0};
         memcpy(set, pass->set, sizeof pass->set);
         set[ARRANGED] = (float)(pass->second >> 2 & 7);
-        id<MTLBuffer> bones = bones_of(frame, body, pass, 8);
+        VizBody *other = deform_of(frame, pass, set);
+        id<MTLBuffer> bones = bones_of(frame, body, pass, 8, other);
         set[IS_POSED] = bones != nil;
+        set_picture(set, pass->second, frame->view);
         memcpy(frame->dark + PLACE_AT, frame->more, sizeof pass->set);
-        [encoder setRenderPipelineState:viz.shades];
+        [encoder setRenderPipelineState:set[AS_PICTURE] > 0 ? viz.cutouts : viz.shades];
+        if (set[AS_PICTURE] > 0) {
+            [encoder setFragmentTexture:frame->slots[pass->source] atIndex:0];
+            [encoder setFragmentBytes:set length:sizeof set atIndex:2];
+        }
         [encoder setDepthStencilState:viz.nearest];
         [encoder setVertexBuffer:body.corners offset:0 atIndex:0];
         [encoder setVertexBuffer:bones ? bones : body.corners offset:0 atIndex:3];
         [encoder setVertexBytes:frame->dark length:sizeof frame->dark atIndex:1];
         [encoder setVertexBytes:set length:sizeof set atIndex:2];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:body.corners.length / sizeof(VizCorner) instanceCount:pass->count];
+        draw_body(encoder, set, body, NULL, other, pass->count);
     }
     [encoder endEncoding];
 }
@@ -872,7 +901,8 @@ static void draw_skin(Frame *frame, const VizPass *pass) {
         float set[BODY_FLOATS] = {0}, skin[SKIN_FLOATS];
         memcpy(set, pass->set, sizeof pass->set);
         set[ARRANGED] = (float)(pass->second >> 2 & 7);
-        id<MTLBuffer> bones = bones_of(frame, body, pass, SKIN_POSE);
+        VizBody *other = deform_of(frame, pass, set);
+        id<MTLBuffer> bones = bones_of(frame, body, pass, SKIN_POSE, other);
         set[IS_POSED] = bones != nil;
         memcpy(frame->view + PLACE_AT, frame->more, sizeof pass->set);
         [encoder setRenderPipelineState:shader];
@@ -889,7 +919,7 @@ static void draw_skin(Frame *frame, const VizPass *pass) {
             set_skin(skin, body.model, part, set, frame->more + 8, taken);
             [encoder setFragmentBytes:skin length:sizeof skin atIndex:SKIN_BINDING];
             [encoder setFragmentTexture:taken ? frame->slots[pass->source] : skin[SKIN_HAS] > 0 ? body.textures[(NSUInteger)part->textures[OF_COLOR]] : viz.black atIndex:SKIN_BINDING + 1];
-            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:part ? part->first : 0 vertexCount:part ? part->count : body.corners.length / sizeof(VizCorner) instanceCount:pass->count];
+            draw_body(encoder, set, body, part, other, pass->count);
         }
     }
     [encoder endEncoding];
@@ -902,7 +932,7 @@ static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target
     set[IS_TAKEN] = (float)(pass->second & 1);
     set[PIXEL_IN_POINTS] = (float)CANVAS_HEIGHT / (float)target.height;
     set[ARRANGED] = (float)(pass->second >> 2 & 7);
-    set_picture(set, pass->second);
+    set_picture(set, pass->second, frame->view);
     set[PAINTED] = pass->second & IS_PAINTED && viz.skin_depth ? 1 : 0;
     memcpy(frame->view + PLACE_AT, frame->more, sizeof pass->set);
     memcpy(frame->view + MATERIAL_AT, frame->more + 8, 7 * sizeof(float));
@@ -936,7 +966,8 @@ static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target
     descriptor.depthAttachment.storeAction = last ? MTLStoreActionDontCare : MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder = [frame->commands renderCommandEncoderWithDescriptor:descriptor];
     if (body && pass->count > 0) {
-        id<MTLBuffer> bones = bones_of(frame, body, pass, 16);
+        VizBody *other = deform_of(frame, pass, set);
+        id<MTLBuffer> bones = bones_of(frame, body, pass, 16, other);
         set[IS_POSED] = bones != nil;
         [encoder setVertexBuffer:body.corners offset:0 atIndex:0];
         [encoder setVertexBuffer:bones ? bones : body.corners offset:0 atIndex:3];
@@ -960,9 +991,8 @@ static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target
                     set_part(set, part, set[IS_TAKEN] > 0);
                     for (int k = 0; k < KINDS_OF_TEXTURE; k++) if (part->textures[k] >= 0 && (k != OF_COLOR || set[IS_TAKEN] == 0)) [encoder setFragmentTexture:body.textures[(NSUInteger)part->textures[k]] atIndex:k == OF_COLOR ? 0 : (NSUInteger)k + 1];
                 }
-                [encoder setVertexBytes:set length:sizeof set atIndex:2];
                 [encoder setFragmentBytes:set length:sizeof set atIndex:2];
-                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:part ? part->first : 0 vertexCount:part ? part->count : body.corners.length / sizeof(VizCorner) instanceCount:pass->count];
+                draw_body(encoder, set, body, part, other, pass->count);
             }
         }
     }
@@ -971,8 +1001,8 @@ static void draw_solids(Frame *frame, const VizPass *pass, id<MTLTexture> target
 
 static void run_pass(Frame *frame, const VizPass *pass) {
     bool finishing = pass->kind == VIZ_FINISH;
-    if (pass->kind >= VIZ_KINDS || pass->source >= VIZ_SLOTS || (pass->second >= VIZ_SLOTS && pass->kind != VIZ_SOLID && pass->kind != VIZ_SKIN)) return;
-    if (finishing && pass->target && !viz.cue) return;
+    if (pass->kind >= VIZ_KINDS || pass->source >= VIZ_SLOTS || (pass->second >= VIZ_SLOTS && pass->kind != VIZ_SOLID && pass->kind != VIZ_SKIN && pass->kind != VIZ_SHADE)) return;
+    if (finishing && pass->target && !(pass->target == 1 ? viz.cue : viz.room)) return;
     if (pass->kind == VIZ_STIR) return stir(frame, pass);
     if (pass->kind == VIZ_MORE) {
         memmove(frame->more + 8, frame->more, sizeof frame->more - sizeof pass->set);
@@ -996,10 +1026,14 @@ static void run_pass(Frame *frame, const VizPass *pass) {
         return;
     }
     if (pass->kind == VIZ_DARK) return begin_shadow(frame, pass);
+    if (pass->kind == VIZ_DEFORM) {
+        take_deform(&frame->deform, pass, frame->more);
+        return;
+    }
     if (pass->kind == VIZ_SHADE) return draw_shadow(frame, pass);
     if (pass->kind == VIZ_SKIN) return draw_skin(frame, pass);
     if (!finishing && (pass->target < VIZ_FIRST_PICTURE || pass->target >= VIZ_SLOTS)) return;
-    id<MTLTexture> target = finishing ? (pass->target ? viz.cue : viz.target) : viz.pictures[pass->target - VIZ_FIRST_PICTURE];
+    id<MTLTexture> target = finishing ? (pass->target == 1 ? viz.cue : pass->target ? viz.room : viz.target) : viz.pictures[pass->target - VIZ_FIRST_PICTURE];
     if (pass->kind == VIZ_DRAW) return draw_shapes(frame, pass, target);
     if (pass->kind == VIZ_SHADER) return run_shader(frame, pass, target);
     if (pass->kind == VIZ_SPARKS) return draw_sparks(frame, pass, target);
@@ -1070,9 +1104,9 @@ uint64_t viz_render(const VizShape *shapes, size_t shape_count, const VizPass *p
                     size_t pass_count, const float *sound, size_t sound_len) {
     @autoreleasepool {
         if (dispatch_semaphore_wait(viz.slots, DISPATCH_TIME_NOW) != 0) return 0;
-        bool has_cue = false;
+        bool has_cue = false, has_room = false;
         for (size_t i = 0; i < pass_count; i++) {
-            if (passes[i].kind == VIZ_FINISH && passes[i].target) has_cue = true;
+            if (passes[i].kind == VIZ_FINISH && passes[i].target) *(passes[i].target == 1 ? &has_cue : &has_room) = true;
             uint32_t slots[3] = {passes[i].target, passes[i].source, passes[i].second};
             for (int k = 0; k < 3; k++) {
                 if (slots[k] >= VIZ_FIRST_PICTURE && slots[k] < VIZ_SLOTS && !make_picture(slots[k] - VIZ_FIRST_PICTURE)) {
@@ -1084,6 +1118,8 @@ uint64_t viz_render(const VizShape *shapes, size_t shape_count, const VizPass *p
         }
         if (has_cue && !viz.cue) viz.cue = viz_make_texture(MTLPixelFormatBGRA8Unorm, viz.target.width, viz.target.height, MTLStorageModePrivate, false);
         has_cue = has_cue && viz.cue;
+        if (has_room && !viz.room) viz.room = viz_make_texture(MTLPixelFormatBGRA8Unorm, viz.target.width, viz.target.height, MTLStorageModePrivate, false);
+        has_room = has_room && viz.room;
         // Each frame in flight owns one buffer, so the GPU never reads this one.
         Frame frame = {.shapes = viz.shapes[viz.frame % FRAMES_IN_FLIGHT], .sound = viz.sound[viz.frame % FRAMES_IN_FLIGHT]};
         write_sound(frame.sound, sound, sound_len);
@@ -1108,6 +1144,7 @@ uint64_t viz_render(const VizShape *shapes, size_t shape_count, const VizPass *p
         copy_preview(frame.commands, viz.target, OF_OUTPUT);
         copy_preview(frame.commands, viz.target, FOR_SCREEN);
         if (has_cue) copy_preview(frame.commands, viz.cue, OF_CUE);
+        if (has_room) copy_preview(frame.commands, viz.room, OF_ROOM);
         [viz.server publishTexture:viz.target turnedBy:viz.turn onCommandBuffer:frame.commands];
         [frame.commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
             (void)held.count;
@@ -1159,7 +1196,7 @@ static bool make_copies(uint32_t which, NSUInteger width, NSUInteger height) {
 }
 
 uint64_t viz_preview_texture(uint32_t which) {
-    if (which > OF_CUE) return 0;
+    if (which > OF_ROOM) return 0;
     @autoreleasepool {
         if (!make_copies(which, PREVIEW_WIDTH, PREVIEW_HEIGHT)) return 0;
         os_unfair_lock_lock(&viz.lock);

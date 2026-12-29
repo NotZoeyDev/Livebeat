@@ -126,7 +126,7 @@ test "no built-in node asks for memory while it draws" {
         if !kind.draws() || kind.job is .Folder | .Video | .Camera | .Receive | .Shader | .Solid | .Model | .Letters { continue }
         let g = Graph {}
         let (words, node, output) = (g.add("text", 0.0, 0.0), g.add(kind.name, 0.0, 0.0), g.add("output", 0.0, 0.0))
-        for input in kind.drawings { g.connect(built_in_kinds(), cable(words, node, input))? }
+        for input in kind.drawings { if kind.wants(input) == .Drawing { g.connect(built_in_kinds(), cable(words, node, input))? } }
         g.connect(built_in_kinds(), cable(node, output, "drawing"))?
         provide { std.sys.MemFs, Renderer } {
             let (steps, _) = prepare(g, built_in_kinds())

@@ -1,0 +1,68 @@
+/// Changing the shape of 3D bodies: bending and breaking them, and turning one into another.
+namespace livebeat
+
+pub const DEFORM_NODE: str = "3d deform"
+/// Its output, and the input of the bodies it changes.
+pub const DEFORM: str = "deform"
+/// Its input: the body others turn into.
+pub const INTO: str = "into"
+/// In the order the GPU numbers them.
+pub const ALONG: [str; 3] = ["up", "across", "deep"]
+pub const TRIANGLES: [str; 2] = ["its edges", "every triangle"]
+/// Where shapes in small triangles begin, `ONCE` in `native/win/mesh.c` and its twins.
+priv const FINE: u32 = 16
+/// `DEFORMED` in `native/viz.h`.
+priv const IS_DEFORMED: u32 = 2048
+/// The place of `morph` among the knobs.
+priv const MORPH: u64 = 15
+
+priv fn deforming_knobs() -> Vec<KnobKind> {
+    [
+        knob("twist", "sin(beat * 0.785) * 0.15", -5.0, 5.0, "winds it up, in turns for each unit"), knob("bend", "0", -2.0, 2.0, "bends it like a rod"), knob("taper", "0", -3.0, 3.0, "makes one end wide and the other thin")
+        knob("wave", "0", -3.0, 3.0, "how high waves run over it"), knob("waves", "1", 0.0, 10.0, "how close they are"), knob("move", "beat / 4", -10000.0, 10000.0, "how far waves, lumps and jitter have gone")
+        knob("lumps", "0", -3.0, 3.0, "how far it bulges here and there"), knob("lump size", "2", 0.1, 20.0, "how small those are"), knob("inflate", "0", -3.0, 3.0, "blows it up")
+        knob("explode", "0", -10.0, 20.0, "how far its triangles fly apart"), knob("shrink", "0", 0.0, 1.0, "makes each triangle smaller, so gaps show"), knob("tumble", "0", -100.0, 100.0, "turns each triangle by itself")
+        knob("blocky", "0", 0.0, 1.0, "pulls it onto a coarse grid"), knob("jitter", "0", 0.0, 5.0, "tears slices out sideways, like a bad signal"), knob("melt", "0", 0.0, 1.0, "lets it run down into a puddle")
+        knob("morph", "0", 0.0, 1.0, "how far it has turned into what is connected to Into")
+    ]
+}
+
+/// The deform of the body at step `i`, if it has one.
+priv fn deform_of(s: Player, i: u64) -> Option<u64> {
+    for d in s.steps[i].drawings { if d is .Some(j) && s.steps[j].job == .Deform && !s.steps[j].skipped { return .Some(j) } }
+    .None
+}
+
+/// The body it turns into, as long as there is one.
+priv fn turns_into(s: Player, j: u64) -> Option<u64> {
+    let .Some(t) = s.steps[j].drawings[0] else { return .None }
+    if s.steps[t].job is .Solid | .Model | .Letters | .Board && s.steps[t].slot != NONE && !s.steps[t].skipped && s.steps[j].values[MORPH] > 0.0 { .Some(t) } else { .None }
+}
+
+/// Which way waves and lumps go: from the middle, or where that would tear or flatten it, along its surface or to the front.
+priv fn way_of(t: Step) -> u32 { match t.job { .Letters | .Board => 2, .Model => 1, _ => if t.picks[0] is 5 | GROUND | HILLS { 1 } else { 0 } } }
+
+/// The passes that say how the body at step `i` changes its shape, before those that draw it. False without any.
+priv fn put_deform(mut s: Player, i: u64, music: stage.Music) -> bool {
+    let .Some(j) = deform_of(s, i) else { return false }
+    let into = turns_into(s, j)
+    let posed = if into is .Some(t) { put_pose(mut s, t, music) } else { false }
+    let k = [0.0f32; 16]
+    for n in 0..16 { k[n] = s.steps[j].values[n] }
+    let how = s.steps[j].picks[0].to_u32() + (if s.steps[j].picks[1] == 1 { 4u32 } else { 0 }) + way_of(s.steps[i]) * 8
+    // Whole waves are alike, but lumps and jitter are not, so it only starts over after a long time.
+    let moved = k[5] - std.f32.floor(k[5] / 4096.0) * 4096.0
+    add_pass(mut s, Pass { kind: .More, a: k[0], b: k[1], c: k[2], d: k[3], e: k[4], f: moved, g: k[6], h: k[7] })
+    let slot = if into is .Some(t) { s.steps[t].slot.to_u32() } else { 0u32 }
+    add_pass(mut s, Pass { kind: .Deform, first: slot, count: if into is .Some(_) { 1 } else { 0 }, second: if posed { HAS_POSE } else { 0 }, target: how, a: k[8], b: k[9], c: k[10], d: k[11], e: k[12], f: k[13], g: k[14], h: k[15] })
+    true
+}
+
+/// How far a body goes from its middle at size 1, with what a deform adds.
+priv fn body_reach(s: Player, i: u64) -> f32 {
+    let own = s.steps[i].reach
+    let .Some(j) = deform_of(s, i) else { return own }
+    let k = s.steps[j].values.view_of()
+    let into = if turns_into(s, j) is .Some(t) { s.steps[t].reach } else { 0.0 }
+    std.f32.max(own, into) * (1.0 + std.f32.min(k[2].abs() + k[1].abs() + k[14] * 0.5, 2.0)) + k[3].abs() + k[6].abs() + std.f32.max(k[8], 0.0) + k[9].abs() * 1.9 + k[13]
+}

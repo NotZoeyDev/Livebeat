@@ -38,11 +38,11 @@ pub fn model_info(place: u64) -> ModelInfo needs { Renderer } {
 priv const PLAIN_FONTS: [str; 6] = ["Arial", "Helvetica Neue", "Helvetica", "Liberation Sans", "DejaVu Sans", "Noto Sans"]
 
 /// Words as a body, and its place.
-priv fn standing(words: str, font: str, style: str) -> u64 needs { Renderer } {
+priv fn standing(words: str, font: str, style: str, fine: bool) -> u64 needs { Renderer } {
     let how = (STYLES_OF_FONT.find_index { x => x == style } ?? 0).to_u32()
-    if !font.is_empty() { return Renderer.words_load(font, how, words) }
+    if !font.is_empty() { return Renderer.words_load(font, how, words, if fine { 1 } else { 0 }) }
     let room: Vec<f32> = Vec.filled(4096 * 3, 0.0f32)
-    for name in PLAIN_FONTS { if Renderer.font_outline(name, how, "A", mut room) > 0 { return Renderer.words_load(name, how, words) } }
+    for name in PLAIN_FONTS { if Renderer.font_outline(name, how, "A", mut room) > 0 { return Renderer.words_load(name, how, words, if fine { 1 } else { 0 }) } }
     NONE
 }
 

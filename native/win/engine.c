@@ -31,11 +31,11 @@ uint64_t viz_last_error(uint8_t *out, size_t cap) { return give_text(last_error,
 
 // --- State --------------------------------------------------------------------------------
 
-enum { OF_OUTPUT, OF_CUE, FOR_SCREEN, COPIES }; // the last one in full size
+enum { OF_OUTPUT, OF_CUE, OF_ROOM, FOR_SCREEN, COPIES }; // the last one in full size
 enum { PREVIEWS = 4, FRAMES_IN_FLIGHT = 3, GPU_SAMPLES = 4096, SOUND_WIDTH = 512, BLOOM_LEVELS = 6, GLOW_LEVELS = 4, PICTURE_LIFE = 1800, MAX_BANDS = 512, BAND_SEGMENTS = 48, SOLID_SAMPLES = 4 };
 enum { SCENE_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT, SCREEN_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM };
 // The places in scene.hlsl.
-enum { AT_SHAPES = 8, AT_LETTERS, AT_SHOWN, VIEWS };
+enum { AT_SHAPES = 8, AT_LETTERS, AT_SHOWN, VIEWS, AT_OTHERS = VIEWS };
 enum { SET_PLACE, MORE_PLACE, DRAW_PLACE, BONE_PLACE, PLACES };
 
 static const float FRAME_BUDGET = 0.93f; // of the time a frame lasts
@@ -43,7 +43,7 @@ static const float FRAME_BUDGET = 0.93f; // of the time a frame lasts
 typedef enum { SHAPE_VERTEX, BAND_VERTEX, SCREEN_VERTEX, SPARK_VERTEX, SOLID_VERTEX, SKIN_VERTEX, VERTICES } Vertex;
 static const char *const vertex_names[VERTICES] = {"shape_vertex", "band_vertex", "screen_vertex", "spark_vertex", "solid_vertex", "skin_vertex"};
 // The effects by their pass, then those no pass names.
-enum { SHAPE = VIZ_KINDS, SPARK, SOLID, SHRINK, STRETCH, SHOW, FRAGMENTS };
+enum { SHAPE = VIZ_KINDS, SPARK, SOLID, CUTOUT, SHRINK, STRETCH, SHOW, FRAGMENTS };
 static const char *const fragment_names[FRAGMENTS] = {
     [VIZ_TRAILS] = "trail_fragment", [VIZ_GLOW] = "glow_fragment", [VIZ_VIGNETTE] = "vignette_fragment", [VIZ_MASK] = "mask_fragment",
     [VIZ_FINISH] = "finish_fragment", [VIZ_BLEND] = "blend_fragment", [VIZ_COLOUR] = "colour_fragment",
@@ -53,7 +53,7 @@ static const char *const fragment_names[FRAGMENTS] = {
     [VIZ_ASCII] = "ascii_fragment", [VIZ_EDGES] = "edges_fragment", [VIZ_POSTERIZE] = "posterize_fragment",
     [VIZ_RECOLOUR] = "recolour_fragment", [VIZ_WARP] = "warp_fragment", [VIZ_DISPLACE] = "displace_fragment",
     [VIZ_TILES] = "tiles_fragment", [VIZ_TV] = "tv_fragment", [VIZ_RAYS] = "rays_fragment", [VIZ_CUT] = "cut_fragment", [VIZ_FEEDBACK] = "feedback_fragment",
-    [SHAPE] = "shape_fragment", [SPARK] = "spark_fragment", [SOLID] = "solid_fragment", [SHRINK] = "shrink_fragment",
+    [SHAPE] = "shape_fragment", [SPARK] = "spark_fragment", [SOLID] = "solid_fragment", [CUTOUT] = "cutout_fragment", [SHRINK] = "shrink_fragment",
     [STRETCH] = "stretch_fragment", [SHOW] = "show_fragment",
 };
 
@@ -96,6 +96,7 @@ static struct {
     Picture low; // shaders at less than full size draw here first
     Picture sound, target, black, clear, letters;
     Picture cue; // the scene being prepared, made when there first is one
+    Picture room; // a 3D scene as someone looks around in it, the same
     SpoutEnd *sender;
     Flight flights[FRAMES_IN_FLIGHT];
     uint32_t frame; // render thread only, as is everything above once it is open
@@ -472,7 +473,7 @@ static bool make_resources(const char *name, uint32_t width, uint32_t height) {
     bool ok = true;
     // These go by the canvas and not by the output's size, so light spreads as far in any.
     for (int i = 0; i < BLOOM_LEVELS; i++) ok = ok && picture_make(&viz.bloom[i], SCENE_FORMAT, CANVAS_WIDTH >> (i + 1), CANVAS_HEIGHT >> (i + 1), FOR_DRAWING, NULL, 0);
-    for (int i = 0; i < PLACES; i++) ok = ok && (viz.settings[i] = make_buffer((i == BONE_PLACE ? MOST_BONES * BONE_FLOATS : ROOM_FLOATS) * sizeof(float), 0, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC));
+    for (int i = 0; i < PLACES; i++) ok = ok && (viz.settings[i] = make_buffer((i == BONE_PLACE ? ALL_BONES * BONE_FLOATS : ROOM_FLOATS) * sizeof(float), 0, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC));
     ok = ok && (viz.uniforms = make_buffer(sizeof(VizFrame), 0, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC));
     ok = ok && (viz.shapes = make_buffer(viz.max_shapes * sizeof(VizShape), sizeof(VizShape), D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DYNAMIC));
     ok = ok && SUCCEEDED(ID3D11Device_CreateShaderResourceView(win.device, (ID3D11Resource *)viz.shapes, NULL, &viz.shapes_view));
@@ -551,6 +552,7 @@ uint64_t viz_resize(uint32_t width, uint32_t height) {
         RELEASE(viz.many_depth);
         picture_free(&viz.low);
         picture_free(&viz.cue);
+        picture_free(&viz.room);
     }
     LeaveCriticalSection(&win.context_lock);
     return ok;
@@ -616,7 +618,7 @@ void viz_close(void) {
     RELEASE(viz.skin_depth);
     picture_free(&viz.shadow);
     RELEASE(viz.shadow_depth);
-    Picture *rest[] = {&viz.low, &viz.sound, &viz.target, &viz.black, &viz.clear, &viz.letters, &viz.cue};
+    Picture *rest[] = {&viz.low, &viz.sound, &viz.target, &viz.black, &viz.clear, &viz.letters, &viz.cue, &viz.room};
     for (size_t i = 0; i < COUNT(rest); i++) picture_free(rest[i]);
     for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
         RELEASE(viz.flights[i].whole);
@@ -802,6 +804,7 @@ typedef struct {
     Picture slots[VIZ_SLOTS]; // the images and media held, the others only borrowed
     float screens;
     float more[MORE_FLOATS]; // of the last VIZ_MORE, and of those before
+    Deforming deform; // of the last VIZ_DEFORM
     float view[ROOM_FLOATS]; // the room bodies are in now, `ViewSettings` in the shader
     float dark[ROOM_FLOATS]; // the same room as the lamp with a shadow sees it
     bool in_room; // whether one is in it already
@@ -1022,14 +1025,21 @@ static bool make_many(void) {
 
 // Hands the bones of a model at this moment to the shader, and says whether it has any. The pose is `at` floats into
 // what came before.
-static bool put_bones(Frame *frame, const Body *body, const VizPass *pass, int at) {
+static bool put_bones(Frame *frame, const Body *body, const VizPass *pass, int at, const Body *other) {
     static const float still[8] = {-1, 0, -1};
-    const Model *model = body ? body->model : NULL;
-    if (!model || model->bone_count == 0) return false;
-    float bones[MOST_BONES * BONE_FLOATS] = {0};
-    model_pose(model, pass->second & HAS_POSE ? frame->more + at : still, bones);
+    static float bones[ALL_BONES * BONE_FLOATS]; // only one thread draws
+    if (!all_bones(body ? body->model : NULL, pass->second & HAS_POSE ? frame->more + at : still, other ? other->model : NULL, frame->deform.has_pose ? frame->deform.pose : still, bones)) return false;
     set_constants(viz.settings[BONE_PLACE], bones, sizeof bones);
     return true;
+}
+
+// What a body turns into, if anything, for the vertices to read. The caller lets go of it.
+static Body *put_deform(Frame *frame, const VizPass *pass, float *set) {
+    if (!(pass->second & DEFORMED)) return NULL;
+    set_deform(set, &frame->deform);
+    Body *other = set[DEFORM_AT + 15] > 0 && frame->deform.other != UINT32_MAX ? body_hold(frame->deform.other) : NULL;
+    if (other) ID3D11DeviceContext_VSSetShaderResources(DC, AT_OTHERS, 1, &other->view);
+    return other;
 }
 
 // Begins the shadow of a lamp anew.
@@ -1060,7 +1070,10 @@ static void draw_shadow(Frame *frame, const VizPass *pass) {
         float set[BODY_FLOATS] = {0};
         memcpy(set, pass->set, sizeof pass->set);
         set[ARRANGED] = (float)(pass->second >> 2 & 7);
-        set[IS_POSED] = (float)put_bones(frame, body, pass, 8);
+        Body *other = put_deform(frame, pass, set);
+        set[IS_POSED] = (float)put_bones(frame, body, pass, 8, other);
+        const uint32_t corners = set_share(set, 0, body->corners, body->corners, other ? other->corners : 0);
+        set_picture(set, pass->second, frame->view);
         memcpy(frame->dark + PLACE_AT, frame->more, sizeof pass->set);
         begin_pass(NULL, viz.shadow_depth, SHADOW_SIZE, SHADOW_SIZE, false);
         set_constants(viz.settings[SET_PLACE], set, sizeof set);
@@ -1068,8 +1081,10 @@ static void draw_shadow(Frame *frame, const VizPass *pass) {
         set_draw(0, 0, 0);
         ID3D11DeviceContext_VSSetShaderResources(DC, AT_SHAPES, 1, &body->view);
         ID3D11DeviceContext_OMSetDepthStencilState(DC, viz.nearest, 0);
-        set_state(SOLID_VERTEX, NULL, false, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        ID3D11DeviceContext_DrawInstanced(DC, body->corners, pass->count, 0, 0);
+        if (set[AS_PICTURE] > 0) read_picture(0, &frame->slots[pass->source]);
+        set_state(SOLID_VERTEX, set[AS_PICTURE] > 0 ? viz.fragments[CUTOUT] : NULL, false, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11DeviceContext_DrawInstanced(DC, corners, pass->count, 0, 0);
+        body_drop(other);
         ID3D11DeviceContext_OMSetDepthStencilState(DC, viz.no_depth, 0);
         ID3D11DeviceContext_OMSetRenderTargets(DC, 0, NULL, NULL);
     }
@@ -1100,9 +1115,9 @@ static void draw_skin(Frame *frame, const VizPass *pass) {
         float set[BODY_FLOATS] = {0}, skin[SKIN_FLOATS];
         memcpy(set, pass->set, sizeof pass->set);
         set[ARRANGED] = (float)(pass->second >> 2 & 7);
-        set[IS_POSED] = (float)put_bones(frame, body, pass, SKIN_POSE);
+        Body *other = put_deform(frame, pass, set);
+        set[IS_POSED] = (float)put_bones(frame, body, pass, SKIN_POSE, other);
         memcpy(frame->view + PLACE_AT, frame->more, sizeof pass->set);
-        set_constants(viz.settings[SET_PLACE], set, sizeof set);
         set_constants(viz.settings[MORE_PLACE], frame->view, sizeof frame->view);
         ID3D11RenderTargetView *const both[2] = {viz.skins[0].target, viz.skins[1].target};
         ID3D11DeviceContext_OMSetRenderTargets(DC, 2, both, viz.skin_depth);
@@ -1118,9 +1133,12 @@ static void draw_skin(Frame *frame, const VizPass *pass) {
             set_skin(skin, body->model, part, set, frame->more + 8, taken);
             set_constants(viz.uniforms, skin, sizeof skin);
             read_picture(SKIN_BINDING + 1, taken ? &frame->slots[pass->source] : skin[SKIN_HAS] > 0 ? &body->textures[part->textures[OF_COLOR]] : &viz.black);
+            const uint32_t corners = set_share(set, part ? part->first : 0, part ? part->count : body->corners, body->corners, other ? other->corners : 0);
+            set_constants(viz.settings[SET_PLACE], set, sizeof set);
             set_draw(part ? part->first : 0, 0, 0);
-            ID3D11DeviceContext_DrawInstanced(DC, part ? part->count : body->corners, pass->count, 0, 0);
+            ID3D11DeviceContext_DrawInstanced(DC, corners, pass->count, 0, 0);
         }
+        body_drop(other);
         ID3D11DeviceContext_OMSetDepthStencilState(DC, viz.no_depth, 0);
         ID3D11DeviceContext_OMSetRenderTargets(DC, 0, NULL, NULL);
     }
@@ -1140,7 +1158,7 @@ static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target
     set[IS_TAKEN] = (float)(pass->second & 1);
     set[PIXEL_IN_POINTS] = (float)CANVAS_HEIGHT / (float)viz.height;
     set[ARRANGED] = (float)(pass->second >> 2 & 7);
-    set_picture(set, pass->second);
+    set_picture(set, pass->second, frame->view);
     set[PAINTED] = pass->second & IS_PAINTED && viz.skin_depth ? 1 : 0;
     memcpy(frame->view + PLACE_AT, frame->more, sizeof pass->set);
     memcpy(frame->view + MATERIAL_AT, frame->more + 8, 7 * sizeof(float));
@@ -1150,7 +1168,8 @@ static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target
     if (!frame->in_room) ID3D11DeviceContext_ClearDepthStencilView(DC, viz.many_depth, D3D11_CLEAR_DEPTH, 1.0f, 0);
     frame->in_room = true;
     if (body && pass->count > 0) {
-        set[IS_POSED] = (float)put_bones(frame, body, pass, 16);
+        Body *other = put_deform(frame, pass, set);
+        set[IS_POSED] = (float)put_bones(frame, body, pass, 16, other);
         set_constants(viz.settings[MORE_PLACE], frame->view, sizeof frame->view);
         ID3D11DeviceContext_VSSetShaderResources(DC, AT_SHAPES, 1, &body->view);
         read_picture(0, &frame->slots[pass->source]);
@@ -1170,11 +1189,13 @@ static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target
                     set_part(set, part, set[IS_TAKEN] > 0);
                     for (int k = 0; k < KINDS_OF_TEXTURE; k++) if (part->textures[k] >= 0 && (k != OF_COLOR || set[IS_TAKEN] == 0)) read_picture(k == OF_COLOR ? 0 : (uint32_t)k + 1, &body->textures[part->textures[k]]);
                 }
+                const uint32_t corners = set_share(set, part ? part->first : 0, part ? part->count : body->corners, body->corners, other ? other->corners : 0);
                 set_constants(viz.settings[SET_PLACE], set, sizeof set);
                 set_draw(part ? part->first : 0, 0, 0);
-                ID3D11DeviceContext_DrawInstanced(DC, part ? part->count : body->corners, pass->count, 0, 0);
+                ID3D11DeviceContext_DrawInstanced(DC, corners, pass->count, 0, 0);
             }
         }
+        body_drop(other);
     }
     ID3D11DeviceContext_OMSetDepthStencilState(DC, viz.no_depth, 0);
     ID3D11DeviceContext_OMSetRenderTargets(DC, 0, NULL, NULL);
@@ -1184,8 +1205,8 @@ static void draw_solids(Frame *frame, const VizPass *pass, const Picture *target
 
 static void run_pass(Frame *frame, const VizPass *pass) {
     bool finishing = pass->kind == VIZ_FINISH;
-    if (pass->kind >= VIZ_KINDS || pass->source >= VIZ_SLOTS || (pass->second >= VIZ_SLOTS && pass->kind != VIZ_SOLID && pass->kind != VIZ_SKIN)) return;
-    if (finishing && pass->target && !viz.cue.view) return;
+    if (pass->kind >= VIZ_KINDS || pass->source >= VIZ_SLOTS || (pass->second >= VIZ_SLOTS && pass->kind != VIZ_SOLID && pass->kind != VIZ_SKIN && pass->kind != VIZ_SHADE)) return;
+    if (finishing && pass->target && !(pass->target == 1 ? viz.cue : viz.room).view) return;
     if (pass->kind == VIZ_STIR) return stir(frame, pass);
     if (pass->kind == VIZ_MORE) {
         memmove(frame->more + 8, frame->more, sizeof frame->more - sizeof pass->set);
@@ -1209,10 +1230,14 @@ static void run_pass(Frame *frame, const VizPass *pass) {
         return;
     }
     if (pass->kind == VIZ_DARK) return begin_shadow(frame, pass);
+    if (pass->kind == VIZ_DEFORM) {
+        take_deform(&frame->deform, pass, frame->more);
+        return;
+    }
     if (pass->kind == VIZ_SHADE) return draw_shadow(frame, pass);
     if (pass->kind == VIZ_SKIN) return draw_skin(frame, pass);
     if (!finishing && (pass->target < VIZ_FIRST_PICTURE || pass->target >= VIZ_SLOTS)) return;
-    const Picture *target = finishing ? (pass->target ? &viz.cue : &viz.target) : &viz.pictures[pass->target - VIZ_FIRST_PICTURE];
+    const Picture *target = finishing ? (pass->target == 1 ? &viz.cue : pass->target ? &viz.room : &viz.target) : &viz.pictures[pass->target - VIZ_FIRST_PICTURE];
     if (pass->kind == VIZ_DRAW) return draw_shapes(frame, pass, target);
     if (pass->kind == VIZ_SHADER) return run_shader(frame, pass, target);
     if (pass->kind == VIZ_SPARKS) return draw_sparks(pass, target);
@@ -1280,9 +1305,9 @@ static bool draw_frame(const VizShape *shapes, size_t shape_count, const VizPass
     collect();
     Flight *flight = &viz.flights[viz.frame % FRAMES_IN_FLIGHT];
     if (flight->busy) return false;
-    bool has_cue = false;
+    bool has_cue = false, has_room = false;
     for (size_t i = 0; i < pass_count; i++) {
-        if (passes[i].kind == VIZ_FINISH && passes[i].target) has_cue = true;
+        if (passes[i].kind == VIZ_FINISH && passes[i].target) *(passes[i].target == 1 ? &has_cue : &has_room) = true;
         const uint32_t slots[3] = {passes[i].target, passes[i].source, passes[i].second};
         for (int k = 0; k < 3; k++) {
             if (slots[k] >= VIZ_FIRST_PICTURE && slots[k] < VIZ_SLOTS && !make_picture(slots[k] - VIZ_FIRST_PICTURE)) {
@@ -1293,6 +1318,8 @@ static bool draw_frame(const VizShape *shapes, size_t shape_count, const VizPass
     }
     if (has_cue && !viz.cue.view) picture_make(&viz.cue, SCREEN_FORMAT, viz.width, viz.height, FOR_DRAWING, NULL, 0);
     has_cue = has_cue && viz.cue.view;
+    if (has_room && !viz.room.view) picture_make(&viz.room, SCREEN_FORMAT, viz.width, viz.height, FOR_DRAWING, NULL, 0);
+    has_room = has_room && viz.room.view;
 
     ID3D11DeviceContext_Begin(DC, (ID3D11Asynchronous *)flight->whole);
     ID3D11DeviceContext_End(DC, (ID3D11Asynchronous *)flight->begin);
@@ -1329,8 +1356,9 @@ static bool draw_frame(const VizShape *shapes, size_t shape_count, const VizPass
     }
     copy_preview(flight, &viz.target, OF_OUTPUT);
     copy_preview(flight, &viz.target, FOR_SCREEN);
-    flight->copied[OF_CUE] = false;
+    flight->copied[OF_CUE] = flight->copied[OF_ROOM] = false;
     if (has_cue) copy_preview(flight, &viz.cue, OF_CUE);
+    if (has_room) copy_preview(flight, &viz.room, OF_ROOM);
     ID3D11DeviceContext_OMSetRenderTargets(DC, 0, NULL, NULL);
     ID3D11DeviceContext_End(DC, (ID3D11Asynchronous *)flight->end);
     ID3D11DeviceContext_End(DC, (ID3D11Asynchronous *)flight->whole);
@@ -1409,7 +1437,7 @@ static bool make_copies(uint32_t which, uint32_t width, uint32_t height) {
 
 uint64_t viz_preview_pixels(uint32_t which, uint8_t *out, size_t cap) {
     enum { STRIDE = VIZ_PANE_WIDTH * 4 };
-    if (which > OF_CUE || cap < (size_t)STRIDE * VIZ_PANE_HEIGHT || !make_copies(which, VIZ_PANE_WIDTH, VIZ_PANE_HEIGHT)) return 0;
+    if (which > OF_ROOM || cap < (size_t)STRIDE * VIZ_PANE_HEIGHT || !make_copies(which, VIZ_PANE_WIDTH, VIZ_PANE_HEIGHT)) return 0;
     AcquireSRWLockShared(&viz.lock);
     const uint32_t shown = viz.preview_shown[which];
     const uint64_t serial = viz.preview_serial[which];

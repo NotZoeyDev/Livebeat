@@ -172,6 +172,7 @@ It is a path for other nodes too:
 | **3D light** | A sun, lamp or spot for a 3D scene. See [Lights and materials](#lights-and-materials) |
 | **3D picture** | Any drawing, video or effect in 2D, standing in a 3D scene. See [Pictures in a room](#pictures-in-a-room) |
 | **3D text** | Words with a depth, in any font. See [3D text](#3d-text) |
+| **3D deform** | Bends, melts and shatters 3D things, or turns one into another. See [Changing shapes](#changing-shapes) |
 | **3D material** | What 3D shapes, models and text are made of: metal, glass, a hologram and more, or your own shader |
 | **Tunnel** | A flight without end |
 
@@ -183,12 +184,14 @@ A 3D shape or 3D model has two outputs. **Drawing** is a picture of just that on
 
 Double-click the 3D scene, or click **Arrange in 3D**, to see the room from the outside:
 
-- Drag a thing to move it along the floor. Hold Shift to move it up and down.
+- Click a thing to get its handles. **Move** has an arrow for each direction, **Turn** a ring for **Tumble**, **Spin** and **Lean**, and **Size** one to pull. W, E and R switch between them. With Shift they go in steps.
+- Drag the thing itself to move it along the floor. Hold Shift to move it up and down.
+- A sun or spot has a second dot where it shines to, which moves the same way.
 - Drag anywhere else to look around, use the wheel to go closer, and the right button to push the view aside.
 - Two things in one place? Click again to take the other one.
 - **Through the camera** shows the room as the picture has it.
 
-What you drag are the knobs **X**, **Y** and **Z** of that node. Type a formula into one, such as `sin(beat / 4) * 3`, and it moves by itself. Then it cannot be dragged that way any more.
+What you drag are the knobs of that node. Type a formula into one, such as `sin(beat / 4) * 3`, and it moves by itself. If you then drag it, it goes on moving from there: the formula becomes `sin(beat / 4) * 3 + 1.5`. Only a knob with a cable or control stays as it is. Cameras and lights only move; what a camera looks at are its own knobs.
 
 Without a camera, the scene uses its own **Orbit**, **Tilt**, **Distance** and **Lens**. Connect a **3D camera** for more:
 
@@ -247,10 +250,27 @@ For one that dances in time, find out how many beats its loop has and put that i
 
 Connect a drawing to a **3D picture**, and its **Object** to a **3D scene**. It stands there as a flat picture, see-through where the drawing is empty.
 
-- **Colours** is **Its own**, or **Lit by the scene** if lights and shadows should fall on it. It throws no shadow itself.
+- **Colours** is **Its own**, or **Lit by the scene** if lights and shadows should fall on it. Either way it throws a shadow where it is more than half there.
 - **Faces** set to **The camera** turns it towards whoever looks, wherever the camera goes. **Spin** and the others then turn it from there.
 - **Opacity**, **Brightness** and **Tint** change how it looks. With several copies and **Rainbow**, each gets another tint.
 - Solid parts hide each other wherever they cross. Glows and soft edges are sorted as a whole picture, the farthest first.
+
+### Changing shapes
+
+Connect a **3D deform** to the **Deform** of a 3D shape, model, text or picture. Several can share one.
+
+| Knob | What it does |
+|---|---|
+| **Twist**, **Bend**, **Taper** | Winds it up, bends it, or makes one end wide. **Along** says in which direction |
+| **Wave**, **Lumps**, **Inflate** | Waves run over it, it bulges here and there, or grows fat. **Move** carries waves and lumps along |
+| **Explode**, **Shrink**, **Tumble** | Its triangles fly apart, get smaller, or turn. Try `kick * 0.5` for **Explode** |
+| **Blocky**, **Jitter**, **Melt** | Pulls it onto a coarse grid, tears slices out, or lets it run into a puddle |
+| **Morph** | Turns it into the 3D object connected to **Into**, triangle by triangle |
+
+- **Into** takes any 3D shape, model or text, also a dancing one. It need not be in the scene itself. The colours stay those of the first.
+- Take [snapshots](guide.md) of the scene with different knobs, and its **Morph** goes from one form to the next.
+- **Lines** set to **Every triangle** shows the whole mesh, if the **Look** of the object is **Lines** or **Both**.
+- A model bends only as finely as it was made. Shapes and texts are cut into small triangles for it.
 
 ### 3D text
 

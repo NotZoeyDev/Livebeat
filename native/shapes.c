@@ -334,6 +334,13 @@ VizCorner *shape_make(uint32_t which, size_t *count) {
         case 4: add_surface(&to, 160, 14, 8, knot); break;
         case 5: add_star(&to); break;
         case 6: add_heart(&to); break;
+        case 8:
+            // Tiles with a hair between them, or the lines where flat ones meet would not show.
+            for (int i = 0; i < 100; i++) {
+                const float x = (float)(i % 10 - 5), z = (float)(i / 10 - 5), end = 0.998f;
+                for (int k = 0; k < 6; k++) add_corner(&to, (P3){x + (float)SQUARE[k][0] * end, 0, z + (float)SQUARE[k][1] * end}, (P3){0, 1, 0}, 0, 0, ALL_SIDES);
+            }
+            break;
         default:
             for (int i = 0; i < 6; i++) {
                 hills_from = (float)(-50 + i * 10);
@@ -349,11 +356,63 @@ VizCorner *shape_make(uint32_t which, size_t *count) {
     return to.all;
 }
 
+VizCorner *corners_refine(VizCorner *corners, size_t *count, float side, size_t most) {
+    const size_t old = *count / 3;
+    float longest = 0;
+    for (size_t t = 0; t < old; t++) {
+        for (int k = 0; k < 3; k++) {
+            const float *a = corners[t * 3 + (size_t)k].at, *b = corners[t * 3 + (size_t)(k + 1) % 3].at;
+            longest = MAX(longest, sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])));
+        }
+    }
+    // All alike, or there would be gaps between neighbours.
+    const size_t parts = old ? MAX(MIN((size_t)ceilf(longest / side), (size_t)sqrt((double)most / (double)old)), 1) : 1;
+    if (parts == 1) return corners;
+    VizCorner *all = malloc(old * parts * parts * 3 * sizeof *all), *to = all;
+    if (!all) return corners;
+    for (size_t t = 0; t < old; t++) {
+        const VizCorner *from = &corners[t * 3];
+        for (size_t row = 0; row < parts; row++) {
+            for (size_t i = 0; i < 2 * row + 1; i++) {
+                // Counted from corner 0 down to the side across from it.
+                const size_t half = i / 2;
+                const size_t places[2][3][2] = {{{row, half}, {row + 1, half}, {row + 1, half + 1}}, {{row, half}, {row + 1, half + 1}, {row, half + 1}}};
+                const size_t (*three)[2] = places[i % 2];
+                float shares[3][3];
+                for (int k = 0; k < 3; k++) {
+                    shares[k][0] = (float)(parts - three[k][0]) / (float)parts;
+                    shares[k][1] = (float)(three[k][0] - three[k][1]) / (float)parts;
+                    shares[k][2] = (float)three[k][1] / (float)parts;
+                }
+                uint32_t edges = 0;
+                for (int k = 0; k < 3; k++) {
+                    // A side shows when it is part of one that did.
+                    for (int s = 0; s < 3; s++) if (shares[(k + 1) % 3][s] == 0 && shares[(k + 2) % 3][s] == 0 && from->edges >> s & 1) edges |= 1u << k;
+                }
+                for (int k = 0; k < 3; k++) {
+                    // Those on a side come out the same for both that share it, whichever way round they are.
+                    VizCorner c = from[0];
+                    for (int n = 0; n < 3; n++) {
+                        c.at[n] = from[0].at[n] * shares[k][0] + from[1].at[n] * shares[k][1] + from[2].at[n] * shares[k][2];
+                        c.normal[n] = from[0].normal[n] * shares[k][0] + from[1].normal[n] * shares[k][1] + from[2].normal[n] * shares[k][2];
+                        if (n < 2) c.uv[n] = from[0].uv[n] * shares[k][0] + from[1].uv[n] * shares[k][1] + from[2].uv[n] * shares[k][2];
+                    }
+                    c.edges = edges;
+                    *to++ = c;
+                }
+            }
+        }
+    }
+    free(corners);
+    *count = old * parts * parts * 3;
+    return all;
+}
+
 // --- Words --------------------------------------------------------------------------------
 
 static size_t letter_bytes(uint8_t first) { return first < 0x80 ? 1 : first >= 0xF0 ? 4 : first >= 0xE0 ? 3 : first >= 0xC0 ? 2 : 1; }
 
-Model *letters_make(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *words, size_t len) {
+Model *letters_make(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *words, size_t len, bool fine) {
     static const float SIZE = 1.4f, APART = 1.15f; // how large a letter is, and how far apart lines are in sizes of the font
     Model *m = calloc(1, sizeof *m);
     float *outline = malloc(MOST_POINTS * 3 * sizeof *outline), *places = malloc((len + 1) * 2 * sizeof *places);
@@ -435,7 +494,7 @@ Model *letters_make(const uint8_t *font, size_t font_len, uint32_t style, const 
         model_free(m);
         return NULL;
     }
-    m->corners = to.all;
+    m->corners = fine ? corners_refine(to.all, &to.count, 0.1f, 90000) : to.all;
     m->count = (uint32_t)to.count;
     return m;
 }

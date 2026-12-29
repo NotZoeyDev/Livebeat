@@ -64,11 +64,11 @@ typedef struct {
 enum {
     VIZ_DRAW, VIZ_TRAILS, VIZ_GLOW, VIZ_VIGNETTE, VIZ_MASK, VIZ_SHADER, VIZ_FINISH, VIZ_BLEND, VIZ_COLOUR, VIZ_KALEIDOSCOPE,
     VIZ_BLUR, VIZ_SPLIT, VIZ_MIRROR, VIZ_GLITCH, VIZ_GRADIENT,
-    VIZ_STIR, VIZ_SPARKS, VIZ_MORE, VIZ_SPACE, VIZ_LAMP, VIZ_DARK, VIZ_SHADE, VIZ_SKIN, VIZ_SOLID, VIZ_TUNNEL,
+    VIZ_STIR, VIZ_SPARKS, VIZ_MORE, VIZ_SPACE, VIZ_LAMP, VIZ_DARK, VIZ_DEFORM, VIZ_SHADE, VIZ_SKIN, VIZ_SOLID, VIZ_TUNNEL,
     VIZ_PIXELATE, VIZ_HALFTONE, VIZ_ASCII, VIZ_EDGES, VIZ_POSTERIZE, VIZ_RECOLOUR, VIZ_WARP, VIZ_DISPLACE, VIZ_TILES, VIZ_TV, VIZ_RAYS, VIZ_CUT, VIZ_FEEDBACK, VIZ_KINDS
 };
 typedef struct {
-    uint32_t kind, target, source, second; // VIZ_FINISH: target 0 is the output and 1 the cue, which only the window shows
+    uint32_t kind, target, source, second; // VIZ_FINISH: target 0 is the output, 1 the cue and 2 the room someone edits, which only the window shows
     uint32_t first, count; // VIZ_DRAW: the shapes. VIZ_SHADER: which one, and whether `source` is a picture for it
     // VIZ_STIR moves the particles of place `first`, born where `count` says, all anew if `second`; VIZ_SPARKS draws them.
     // VIZ_MORE only holds more settings for the 3D pass after it. VIZ_SPACE begins a room for bodies with its camera, and
@@ -77,6 +77,8 @@ typedef struct {
     // VIZ_SHADE is a body that throws it, and each VIZ_SOLID one that shows, after its material and its place in two
     // VIZ_MORE: which body, how many, and in `second` 1 if `source` goes on it, 2 if it is the last, and its arrangement times 4.
     // VIZ_SKIN lets a shader, by its place in `target`, paint the body of the VIZ_SOLID right after it.
+    // VIZ_DEFORM says how the bodies with DEFORMED after it change their shape: half of its settings are in the VIZ_MORE
+    // before, `target` counts how and `count` is 1 if they turn into body `first`, whose pose is the VIZ_MORE before that.
     // With HAS_POSE there is one more VIZ_MORE before those, `pose` in native/model.h.
     float set[8];          // the effect's settings
 } VizPass;
@@ -306,7 +308,8 @@ uint64_t viz_probe(const uint8_t *name, size_t name_len, double seconds, const u
 uint64_t viz_body_make(uint32_t which);
 uint64_t viz_model_load(const uint8_t *path, size_t path_len);
 // The same for words in a font, letters with a depth. Lines are apart by a line break.
-uint64_t viz_words_load(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *words, size_t words_len);
+// `fine` cuts them into small triangles, to be deformed.
+uint64_t viz_words_load(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *words, size_t words_len, uint32_t fine);
 // The movements of a model, as lines of `clip`, its name and its seconds, `note` with what is missing, and `reach`, how
 // far words go from their middle. Tabs between.
 uint64_t viz_model_about(uint64_t place, uint8_t *out, size_t cap);
@@ -317,11 +320,13 @@ void viz_model_keep(uint64_t places);
 enum { PLACE_AT = 16, MATERIAL_AT = 24, LAMP_COUNT = 31, SHADOW_AT = 32, SHADOW_LAMP = 46, LAMPS = 48, MOST_LAMPS = 8, ROOM_FLOATS = LAMPS + MOST_LAMPS * 16 };
 enum { SHADOW_SIZE = 2048 }; // also in the shaders
 // Places in `SolidSettings` of the shaders, and what `second` of a VIZ_SOLID or VIZ_SHADE says besides.
-enum { IS_TAKEN = 8, PIXEL_IN_POINTS, ARRANGED, IS_POSED, PART_AT, PAINTED = 24, AS_PICTURE, FACES_CAMERA, PART_OF_PICTURE, BODY_FLOATS, HAS_POSE = 32, IN_KNOB_COLOURS = 64, IS_PAINTED = 128, IS_PICTURE = 256, IS_LIT = 512, TO_CAMERA = 1024 };
+enum { IS_TAKEN = 8, PIXEL_IN_POINTS, ARRANGED, IS_POSED, PART_AT, PAINTED = 24, AS_PICTURE, FACES_CAMERA, PART_OF_PICTURE, CAMERA_TURNS, DEFORM_AT = 32, IS_DEFORMED = 48, ALONG, WAY, ALL_LINES, OWN_TRIS, OTHER_FIRST, OTHER_TRIS, OTHER_BONES, BODY_FLOATS, HAS_POSE = 32, IN_KNOB_COLOURS = 64, IS_PAINTED = 128, IS_PICTURE = 256, IS_LIT = 512, TO_CAMERA = 1024, DEFORMED = 2048 };
 // What a 3D picture adds to the settings of its body.
-static inline void set_picture(float *set, uint32_t second) {
+static inline void set_picture(float *set, uint32_t second, const float *view) {
     set[AS_PICTURE] = second & IS_PICTURE ? second & IS_LIT ? 2 : 1 : 0;
     set[FACES_CAMERA] = second & TO_CAMERA ? 1 : 0;
+    // Its shadow is drawn from the light, but it still faces the camera.
+    memcpy(set + CAMERA_TURNS, view + 3, 3 * sizeof(float));
 }
 // Places in `VizSkin` of surfaces.blood, and what the passes before a VIZ_SKIN are, newest first: where the body is, three
 // with what a shader can use, and the pose.

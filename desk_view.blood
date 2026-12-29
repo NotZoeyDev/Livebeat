@@ -46,6 +46,8 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     if d.large_sketch() is .Some(_) { v.key(.Escape, ui.Mods {}, .SketchLarge) } else if d.open_room() is .Some(i) { v.key(.Escape, ui.Mods {}, .OpenRoom { node: d.graph.nodes[i].id }) } else if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
     for i in 0u32..9 { v.key(.Char { ch: 49 + i }, cmd, .ShowPlace { place: i.to_u64() }) }
     v.key(.Enter, cmd, .GoLive)
+    // As in other programs for 3D.
+    if d.open_room() is .Some(_) { for (ch, place) in [(119u32, 0u64), (101, 1), (114, 2)] { v.key(.Char { ch }, ui.Mods {}, .RoomTool { place }) } }
     v.key(.Char { ch: 122 }, cmd, .Undo)
     v.key(.Char { ch: 122 }, shift, .Redo)
     v.key(.Char { ch: 61 }, cmd, .Zoom { by: 1.25, x, y })

@@ -5,7 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 
-enum { CUBE, BALL, RING, PYRAMID, GEM, CARD, FLOOR, MADE_HERE, MADE = MADE_HERE + MORE_SHAPES, MOST_TRIANGLES = 600000, MOST_NEIGHBOURS = 256 };
+enum { CUBE, BALL, RING, PYRAMID, GEM, CARD, FLOOR, MADE_HERE, ONCE = MADE_HERE + MORE_SHAPES, MADE = 2 * ONCE /* the same again in small triangles */, MOST_TRIANGLES = 600000, MOST_NEIGHBOURS = 256 };
 static const float SAME_PLANE = 0.9976f; // cosine of 4 degrees: a line between flatter neighbours is no edge
 static const float CREASE = 0.6f; // faces that turn more than this cosine stay apart in the light
 static const float PI = 3.14159265f;
@@ -530,8 +530,10 @@ uint64_t viz_body_make(uint32_t which) {
     if (which >= MADE) return UINT64_MAX;
     if (bodies.all[which]) return which;
     List made = {0};
-    if (which < MADE_HERE) make_body(&made, which);
-    else made.data = shape_make(which - MADE_HERE, &made.count);
+    const uint32_t shape = which % ONCE;
+    if (shape < MADE_HERE) make_body(&made, shape);
+    else made.data = shape_make(shape - MADE_HERE, &made.count);
+    if (which >= ONCE && made.data) made.data = corners_refine(made.data, &made.count, 0.11f, 60000);
     return keep(which, &made, NULL, NULL);
 }
 
@@ -575,12 +577,12 @@ uint64_t viz_model_load(const uint8_t *path, size_t path_len) {
     return keep(place, &data, file, NULL);
 }
 
-uint64_t viz_words_load(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *words, size_t words_len) {
+uint64_t viz_words_load(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *words, size_t words_len, uint32_t fine) {
     // No file is called this, with a line break in its name.
     const size_t room = font_len + words_len + 32;
     char *key = malloc(room);
     if (!key) return UINT64_MAX;
-    snprintf(key, room, "words\n%.*s\n%u\n%.*s", (int)font_len, (const char *)font, style, (int)words_len, (const char *)words);
+    snprintf(key, room, "words%u\n%.*s\n%u\n%.*s", fine, (int)font_len, (const char *)font, style, (int)words_len, (const char *)words);
     wchar_t *name = wide((const uint8_t *)key, strlen(key));
     free(key);
     uint32_t place = VIZ_MESHES;
@@ -592,7 +594,7 @@ uint64_t viz_words_load(const uint8_t *font, size_t font_len, uint32_t style, co
         if (!bodies.paths[i]) place = i;
     }
     if (place == VIZ_MESHES) viz_fail("%d models are loaded already; remove one first", VIZ_MESHES - MADE);
-    Model *model = name && place < VIZ_MESHES ? letters_make(font, font_len, style, words, words_len) : NULL;
+    Model *model = name && place < VIZ_MESHES ? letters_make(font, font_len, style, words, words_len, fine) : NULL;
     if (!model) {
         free(name);
         return UINT64_MAX;

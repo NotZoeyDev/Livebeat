@@ -5,7 +5,7 @@ namespace livebeat
 
 /// The twin of `VizPass` in `native/viz.h`.
 @repr(u32) @derive(Copy, Show, Eq)
-pub enum PassKind { Draw, Trails, Glow, Vignette, Mask, Shader, Finish, Blend, Colour, Kaleidoscope, Blur, Split, Mirror, Glitch, Gradient, Stir, Sparks, More, Space, Lamp, Dark, Shade, Skin, Solid, Tunnel, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Feedback }
+pub enum PassKind { Draw, Trails, Glow, Vignette, Mask, Shader, Finish, Blend, Colour, Kaleidoscope, Blur, Split, Mirror, Glitch, Gradient, Stir, Sparks, More, Space, Lamp, Dark, Deform, Shade, Skin, Solid, Tunnel, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Feedback }
 
 @repr(C) @derive(Copy, Show)
 pub struct Pass {
@@ -277,6 +277,8 @@ pub struct Player {
     /// The slots of results in use.
     priv taken: Vec<bool>
     priv clouds: [bool; 8]
+    /// The 3D scene someone looks around in, and from where. The window shows it beside the rest.
+    pub peek: Option<(u64, Sight)>
     /// Whether more effects are visible at once than there are slots.
     pub crowded: bool
     /// What [[Listener.sound]] wrote for this frame.
@@ -289,7 +291,7 @@ pub struct Trouble { pub node: u64, pub message: str }
 pub fn Player.new() -> Player {
     Player {
         steps: [], cues: [], scene: 0, left: 0, came: 0.0, fade: 0.0, style: 0, turned: false, turned_at: .None, flying: false, tick: 1, next_fade: 0.0, next_style: 0, asked: .None, since: Since {}, left_since: Since {}, is_new: true, prior: 0, commons: [], shared: [0.0; 32], pads: [], looked: .None, morphs: [], glide_next: 0.0, glide: 0.0, glided: 0.0, inks: Inks {}, inks_goal: Inks {}, movers: [], auto: false, ruled: Since {}, is_ruled: false, moves: 0, cue: .None, cue_drawn: false, rest: 0, rested: 0, trial: TRIAL, arena: Vec.filled(stage.MAX_SHAPES, stage.Shape {}), used: 0
-        passes: Vec.filled(MAX_PASSES, Pass { kind: .Finish }), pass_count: 0, frame: 0, controls: Vec.filled(CONTROLS, 0.0f32), taken: Vec.filled(SLOTS, false), clouds: [false; 8], crowded: false, sound: Vec.filled(SOUND, 0.0f32)
+        passes: Vec.filled(MAX_PASSES, Pass { kind: .Finish }), pass_count: 0, frame: 0, controls: Vec.filled(CONTROLS, 0.0f32), taken: Vec.filled(SLOTS, false), clouds: [false; 8], peek: .None, crowded: false, sound: Vec.filled(SOUND, 0.0f32)
     }
 }
 
@@ -324,6 +326,8 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
         for name in g.inputs_of(kind, id) {
             s.drawings.push(match g.cable_into(id, name) { .Some(c) => steps.find_index { t => t.id == c.from }, .None => .None })
         }
+        // The floor someone sees who looks around in it.
+        if kind.job == .Space { let _ = Renderer.body_make(GRID.to_u32()) }
         for w in 0..kind.words.len() {
             let word = kind.words[w]
             let choices = word_choices(n.kind, word)
@@ -339,14 +343,16 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
             }
         }
         if kind.job is .Image | .Folder | .Video | .Camera | .Receive | .Shader | .Solid | .Model | .Letters | .Board | .Material {
+            // What bends needs triangles small enough for it.
+            let bends = g.cable_into(id, DEFORM) is .Some(_)
             s.slot = match kind.job {
                 .Image => Renderer.image_load(word_of(n, "file"))
                 .Folder => Renderer.folder_open(id, word_of(n, "folder"))
                 .Video => Renderer.video_open(id, word_of(n, "file"))
-                .Solid => Renderer.body_make(s.picks[0].to_u32())
-                .Board => Renderer.body_make(CARD)
+                .Solid => Renderer.body_make(s.picks[0].to_u32() + (if bends { FINE } else { 0 }))
+                .Board => Renderer.body_make(if bends { CARD + FINE } else { CARD })
                 .Model => Renderer.model_load(word_of(n, "file"))
-                .Letters => standing(word_of(n, "words"), word_of(n, "font"), word_of(n, "style"))
+                .Letters => standing(word_of(n, "words"), word_of(n, "font"), word_of(n, "style"), bends)
                 .Camera => Renderer.live_open(1, word_of(n, CAMERA))
                 .Receive => Renderer.live_open(0, word_of(n, "source"))
                 _ => NONE
@@ -476,7 +482,7 @@ pub fn Player.is_live(s: Player, i: u64) -> bool { s.steps[i].scene == s.scene |
 /// Marks the steps whose drawing the output or the cue shows this frame, so nothing is drawn for an input a
 /// Switch hides. Steps come after what they take from, so one walk backwards finds them all.
 priv fn mark_seen(mut s: Player, time: f32) {
-    for i in 0..s.steps.len() { s.steps[i].seen = s.steps[i].job == .Output && (s.is_live(i) || s.cue_drawn && s.cue == .Some(s.steps[i].scene)); s.steps[i].flat = false }
+    for i in 0..s.steps.len() { s.steps[i].seen = s.steps[i].job == .Output && (s.is_live(i) || s.cue_drawn && s.cue == .Some(s.steps[i].scene)) || s.peek is .Some(p) && p.0 == s.steps[i].id; s.steps[i].flat = false }
     for back in 0..s.steps.len() {
         let i = s.steps.len() - 1 - back
         if !s.steps[i].seen { continue }
@@ -487,7 +493,7 @@ priv fn mark_seen(mut s: Player, time: f32) {
             // A skipped node only passes its first drawing on, and a skipped Switch the one it has.
             if s.steps[i].skipped && d != (if hides { turn.now } else { 0 }) { continue }
             if hides && d != turn.now && !(fading && d == turn.before) { continue }
-            if s.steps[i].drawings[d] is .Some(from) { s.steps[from].seen = true; if s.steps[i].job != .Space { s.steps[from].flat = true } }
+            if s.steps[i].drawings[d] is .Some(from) { s.steps[from].seen = true; if !(s.steps[i].job is .Space | .Deform) { s.steps[from].flat = true } }
         }
     }
 }
@@ -967,10 +973,15 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
         let source = as_picture(mut s, shapes, GATHER)
         add_pass(mut s, Pass { kind: .Finish, target: 1, source, a: brightness, c: 1.0 })
     }
+    // Last of all, when nothing else needs its picture any more.
+    if s.peek is .Some((node, look)) && s.rest == 0 && s.step_of(node) is .Some(i) && s.steps[i].job == .Space {
+        run_room(mut s, i, GATHER + 1, music, .Some(look))
+        add_pass(mut s, Pass { kind: .Finish, target: 2, source: (GATHER + 1).to_u32(), a: 1.0, c: 1.0 })
+    }
 }
 
 /// Whether a step only shows in the room of a 3D scene.
-priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
+priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material | .Deform || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
 
 /// Draws the steps of the show, or all the others.
 priv fn draw_steps(mut s: Player, live: bool, music: stage.Music, seconds: f32) needs { Renderer } {
@@ -1578,7 +1589,7 @@ priv fn run_effect(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
     }
     if job == .Particles { return run_particles(mut s, i, shapes, target, seconds) }
     if job is .Solid | .Model | .Letters | .Board { return run_body(mut s, i, target, music) }
-    if job == .Space { return run_room(mut s, i, target, music) }
+    if job == .Space { return run_room(mut s, i, target, music, .None) }
     if job == .Tunnel { return run_tunnel(mut s, i, shapes, target) }
     let has_input = shapes.count > 0
     let source = if job == .Gradient || (job == .Shader && !has_input) { 0u32 } else { as_picture(mut s, shapes, GATHER) }
@@ -1727,7 +1738,7 @@ pub fn Player.place_of(s: Player, id: u64) -> Option<u64> { if s.step_of(id) is 
 /// A bit for every 3D body in use.
 pub fn Player.bodies(s: Player) -> u64 {
     let places: u64 = 0
-    for t in s.steps { if t.job is .Solid | .Model | .Letters | .Board && t.slot != NONE { places |= 1u64 << t.slot } }
+    for t in s.steps { if t.job is .Solid | .Model | .Letters | .Board && t.slot != NONE { places |= 1u64 << t.slot } else if t.job == .Space { places |= 1u64 << GRID } }
     places
 }
 

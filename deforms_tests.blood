@@ -1,0 +1,80 @@
+/// Bodies that change their shape.
+namespace livebeat
+
+test "a deform tells every pass of its body how to bend, and one body turns into another with its pose" {
+    provide { std.sys.MemFs, Renderer } {
+        let g = Graph {}
+        for kind in ["3d shape", "3d deform", MODEL_NODE, "3d light", "3d scene", "output"] { let _ = g.add(kind, 0.0, 0.0) }
+        let kinds = built_in_kinds()
+        wire(mut g, kinds, 1, OBJECT, 5, "1")?
+        wire(mut g, kinds, 4, LIGHT_OUT, 5, "2")?
+        wire(mut g, kinds, 2, DEFORM, 1, DEFORM)?
+        wire(mut g, kinds, 3, OBJECT, 2, INTO)?
+        wire(mut g, kinds, 5, DRAWING, 6, "drawing")?
+        g.set_word(1, "look", "solid")
+        g.set_word(2, "along", ALONG[1])
+        g.set_word(2, "lines", TRIANGLES[1])
+        for (knob, value) in [("twist", "0.5"), ("move", "4097.5"), ("explode", "2")] { g.set_knob(2, knob, .Some(value.clone())) }
+        let run = Player.new()
+        run.set_cues(cues_of(g))
+        for morph in [0.0f32, 0.5] {
+            g.set_knob(2, "morph", .Some("$morph"))
+            let (steps, _) = prepare(g, kinds)
+            for i in 0..steps.len() { if steps[i].job == .Solid { steps[i].slot = 16 }; if steps[i].job == .Model { steps[i].slot = 40; steps[i].clips = [2.0f32] } }
+            run.adopt(move steps)
+            let all = passes_of(mut run, 1.0)
+            let bends = [i for i in 0..all.len() if all[i].kind == .Deform]
+            // Once for the shadow and once for the body.
+            assert bends.len() == 2
+            for i in bends {
+                assert all[i].target == 1 + 4 && all[i].b == 2.0 && all[i].h == morph && all[i - 1].kind == .More && all[i - 1].a == 0.5 && all[i - 1].f == 1.5
+                assert all[i].count == (if morph > 0.0 { 1u32 } else { 0 }) && (morph == 0.0 || all[i].first == 40 && all[i].second & HAS_POSE != 0 && all[i - 2].kind == .More)
+            }
+            assert [p for p in all if (p.kind == .Solid || p.kind == .Shade) && p.second & IS_DEFORMED != 0].len() == 2
+            for i in 0u64..5 { strict_frame(mut run, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
+        }
+        // Left out, the body is as it was.
+        g.set_knob(2, SKIP, .Some("1"))
+        let (steps, _) = prepare(g, kinds)
+        for i in 0..steps.len() { if steps[i].job == .Solid { steps[i].slot = 16 } }
+        run.adopt(move steps)
+        assert passes_like(mut run, .Deform).is_empty()
+    }
+}
+
+test "a deform only fits where bodies have an input for it" {
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    for kind in ["3d deform", "3d shape", "3d scene", "glow", "3d picture", "3d text"] { let _ = g.add(kind, 0.0, 0.0) }
+    for (to, input) in [(3u64, "1"), (4, "drawing"), (2, DRAWING), (2, MATERIAL)] {
+        let refused = try { wire(mut g, kinds, 1, DEFORM, to, input)?; false } catch { GraphError { .. } => true }
+        assert refused
+    }
+    for to in [2u64, 5, 6] { wire(mut g, kinds, 1, DEFORM, to, DEFORM)? }
+}
+
+test "snapshots morph a deform like anything else, here one body halfway into another" {
+    let g = Graph {}
+    for kind in ["3d shape", "3d deform", "3d text", "3d scene", "output"] { let _ = g.add(kind, 0.0, 0.0) }
+    let kinds = built_in_kinds()
+    wire(mut g, kinds, 1, OBJECT, 4, "1")?
+    wire(mut g, kinds, 2, DEFORM, 1, DEFORM)?
+    wire(mut g, kinds, 3, OBJECT, 2, INTO)?
+    wire(mut g, kinds, 4, DRAWING, 5, "drawing")?
+    for (knob, value) in [("morph", "0"), ("bend", "0.2"), ("twist", "0")] { g.set_knob(2, knob, .Some(value.clone())) }
+    let _ = g.take_snapshot(0, "")
+    for (knob, value) in [("morph", "1"), ("bend", "0.6")] { g.set_knob(2, knob, .Some(value.clone())) }
+    let _ = g.take_snapshot(0, "")
+    g.scenes[0].morph = "0.5"
+    provide { std.sys.MemFs, Renderer } {
+        let run = Player.new()
+        let (steps, _) = prepare(g, kinds)
+        for i in 0..steps.len() { if steps[i].job is .Solid | .Letters { steps[i].slot = 20 } }
+        run.set_cues(cues_of(g))
+        run.set_looks(pads_of(g), morphs_of(g), g.palette.ready(), false)
+        run.adopt(move steps)
+        let all = passes_of(mut run, 1.0)
+        let .Some(i) = all.find_index { p => p.kind == .Deform } else { assert false; return }
+        assert all[i].h == 0.5 && all[i].count == 1 && (all[i - 1].b - 0.4).abs() < 0.001
+    }
+}

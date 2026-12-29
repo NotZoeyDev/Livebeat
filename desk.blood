@@ -75,6 +75,8 @@ pub enum Msg {
     RoomZoom { by: f32 }
     /// Looks through the camera of the scene, or as one likes again.
     RoomThrough
+    /// What the handles in the room do, by its place in `TOOLS`.
+    RoomTool { place: u64 }
     RoomReset
     /// Takes the point of a Curve under the pointer, or puts one there. Both from 0 to 1, `y` upwards.
     BendPress { node: u64, x: f32, y: f32 }
@@ -373,7 +375,7 @@ pub struct Desk {
     pub menu_off: u64 = 0
     pub menu_on: u64 = 0
     /// The live pictures as the window knows them, on Linux.
-    pub panes: [ui.ImageId; 2] = [ui.ImageId { raw: 0 }; 2]
+    pub panes: [ui.ImageId; 3] = [ui.ImageId { raw: 0 }; 3]
     /// The cameras there are and the apps sending Syphon, Spout or PipeWire, to pick from.
     pub cameras: Vec<str> = []
     pub sources: Vec<str> = []
@@ -609,6 +611,8 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
         let place = e.player.with { mut p => p.place_of(wanted) }
         if place is .Some(at) { d.reading.model = model_info(at) }
     }
+    let peek: Option<(u64, Sight)> = if d.open_room() is .Some(_) { .Some((d.room.node, d.room.view())) } else { .None }
+    e.player.with { mut p => p.peek = peek }
     if d.open_room() is .None { d.room.node = 0 } else {
         let (node, time) = (d.room.node, d.music.time)
         let now = e.player.with { mut p => p.room_of(node, time) }
@@ -1474,6 +1478,7 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         .RoomDrag { x, y, up } => d.room_drag(x, y, up)
         .RoomLetGo => d.room_let_go()
         .RoomZoom { by } => d.room_zoom(by)
+        .RoomTool { place } => { d.room.tool = place; d.room.hold = .Nothing }
         .RoomThrough => { d.room.through = !d.room.through; d.room.hold = .Nothing }
         .RoomReset => { d.room.look = Room {}.look; d.room.through = false; d.room.hold = .Nothing }
         .BendPress { node, x, y } => {
@@ -1787,6 +1792,8 @@ pub fn Desk.save(mut d: Desk) needs { std.sys.Fs } {
 
 priv const PREVIEW_SLOT: ui.ExternalSlot = ui.ExternalSlot { raw: 1 }
 priv const CUE_SLOT: ui.ExternalSlot = ui.ExternalSlot { raw: 2 }
+priv const ROOM_SLOT: ui.ExternalSlot = ui.ExternalSlot { raw: 3 }
+priv fn slot_of(which: u64) -> ui.ExternalSlot { match which { 0 => PREVIEW_SLOT, 1 => CUE_SLOT, _ => ROOM_SLOT } }
 
 /// The key an item of the menus stands for, with its modifiers. Pressing that instead makes it work on the text of a
 /// field as well as on the canvas.
@@ -1857,15 +1864,15 @@ pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
 priv const PANE_WIDTH: u64 = 960
 priv const PANE_HEIGHT: u64 = 540
 
-/// The live picture for the window, or the cue for `which` 1.
+/// The live picture for the window, the cue for `which` 1, or for 2 the 3D scene someone looks around in.
 pub fn Desk.pane(d: Desk, which: u64) -> ui.ImageId {
-    if ON_LINUX { d.panes[which] } else { ui.ImageId.external(if which == 0 { PREVIEW_SLOT } else { CUE_SLOT }) }
+    if ON_LINUX { d.panes[which] } else { ui.ImageId.external(slot_of(which)) }
 }
 
 /// Puts the newest copy of the output, or of the cue for `which` 1, in the window. A Mac window shows the texture
 /// itself. On Windows and Linux `ui` cannot yet, so there the pixels go through `pane`, on Linux as an image like any other.
 priv fn show_pane(mut d: Desk, mut window: ui.Window, which: u32, mut pane: Vec<u8>) needs { Renderer, ui.WindowHost, ui.MacUnsafeHost } {
-    let slot = if which == 0 { PREVIEW_SLOT } else { CUE_SLOT }
+    let slot = slot_of(which.to_u64())
     if ON_MAC {
         let _ = window.bind_external(slot, .MetalTexture, Renderer.preview_texture(which), true)
         return
@@ -1927,6 +1934,7 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
             desk.refresh(e)
             show_pane(mut desk, mut window, 0, mut pane)
             if desk.cue() is .Some(_) { show_pane(mut desk, mut window, 1, mut pane) }
+            if desk.open_room() is .Some(_) { show_pane(mut desk, mut window, 2, mut pane) }
             scene.invalidate()
             let kind = scene.step_host_with(desk, mut window, draw_desk)
             let active = scene.wants_frame()

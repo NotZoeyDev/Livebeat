@@ -140,7 +140,7 @@ test "drawings, objects and numbers only go where they fit, and a 3D node finds 
     assert g.fitting(kinds, Cable { from: text, output: "drawing", to: 4, input: "4" }).output == DRAWING
 }
 
-test "things in a room move by hand along the floor or up, but not against a formula" {
+test "things in a room move by hand along the floor or up, and a formula goes on from there" {
     let g = small_room()?
     g.set_knob(2, "x", .Some("sin(beat)"))
     let d = Desk.new(Settings {}, move g, "room.json")
@@ -167,7 +167,8 @@ test "things in a room move by hand along the floor or up, but not against a for
     let .Some(other) = d.room.view().shows((0.0, 0.0, -3.0)) else { assert false; return }
     d.act(.RoomPress { x: other.0, y: other.1, push: false })
     d.act(.RoomDrag { x: other.0 + 0.2, y: other.1, up: false })
-    assert setting_in(d.graph.nodes[1].knobs, "x") == .Some("sin(beat)") && d.notice.contains("X moves by itself")
+    let moved = setting_in(d.graph.nodes[1].knobs, "x") ?? ""
+    assert moved.starts_with("sin(beat) + ") && offset_of(moved).1 > 0.5
     d.act(.RoomLetGo)
     // In one place, a click on the one selected takes the next.
     d.room.things[1].x = 2.0

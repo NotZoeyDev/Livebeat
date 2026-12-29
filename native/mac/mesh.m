@@ -6,7 +6,7 @@
 #import <os/lock.h>
 #import <simd/simd.h>
 
-enum { CUBE, BALL, RING, PYRAMID, GEM, CARD, FLOOR, MADE_HERE, MADE = MADE_HERE + MORE_SHAPES, MOST_TRIANGLES = 600000 };
+enum { CUBE, BALL, RING, PYRAMID, GEM, CARD, FLOOR, MADE_HERE, ONCE = MADE_HERE + MORE_SHAPES, MADE = 2 * ONCE /* the same again in small triangles */, MOST_TRIANGLES = 600000 };
 static const float SAME_PLANE = 0.9976f; // cosine of 4 degrees: a line between flatter neighbours is no edge
 
 static struct {
@@ -267,6 +267,18 @@ static NSMutableData *more_shape(int which) {
     return corners ? [NSMutableData dataWithBytesNoCopy:corners length:count * sizeof(VizCorner) freeWhenDone:YES] : [NSMutableData data];
 }
 
+static NSMutableData *made_shape(uint32_t which) {
+    const uint32_t shape = which % ONCE;
+    NSMutableData *made = shape < MADE_HERE ? make_body((int)shape) : more_shape((int)shape - MADE_HERE);
+    if (which < ONCE || made.length == 0) return made;
+    VizCorner *corners = malloc(made.length);
+    if (!corners) return made;
+    memcpy(corners, made.bytes, made.length);
+    size_t count = made.length / sizeof(VizCorner);
+    corners = corners_refine(corners, &count, 0.11f, 60000);
+    return [NSMutableData dataWithBytesNoCopy:corners length:count * sizeof(VizCorner) freeWhenDone:YES];
+}
+
 static uint64_t keep(int place, NSMutableData *data, NSString *path, Model *model) {
     find_edges(data);
     VizBody *made = [VizBody new];
@@ -287,7 +299,7 @@ static uint64_t keep(int place, NSMutableData *data, NSString *path, Model *mode
 uint64_t viz_body_make(uint32_t which) {
     @autoreleasepool {
         if (which >= MADE) return UINT64_MAX;
-        return bodies.all[which] ? which : keep((int)which, which < MADE_HERE ? make_body((int)which) : more_shape((int)which - MADE_HERE), @"", NULL);
+        return bodies.all[which] ? which : keep((int)which, made_shape(which), @"", NULL);
     }
 }
 
@@ -320,10 +332,10 @@ uint64_t viz_model_load(const uint8_t *path, size_t path_len) {
     }
 }
 
-uint64_t viz_words_load(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *words, size_t words_len) {
+uint64_t viz_words_load(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *words, size_t words_len, uint32_t fine) {
     @autoreleasepool {
         // No file is called this, with a line break in its name.
-        NSString *name = [NSString stringWithFormat:@"words\n%@\n%u\n%@", viz_string(font, font_len), style, viz_string(words, words_len)];
+        NSString *name = [NSString stringWithFormat:@"words%u\n%@\n%u\n%@", fine, viz_string(font, font_len), style, viz_string(words, words_len)];
         int place = -1;
         for (int i = VIZ_MESHES - 1; i >= MADE; i--) {
             if ([bodies.paths[i] isEqualToString:name]) return (uint64_t)i;
@@ -333,7 +345,7 @@ uint64_t viz_words_load(const uint8_t *font, size_t font_len, uint32_t style, co
             viz_fail("%d models are loaded already; remove one first", VIZ_MESHES - MADE);
             return UINT64_MAX;
         }
-        Model *model = letters_make(font, font_len, style, words, words_len);
+        Model *model = letters_make(font, font_len, style, words, words_len, fine);
         if (!model) return UINT64_MAX;
         NSMutableData *data = [NSMutableData dataWithBytesNoCopy:model->corners length:model->count * sizeof(VizCorner) freeWhenDone:YES];
         model->corners = NULL;

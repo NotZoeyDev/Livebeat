@@ -34,11 +34,12 @@ pub struct Sight {
 
 /// Something in a 3D scene as the window shows it.
 @derive(Copy, Show, Eq)
-pub enum Being { Body, Eye, Lamp }
+pub enum Being { Body, Eye, Lamp, Aim }
 
-/// `to` is where a light shines.
+/// `to` is where a light shines, which is an `Aim` of its own as well. `turns` are the spin, tumble and lean of a body, and
+/// `faces` whether it turns with whoever looks.
 @derive(Copy, Show)
-pub struct Thing { pub id: u64, pub input: u64, pub x: f32, pub y: f32, pub z: f32, pub reach: f32, pub being: Being, pub to: Option<(f32, f32, f32)> = .None }
+pub struct Thing { pub id: u64, pub input: u64, pub x: f32, pub y: f32, pub z: f32, pub reach: f32, pub being: Being, pub to: Option<(f32, f32, f32)> = .None, pub turns: [f32; 3] = [0.0f32; 3], pub faces: bool = false }
 
 /// The part of a turn between -0.5 and 0.5.
 priv fn short_turn(a: f32) -> f32 { a - std.f32.floor(a + 0.5) }
@@ -93,7 +94,7 @@ pub fn Sight.eye(v: Sight) -> (f32, f32, f32) {
 }
 
 /// The way from the camera through a place in the picture, one unit deep.
-priv fn Sight.ray(v: Sight, x: f32, y: f32) -> (f32, f32, f32) { v.leaving((x / v.lens, y / v.lens, 0.0 - 1.0)) }
+pub fn Sight.ray(v: Sight, x: f32, y: f32) -> (f32, f32, f32) { v.leaving((x / v.lens, y / v.lens, 0.0 - 1.0)) }
 
 /// The place under the pointer for something held at `held`: on the floor it stands on, or facing the camera with `up`.
 /// A floor seen from its edge has no such place, so then it faces the camera as well.
@@ -185,6 +186,12 @@ priv fn put_place(mut s: Player, i: u64) {
     add_pass(mut s, pass)
 }
 
+/// What a 3D picture adds to `second` of its passes.
+priv fn as_flat(s: Player, i: u64) -> u32 {
+    if s.steps[i].job != .Board { return 0 }
+    IS_PICTURE + (if s.steps[i].picks[0] == 1 { IS_LIT } else { 0 }) + (if s.steps[i].picks[2] == 1 { TO_CAMERA } else { 0 })
+}
+
 /// The passes of a body in the room begun before: its material, its place, and itself.
 priv fn put_body(mut s: Player, i: u64, target: u64, last: bool, music: stage.Music) {
     let k = [0.0f32; 18]
@@ -198,13 +205,13 @@ priv fn put_body(mut s: Player, i: u64, target: u64, last: bool, music: stage.Mu
     let painted = is_painted(s, i)
     let posed = s.steps[i].job == .Letters || s.steps[i].job == .Model && !s.steps[i].clips.is_empty()
     let flat = s.steps[i].job == .Board
-    let as_flat = if flat { IS_PICTURE + (if s.steps[i].picks[0] == 1 { IS_LIT } else { 0 }) + (if s.steps[i].picks[2] == 1 { TO_CAMERA } else { 0 }) } else { 0u32 }
     let body = Pass {
-        kind: .Solid, target: target.to_u32(), source, second: (if taken { 1u32 } else { 0 }) + (if last { 2u32 } else { 0 }) + arrange * 4 + (if posed { HAS_POSE } else { 0 }) + (if dyed_by_knobs { IN_KNOB_COLOURS } else { 0 }) + (if painted { IS_PAINTED } else { 0 }) + as_flat, first: s.steps[i].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32()
+        kind: .Solid, target: target.to_u32(), source, second: (if taken { 1u32 } else { 0 }) + (if last { 2u32 } else { 0 }) + arrange * 4 + (if posed { HAS_POSE } else { 0 }) + (if dyed_by_knobs { IN_KNOB_COLOURS } else { 0 }) + (if painted { IS_PAINTED } else { 0 }) + as_flat(s, i), first: s.steps[i].slot.to_u32(), count: std.f32.ceil(k[1]).to_u32()
         a: dyed.hue, b: dyed.spread, c: dyed.colour, d: (dyed.light + dyed.far_light) * 0.5, e: k[9], f: look, g: k[1], h: k[5]
     }
     // A picture has no colours for a palette to change.
     if flat { body = Pass { a: k[10], b: k[11], c: k[12], d: k[13], f: 0.0, ..body } }
+    if put_deform(mut s, i, music) { body.second += IS_DEFORMED }
     if painted { put_skin(mut s, i, music, body) }
     let _ = put_pose(mut s, i, music)
     put_material(mut s, i, std.f32.fract(music.beat / 4.0))
@@ -232,21 +239,30 @@ priv fn run_body(mut s: Player, i: u64, target: u64, music: stage.Music) {
     put(mut s, whole(target))
 }
 
-/// Draws all bodies of a 3D scene into one room. Those one sees through come last, the farthest first.
-priv fn run_room(mut s: Player, i: u64, target: u64, music: stage.Music) {
+/// Draws the floor someone edits a room on: lines, which show wherever nothing stands on them.
+priv fn put_grid(mut s: Player, target: u64) {
+    add_pass(mut s, Pass { kind: .More })
+    add_pass(mut s, Pass { kind: .More, g: 2.0 })
+    add_pass(mut s, Pass { kind: .Solid, target: target.to_u32(), first: GRID.to_u32(), count: 1, second: 2, a: 0.72, c: 0.1, d: 0.28, e: 0.8, f: 1.0, g: 1.0 })
+}
+
+/// Draws all bodies of a 3D scene into one room, as its camera sees it or from `look`. Those one sees through come last, the farthest first.
+priv fn run_room(mut s: Player, i: u64, target: u64, music: stage.Music, look: Option<Sight>) {
     let left: u64 = 0
     for d in s.steps[i].drawings { if d is .Some(j) && s.steps[j].is_there() { left += 1 } }
     // Half a room would never show.
-    if left == 0 || s.pass_count + left * 14 + MOST_LAMPS * 2 + 5 > MAX_PASSES { return }
-    let v = room_view(s, i, music.time)
-    let (fog, ambient) = (s.steps[i].values[8], s.steps[i].values[9])
+    if left == 0 && look is .None || s.pass_count + left * 20 + MOST_LAMPS * 2 + 5 > MAX_PASSES { return }
+    let v = look ?? room_view(s, i, music.time)
+    // Someone who looks around wants to see all of it.
+    let (fog, ambient) = (if look is .None { s.steps[i].values[8] } else { 0.0 }, s.steps[i].values[9])
+    let ends = look is .None
     begin_room(mut s, v, fog, v.distance, v.facing(LAMP), ambient)
     light_room(mut s, i, v, music)
     for d in 0..s.steps[i].drawings.len() {
         let .Some(j) = s.steps[i].drawings[d] else { continue }
         if !s.steps[j].is_there() || is_see_through(s, j) { continue }
         left -= 1
-        put_body(mut s, j, target, left == 0, music)
+        put_body(mut s, j, target, ends && left == 0, music)
     }
     let before: f32 = 1000000.0
     while left > 0 {
@@ -261,9 +277,9 @@ priv fn run_room(mut s: Player, i: u64, target: u64, music: stage.Music) {
         if next == NONE { break }
         before = far
         left -= 1
-        put_body(mut s, next, target, left == 0, music)
+        put_body(mut s, next, target, ends && left == 0, music)
     }
-    put(mut s, whole(target))
+    if ends { put(mut s, whole(target)) } else { put_grid(mut s, target) }
 }
 
 /// What is in the room of the 3D scene `id`, and the view it is seen by, for the window.
@@ -279,9 +295,12 @@ pub fn Player.room_of(s: Player, id: u64, time: f32) -> Option<(Sight, Vec<Thing
             all.push(Thing { id: s.steps[j].id, input: d + 1, x: at.0, y: at.1, z: at.2, reach: 0.3, being: .Eye })
         } else if s.steps[j].job == .Lamp {
             all.push(Thing { id: s.steps[j].id, input: d + 1, x: k[0], y: k[1], z: k[2], reach: 0.3, being: .Lamp, to: if s.steps[j].picks[0] == 1 { .None } else { .Some((k[3], k[4], k[5])) } })
+            if s.steps[j].picks[0] != 1 { all.push(Thing { id: s.steps[j].id, input: d + 1, x: k[3], y: k[4], z: k[5], reach: 0.2, being: .Aim }) }
         } else {
             let at = place_of_body(s.steps[j])
-            all.push(Thing { id: s.steps[j].id, input: d + 1, x: at.0, y: at.1, z: at.2, reach: k[0] * s.steps[j].reach / 1.35 + (if k[1] > 1.0 { k[2] } else { 0.0 }), being: .Body })
+            // Ground is under everything, and nobody means it who points at what stands there.
+            let ground = s.steps[j].job == .Solid && s.steps[j].picks[0] is GROUND | HILLS
+            all.push(Thing { id: s.steps[j].id, input: d + 1, x: at.0, y: at.1, z: at.2, turns: [k[3], k[4], k[17]], faces: s.steps[j].job == .Board && s.steps[j].picks[2] == 1, reach: if ground { 0.2 } else { k[0] * body_reach(s, j) / 1.35 + (if k[1] > 1.0 { k[2] } else { 0.0 }) }, being: .Body })
         }
     }
     .Some((room_view(s, i, time), all))

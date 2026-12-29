@@ -31,13 +31,13 @@ uint64_t viz_last_error(uint8_t *out, size_t cap) { return give_text(last_error,
 
 // --- State --------------------------------------------------------------------------------
 
-enum { OF_OUTPUT, OF_CUE, FOR_SCREEN, COPIES }; // the last one in full size
+enum { OF_OUTPUT, OF_CUE, OF_ROOM, FOR_SCREEN, COPIES }; // the last one in full size
 enum { PREVIEWS = 6, FRAMES_IN_FLIGHT = 3, GPU_SAMPLES = 4096, SOUND_WIDTH = 512, BLOOM_LEVELS = 6, GLOW_LEVELS = 4, PICTURE_LIFE = 1800, MAX_BANDS = 512, BAND_SEGMENTS = 48, MOST_HELD = 256 };
 static const VkFormat SCENE_FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT, SCREEN_FORMAT = VK_FORMAT_B8G8R8A8_UNORM, PANE_FORMAT = VK_FORMAT_R8G8B8A8_UNORM;
 static const VkFormat DEPTH_FORMAT = VK_FORMAT_D32_SFLOAT;
 static const VkSampleCountFlagBits SOLID_SAMPLES = VK_SAMPLE_COUNT_4_BIT;
 // The bindings scene.hlsl gets from `viz_spirv`.
-enum { SET_PLACE, MORE_PLACE, DRAW_PLACE, BONE_PLACE, PLACES, AT_MOVING = VIZ_AT_BUFFERS, AT_SHAPES = VIZ_AT_BUFFERS + 8, AT_SIZES = VIZ_AT_TEXTURES, SIZES = 7, AT_LETTERS = VIZ_AT_TEXTURES + 9, AT_SHOWN };
+enum { SET_PLACE, MORE_PLACE, DRAW_PLACE, BONE_PLACE, PLACES, AT_MOVING = VIZ_AT_BUFFERS, AT_SHAPES = VIZ_AT_BUFFERS + 8, AT_OTHERS = VIZ_AT_BUFFERS + 11, AT_SIZES = VIZ_AT_TEXTURES, SIZES = 7, AT_LETTERS = VIZ_AT_TEXTURES + 9, AT_SHOWN };
 enum { SLOT = 48 }; // smaller blocks of settings are filled up to this
 
 static const float FRAME_BUDGET = 0.93f; // of the time a frame lasts
@@ -45,7 +45,7 @@ static const float FRAME_BUDGET = 0.93f; // of the time a frame lasts
 typedef enum { SHAPE_VERTEX, BAND_VERTEX, SCREEN_VERTEX, SPARK_VERTEX, SOLID_VERTEX, SKIN_VERTEX, VERTICES } Vertex;
 static const char *const vertex_names[VERTICES] = {"shape_vertex", "band_vertex", "screen_vertex", "spark_vertex", "solid_vertex", "skin_vertex"};
 // The effects by their pass, then those no pass names.
-enum { SHAPE = VIZ_KINDS, SPARK, SOLID, SHRINK, STRETCH, SHOW, FRAGMENTS };
+enum { SHAPE = VIZ_KINDS, SPARK, SOLID, CUTOUT, SHRINK, STRETCH, SHOW, FRAGMENTS };
 static const char *const fragment_names[FRAGMENTS] = {
     [VIZ_TRAILS] = "trail_fragment", [VIZ_GLOW] = "glow_fragment", [VIZ_VIGNETTE] = "vignette_fragment", [VIZ_MASK] = "mask_fragment",
     [VIZ_FINISH] = "finish_fragment", [VIZ_BLEND] = "blend_fragment", [VIZ_COLOUR] = "colour_fragment",
@@ -55,11 +55,11 @@ static const char *const fragment_names[FRAGMENTS] = {
     [VIZ_ASCII] = "ascii_fragment", [VIZ_EDGES] = "edges_fragment", [VIZ_POSTERIZE] = "posterize_fragment",
     [VIZ_RECOLOUR] = "recolour_fragment", [VIZ_WARP] = "warp_fragment", [VIZ_DISPLACE] = "displace_fragment",
     [VIZ_TILES] = "tiles_fragment", [VIZ_TV] = "tv_fragment", [VIZ_RAYS] = "rays_fragment", [VIZ_CUT] = "cut_fragment", [VIZ_FEEDBACK] = "feedback_fragment",
-    [SHAPE] = "shape_fragment", [SPARK] = "spark_fragment", [SOLID] = "solid_fragment", [SHRINK] = "shrink_fragment",
+    [SHAPE] = "shape_fragment", [SPARK] = "spark_fragment", [SOLID] = "solid_fragment", [CUTOUT] = "cutout_fragment", [SHRINK] = "shrink_fragment",
     [STRETCH] = "stretch_fragment", [SHOW] = "show_fragment",
 };
 // Vulkan wants to know all about a pass beforehand. The fragments on the whole screen by their number, then these.
-enum { DRAW_SHAPES = FRAGMENTS, DRAW_BANDS, DRAW_SPARKS, DRAW_SOLIDS, DRAW_LINES, DRAW_SHADOW, DRAW_PANE, PIPELINES };
+enum { DRAW_SHAPES = FRAGMENTS, DRAW_BANDS, DRAW_SPARKS, DRAW_SOLIDS, DRAW_LINES, DRAW_SHADOW, DRAW_CUTOUT, DRAW_PANE, PIPELINES };
 
 typedef struct { atomic_int held; VkPipeline pipeline; char *source; } Shader;
 typedef struct { Picture *picture; Buffer pixels; } Copy; // the second one for the app's own window
@@ -101,6 +101,7 @@ static struct {
     Picture *low; // shaders at less than full size draw here first
     Picture *sound, *target, *black, *clear, *letters;
     Picture *cue; // the scene being prepared, made when there first is one
+    Picture *room; // a 3D scene as someone looks around in it, the same
     Flight flights[FRAMES_IN_FLIGHT];
     uint32_t frame; // render thread only, as is everything above once it is open
     uint64_t gpu_end;
@@ -397,6 +398,7 @@ typedef struct {
     bool strip, over; // premultiplied, so one state both covers and adds light
     enum { NO_DEPTH, NEAREST, ALL } depth; // which of the bodies in a pixel show: any, the nearest, or all in front of that
     bool dark; // only how deep things are, for a shadow
+    bool cut; // but only where its fragments say
     bool skin; // into both of `skins`
     VkPipeline made;
 } Plan;
@@ -416,7 +418,7 @@ static void plan_one(void *context) {
         VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = p->dark ? 0 : p->skin ? 2 : 1, .pColorAttachmentFormats = (VkFormat[2]){p->format, p->format}, .depthAttachmentFormat = p->depth ? DEPTH_FORMAT : VK_FORMAT_UNDEFINED,
     };
     const VkGraphicsPipelineCreateInfo all = {
-        VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &into, .stageCount = p->dark ? 1 : 2, .pStages = stages, .layout = p->layout,
+        VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &into, .stageCount = p->dark && !p->cut ? 1 : 2, .pStages = stages, .layout = p->layout,
         .pVertexInputState = &(VkPipelineVertexInputStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO},
         .pInputAssemblyState = &(VkPipelineInputAssemblyStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = p->strip ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST},
         .pViewportState = &(VkPipelineViewportStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1},
@@ -466,7 +468,7 @@ static bool make_shaders(void) {
     Plan plans[PIPELINES] = {0};
     #define PLAN(place, vertex_at, fragment_at, ...) plans[place] = (Plan){.vertex = builds[vertex_at].made, .fragment = builds[VERTICES + (fragment_at)].made, .vertex_name = vertex_names[vertex_at], .fragment_name = fragment_names[fragment_at], .layout = viz.layout, __VA_ARGS__}
     for (int i = 0; i < FRAGMENTS; i++) {
-        if (!fragment_names[i] || i == SHAPE || i == SPARK || i == SOLID) continue;
+        if (!fragment_names[i] || i == SHAPE || i == SPARK || i == SOLID || i == CUTOUT) continue;
         PLAN(i, SCREEN_VERTEX, i, .format = i == VIZ_FINISH || i == SHOW ? SCREEN_FORMAT : SCENE_FORMAT);
     }
     PLAN(DRAW_SHAPES, SHAPE_VERTEX, SHAPE, .format = SCENE_FORMAT, .strip = true, .over = true);
@@ -475,6 +477,7 @@ static bool make_shaders(void) {
     PLAN(DRAW_SOLIDS, SOLID_VERTEX, SOLID, .format = SCENE_FORMAT, .depth = NEAREST);
     PLAN(DRAW_LINES, SOLID_VERTEX, SOLID, .format = SCENE_FORMAT, .over = true, .depth = ALL);
     PLAN(DRAW_SHADOW, SOLID_VERTEX, SOLID, .format = SCENE_FORMAT, .depth = NEAREST, .dark = true);
+    PLAN(DRAW_CUTOUT, SOLID_VERTEX, CUTOUT, .format = SCENE_FORMAT, .depth = NEAREST, .dark = true, .cut = true);
     PLAN(DRAW_PANE, SCREEN_VERTEX, SHRINK, .format = PANE_FORMAT);
     #undef PLAN
     if (ok) {
@@ -693,12 +696,13 @@ static bool make_states(void) {
         };
         ok = ok && vkCreateSampler(gpu.device, &wanted, NULL, i == 4 ? &viz.repeat : &viz.samplers[i]) == VK_SUCCESS;
     }
-    VkDescriptorSetLayoutBinding places[PLACES + 4 + 5];
+    VkDescriptorSetLayoutBinding places[PLACES + 4 + 6];
     uint32_t count = 0;
     #define PLACE(at, kind, many, fixed) places[count++] = (VkDescriptorSetLayoutBinding){(uint32_t)(at), kind, many, VK_SHADER_STAGE_ALL, fixed}
     for (int i = 0; i < PLACES; i++) PLACE(i, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, NULL);
     for (int i = 0; i < 4; i++) PLACE(VIZ_AT_SAMPLERS + i, VK_DESCRIPTOR_TYPE_SAMPLER, 1, &viz.samplers[i]);
     PLACE(AT_SHAPES, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, NULL);
+    PLACE(AT_OTHERS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, NULL);
     PLACE(AT_SIZES, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, SIZES, NULL);
     PLACE(AT_LETTERS, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, NULL);
     PLACE(AT_SHOWN, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, NULL);
@@ -715,6 +719,7 @@ static bool make_states(void) {
     count = 0;
     for (int i = 0; i < PLACES; i++) PLACE(i, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, NULL);
     PLACE(AT_SHAPES, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, NULL);
+    PLACE(AT_OTHERS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, NULL);
     PLACE(SKIN_BINDING, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, NULL);
     PLACE(SKIN_BINDING + 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, &viz.repeat);
     #undef PLACE
@@ -727,13 +732,13 @@ static bool make_states(void) {
     ok = ok && vkCreateSemaphore(gpu.device, &(VkSemaphoreCreateInfo){VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &counting}, NULL, &gpu.finished) == VK_SUCCESS;
     for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
         Flight *f = &viz.flights[i];
-        *f = (Flight){.place = {-1, -1, -1}};
+        *f = (Flight){.place = {-1, -1, -1, -1}};
         ok = ok && vkCreateCommandPool(gpu.device, &(VkCommandPoolCreateInfo){VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = gpu.family}, NULL, &f->pool) == VK_SUCCESS;
         ok = ok && vkAllocateCommandBuffers(gpu.device, &(VkCommandBufferAllocateInfo){VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = f->pool, .commandBufferCount = 1}, &f->commands) == VK_SUCCESS;
         ok = ok && vkCreateQueryPool(gpu.device, &(VkQueryPoolCreateInfo){VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 2}, NULL, &f->clock) == VK_SUCCESS;
         ok = ok && buffer_make(&f->shapes, MAX(viz.max_shapes, 1u) * sizeof(VizShape), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, TO_CARD);
         // One for each run of shapes at worst, and some for the passes.
-        ok = ok && buffer_make(&f->constants, (viz.max_shapes + 8192) * viz.slot + 256 * MOST_BONES * BONE_FLOATS * sizeof(float), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, TO_CARD);
+        ok = ok && buffer_make(&f->constants, (viz.max_shapes + 8192) * viz.slot + 256 * ALL_BONES * BONE_FLOATS * sizeof(float), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, TO_CARD);
         ok = ok && buffer_make(&f->sound, SOUND_WIDTH * 2, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, TO_CARD);
     }
     return ok;
@@ -855,6 +860,7 @@ uint64_t viz_resize(uint32_t width, uint32_t height) {
         free_skins();
         picture_swap(&viz.low, NULL);
         picture_swap(&viz.cue, NULL);
+        picture_swap(&viz.room, NULL);
         share_format(width, height, 0);
     }
     pthread_mutex_unlock(&viz.frame_lock);
@@ -888,7 +894,7 @@ void viz_close(void) {
         free_many();
         free_skins();
         free_shadow();
-        Picture **rest[] = {&viz.low, &viz.sound, &viz.target, &viz.black, &viz.clear, &viz.letters, &viz.cue};
+        Picture **rest[] = {&viz.low, &viz.sound, &viz.target, &viz.black, &viz.clear, &viz.letters, &viz.cue, &viz.room};
         for (size_t i = 0; i < COUNT(rest); i++) picture_swap(rest[i], NULL);
         for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
             Flight *f = &viz.flights[i];
@@ -1086,11 +1092,12 @@ typedef struct {
     Picture *slots[VIZ_SLOTS]; // held by the flight
     float screens;
     float more[MORE_FLOATS]; // of the last VIZ_MORE, and of those before
+    Deforming deform; // of the last VIZ_DEFORM
     float view[ROOM_FLOATS]; // the room bodies are in now, `ViewSettings` in the shader
     float dark[ROOM_FLOATS]; // the same room as the lamp with a shadow sees it
     bool in_room, shadow_begun; // whether one is in it already, and in the shadow
     // What the next draw reads.
-    VkDescriptorBufferInfo constants[PLACES], shapes;
+    VkDescriptorBufferInfo constants[PLACES], shapes, others; // `others` are the corners of what a body turns into
     VkDescriptorImageInfo pictures[SIZES], letters, shown;
     Picture *target; // what it goes into
 } Frame;
@@ -1156,10 +1163,11 @@ static VkWriteDescriptorSet write_of(uint32_t at, VkDescriptorType kind, uint32_
 }
 
 static void push_all(Frame *f, VkPipelineBindPoint point, const VkDescriptorBufferInfo *moving) {
-    VkWriteDescriptorSet all[PLACES + 5];
+    VkWriteDescriptorSet all[PLACES + 6];
     uint32_t count = 0;
     for (uint32_t i = 0; i < PLACES; i++) all[count++] = write_of(i, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, NULL, &f->constants[i]);
     all[count++] = write_of(AT_SHAPES, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, NULL, &f->shapes);
+    all[count++] = write_of(AT_OTHERS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, NULL, &f->others);
     all[count++] = write_of(AT_SIZES, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, SIZES, f->pictures, NULL);
     all[count++] = write_of(AT_LETTERS, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, &f->letters, NULL);
     all[count++] = write_of(AT_SHOWN, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, &f->shown, NULL);
@@ -1338,14 +1346,24 @@ static bool make_many(void) {
 
 // Hands the bones of a model at this moment to the shader, and says whether it has any. The pose is `at` floats into
 // what came before.
-static bool put_bones(Frame *f, const Body *body, const VizPass *pass, int at) {
+static bool put_bones(Frame *f, const Body *body, const VizPass *pass, int at, const Body *other) {
     static const float still[8] = {-1, 0, -1};
-    const Model *model = body ? body->model : NULL;
-    if (!model || model->bone_count == 0) return false;
-    float bones[MOST_BONES * BONE_FLOATS] = {0};
-    model_pose(model, pass->second & HAS_POSE ? f->more + at : still, bones);
+    static float bones[ALL_BONES * BONE_FLOATS]; // only one thread draws
+    if (!all_bones(body ? body->model : NULL, pass->second & HAS_POSE ? f->more + at : still, other ? other->model : NULL, f->deform.has_pose ? f->deform.pose : still, bones)) return false;
     set_constants(f, BONE_PLACE, bones, sizeof bones);
     return true;
+}
+
+// What a body turns into, if anything, for the vertices to read.
+static const Body *put_deform(Frame *f, const VizPass *pass, float *set) {
+    if (!(pass->second & DEFORMED)) return NULL;
+    set_deform(set, &f->deform);
+    if (set[DEFORM_AT + 15] <= 0 || f->deform.other == UINT32_MAX || f->flight->body_count >= MOST_HELD) return NULL;
+    Body *other = body_hold(f->deform.other);
+    if (!other) return NULL;
+    f->flight->bodies[f->flight->body_count++] = other;
+    f->others = (VkDescriptorBufferInfo){other->buffer.buffer, 0, VK_WHOLE_SIZE};
+    return other;
 }
 
 // Begins the shadow of a lamp anew.
@@ -1378,8 +1396,12 @@ static void draw_shadow(Frame *f, const VizPass *pass) {
         float set[BODY_FLOATS] = {0};
         memcpy(set, pass->set, sizeof pass->set);
         set[ARRANGED] = (float)(pass->second >> 2 & 7);
-        set[IS_POSED] = (float)put_bones(f, body, pass, 8);
+        const Body *other = put_deform(f, pass, set);
+        set[IS_POSED] = (float)put_bones(f, body, pass, 8, other);
+        const uint32_t corners = set_share(set, 0, body->corners, body->corners, other ? other->corners : 0);
+        set_picture(set, pass->second, f->view);
         memcpy(f->dark + PLACE_AT, f->more, sizeof pass->set);
+        if (set[AS_PICTURE] > 0) read_picture(f, 0, f->slots[pass->source]);
         set_viewport(f->to, 0, 0, SHADOW_SIZE, SHADOW_SIZE);
         vkCmdSetScissor(f->to, 0, 1, &(VkRect2D){.extent = {SHADOW_SIZE, SHADOW_SIZE}});
         set_constants(f, SET_PLACE, set, sizeof set);
@@ -1387,8 +1409,8 @@ static void draw_shadow(Frame *f, const VizPass *pass) {
         set_draw(f, 0, 0, 0);
         const VkDescriptorBufferInfo shapes = f->shapes;
         f->shapes = (VkDescriptorBufferInfo){body->buffer.buffer, 0, VK_WHOLE_SIZE};
-        draw(f, DRAW_SHADOW, body->corners, pass->count);
-        f->shapes = shapes;
+        draw(f, set[AS_PICTURE] > 0 ? DRAW_CUTOUT : DRAW_SHADOW, corners, pass->count);
+        f->shapes = f->others = shapes;
     }
     vkCmdEndRendering(f->to);
     barrier_for(f->to, viz.shadow.image, VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -1429,11 +1451,11 @@ static void draw_skin(Frame *f, const VizPass *pass) {
         float set[BODY_FLOATS] = {0}, skin[SKIN_FLOATS];
         memcpy(set, pass->set, sizeof pass->set);
         set[ARRANGED] = (float)(pass->second >> 2 & 7);
-        set[IS_POSED] = (float)put_bones(f, body, pass, SKIN_POSE);
+        const Body *other = put_deform(f, pass, set);
+        set[IS_POSED] = (float)put_bones(f, body, pass, SKIN_POSE, other);
         memcpy(f->view + PLACE_AT, f->more, sizeof pass->set);
         set_viewport(f->to, 0, 0, (float)viz.width, (float)viz.height);
         vkCmdSetScissor(f->to, 0, 1, &(VkRect2D){.extent = {viz.width, viz.height}});
-        set_constants(f, SET_PLACE, set, sizeof set);
         set_constants(f, MORE_PLACE, f->view, sizeof f->view);
         vkCmdBindPipeline(f->to, VK_PIPELINE_BIND_POINT_GRAPHICS, shader->pipeline);
         const VkDescriptorBufferInfo corners = {body->buffer.buffer, 0, VK_WHOLE_SIZE};
@@ -1442,18 +1464,22 @@ static void draw_skin(Frame *f, const VizPass *pass) {
         for (uint32_t i = 0; i < (model ? model->part_count : 1); i++) {
             const ModelPart *part = model ? &model->parts[i] : NULL;
             set_skin(skin, body->model, part, set, f->more + 8, taken);
+            const uint32_t drawn = set_share(set, part ? part->first : 0, part ? part->count : body->corners, body->corners, other ? other->corners : 0);
+            set_constants(f, SET_PLACE, set, sizeof set);
             set_draw(f, part ? part->first : 0, 0, 0);
             const VkDescriptorBufferInfo given = constants_of(f, skin, sizeof skin);
             const VkDescriptorImageInfo picture = reading(taken ? f->slots[pass->source] : skin[SKIN_HAS] > 0 ? body->textures[part->textures[OF_COLOR]] : viz.black);
-            VkWriteDescriptorSet all[PLACES + 3];
+            VkWriteDescriptorSet all[PLACES + 4];
             uint32_t count = 0;
             for (uint32_t k = 0; k < PLACES; k++) all[count++] = write_of(k, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, NULL, &f->constants[k]);
             all[count++] = write_of(AT_SHAPES, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, NULL, &corners);
+            all[count++] = write_of(AT_OTHERS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, NULL, &f->others);
             all[count++] = write_of(SKIN_BINDING, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, NULL, &given);
             all[count++] = write_of(SKIN_BINDING + 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, &picture, NULL);
             viz.push(f->to, VK_PIPELINE_BIND_POINT_GRAPHICS, viz.skin_layout, 0, count, all);
-            vkCmdDraw(f->to, part ? part->count : body->corners, pass->count, 0, 0);
+            vkCmdDraw(f->to, drawn, pass->count, 0, 0);
         }
+        f->others = f->shapes;
     }
     vkCmdEndRendering(f->to);
     for (int i = 0; i < 2; i++) image_barrier(f->to, viz.skins[i]->image, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -1472,7 +1498,7 @@ static void draw_solids(Frame *f, const VizPass *pass, Picture *target) {
     set[IS_TAKEN] = (float)(pass->second & 1);
     set[PIXEL_IN_POINTS] = (float)CANVAS_HEIGHT / (float)viz.height;
     set[ARRANGED] = (float)(pass->second >> 2 & 7);
-    set_picture(set, pass->second);
+    set_picture(set, pass->second, f->view);
     set[PAINTED] = pass->second & IS_PAINTED && viz.skin_depth.view ? 1 : 0;
     memcpy(f->view + PLACE_AT, f->more, sizeof pass->set);
     memcpy(f->view + MATERIAL_AT, f->more + 8, 7 * sizeof(float));
@@ -1504,7 +1530,8 @@ static void draw_solids(Frame *f, const VizPass *pass, Picture *target) {
     const VkDescriptorBufferInfo shapes = f->shapes;
     if (body && pass->count > 0) {
         f->shapes = (VkDescriptorBufferInfo){body->buffer.buffer, 0, VK_WHOLE_SIZE};
-        set[IS_POSED] = (float)put_bones(f, body, pass, 16);
+        const Body *other = put_deform(f, pass, set);
+        set[IS_POSED] = (float)put_bones(f, body, pass, 16, other);
         const Model *model = !body->model || body->model->part_count == 0 || pass->second & IN_KNOB_COLOURS ? NULL : body->model;
         // Glass and the like after what one sees through it.
         for (int clear = 0; clear < (model || set[AS_PICTURE] > 0 ? 2 : 1); clear++) {
@@ -1516,14 +1543,15 @@ static void draw_solids(Frame *f, const VizPass *pass, Picture *target) {
                     set_part(set, part, set[IS_TAKEN] > 0);
                     for (int k = 0; k < KINDS_OF_TEXTURE; k++) if (part->textures[k] >= 0 && (k != OF_COLOR || set[IS_TAKEN] == 0)) read_picture(f, k == OF_COLOR ? 0 : (uint32_t)k + 1, body->textures[part->textures[k]]);
                 }
+                const uint32_t corners = set_share(set, part ? part->first : 0, part ? part->count : body->corners, body->corners, other ? other->corners : 0);
                 set_constants(f, SET_PLACE, set, sizeof set);
                 set_draw(f, part ? part->first : 0, 0, 0);
-                draw(f, lines_only || clear ? DRAW_LINES : DRAW_SOLIDS, part ? part->count : body->corners, pass->count);
+                draw(f, lines_only || clear ? DRAW_LINES : DRAW_SOLIDS, corners, pass->count);
             }
         }
         // The pictures of a model may be gone before the next pass.
         for (uint32_t i = 2; i < SIZES; i++) read_picture(f, i, viz.clear);
-        f->shapes = shapes;
+        f->shapes = f->others = shapes;
     }
     read_picture(f, 1, viz.clear);
     end_on(f);
@@ -1531,8 +1559,8 @@ static void draw_solids(Frame *f, const VizPass *pass, Picture *target) {
 
 static void run_pass(Frame *f, const VizPass *pass, const VizShape *shapes) {
     const bool finishing = pass->kind == VIZ_FINISH;
-    if (pass->kind >= VIZ_KINDS || pass->source >= VIZ_SLOTS || (pass->second >= VIZ_SLOTS && pass->kind != VIZ_SOLID && pass->kind != VIZ_SKIN)) return;
-    if (finishing && pass->target && !viz.cue) return;
+    if (pass->kind >= VIZ_KINDS || pass->source >= VIZ_SLOTS || (pass->second >= VIZ_SLOTS && pass->kind != VIZ_SOLID && pass->kind != VIZ_SKIN && pass->kind != VIZ_SHADE)) return;
+    if (finishing && pass->target && !(pass->target == 1 ? viz.cue : viz.room)) return;
     if (pass->kind == VIZ_STIR) return stir(f, pass);
     if (pass->kind == VIZ_MORE) {
         memmove(f->more + 8, f->more, sizeof f->more - sizeof pass->set);
@@ -1556,10 +1584,14 @@ static void run_pass(Frame *f, const VizPass *pass, const VizShape *shapes) {
         return;
     }
     if (pass->kind == VIZ_DARK) return begin_shadow(f, pass);
+    if (pass->kind == VIZ_DEFORM) {
+        take_deform(&f->deform, pass, f->more);
+        return;
+    }
     if (pass->kind == VIZ_SHADE) return draw_shadow(f, pass);
     if (pass->kind == VIZ_SKIN) return draw_skin(f, pass);
     if (!finishing && (pass->target < VIZ_FIRST_PICTURE || pass->target >= VIZ_SLOTS)) return;
-    Picture *target = finishing ? (pass->target ? viz.cue : viz.target) : viz.pictures[pass->target - VIZ_FIRST_PICTURE];
+    Picture *target = finishing ? (pass->target == 1 ? viz.cue : pass->target ? viz.room : viz.target) : viz.pictures[pass->target - VIZ_FIRST_PICTURE];
     if (pass->kind == VIZ_DRAW) return draw_shapes(f, pass, target, shapes);
     if (pass->kind == VIZ_SHADER) return run_shader(f, pass, target);
     if (pass->kind == VIZ_SPARKS) return draw_sparks(f, pass, target);
@@ -1646,9 +1678,9 @@ static bool draw_frame(const VizShape *shapes, size_t shape_count, const VizPass
     collect();
     Flight *flight = &viz.flights[viz.frame % FRAMES_IN_FLIGHT];
     if (flight->busy) return false;
-    bool has_cue = false;
+    bool has_cue = false, has_room = false;
     for (size_t i = 0; i < pass_count; i++) {
-        if (passes[i].kind == VIZ_FINISH && passes[i].target) has_cue = true;
+        if (passes[i].kind == VIZ_FINISH && passes[i].target) *(passes[i].target == 1 ? &has_cue : &has_room) = true;
         const uint32_t slots[3] = {passes[i].target, passes[i].source, passes[i].second};
         for (int k = 0; k < 3; k++) {
             if (slots[k] >= VIZ_FIRST_PICTURE && slots[k] < VIZ_SLOTS && !make_picture(slots[k] - VIZ_FIRST_PICTURE)) {
@@ -1659,6 +1691,8 @@ static bool draw_frame(const VizShape *shapes, size_t shape_count, const VizPass
     }
     if (has_cue && !viz.cue) viz.cue = picture_make(SCREEN_FORMAT, viz.width, viz.height, FOR_DRAWING, NULL, 0);
     has_cue = has_cue && viz.cue;
+    if (has_room && !viz.room) viz.room = picture_make(SCREEN_FORMAT, viz.width, viz.height, FOR_DRAWING, NULL, 0);
+    has_room = has_room && viz.room;
 
     vkResetCommandPool(gpu.device, flight->pool, 0);
     flight->used = 0;
@@ -1692,18 +1726,20 @@ static bool draw_frame(const VizShape *shapes, size_t shape_count, const VizPass
     for (int i = 0; i < BLOOM_LEVELS; i++) settle(frame.to, viz.bloom[i]);
     settle(frame.to, viz.target);
     if (has_cue) settle(frame.to, viz.cue);
+    if (has_room) settle(frame.to, viz.room);
 
     for (int i = 0; i < PLACES; i++) set_constants(&frame, i, (const float[SLOT / 4]){0}, SLOT);
     for (int i = 0; i < SIZES; i++) frame.pictures[i] = reading(viz.clear);
     frame.letters = reading(viz.letters);
     frame.shown = reading(viz.clear);
-    frame.shapes = (VkDescriptorBufferInfo){flight->shapes.buffer, 0, VK_WHOLE_SIZE};
+    frame.shapes = frame.others = (VkDescriptorBufferInfo){flight->shapes.buffer, 0, VK_WHOLE_SIZE};
     for (size_t i = 0; i < pass_count; i++) {
         if (passes[i].kind != VIZ_DRAW || (size_t)passes[i].first + passes[i].count <= shape_count) run_pass(&frame, &passes[i], shapes);
     }
     copy_preview(&frame, viz.target, OF_OUTPUT);
     copy_preview(&frame, viz.target, FOR_SCREEN);
     if (has_cue) copy_preview(&frame, viz.cue, OF_CUE);
+    if (has_room) copy_preview(&frame, viz.room, OF_ROOM);
     flight->done = sent + 1;
     share_frame(frame.to, viz.target, flight->done);
     memory_barrier(frame.to);
@@ -1780,7 +1816,7 @@ uint64_t viz_preview_texture(uint32_t which) { return 0; } // macOS only
 
 uint64_t viz_preview_pixels(uint32_t which, uint8_t *out, size_t cap) {
     const size_t bytes = (size_t)VIZ_PANE_WIDTH * VIZ_PANE_HEIGHT * 4;
-    if (which > OF_CUE || cap < bytes || !make_copies((int)which, VIZ_PANE_WIDTH, VIZ_PANE_HEIGHT)) return 0;
+    if (which > OF_ROOM || cap < bytes || !make_copies((int)which, VIZ_PANE_WIDTH, VIZ_PANE_HEIGHT)) return 0;
     pthread_mutex_lock(&viz.lock);
     const int shown = viz.shown[which];
     const bool new = shown >= 0 && viz.serial[which] != viz.taken[which];
