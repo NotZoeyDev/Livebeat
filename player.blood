@@ -298,7 +298,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
         }
         let s = Step {
             id, scene: n.scene, job: kind.job, formulas: [], from: [Formula.zero() for _ in kind.knobs], glides_on: Vec.filled(kind.knobs.len(), false), looks: g.looks_of(n, kind), lows: [k.low for k in kind.knobs], highs: [k.high for k in kind.knobs], wires: [], drawings: []
-            lines: [], face: Typeface {}, tracks: [0; 4], curve: [], sketch: [], modes: [], glides: if kind.job == .Push { Vec.filled(MOST_GLIDES, Glide {}) } else { [] }, track: if kind.job == .Follow { Track.ready() } else { Track {} }, flow: if kind.job == .Flow { Flow.ready() } else { Flow.none() }, world: if kind.job == .Physics { World.ready() } else { World {} }, harp: if kind.job == .Strings { Harp.ready() } else { Harp {} }, called: if kind.job == .Hero { word_of(n, "name").trim() } else { "" }, kept: if kind.job == .Hero { Vec.filled(MOST_OF_HERO, stage.Shape {}) } else { [] }, kept_count: 0, kept_at: 0, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
+            lines: [], face: Typeface {}, tracks: [0; 4], curve: [], sketch: [], modes: [], glides: if kind.job == .Push { Vec.filled(MOST_GLIDES, Glide {}) } else { [] }, track: if kind.job == .Follow { Track.ready() } else { Track {} }, flow: if kind.job is .Flow | .Hero { Flow.ready() } else { Flow.none() }, world: if kind.job == .Physics { World.ready() } else { World {} }, harp: if kind.job == .Strings { Harp.ready() } else { Harp {} }, called: if kind.job == .Hero { word_of(n, "name").trim() } else { "" }, kept: if kind.job == .Hero { Vec.filled(MOST_OF_HERO, stage.Shape {}) } else { [] }, kept_count: 0, kept_at: 0, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
             values: Vec.filled(kind.knobs.len(), 0.0f32), numbers: Vec.filled(kind.numbers.len(), 0.0f32), drawn: Range { first: 0, count: 0 }
         }
         for k in kind.knobs {
@@ -352,7 +352,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
                 s.lines = plain_lines(words)
                 if !font.is_empty() {
                     let style = STYLES_OF_FONT.find_index { x => x == word_of(n, "style") } ?? 0
-                    let made = try lettered(font, style, words, s.picks[1] == 2, g.nodes.any({ other => other.kind == "draw on" || other.kind == "follow path" || other.kind == "morph shapes" }))
+                    let made = try lettered(font, style, words, s.picks[1] == 2, g.nodes.any({ other => other.kind == "draw on" || other.kind == "follow path" || other.kind == "morph shapes" || other.kind == "hero" }))
                     match made {
                         .Ok((face, lines)) => {
                             s.slot = face.slot ?? NONE
@@ -1251,6 +1251,19 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
                 let (from, to) = if s.steps[i].scene == s.scene { (other, i) } else { (i, other) }
                 let (a, b) = (s.steps[from].kept_count, s.steps[to].kept_count)
                 let way = flight(s.steps[from].kept.view_of()[0..a], s.steps[to].kept.view_of()[0..b], s.faded(music.time))
+                // The scene that comes says how, so both do the same.
+                if !way.paired && s.steps[to].picks[1] == 0 && a > 0 && b > 0 {
+                    let ends = [Range { first, count: a }, Range { first: first + a, count: b }]
+                    for j in 0..a { let shape = s.steps[from].kept[j]; put(mut s, shape) }
+                    for j in 0..b { let shape = s.steps[to].kept[j]; put(mut s, shape) }
+                    if s.used == first + a + b && has_outlines(s, ends[0]) && has_outlines(s, ends[1]) {
+                        // Those were only to work from; what shows comes after them.
+                        first = s.used
+                        let t = s.faded(music.time)
+                        if t <= 0.0 { pass_on(mut s, ends[0], 1.0) } else if t >= 1.0 { pass_on(mut s, ends[1], 1.0) } else { flow_between(mut s, i, ends, Flowing { t }) }
+                        way.count = 0
+                    } else { s.used = first }
+                }
                 for j in 0..way.count { let piece = way.piece(s.steps[from].kept.view_of()[0..a], s.steps[to].kept.view_of()[0..b], j); put(mut s, piece) }
             } else { pass_on(mut s, source, 1.0) }
         }
@@ -1283,27 +1296,7 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
                 pass_on(mut s, ends[1], t)
             } else {
                 let how = Flowing { t, stagger: s.steps[i].values[2], feel: s.steps[i].picks[0], thick: s.steps[i].values[3] }
-                let flow = std.mem.take(mut s.steps[i].flow)
-                flow.clear()
-                for e in 0u64..2 {
-                    for j in 0..ends[e].count {
-                        let at = ends[e].first + j
-                        let shape = s.arena[at]
-                        let track = if e == 0 { std.mem.take(mut flow.one) } else { std.mem.take(mut flow.two) }
-                        let line = track.starts.len()
-                        if letter_shown(s, shape) is .Some((f, cell, size)) {
-                            track.letter(shape, s.steps[f].face.outlines[cell], size)
-                            track.from_top(line, shape.turned)
-                        } else { track.outline(shape) }
-                        if e == 0 { flow.one = move track } else { flow.two = move track }
-                        flow.belong(e == 1, at)
-                        if how.fill(shape, e == 1, j, ends[e].count) is .Some(solid) { put(mut s, solid) }
-                    }
-                }
-                let (used, room) = (s.used, s.arena.len())
-                flow.draw(how, mut s.arena.items.slice_mut(0, room), mut used)
-                s.used = used
-                s.steps[i].flow = move flow
+                flow_between(mut s, i, ends, how)
             }
         }
         .Echo => {
@@ -1371,6 +1364,37 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
     let used = s.used
     join_lines(mut s.arena.items.slice_mut(first, used))
     s.steps[i].drawn = Range { first, count: used - first }
+}
+
+/// Draws the outlines of one drawing on their way into those of another, behind what is there already.
+priv fn flow_between(mut s: Player, i: u64, ends: [Range; 2], how: Flowing) {
+    let flow = std.mem.take(mut s.steps[i].flow)
+    flow.clear()
+    for e in 0u64..2 {
+        for j in 0..ends[e].count {
+            let at = ends[e].first + j
+            let shape = s.arena[at]
+            let track = if e == 0 { std.mem.take(mut flow.one) } else { std.mem.take(mut flow.two) }
+            let line = track.starts.len()
+            if letter_shown(s, shape) is .Some((f, cell, size)) {
+                track.letter(shape, s.steps[f].face.outlines[cell], size)
+                track.from_top(line, shape.turned)
+            } else { track.outline(shape) }
+            if e == 0 { flow.one = move track } else { flow.two = move track }
+            flow.belong(e == 1, at)
+            if how.fill(shape, e == 1, j, ends[e].count) is .Some(solid) { put(mut s, solid) }
+        }
+    }
+    let (used, room) = (s.used, s.arena.len())
+    flow.draw(how, mut s.arena.items.slice_mut(0, room), mut used)
+    s.used = used
+    s.steps[i].flow = move flow
+}
+
+/// Whether all of a drawing has an outline to follow: pictures, videos and the letters of the built-in font have none.
+priv fn has_outlines(s: Player, shapes: Range) -> bool {
+    for j in 0..shapes.count { let shape = s.arena[shapes.first + j]; if shape.kind is .Glyph | .Picture && letter_shown(s, shape) is .None { return false } }
+    true
 }
 
 /// The hero of the same name in the other scene, while one scene turns into the other. It may be drawn later in this

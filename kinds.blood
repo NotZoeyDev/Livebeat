@@ -415,7 +415,7 @@ priv fn plain_kinds() -> Vec<Kind> {
                 knob("gather", "0", 0.0, 1.0, "pulls them back to their places; at 1 a throw only jolts them")
             ]
         }
-        Kind { name: "hero", group: "Arrange", about: "Flies from its place in one scene to its place in the next. Put one in both, with the same name", job: .Hero, drawings: ["drawing"], words: ["name"] }
+        Kind { name: "hero", group: "Arrange", about: "Flies from its place in one scene to its place in the next. Put one in both, with the same name", job: .Hero, drawings: ["drawing"], words: ["name", "if different"] }
         Kind {
             name: "repeat", group: "Arrange", about: "Copies a drawing around a ring", job: .Repeat, drawings: ["drawing"]
             knobs: [
@@ -573,6 +573,7 @@ pub fn starting_words(kind: str, word: str) -> str {
         ("strings", "pluck") => "all"
         ("feedback", "how") => "flow"
         ("hero", "name") => "hero"
+        ("hero", "if different") => "by outlines"
         ("follow path", "path") => "circle"
         ("follow path", "pieces") => "keep spacing"
         ("follow path", "facing") => "along the path"
@@ -639,6 +640,7 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         ("strings", "pluck") => [PLUCKS[i].clone() for i in 0..PLUCKS.len]
         // In the order the GPU numbers them.
         ("feedback", "how") => ["flow", "copies"]
+        ("hero", "if different") => ["by outlines", "fade"]
         ("follow path", "path") => [PATHS[i].clone() for i in 0..PATHS.len]
         ("follow path", "pieces") => [ON_PATH[i].clone() for i in 0..ON_PATH.len]
         ("follow path", "facing") => [FACINGS[i].clone() for i in 0..FACINGS.len]

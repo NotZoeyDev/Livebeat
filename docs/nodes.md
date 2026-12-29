@@ -286,7 +286,7 @@ Something that two scenes share, such as a logo or a title, can fly from its pla
 2. Click **+ Copy** above the canvas, and move, turn, resize or recolour the logo in the new scene.
 3. Show one scene, then the other.
 
-What counts is the **Name**: heroes with the same one belong together, so a scene can have several. They need not show the same thing. A circle can become a word; then one turns into the other on the way.
+What counts is the **Name**: heroes with the same one belong together, so a scene can have several. They need not show the same thing: a circle can become a word. **If different** says how. **By outlines** lets the lines of one flow into the other, as [Morph shapes](#morph-shapes) does, and **Fade** blends them while they move. Pictures, videos and texts without a **Font** of their own have no outlines, so those always fade.
 
 The flight takes as long as the transition, so set that to a second or more. **Slide**, **Zoom** and **Black** move or hide the whole picture, so they are a **Fade** while a hero flies, and with **Cut** there is no time to fly. A hero of over 2048 shapes stays where it is.
 

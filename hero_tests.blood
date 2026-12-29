@@ -35,6 +35,44 @@ test "one of other pieces flies as a whole, grows into its new size and never le
 
 priv fn hero_shapes(s: Player, id: u64) -> Vec<stage.Shape> { [x for x in s.shapes_view(s.steps[s.step_of(id) ?? 99].drawn)] }
 
+test "different shapes flow by their outlines, alike in both scenes, unless they should fade or have none" {
+    let g = Graph {}
+    let (shape, text, hero, output) = (g.add("shape", 0.0, 0.0), g.add("text", 0.0, 0.0), g.add("hero", 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.set_knob(shape, "x", .Some("-500"))
+    g.set_knob(shape, "sides", .Some("0"))
+    g.connect(built_in_kinds(), cable(shape, hero, "drawing"))?
+    g.connect(built_in_kinds(), cable(hero, output, "drawing"))?
+    let first = g.scene
+    let second = g.copy_scene(first, "Second")
+    let there = [n.id for n in g.nodes if n.scene == second && (n.kind == "shape" || n.kind == "hero")]
+    g.set_knob(there[0], "x", .Some("500"))
+    g.set_knob(there[0], "sides", .Some("4"))
+    g.transition.seconds = 1.0
+    for how in ["by outlines", "fade", "none"] {
+        // The scene that comes decides, and this one goes back to the first.
+        g.set_word(hero, "if different", if how == "fade" { how } else { "by outlines" })
+        if how == "none" { g.connect(built_in_kinds(), cable(text, hero, "drawing"))? }
+        provide { std.sys.MemFs, Renderer } {
+            let (steps, _) = prepare(g, built_in_kinds())
+            let s = Player.new()
+            s.set_cues(cues_of(g))
+            s.set_transition(g.transition)
+            s.adopt(move steps)
+            s.cut_to(second)
+            for i in 0u64..3 { work_out(mut s, stage.Music { time: 1.0 + i.to_f32() * 0.01, bpm: 120.0 }, 0.01) }
+            s.show(first)
+            for time in [10.0f32, 10.01, 10.5] { work_out(mut s, stage.Music { time, bpm: 120.0 }, 0.01) }
+            let (a, b) = (hero_shapes(s, hero), hero_shapes(s, there[1]))
+            assert a.len() == b.len() && a.len() > 0
+            for i in 0..a.len() { assert (a[i].x - b[i].x).abs() < 0.01 && a[i].w == b[i].w }
+            // Many short lines around the middle, or only the shapes themselves.
+            if how == "by outlines" { assert a.len() > 40; for x in a { assert x.kind == .Box && x.x.abs() < 260.0 } } else { assert a.len() < 20 }
+            work_out(mut s, stage.Music { time: 11.5, bpm: 120.0 }, 0.01)
+            assert hero_shapes(s, hero).len() < 20
+        }
+    }
+}
+
 test "both scenes draw the hero in the same place while they change, and others stay where they are" {
     let g = Graph {}
     let (shape, hero, output) = (g.add("shape", 0.0, 0.0), g.add("hero", 0.0, 0.0), g.add("output", 0.0, 0.0))
