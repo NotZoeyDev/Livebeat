@@ -356,6 +356,7 @@ pub fn Desk.describe_kinds(d: Desk) -> str {
         for b in k.knobs { if b.name != SKIP { out = "$out  knob ${b.name} = ${b.start}  [${short(b.low, 3)} to ${short(b.high, 3)}] ${b.about}\n" } }
         for w in k.words {
             if w == "font" { out = "$out  word font: the name of an installed font or the path of a .ttf, .otf or .ttc file; empty is the built-in one, which only has plain English letters\n"; continue }
+            if k.name == "draw on" && w == "letters" { out = "$out  word letters: traced  [traced | wiped in]  traced needs a font set in the text; the built-in one is always wiped in\n"; continue }
             if k.name == "curve" && w == "curve" { out = "$out  word curve: ${starting_words(k.name, w)}  points as across, up (both 0 to 1) and how it goes on: ${std.text.join([EASES[e].clone() for e in 0..EASES.len], " | ")}; at most $MOST_POINTS\n"; continue }
             let choices = word_choices(k.name, w)
             out = "$out  word $w: ${starting_words(k.name, w)}${if choices.is_empty() { "" } else { "  [${std.text.join(choices, " | ")}]" }}\n"

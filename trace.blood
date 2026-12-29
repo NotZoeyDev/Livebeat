@@ -1,11 +1,12 @@
 /// The Draw on node: lines draw themselves, and draw away again. Outlines are followed from their start, filled
-/// shapes get theirs first and then fill up, and letters and pictures are wiped in from the left.
+/// shapes and the letters of a font get theirs first and then fill up, and pictures are wiped in from the left.
 namespace livebeat
 
 /// Its settings, in the order the code numbers them. The first three "when" are those of Animate.
 pub const TRACE_WHENS: [str; 4] = ["loop", "once", "in and out", "by position"]
 pub const TRACE_FEELS: [str; 3] = ["smooth", "snappy", "even"]
 pub const BY_POSITION: u64 = 3
+pub const TRACE_LETTERS: [str; 2] = ["traced", "wiped in"]
 
 /// The part of piece `i` of `count` that is drawn now, from and to. `at` is 0 before, 1 when all is there and 2 when
 /// all is gone again.
@@ -40,6 +41,29 @@ priv fn Pen.put(p: Pen, s: stage.Shape, mut out: [stage.Shape], mut n: u64) {
     stage.put(mut out, mut n, stage.Shape { color: p.like.color, light: p.like.light, glowing: p.like.glowing, ..there })
 }
 
+/// How far the inside is there. The outline thins out while it fills, so nothing jumps at the end.
+priv fn filled_part(from: f32, to: f32) -> f32 { std.f32.min(std.f32.clamp((to - 0.7) / 0.3, 0.0, 1.0), std.f32.clamp(1.0 - from / 0.3, 0.0, 1.0)) }
+
+/// The same as [[traced]] for a letter of a font `size` large, whose `loops` are all drawn at once.
+pub fn traced_letter(s: stage.Shape, loops: Vec<Loop>, size: f32, from: f32, to: f32, thickness: f32, mut out: [stage.Shape]) -> u64 {
+    let n: u64 = 0
+    if to - from <= 0.001 { return 0 }
+    if from <= 0.0 && to >= 1.0 { stage.put(mut out, mut n, s); return n }
+    let full = filled_part(from, to)
+    if full > 0.0 { stage.put(mut out, mut n, s.fade(full)) }
+    let width = thickness * (1.0 - full)
+    if width < 0.05 { return n }
+    for l in loops {
+        let long = l.long * size
+        let p = Pen { from: long * from, to: long * to, like: s, width }
+        for i in 1..l.points.len() {
+            let (a, b) = (l.points[i - 1], l.points[i])
+            p.line(a.0 * size, a.1 * size, b.0 * size, b.1 * size, mut out, mut n)
+        }
+    }
+    n
+}
+
 /// A shape from `from` to `to` of its way, 0 to 1. `thickness` is that of the outline a filled one gets.
 pub fn traced(s: stage.Shape, from: f32, to: f32, thickness: f32, mut out: [stage.Shape]) -> u64 {
     let n: u64 = 0
@@ -61,8 +85,7 @@ pub fn traced(s: stage.Shape, from: f32, to: f32, thickness: f32, mut out: [stag
     }
     let width = s.stroke
     if s.stroke == 0.0 {
-        // The outline thins out while the inside fills, so nothing jumps at the end.
-        let full = std.f32.min(std.f32.clamp((to - 0.7) / 0.3, 0.0, 1.0), std.f32.clamp(1.0 - from / 0.3, 0.0, 1.0))
+        let full = filled_part(from, to)
         width = thickness * (1.0 - full)
         if full > 0.0 { stage.put(mut out, mut n, s.fade(full)) }
         if width < 0.05 { return n }

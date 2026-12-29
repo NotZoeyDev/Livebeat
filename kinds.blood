@@ -359,8 +359,8 @@ priv fn plain_kinds() -> Vec<Kind> {
             ]
         }
         Kind {
-            name: "draw on", group: "Arrange", about: "Lines and outlines draw themselves, and draw away again; letters and pictures are wiped in", job: .Trace, drawings: ["drawing"]
-            words: ["when", "pieces", "feel"]
+            name: "draw on", group: "Arrange", about: "Lines and outlines draw themselves, and draw away again; pictures are wiped in", job: .Trace, drawings: ["drawing"]
+            words: ["when", "pieces", "feel", "letters"]
             knobs: [
                 knob("beats", "4", 0.1, 128.0, "how long it takes with all pieces, there and away in a loop"), knob("trigger", "x", 0.0, 1.0, "starts it when it passes half, but not a loop"), knob("position", "x", 0.0, 1.0, "how much is drawn, by position")
                 knob("stagger", "0.5", 0.0, 1.0, "how far the pieces are apart"), knob("thickness", "8", 0.5, 60.0, "of the line around filled shapes, before they fill")
@@ -504,6 +504,7 @@ pub fn starting_words(kind: str, word: str) -> str {
         ("draw on", "when") => "loop"
         ("draw on", "pieces") => "first to last"
         ("draw on", "feel") => "smooth"
+        ("draw on", "letters") => "traced"
         ("sequencer", "a") => "x...x...x...x..."
         ("sequencer", "b") => "....x.......x..."
         ("sequencer", "c") => "..x...x...x...x."
@@ -558,6 +559,7 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         (_, "order") => ["in order", "shuffled"]
         ("curve", "play") => [CURVE_PLAYS[i].clone() for i in 0..CURVE_PLAYS.len]
         ("draw on", "when") => [TRACE_WHENS[i].clone() for i in 0..TRACE_WHENS.len]
+        ("draw on", "letters") => [TRACE_LETTERS[i].clone() for i in 0..TRACE_LETTERS.len]
         ("draw on", "feel") => [TRACE_FEELS[i].clone() for i in 0..TRACE_FEELS.len]
         ("draw on", "pieces") => [PIECES[i].clone() for i in 0..PIECES.len]
         ("text", "style") => [STYLES_OF_FONT[i].clone() for i in 0..STYLES_OF_FONT.len]

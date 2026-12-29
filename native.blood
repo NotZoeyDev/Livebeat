@@ -58,6 +58,7 @@ pub shareable extern service Renderer {
     fn image_aspect(slot: u64) -> f32 = "viz_image_aspect"
     fn font_load(font: [u8], style: u32, letters: [u8]) -> u64 = "viz_font_load"
     fn font_measure(font: [u8], style: u32, line: [u8], mut out: [f32]) -> u64 = "viz_font_measure"
+    fn font_outline(font: [u8], style: u32, letter: [u8], mut out: [f32]) -> u64 = "viz_font_outline"
     fn font_names(mut out: [u8]) -> u64 = "viz_font_names"
     fn node_load(path: [u8]) -> u64 = "viz_node_load"
     fn node_describe(handle: u64, mut out: [u8]) -> u64 = "viz_node_describe"

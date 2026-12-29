@@ -307,7 +307,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
                 s.lines = plain_lines(words)
                 if !font.is_empty() {
                     let style = STYLES_OF_FONT.find_index { x => x == word_of(n, "style") } ?? 0
-                    let made = try lettered(font, style, words, s.picks[1] == 2)
+                    let made = try lettered(font, style, words, s.picks[1] == 2, g.nodes.any({ other => other.kind == "draw on" }))
                     match made {
                         .Ok((face, lines)) => {
                             s.slot = face.slot ?? NONE
@@ -995,13 +995,21 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
             let source = incoming(s, i, 0)
             let (when, order, feel, seed) = (s.steps[i].picks[0], s.steps[i].picks[1], s.steps[i].picks[2], s.steps[i].id.to_u32() % 1000)
             let (beats, position, stagger, thick) = (s.steps[i].values[0], s.steps[i].values[2], s.steps[i].values[3], s.steps[i].values[4])
+            let traces = s.steps[i].picks[3] == 0
             let at = if when == LOOP { loop_stand(stage.loop_phase(music, beats)) } else if when == BY_POSITION { position } else { s.steps[i].memory.stand.at }
             let room = s.arena.len()
             for j in 0..source.count {
                 let shape = s.arena[source.first + j]
                 let (from, to) = drawn_part(at, feel, order, stagger, j, source.count, seed)
                 let used = s.used
-                s.used += traced(shape, from, to, thick, mut s.arena.items.slice_mut(used, room))
+                let letter: Option<(u64, u64, f32)> = .None
+                if traces && shape.kind == .Picture {
+                    for t in 0..s.steps.len() { if s.steps[t].job == .Text && s.steps[t].face.loops(shape) is .Some((cell, size)) { letter = .Some((t, cell, size)); break } }
+                }
+                s.used += match letter {
+                    .Some((t, cell, size)) => traced_letter(shape, s.steps[t].face.outlines[cell], size, from, to, thick, mut s.arena.items.slice_mut(used, room))
+                    .None => traced(shape, from, to, thick, mut s.arena.items.slice_mut(used, room))
+                }
             }
         }
         .Echo => {

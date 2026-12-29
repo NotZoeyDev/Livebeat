@@ -105,6 +105,9 @@ float viz_image_aspect(uint64_t slot);
 uint64_t viz_font_load(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *letters, size_t letters_len);
 // Where each letter of a line starts and how wide it is, in sizes of the font. Returns how many there are.
 uint64_t viz_font_measure(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *line, size_t line_len, float *out, size_t cap);
+// The outline of one letter as straight lines, in sizes of the font from the middle of its cell and y upwards: x, y and 1
+// where a new loop starts or else 0, for each point. Returns how many points, 0 without an outline or when they do not fit.
+uint64_t viz_font_outline(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *letter, size_t letter_len, float *out, size_t cap);
 // The families there are, one a line and in any order.
 uint64_t viz_font_names(uint8_t *out, size_t cap);
 

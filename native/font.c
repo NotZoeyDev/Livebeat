@@ -194,6 +194,54 @@ uint64_t viz_font_measure(const uint8_t *font, size_t font_len, uint32_t style, 
     return count;
 }
 
+typedef struct { float *out; size_t cap; uint64_t count; double scale, left, x, y; } Outline;
+
+static void add_corner(Outline *o, double x, double y, bool starts) {
+    if ((o->count + 1) * 3 <= o->cap) {
+        float *to = o->out + o->count * 3;
+        to[0] = (float)(x * o->scale - o->left);
+        to[1] = (float)(y * o->scale - MIDDLE);
+        to[2] = starts ? 1.0f : 0.0f;
+    }
+    o->count++;
+    o->x = x;
+    o->y = y;
+}
+
+// A curve of the third degree, in as many lines as it takes to look round on a full screen.
+static void add_bend(Outline *o, double x1, double y1, double x2, double y2, double x3, double y3) {
+    const double x0 = o->x, y0 = o->y;
+    const double bent = MAX(hypot(x0 - 2.0 * x1 + x2, y0 - 2.0 * y1 + y2), hypot(x1 - 2.0 * x2 + x3, y1 - 2.0 * y2 + y3)) * o->scale;
+    const int lines = MIN(MAX((int)ceil(sqrt(bent * 0.75 / 0.0015)), 1), 24);
+    for (int i = 1; i <= lines; i++) {
+        const double t = (double)i / lines, u = 1.0 - t;
+        add_corner(o, u * u * u * x0 + 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t * x3,
+                   u * u * u * y0 + 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t * y3, false);
+    }
+}
+
+uint64_t viz_font_outline(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *letter, size_t letter_len, float *out, size_t cap) {
+    char name[4096];
+    Font *f = letter_len ? asked_font(font, font_len, style, name, sizeof name) : NULL;
+    if (!f) return 0;
+    int glyph = 0;
+    const Font *with = font_with(f, next_letter(&letter, letter + letter_len), &glyph);
+    stbtt_vertex *parts = NULL;
+    const int count = stbtt_GetGlyphShape(&with->info, glyph, &parts);
+    Outline o = {.out = out, .cap = cap, .scale = (double)stbtt_ScaleForMappingEmToPixels(&with->info, 1.0f), .left = width_of(with, glyph) * 0.5};
+    for (int i = 0; i < count; i++) {
+        const stbtt_vertex *p = &parts[i];
+        if (p->type == STBTT_vmove) add_corner(&o, p->x, p->y, true);
+        else if (p->type == STBTT_vline) add_corner(&o, p->x, p->y, false);
+        else if (p->type == STBTT_vcubic) add_bend(&o, p->cx, p->cy, p->cx1, p->cy1, p->x, p->y);
+        else if (p->type == STBTT_vcurve) {
+            add_bend(&o, o.x + (p->cx - o.x) * 2.0 / 3.0, o.y + (p->cy - o.y) * 2.0 / 3.0, p->x + (p->cx - p->x) * 2.0 / 3.0, p->y + (p->cy - p->y) * 2.0 / 3.0, p->x, p->y);
+        }
+    }
+    stbtt_FreeShape(&with->info, parts);
+    return o.count * 3 <= cap ? o.count : 0;
+}
+
 uint64_t viz_font_load(const uint8_t *font, size_t font_len, uint32_t style, const uint8_t *letters, size_t letters_len) {
     char name[4096];
     Font *f = asked_font(font, font_len, style, name, sizeof name);

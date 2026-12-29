@@ -203,7 +203,9 @@ The pieces are pieces for the other nodes too. Set **Burst** to 0 and put **Anim
 
 ### Draw on
 
-Put it right behind a Shape, a Waveform, Motion shapes, a Repeat or a node of your own. Outlines and lines are followed from start to end, clockwise from the top. Filled shapes get an outline first, **Thickness** wide, and then fill up. Letters, pictures and videos are wiped in from left to right; their edges are not traced.
+Put it right behind a Shape, a Waveform, Motion shapes, a Repeat or a node of your own. Outlines and lines are followed from start to end, clockwise from the top. Filled shapes get an outline first, **Thickness** wide, and then fill up. So do the letters of a Text, unless you set **Letters** to **Wiped in**.
+
+The letters of the built-in font, pictures and videos have no outline to follow, so they are wiped in from left to right. Pick a **Font** in the Text to have its letters traced.
 
 **When**, **Pieces** and **Stagger** work as in [Animate](#animate). **By position** draws as much as the **Position** knob says: with `build` in it, the picture finishes right on the drop.
 
