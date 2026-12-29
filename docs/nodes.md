@@ -204,7 +204,7 @@ Double-click the 3D scene, or click **Arrange in 3D**, to see the room from the 
 
 What you drag are the knobs of that node. Type a formula into one, such as `sin(beat / 4) * 3`, and it moves by itself. If you then drag it, it goes on moving from there: the formula becomes `sin(beat / 4) * 3 + 1.5`. Only a knob with a cable or control stays as it is. Cameras and lights only move; what a camera looks at are its own knobs.
 
-Without a camera, the scene uses its own **Orbit**, **Tilt**, **Distance** and **Lens**. Connect a **3D camera** for more:
+Without a camera, the scene uses its own **Orbit**, **Tilt**, **Distance** and **Lens**. **Give the camera its own node** in its panel moves these into a **3D camera**, connected to the input **Main camera**, and **Merge it back** there brings them back. The camera can then have a **3D position** of its own as well. It also has more:
 
 | Setting | What it does |
 |---|---|
@@ -213,7 +213,7 @@ Without a camera, the scene uses its own **Orbit**, **Tilt**, **Distance** and *
 | **Shake** | Trembles. Try `kick * 2` |
 | **Roll**, **Lens** | Leans the camera, and zooms in |
 
-With several cameras, **Camera** in the scene picks one by its place among them: 1 is the first and 2 the second. In between it is on its way from one to the other, so `1 + smooth(floor(fract(beat / 16) * 2), 0.4)` glides between two every 8 beats. For a cut, leave out the `smooth`.
+With several cameras, **Camera** in the scene picks one by its place among them: 1 is the first and 2 the second. The one at **Main camera** always is the first. In between it is on its way from one to the other, so `1 + smooth(floor(fract(beat / 16) * 2), 0.4)` glides between two every 8 beats. For a cut, leave out the `smooth`.
 
 ### Lights and materials
 

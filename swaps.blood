@@ -1,8 +1,8 @@
 /// Trying out nodes: which ones fit into a cable, which can stand in for another, and putting them there.
 namespace livebeat
 
-/// What someone chooses a node for: to go into a cable, or in the place of one there is.
-pub enum TryAt { Between { cable: Cable }, Instead { node: u64 } }
+/// What someone chooses a node for: to go into a cable, in the place of one there is, or into an input.
+pub enum TryAt { Between { cable: Cable }, Instead { node: u64 }, Into { node: u64, input: str } }
 
 /// The list to choose from while it is open. Each try starts from `base`, so nothing is lost on the way.
 pub struct Chooser { pub goal: TryAt, pub base: Graph, pub search: str = "", pub picked: str = "" }
@@ -191,17 +191,44 @@ pub fn Graph.put_between(mut g: Graph, kinds: [Kind], cable: Cable, kind: str, x
     .Some(id)
 }
 
-/// A new node of `kind` that goes into a free input of another one, such as a material for a body.
-pub fn Graph.put_before(mut g: Graph, kinds: [Kind], node: u64, kind: str, input: str) -> Option<u64> {
+/// The nodes that give what an input takes.
+pub fn Graph.fits_into(g: Graph, kinds: [Kind], node: u64, input: str) -> Vec<str> {
+    let .Some(i) = g.at(node) else { return [] }
+    let .Some(taker) = kind_named(kinds, g.nodes[i].kind) else { return [] }
+    if input == MAIN_CAMERA { return ["3d camera"] }
+    let sort = taker.wants(input)
+    [k.name.clone() for k in kinds if k.job != .Output && k.job != .AudioIn && k.output_names().any({ o => k.gives(o) == sort }) && !k.needs_drawing()]
+}
+
+/// The few of them to try first.
+pub fn Graph.good_into(g: Graph, kinds: [Kind], node: u64, input: str) -> Vec<str> {
+    let fitting = g.fits_into(kinds, node, input)
+    let .Some(i) = g.at(node) else { return [] }
+    let .Some(taker) = kind_named(kinds, g.nodes[i].kind) else { return [] }
+    let list = match taker.wants(input) {
+        .Number => "lfo,random,sequencer,curve,midi in,osc in"
+        .Drawing => "shape,text,image,video,motion shapes,gradient,shader"
+        .Object => "3d shape,3d model,3d text,3d picture,3d light,3d camera"
+        _ => return fitting
+    }
+    [name.clone() for name in list.split(",") if fitting.contains(name) && !(taker.job == .Deform && name is "3d light" | "3d camera" | "3d picture")]
+}
+
+/// A new node of `kind` that goes into a free input of another one, near a place on the canvas.
+pub fn Graph.put_before(mut g: Graph, kinds: [Kind], node: u64, kind: str, input: str, x: f32, y: f32, group: u64) -> Option<u64> {
     let (.Some(i), .Some(new)) = (g.at(node), kind_named(kinds, kind)) else { return .None }
-    let n = g.nodes[i].clone()
+    let .Some(taker) = kind_named(kinds, g.nodes[i].kind) else { return .None }
+    let sort = taker.wants(input)
+    let .Some(o) = new.output_names().find_index { o => new.gives(o) == sort } else { return .None }
     if g.cable_into(node, input) is .Some(_) { return .None }
-    let (x, y) = g.room_beside(kinds, n, new)
-    let id = g.add(kind, x, y)
+    let scene = g.nodes[i].scene
+    let place = Node { id: 0, kind: "", x: x + 190.0, y, scene, group }
+    let at = g.room_beside(kinds, place, new)
+    let id = g.add(kind, at.0, at.1)
     let last = g.nodes.len() - 1
-    g.nodes[last].scene = n.scene
-    g.nodes[last].group = n.group
-    g.connect(kinds, Cable { from: id, output: new.output_names()[0].clone(), to: node, input: input.clone() }) catch { GraphError { .. } => { return .None } }
+    g.nodes[last].scene = scene
+    g.nodes[last].group = group
+    g.connect(kinds, Cable { from: id, output: new.output_names()[o].clone(), to: node, input: input.clone() }) catch { GraphError { .. } => { g.remove(id); return .None } }
     .Some(id)
 }
 
@@ -225,6 +252,56 @@ priv fn Desk.gap_in(mut d: Desk, cable: Cable) -> Option<(f32, f32)> {
 pub fn Desk.inject(mut d: Desk, cable: Cable, kind: str) -> Option<u64> {
     let .Some((x, y)) = d.gap_in(cable) else { return .None }
     d.graph.put_between(d.kinds, cable, kind, x, y, d.inside)
+}
+
+/// Puts a node in front of an input, to the left of its dot.
+pub fn Desk.add_into(mut d: Desk, node: u64, input: str, kind: str) -> Option<u64> {
+    let (x, y) = d.dot(node, input, true) ?? (d.pan_x + 400.0, d.pan_y + 40.0)
+    d.graph.put_before(d.kinds, node, kind, input, (x - d.pan_x) / d.zoom - 190.0, (y - d.pan_y) / d.zoom - HEADER - ROW * 0.5, d.inside)
+}
+
+// ── Dragged on the canvas ──
+
+/// The cable a node or group dragged on the canvas would go into, if it is let go at a point. Only one that is not part
+/// of a chain yet goes into another, so arranging nodes never changes how they are connected.
+pub fn Desk.cable_for_held(d: Desk, x: f32, y: f32) -> Option<Cable> {
+    if d.selected.len() != 1 { return .None }
+    let id = d.selected[0]
+    let .Some(cable) = d.cable_near(x, y, 14.0) else { return .None }
+    let sort = d.carries(cable)
+    if d.graph.group_at(id) is .Some(q) {
+        if sort != .Drawing || d.graph.group_of(cable.from) == id || d.graph.group_of(cable.to) == id { return .None }
+        let g = d.graph.groups[q].clone()
+        let (into, out) = (g.inputs.find_index { p => d.graph.at(p.node) is .Some(i) && d.takes_sort(i, p.name) == .Drawing }, g.outputs.find_index { p => d.graph.at(p.node) is .Some(i) && d.gives_sort(i, p.name) == .Drawing })
+        let (.Some(a), .Some(b)) = (into, out) else { return .None }
+        if d.graph.cable_into(g.inputs[a].node, g.inputs[a].name) is .Some(_) || d.graph.cables.any({ c => c.from == g.outputs[b].node && c.output == g.outputs[b].name && d.graph.group_of(c.to) != id }) { return .None }
+        return .Some(cable.clone())
+    }
+    let .Some(i) = d.graph.at(id) else { return .None }
+    if cable.from == id || cable.to == id || !d.graph.fits_between(d.kinds, cable).contains(d.graph.nodes[i].kind) { return .None }
+    let .Some(k) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return .None }
+    let .Some(input) = k.way_in(sort) else { return .None }
+    if d.is_fed(id, input) || d.graph.cables.any({ c => c.from == id && k.gives(c.output) == sort }) || d.graph.leads(cable.to, id) || d.graph.leads(id, cable.from) { return .None }
+    .Some(cable.clone())
+}
+
+/// Puts the selected node or group into a cable.
+pub fn Desk.insert_held(mut d: Desk, cable: Cable) {
+    let id = d.selected[0]
+    let sort = d.carries(cable)
+    let .Some((x, y)) = d.gap_in(cable) else { return }
+    if d.graph.group_at(id) is .Some(q) {
+        d.graph.groups[q].x = x
+        d.graph.groups[q].y = y
+        d.wire_group(cable, q)
+    } else if d.graph.at(id) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) && k.way_in(sort) is .Some(input) && d.graph.cables.find_index({ o => o == cable }) is .Some(c) {
+        d.graph.nodes[i].x = x
+        d.graph.nodes[i].y = y
+        for o in k.output_names() { if k.gives(o) == sort { d.graph.cables[c] = Cable { from: id, output: o.clone(), to: cable.to, input: cable.input.clone() }; break } }
+        d.graph.connect(d.kinds, Cable { from: cable.from, output: cable.output.clone(), to: id, input }) catch { GraphError { .. } => () }
+    }
+    // One step with moving it there.
+    d.changed("move")
 }
 
 // ── Dragged from the list ──
@@ -307,6 +384,7 @@ pub fn Desk.choices(d: Desk) -> Vec<(str, str)> {
     let .Some(c) = d.chooser else { return [] }
     // Those most like what is asked for come before the others.
     let near: Vec<str> = ["Effects", "Arrange"]
+    if c.goal is .Into { .. } { near = ["Numbers", "Draw", "Media"] }
     if c.goal is .Instead { node } && c.base.at(node) is .Some(i) && kind_named(d.kinds, c.base.nodes[i].kind) is .Some(k) { near = [k.group.clone()] }
     let (names, first, heading): (Vec<str>, u64, str) = match c.goal {
         .Between { cable } => {
@@ -320,6 +398,12 @@ pub fn Desk.choices(d: Desk) -> Vec<(str, str)> {
             let old = if c.base.at(node) is .Some(i) { c.base.nodes[i].kind.clone() } else { "" }
             let count = count_alike(d.kinds, old, all)
             (move all, count, "Similar")
+        }
+        .Into { node, input } => {
+            let good = c.base.good_into(d.kinds, node, input)
+            let count = good.len()
+            for name in c.base.fits_into(d.kinds, node, input) { if !good.contains(name) { good.push(name.clone()) } }
+            (move good, count, "Goes well here")
         }
     }
     let found: Vec<(str, str)> = []
@@ -344,9 +428,10 @@ pub fn Desk.choose(mut d: Desk, kind: str) {
     let made: Option<u64> = if kind.is_empty() { .None } else { match goal {
         .Between { cable } => d.inject(cable, kind)
         .Instead { node } => if d.graph.replace(d.kinds, node, kind) { .Some(node) } else { .None }
+        .Into { node, input } => d.add_into(node, input, kind)
     } }
     d.draft = .None
-    d.select(match made { .Some(id) => [id], .None => match goal { .Instead { node } => [node], .Between { .. } => [] } })
+    d.select(match made { .Some(id) => [id], .None => match goal { .Instead { node } => [node], .Between { .. } => [], .Into { node, .. } => [node] } })
     if d.chooser is .Some(now) { d.chooser = .Some(Chooser { goal, base: now.base.clone(), search: now.search.clone(), picked: kind.clone() }) }
     d.join_steps(again)
     d.changed("choosing")

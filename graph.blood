@@ -176,13 +176,16 @@ pub fn Graph.inputs_of(g: Graph, kind: Kind, id: u64) -> Vec<str> {
     if !kind.grows { return kind.drawings.clone() }
     let last: u64 = 1
     for c in g.cables { if c.to == id && place_of_input(c.input) is .Some(place) { last = std.num.max<u64>(last, place) } }
-    ["${i + 1}" for i in 0..std.num.min<u64>(last + 1, MOST_INPUTS)]
+    let all = ["${i + 1}" for i in 0..std.num.min<u64>(last + 1, MOST_INPUTS)]
+    // The camera of a 3D scene comes after its things, whose numbers stay.
+    if kind.gathers { for name in kind.drawings { all.push(name.clone()) } }
+    all
 }
 
 /// The first input behind all in use of a node that grows, if there is one left.
 pub fn Graph.free_input(g: Graph, kind: Kind, id: u64) -> Option<str> {
     if !kind.grows { return .None }
-    let all = g.inputs_of(kind, id)
+    let all = [name.clone() for name in g.inputs_of(kind, id) if place_of_input(name) is .Some(_)]
     for back in 0..all.len() {
         if g.cable_into(id, all[all.len() - 1 - back]) is .None { continue }
         return if back > 0 { .Some(all[all.len() - back].clone()) } else { .None }
@@ -399,6 +402,8 @@ pub fn Graph.hand_over(mut g: Graph, kinds: [Kind], id: u64, kind: str, input: s
     }
     // Those behind it go along to a 3D transform.
     if kind == PLACE_NODE { for c in 0..g.cables.len() { if g.cables[c].to == id && TRIOS.any({ t => t == g.cables[c].input }) { g.cables[c].to = made } } }
+    // 0 would be the one that just left.
+    if input == MAIN_CAMERA { g.nodes[i].knobs.retain { k => k.name != "camera" || k.value != "0" } }
     g.nodes[i].knobs.retain { k => !names.contains(k.name) }
     g.nodes[i].controls.retain { k => !names.contains(k.name) }
     g.cables.push(Cable { from: made, output: helper.output_names()[0].clone(), to: id, input: input.clone() })
@@ -417,6 +422,12 @@ pub fn Graph.take_back(mut g: Graph, kinds: [Kind], id: u64, input: str) {
     else if TRIOS.find_index({ t => t == input }) is .Some(t) {
         let own = body.trio_knobs(t)
         for q in 0u64..3 { if own.contains(TRIO_KNOBS[t][q]) { pairs.push((TRIO_KNOBS[t][q].clone(), TRIO_GIVES[t][q].clone())) } }
+    } else if input == MAIN_CAMERA {
+        // One that stands somewhere itself is nothing the scene could be.
+        if word_of(h, "moves") != "around a point" { return }
+        // Its position first, so that comes along.
+        if g.cable_into(h.id, POSITION) is .Some(_) { g.take_back(kinds, h.id, POSITION); g.take_back(kinds, id, input); return }
+        for name in CAMERA_KNOBS { pairs.push((name.clone(), name.clone())) }
     } else { return }
     let shared = g.cables.any { c => c.from == h.id && !(c.to == id && c.input == input) }
     let coming = [c.clone() for c in g.cables if c.to == h.id]
@@ -466,7 +477,7 @@ priv fn Graph.split_movements(mut g: Graph) {
 }
 
 /// Whether a cable leads, over any number of nodes, from `from` to `to`.
-priv fn Graph.leads(g: Graph, from: u64, to: u64) -> bool {
+pub fn Graph.leads(g: Graph, from: u64, to: u64) -> bool {
     let seen: Vec<u64> = [from]
     let next: u64 = 0
     while next < seen.len() {
@@ -504,6 +515,7 @@ pub fn Graph.connect(mut g: Graph, kinds: [Kind], cable: Cable) fails { GraphErr
     if !giver.output_names().contains(cable.output) { fail GraphError { message: "${giver.name} has no output called ${cable.output}" } }
     let (gives, wants) = (giver.gives(cable.output), taker.wants(cable.input))
     if gives != wants { fail GraphError { message: "${cable.input} takes ${wants.called()}, not ${gives.called()}" } }
+    if cable.input == MAIN_CAMERA && giver.job != .Eye { fail GraphError { message: "that input takes a 3D camera" } }
     if g.leads(cable.to, cable.from) { fail GraphError { message: "that would make a loop" } }
 
     g.cables.retain { c => c.to != cable.to || c.input != cable.input }

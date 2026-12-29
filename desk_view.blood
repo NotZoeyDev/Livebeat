@@ -582,7 +582,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             let there = d.graph.hero_scenes(n)
             note(mut v, "there", if there.is_empty() { "No other scene has a hero of this name yet" } else { "Flies to and from ${std.text.join(there, ", ")}" }, if there.is_empty() { t.muted } else { cyan() })
         }
-        if kind.job is .Placed | .Position | .Stretch | .Rotation && d.graph.cables.any({ c => c.from == n.id }) {
+        if kind.job is .Placed | .Position | .Stretch | .Rotation && d.graph.cables.any({ c => c.from == n.id }) || kind.job == .Eye && word_of(n, "moves") == "around a point" && d.graph.cables.any({ c => c.from == n.id && c.input == MAIN_CAMERA }) {
             ui.kit.button(mut v, "merge", "Merge it back", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .MergeHelper { node: n.id })
         }
         if kind.job == .Movement { draw_clips(d, n, mut v) }
@@ -591,6 +591,8 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         if kind.job == .Space {
             let open = d.open_room() is .Some(_)
             violet_button(mut v, "arrange", if open { "Done" } else { "Arrange in 3D" }, open, .OpenRoom { node: n.id })
+            if d.graph.cable_into(n.id, MAIN_CAMERA) is .Some(_) { back_row(mut v, "eye", "Its 3D camera says how it is seen", n.id, MAIN_CAMERA) }
+            else if d.cameras_of(n.id) == 0 { helper_button(mut v, "eye", "Give the camera its own node", n.id, "3d camera", MAIN_CAMERA) }
         }
         if kind.grows { draw_inputs(d, n, kind, mut v) }
         // The modes of a Blend are beside its drawings.
@@ -777,6 +779,7 @@ priv fn draw_inputs(d: Desk, n: Node, kind: Kind, mut v: ui.View<Msg>) {
     let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
     let used: Vec<(str, str)> = []
     for name in d.graph.inputs_of(kind, n.id) {
+        if place_of_input(name) is .None { continue }
         if d.graph.cable_into(n.id, name) is .Some(c) { used.push((name.clone(), if d.graph.at(c.from) is .Some(i) { if kind.gathers { called_in_room(d.graph.nodes[i]) } else { label(d.graph.nodes[i].kind) } } else { "" })) }
     }
     v.col("inputs", ui.Box { gap: 4.0 }) { mut v =>

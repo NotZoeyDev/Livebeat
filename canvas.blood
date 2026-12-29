@@ -30,7 +30,23 @@ pub fn Desk.takes_sort(d: Desk, i: u64, input: str) -> Sort { if kind_named(d.ki
 pub fn Desk.gives_sort(d: Desk, i: u64, output: str) -> Sort { if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.gives(output) } else { .Drawing } }
 
 /// Whether another node does the work of a knob, so there is no use in showing it.
-pub fn Desk.hides(d: Desk, n: Node, knob: str) -> bool { d.knob_behind(n.id, knob).0 != n.id && !d.is_fed(n.id, knob) }
+pub fn Desk.hides(d: Desk, n: Node, knob: str) -> bool {
+    if d.is_fed(n.id, knob) { return false }
+    if n.kind == SPACE {
+        // Which camera only matters with several, and the scene's own one not beside a 3D camera.
+        let which = setting_in(n.knobs, "camera")
+        if knob == "camera" { return which is .None && d.cameras_of(n.id) < 2 }
+        return d.graph.cable_into(n.id, MAIN_CAMERA) is .Some(_) && which != .Some("0") && CAMERA_KNOBS.any { c => c == knob }
+    }
+    d.knob_behind(n.id, knob).0 != n.id
+}
+
+/// How many cameras a 3D scene has.
+pub fn Desk.cameras_of(d: Desk, id: u64) -> u64 {
+    let count: u64 = 0
+    for c in d.graph.cables { if c.to == id && d.graph.at(c.from) is .Some(i) && d.graph.nodes[i].kind == "3d camera" { count += 1 } }
+    count
+}
 
 /// Whether a knob is shown as one with two others. One with a cable or control stays by itself.
 pub fn Desk.in_trio(d: Desk, n: Node, k: Kind, knob: str) -> bool { k.trio_of(knob) is .Some(_) && !d.is_fed(n.id, knob) }
@@ -356,7 +372,7 @@ priv fn Desk.cables_here(d: Desk) -> Vec<(Cable, (f32, f32), (f32, f32))> {
 
 /// Both ends of every cable in sight, and its colour. The one a menu is open for or a node is held over stands out.
 priv fn Desk.cable_lines(d: Desk) -> Vec<((f32, f32), (f32, f32), ui.Color)> {
-    let asked: Option<Cable> = if d.popup is .Some(p) && p.on is .Wire { cable } { .Some(cable.clone()) } else if d.carry is .Some(c) { c.onto.clone() } else { .None }
+    let asked: Option<Cable> = if d.popup is .Some(p) && p.on is .Wire { cable } { .Some(cable.clone()) } else if d.carry is .Some(c) { c.onto.clone() } else { d.landing_on.clone() }
     [(c.1, c.2, if asked == .Some(c.0.clone()) { ui.Theme.dark().text } else { flow_color(d.carries(c.0)) }) for c in d.cables_here()]
 }
 
@@ -610,7 +626,7 @@ priv fn draw_card(d: Desk, card: Card, mut v: ui.View<Msg>) {
     let wrong = members.any { m => !d.trouble_with(m).is_empty() }
     let name = if card.is_group { d.graph.groups[card.place].name.clone() } else { label(d.graph.nodes[card.place].kind) }
     let waiting = !card.is_group && d.building.contains(d.graph.nodes[card.place].kind)
-    let edge = if wrong { red() } else if chosen { violet() } else { t.border }
+    let edge = if wrong { red() } else if chosen && d.landing_on is .Some(_) { t.text } else if chosen { violet() } else { t.border }
     let small = ui.Font.sized(11.0 * z, ui.FACE_REGULAR)
     let shown = d.showing.find_index { s => s.0 == card.id }
     v.stack_at("node", card.id, ui.Box { w: .Fill, h: .Fill }) { mut v =>

@@ -177,3 +177,62 @@ test "a reusable node goes into a cable as well" {
         assert d.graph.cable_into(4, DRAWING) is .Some(last) && d.graph.group_of(last.from) == second && d.graph.cables.any({ c => c.from == cable.from && d.graph.group_of(c.to) == second })
     }
 }
+
+test "a node moved onto a cable goes into it, unless it is connected already" {
+    let d = desk_with(["shape", "output", "glow"])
+    d.graph.nodes[1].x = 500.0
+    d.graph.connect(d.kinds, Cable { from: 1, output: DRAWING.clone(), to: 2, input: DRAWING.clone() })?
+    let cable = d.graph.cable_into(2, DRAWING) ?? Cable { from: 0, output: "", to: 0, input: "" }
+    let (a, b) = (d.dot(1, DRAWING, false) ?? (0.0, 0.0), d.dot(2, DRAWING, true) ?? (0.0, 0.0))
+    let (x, y) = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5)
+    d.select([3])
+    assert d.cable_for_held(x, y) == .Some(cable.clone()) && d.cable_for_held(x, y + 200.0) is .None
+    d.insert_held(cable)
+    assert d.graph.cable_into(2, DRAWING) is .Some(c) && c.from == 3 && d.graph.cable_into(3, DRAWING) is .Some(o) && o.from == 1
+    // Now it is part of the chain, and moving it changes nothing.
+    let (p, q) = (d.dot(1, DRAWING, false) ?? (0.0, 0.0), d.dot(3, DRAWING, true) ?? (0.0, 0.0))
+    assert d.cable_for_held((p.0 + q.0) * 0.5, (p.1 + q.1) * 0.5) is .None
+}
+
+priv fn offered_at(d: Desk, node: u64, input: str) -> Vec<str> { [i.name.clone() for i in d.popup_items(.Dot { node, input: input.clone() }, 1480.0, 840.0) if !i.name.is_empty()] }
+
+test "an input offers what goes into it" {
+    let d = desk_with(["3d scene", "3d model", "audio in"])
+    assert offered_at(d, 2, POSITION) == ["Add a 3D position"] && offered_at(d, 1, MAIN_CAMERA) == ["Add a 3D camera"]
+    let objects = offered_at(d, 1, "1")
+    assert objects.contains("Add 3D light") && objects.contains("Add 3D shape")
+    let numbers = offered_at(d, 2, "size")
+    assert numbers.contains("Follow Kick") && numbers.contains("Add LFO") && numbers.contains("Add Something Else...") && numbers.contains("Reset Value")
+    d.act(.Plug { cable: Cable { from: 3, output: "kick", to: 2, input: "size" } })
+    assert d.graph.cable_into(2, "size") is .Some(c) && c.from == 3 && offered_at(d, 2, "size").contains("Insert Something Else...")
+    // Every suggestion can be connected.
+    for (node, input) in [(1u64, "1"), (2, "size"), (2, "material"), (2, "deform"), (2, "animation"), (2, DRAWING.clone())] {
+        for name in d.graph.fits_into(d.kinds, node, input) {
+            let g = d.graph.clone()
+            g.cables.retain { c => c.to != node || c.input != input }
+            assert g.put_before(d.kinds, node, name, input, 0.0, 0.0, 0) is .Some(_)
+        }
+    }
+}
+
+test "the camera of a 3D scene moves into its own node and back" {
+    let d = desk_with(["3d scene"])
+    d.graph.set_knob(1, "orbit", .Some("0.2"))
+    d.graph.set_knob(1, "distance", .Some("9"))
+    d.graph.set_knob(1, "x", .Some("1.5"))
+    d.graph.set_knob(1, "camera", .Some("0"))
+    d.act(.GiveHelper { node: 1, kind: "3d camera", input: MAIN_CAMERA.clone() })
+    assert d.graph.cable_into(1, MAIN_CAMERA) is .Some(c) && c.from == 2
+    let scene = d.graph.nodes[0].clone()
+    assert setting_in(d.graph.nodes[1].knobs, "distance") == .Some("9") && setting_in(d.graph.nodes[1].knobs, "orbit") == .Some("0.2") && scene.knobs.is_empty()
+    assert d.hides(scene, "distance") && d.hides(scene, "camera") && !d.hides(scene, "fog")
+    // With a position of its own.
+    d.act(.GiveHelper { node: 2, kind: "3d position", input: POSITION.clone() })
+    assert setting_in(d.graph.nodes[2].knobs, "x") == .Some("1.5")
+    d.act(.TakeBack { node: 1, input: MAIN_CAMERA.clone() })
+    assert d.graph.nodes.len() == 1 && setting_in(d.graph.nodes[0].knobs, "distance") == .Some("9") && setting_in(d.graph.nodes[0].knobs, "x") == .Some("1.5")
+    // Nothing but a camera, and the numbered inputs stay free for things.
+    let shape = d.graph.add("3d shape", 0.0, 0.0)
+    try { d.graph.connect(d.kinds, Cable { from: shape, output: OBJECT.clone(), to: 1, input: MAIN_CAMERA.clone() })?; assert false } catch { GraphError { .. } => () }
+    assert kind_named(d.kinds, "3d scene") is .Some(kind) && d.graph.free_input(kind, 1) == .Some("1")
+}

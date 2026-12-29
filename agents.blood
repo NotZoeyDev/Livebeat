@@ -99,7 +99,7 @@ priv fn input_of(g: Graph, kind: Kind, id: u64, input: str) -> str fails { Graph
 }
 
 priv fn inputs_of(kind: Kind) -> Vec<str> {
-    let all: Vec<str> = if kind.grows { ["1 to $MOST_INPUTS"] } else { kind.drawings.clone() }
+    let all: Vec<str> = if kind.grows { if kind.gathers { ["1 to $MOST_INPUTS", MAIN_CAMERA.clone()] } else { ["1 to $MOST_INPUTS"] } } else { kind.drawings.clone() }
     for k in kind.knobs { all.push(k.name.clone()) }
     all
 }
@@ -394,7 +394,7 @@ pub fn Desk.describe_kinds(d: Desk) -> str {
     let out = "Formulas can read ${std.text.join([SIGNALS[i].clone() for i in 0..SOUNDS], ", ")}, the shared values of the project by name, scene_beats and scene_time, which count since the scene came, and x, which is what a cable brings (0 without one).\nEvery node but audio in and output also has the knob skip: 1 leaves it out.\n"
     for k in d.kinds {
         out = "$out\n${k.name} (${k.group}): ${k.about}\n"
-        if k.gathers { out = "$out  takes the object output of 3D nodes, 3d cameras and 3d lights: 1, 2, 3 and on, up to $MOST_INPUTS; connect without an input to use the next free one\n" }
+        if k.gathers { out = "$out  takes the object output of 3D nodes, 3d cameras and 3d lights: 1, 2, 3 and on, up to $MOST_INPUTS; connect without an input to use the next free one. Its input $MAIN_CAMERA takes one 3d camera, which counts as the first\n" }
         else if k.grows { out = "$out  takes drawings: 1, 2, 3 and on, up to $MOST_INPUTS; connect without an input to use the next free one\n" }
         else if !k.drawings.is_empty() { out = "$out  takes drawings: ${std.text.join(k.drawings, ", ")}\n" }
         if k.job != .Output { out = "$out  gives: ${if k.job == .Eye { "camera, for a 3d scene" } else if k.job == .Lamp { "light, for a 3d scene" } else if k.job == .Movement { "animation, for the animation of a 3d model" } else if k.job == .Stretch { "stretch, for the stretch of a 3d thing or transform" } else if k.job == .Rotation { "rotation, for the rotation of a 3d thing or transform" } else if k.job == .Position { "position, for the position of anything in 3d" } else if k.job == .Placed { "transform, for the transform of a 3d shape, model, text or picture" } else if k.job == .Deform { "deform, for the deform input of 3d shapes, models, texts and pictures" } else if k.job == .Material { "material, for the material input of 3d shapes and models" } else if k.job is .Solid | .Model | .Letters | .Board { "drawing, the picture by itself, and object, for a 3d scene" } else if k.draws() { "a drawing" } else { "numbers ${std.text.join(k.numbers, ", ")}" }}\n" }

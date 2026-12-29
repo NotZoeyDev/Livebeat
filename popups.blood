@@ -82,7 +82,7 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             if alone && !group { all.push(PopupItem { name: "Copy Values", keys: "Ctrl+Shift+C", msg: .Some(.CopyValues { trio: .None }) }) }
             all.push(PopupItem { name: "Paste Values", keys: "Ctrl+Shift+V", msg: if d.can_paste_values(.None) { .Some(.PasteValues { trio: .None }) } else { .None } })
             all.push(PopupItem { name: "Reset Values", keys: "", msg: if d.picked().any({ p => d.graph.at(p) is .Some(i) && d.graph.nodes[i].knobs.any { k => k.name != SKIP && !d.is_fed(p, k.name) } }) { .Some(.ResetValues) } else { .None } })
-            if alone && kind is .Some(k) && d.kinds[k].job is .Placed | .Position | .Stretch | .Rotation && d.graph.cables.any({ c => c.from == id }) { all.push(PopupItem { name: "Merge It Back", keys: "", msg: .Some(.MergeHelper { node: id }) }) }
+            if alone && kind is .Some(k) && (d.kinds[k].job is .Placed | .Position | .Stretch | .Rotation && d.graph.cables.any({ c => c.from == id }) || d.kinds[k].job == .Eye && d.graph.cables.any({ c => c.from == id && c.input == MAIN_CAMERA }) && d.graph.at(id) is .Some(e) && word_of(d.graph.nodes[e], "moves") == "around a point") { all.push(PopupItem { name: "Merge It Back", keys: "", msg: .Some(.MergeHelper { node: id }) }) }
             all.push(line.clone())
             if d.picked().any({ p => d.graph.at(p) is .Some(i) && d.can_skip(i) }) { all.push(PopupItem { name: if d.picked().all({ p => d.is_set_skipped(p) }) { "Take In Again" } else { "Skip" }, keys: "Ctrl+B", msg: .Some(.Skip) }) }
             if d.can_shrink(true, false) { all.push(PopupItem { name: "Minimize", keys: "Ctrl+E", msg: .Some(.Shrink { on: true, all: false }) }) }
@@ -131,13 +131,18 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             all.push(PopupItem { name: "Unplug", keys: "", msg: .Some(.Unplug { input: cable.input.clone(), node: cable.to }) })
         }
         .Dot { node, input } => {
-            if d.graph.cable_into(node, input) is .Some(c) { all.push(PopupItem { name: "Go to ${if d.graph.at(c.from) is .Some(i) { label(d.graph.nodes[i].kind) } else { "It" }}", keys: "", msg: .Some(.PickNode { id: c.from }) }) }
             let is_knob = if d.graph.at(node) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.knob_at(input) is .Some(_) } else { false }
-            if is_knob { for i in d.popup_items(.Value { node, knob: input.clone() }, w, h) { all.push(PopupItem { name: i.name.clone(), keys: "", msg: i.msg.clone() }) } }
-            else { all.push(PopupItem { name: "Unplug", keys: "", msg: if d.is_fed(node, input) { .Some(.Unplug { input: input.clone(), node }) } else { .None } }) }
+            // With a cable it is the menu of that, and of the value besides.
+            if d.graph.cable_into(node, input) is .Some(c) { all = d.popup_items(.Wire { cable: c.clone() }, w, h) }
+            else if control_named(d, node, input) is .None { all = d.items_into(node, input) }
+            if !is_knob { return all }
+            if !all.is_empty() { all.push(line.clone()) }
+            for i in d.popup_items(.Value { node, knob: input.clone() }, w, h) { if !(i.name == "Unplug" && d.graph.cable_into(node, input) is .Some(_)) { all.push(PopupItem { name: i.name.clone(), keys: "", msg: i.msg.clone() }) } }
+            // No line without anything after it.
+            if all.len() > 0 && all[all.len() - 1].name.is_empty() { let _ = all.pop() catch { std.NotFound { .. } => line.clone() } }
         }
         .Listed { node, input } => {
-            let used = if d.graph.at(node) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { [name.clone() for name in d.graph.inputs_of(k, node) if d.graph.cable_into(node, name) is .Some(_)] } else { [] }
+            let used = if d.graph.at(node) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { [name.clone() for name in d.graph.inputs_of(k, node) if place_of_input(name) is .Some(_) && d.graph.cable_into(node, name) is .Some(_)] } else { [] }
             let .Some(at) = used.find_index { u => u == input } else { return all }
             if d.graph.cable_into(node, input) is .Some(c) { all.push(PopupItem { name: "Go to ${if d.graph.at(c.from) is .Some(i) { label(d.graph.nodes[i].kind) } else { "It" }}", keys: "", msg: .Some(.PickNode { id: c.from }) }) }
             all.push(line)
@@ -207,6 +212,34 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             all.push(PopupItem { name: "Delete from the List...", keys: "", msg: .Some(.ForgetNamed { name: name.clone() }) })
         }
     }
+    all
+}
+
+priv fn control_named(d: Desk, node: u64, knob: str) -> Option<str> { if d.graph.at(node) is .Some(i) { control_of(d.graph.nodes[i], knob) } else { .None } }
+
+/// What can go into an input nothing is connected to.
+priv fn Desk.items_into(d: Desk, node: u64, input: str) -> Vec<PopupItem> {
+    let all: Vec<PopupItem> = []
+    let .Some(i) = d.graph.at(node) else { return all }
+    let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return all }
+    // These take over what the node has now.
+    let helper: Option<str> = if input == TRANSFORM { .Some(PLACE_NODE.clone()) } else if input == MAIN_CAMERA { .Some("3d camera") } else if TRIOS.find_index({ t => t == input }) is .Some(t) { .Some(TRIO_NODES[t].clone()) } else { .None }
+    if helper is .Some(name) {
+        all.push(PopupItem { name: "Add a ${label(name)}", keys: "", msg: .Some(.GiveHelper { node, kind: name.clone(), input: input.clone() }) })
+        return all
+    }
+    let sort = kind.wants(input)
+    if sort == .Number {
+        // The sound that is there already, by what suits the knob.
+        let ear = d.graph.nodes.find_index { n => n.kind == AUDIO_IN && n.scene == d.graph.nodes[i].scene }
+        if ear is .Some(e) {
+            let heard: Vec<str> = if input.contains("trigger") { ["kick", "snare", "hat", "drop"] } else { ["volume", "lows", "kick", "beat"] }
+            for name in heard { all.push(PopupItem { name: "Follow ${label(name)}", keys: "", msg: .Some(.Plug { cable: Cable { from: d.graph.nodes[e].id, output: name.clone(), to: node, input: input.clone() } }) }) }
+        }
+    }
+    let (good, fitting) = (d.graph.good_into(d.kinds, node, input), d.graph.fits_into(d.kinds, node, input))
+    for name in good { all.push(PopupItem { name: "Add ${label(name)}", keys: "", msg: .Some(.AddBefore { node, kind: name.clone(), input: input.clone() }) }) }
+    if fitting.len() > good.len() { all.push(PopupItem { name: "Add Something Else...", keys: "", msg: .Some(.Choose { goal: .Into { node, input: input.clone() } }) }) }
     all
 }
 
@@ -294,7 +327,7 @@ priv fn draw_chooser(d: Desk, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let was = if c.goal is .Instead { node } && c.base.at(node) is .Some(i) { label(c.base.nodes[i].kind) } else { "" }
     v.row("head", ui.Box { align: .Center, style: v.style(ui.Style { pad: ui.Insets { left: 7.0, top: 3.0, right: 2.0, bottom: 0.0 } }) }) { mut v =>
-        note(mut v, "title", if was.is_empty() { "Insert into the cable" } else { "Replace $was" }, t.muted)
+        note(mut v, "title", if c.goal is .Into { input, .. } { "Add for ${label(input)}" } else if was.is_empty() { "Insert into the cable" } else { "Replace $was" }, t.muted)
         v.space()
         if !c.picked.is_empty() { ui.kit.button(mut v, "back", if was.is_empty() { "Take out" } else { "As it was" }, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .TryKind { kind: "" }) }
         ui.kit.button(mut v, "done", "Done", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ClosePopup)

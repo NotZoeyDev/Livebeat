@@ -242,6 +242,10 @@ Turn on **Cue** next to the scenes. Now a scene you click opens only for you. Th
 
 **Right-click a cable** to put a node into it. The menu has what goes well there: for a kick an **Envelope**, for words **Animate** or **Draw on**, for a finished picture **Trails** or **Colour**. **Insert Something Else** has everything that fits. The nodes after it move aside. You can also **drag a node from the list** onto a cable; the cable lights up when it fits. Let go anywhere else on the canvas, and it lands right there.
 
+**Right-click the dot of an input** for what suits it: for a number **Follow Kick** or an **LFO**, for **Position** its **3D position**, for a 3D scene shapes, lights and cameras. **Add Something Else...** lists all that fit.
+
+**Drag a node on the canvas** onto a cable to put it in there. This only happens with nodes that are not connected to a chain yet, so arranging nodes never changes how they are connected.
+
 **Right-click a node** and take **Replace With** to see what another one does in its place. Cables, controls and all knobs both have stay as they are.
 
 Both lists stay open while you try, so click one after the other, or type to search. Each try starts from what you had, **As it was** goes back to that, and **Done** or a click beside the list keeps what you see. Undo takes back all of it at once.

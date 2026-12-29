@@ -21,6 +21,9 @@ pub const TRIO_NODES: [str; 4] = ["3d position", "3d stretch", "3d rotation", "3
 pub const TRIO_KNOBS: [[str; 3]; 4] = [["x", "y", "z"], ["width", "height", "depth"], ["spin", "tumble", "lean"], ["to x", "to y", "to z"]]
 /// What the node calls them.
 pub const TRIO_GIVES: [[str; 3]; 4] = [["x", "y", "z"], ["width", "height", "depth"], ["spin", "tumble", "lean"], ["x", "y", "z"]]
+/// The first camera of a 3D scene, and the knobs of the scene that it takes over.
+pub const MAIN_CAMERA: str = "main camera"
+pub const CAMERA_KNOBS: [str; 7] = ["orbit", "tilt", "distance", "x", "y", "z", "lens"]
 /// Where a light shines to, which takes a 3D position as well.
 pub const TARGET: str = "target"
 /// How a movement goes on.

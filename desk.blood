@@ -189,6 +189,7 @@ pub enum Msg {
     /// Puts a node into a cable, or in front of one.
     Inject { cable: Cable, kind: str }
     AddBefore { node: u64, kind: str, input: str }
+    Plug { cable: Cable }
     /// Drags a node out of the list: where in the window and on the canvas, and whether it is over that.
     CarryKind { name: str, saved: bool, left: f32, top: f32, x: f32, y: f32, over: bool }
     DropKind
@@ -397,6 +398,8 @@ pub struct Desk {
     pub popup: Option<Popup> = .None
     pub chooser: Option<Chooser> = .None
     pub carry: Option<Carry> = .None
+    /// The cable the node being moved would go into.
+    pub landing_on: Option<Cable> = .None
     pub plain: Vec<ui.Id> = []
     /// Where on the canvas the right button went down, as long as that can still be a click.
     pub right_at: Option<(f32, f32, f32, f32)> = .None
@@ -1059,7 +1062,8 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         .DropKind => d.put_carried()
         .LeaveKind => d.carry = .None
         .Inject { cable, kind } => { if d.inject(cable, kind) is .Some(id) { d.select([id]); d.changed("") } }
-        .AddBefore { node, kind, input } => { if d.graph.put_before(d.kinds, node, kind, input) is .Some(id) { d.select([id]); d.changed("") } }
+        .AddBefore { node, kind, input } => { if d.add_into(node, input, kind) is .Some(id) { d.select([id]); d.changed("") } }
+        .Plug { cable } => { d.graph.connect(d.kinds, cable) catch { GraphError { message } => { d.notice = "Not connected: $message"; return } }; d.draft = .None; d.changed("") }
         .Choose { goal } => {
             let .Some(p) = popup else { return }
             d.chooser = .Some(Chooser { goal, base: d.graph.clone() })
@@ -1218,7 +1222,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.release(x, y)
             d.opened = 0
         }
-        .LetGo => { d.grab = .Nothing; d.opened = 0; d.right_at = .None }
+        .LetGo => { d.grab = .Nothing; d.landing_on = .None; d.opened = 0; d.right_at = .None }
         .Scroll { dx, dy } => { d.pan_x -= dx; d.pan_y -= dy }
         .Zoom { by, x, y } => d.zoom_by(by, x, y)
         .Fit { w, h } => d.fit(w, h)
@@ -2100,6 +2104,7 @@ priv fn Desk.drag(mut d: Desk, x: f32, y: f32) {
             d.edited = .Some("move")
             d.errands.save = true
             d.grab = .Nodes { id, x, y, moved: true, more }
+            d.landing_on = d.cable_for_held(x, y)
         }
         .Box { x0, y0, x: _, y: _, had } => {
             let ids = had.clone()
@@ -2117,6 +2122,9 @@ priv fn Desk.release(mut d: Desk, x: f32, y: f32) {
     std.mem.swap(mut grab, mut d.grab)
     // A plain click on one of several selected nodes picks just that one.
     if grab is .Nodes { id, moved: false, more: false, .. } { return d.select([id]) }
+    let onto: Option<Cable> = .None
+    std.mem.swap(mut onto, mut d.landing_on)
+    if grab is .Nodes { moved: true, .. } && onto is .Some(cable) { return d.insert_held(cable) }
     let wanted: Option<Cable> = match (grab, d.hit(x, y)) {
         (.Loose { from, output, .. }, .Input { id, name }) => .Some(Cable { from, output: output.clone(), to: id, input: name })
         // Anywhere on an input's row will do.

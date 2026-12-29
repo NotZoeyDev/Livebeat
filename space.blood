@@ -169,8 +169,10 @@ priv fn room_view(s: Player, i: u64, time: f32) -> Sight {
     let from = std.f32.floor(place).to_u64()
     let (a, b) = (own, own)
     let at: u64 = 0
-    for d in s.steps[i].drawings {
-        let .Some(j) = d else { continue }
+    let all = s.steps[i].drawings.len()
+    for n in 0..all {
+        // Its main camera is the last input and the first camera.
+        let .Some(j) = s.steps[i].drawings[(n + all - 1) % all] else { continue }
         if s.steps[j].job != .Eye || s.steps[j].skipped { continue }
         at += 1
         if at == from { a = camera_view(s, i, j, time) }
@@ -321,7 +323,7 @@ pub fn Player.room_of(s: Player, id: u64, time: f32) -> Option<(Sight, Vec<Thing
         let k = s.steps[j].values.view_of()
         if s.steps[j].job == .Eye {
             let at = camera_view(s, i, j, time).eye()
-            all.push(Thing { id: s.steps[j].id, input: d + 1, x: at.0, y: at.1, z: at.2, reach: 0.3, being: .Eye })
+            all.push(Thing { id: s.steps[j].id, input: if d + 1 == s.steps[i].drawings.len() { 0 } else { d + 1 }, x: at.0, y: at.1, z: at.2, reach: 0.3, being: .Eye })
         } else if s.steps[j].job == .Lamp {
             all.push(Thing { id: s.steps[j].id, input: d + 1, x: k[0], y: k[1], z: k[2], reach: 0.3, being: .Lamp, to: if s.steps[j].picks[0] == 1 { .None } else { .Some((k[3], k[4], k[5])) } })
             if s.steps[j].picks[0] != 1 { all.push(Thing { id: s.steps[j].id, input: d + 1, x: k[3], y: k[4], z: k[5], reach: 0.2, being: .Aim }) }
