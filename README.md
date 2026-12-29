@@ -38,13 +38,7 @@ Get it from the **[latest release](https://github.com/NotZoeyDev/Livebeat/releas
 
 The Mac version needs Apple silicon and macOS 15 or newer.
 
-The app is not signed, so your computer will ask the first time. On Windows, click More info, then Run anyway. On a Mac, try to open it once, then click Open Anyway in System Settings under Privacy & Security.
-
 To hear what your Mac plays, Livebeat needs BlackHole, a free virtual cable. [Setting up a Mac](docs/guide.md#setting-up-a-mac) shows how.
-
-Your projects and settings stay when you update or uninstall. On Windows they are in the same folder as the app, on a Mac in `~/Library/Application Support/Livebeat`.
-
-Videos play in the formats your system knows, and 3D models are OBJ, STL or PLY files. A Mac also plays ProRes and reads USDZ and Alembic models.
 
 Put on a song, add a few blocks, and change things until it looks good.
 
