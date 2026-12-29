@@ -3,8 +3,10 @@
 namespace livebeat
 
 priv const EXAMPLES: str = "examples"
+/// From the first thing to learn to all of it together, the order of the menu and of the table in `docs/guide.md`.
+pub const LESSONS: [str; 8] = ["First steps", "Dancing words", "Shapes in motion", "3D and tunnels", "Light and particles", "Picture effects", "Moving by numbers", "A whole show"]
 
-/// Their names, for the Examples menu.
+/// Their names in the order of [[LESSONS]], for the Examples menu. Any others follow by name.
 pub fn example_names() -> Vec<str> needs { std.sys.Fs } {
     let names: Vec<str> = []
     if !(std.sys.Fs.exists(EXAMPLES) ?? false) { return names }
@@ -12,7 +14,10 @@ pub fn example_names() -> Vec<str> needs { std.sys.Fs } {
         if !entry.hidden && entry.name.ends_with(".json") { names.push(entry.name[0..entry.name.len() - 5].clone()) }
     }
     names.sort()
-    names
+    let ordered: Vec<str> = []
+    for i in 0..LESSONS.len { if (names.any { n => n == LESSONS[i] }) { ordered.push(LESSONS[i].clone()) } }
+    for name in names { if (!LESSONS.any { l => l == name }) { ordered.push(name.clone()) } }
+    ordered
 }
 
 /// Goes on in a copy of an example.

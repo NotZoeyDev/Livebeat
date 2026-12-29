@@ -41,6 +41,14 @@ test "an example opens as a copy, the same one until it was changed, and never o
     }
 }
 
+test "the examples go from the first steps to a whole show, and others follow" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("examples")?
+        for name in ["A whole show", "Another", "3D and tunnels", "First steps"] { std.sys.write_text("examples/$name.json", "{}")? }
+        assert example_names() == ["First steps", "3D and tunnels", "A whole show", "Another"]
+    }
+}
+
 /// Everything in an example has to mean something to this version, or it would open with red nodes.
 priv fn faults(g: Graph, kinds: [Kind]) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let all: Vec<str> = []
@@ -68,7 +76,9 @@ priv fn faults(g: Graph, kinds: [Kind]) -> Vec<str> needs { std.sys.Fs } fails {
 test "the examples that come with the app fit this version" {
     provide { std.sys.SystemFs } {
         let names = example_names()
-        assert !names.is_empty()
+        // Each has its place in the menu, and none is missing.
+        assert names.len() == LESSONS.len
+        for i in 0..LESSONS.len { assert names[i] == LESSONS[i] }
         let found: Vec<str> = []
         for name in names { for f in faults(Graph.load("examples/$name.json")?, built_in_kinds())? { found.push("$name: $f") } }
         assert found == []
