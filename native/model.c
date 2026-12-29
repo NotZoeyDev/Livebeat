@@ -1124,6 +1124,12 @@ Model *model_read(const char *path, const char *moves, uint32_t most) {
             add_moves(k, moves);
             if (k->failed) viz_fail("not enough memory for the movements");
         }
+        for (uint32_t i = 0; ok && i < k->model->clip_count; i++) {
+            ModelClip *clip = &k->model->clips[i];
+            const size_t each = (size_t)k->bone_count * sizeof(Place) / sizeof(float);
+            clip->still = true;
+            for (size_t n = each; clip->still && n < each * clip->frames; n++) clip->still = fabsf(clip->bones[n] - clip->bones[n % each]) < 0.0005f;
+        }
         ok = ok && !k->too_many && !k->failed && finish(k, name);
     }
     free(data);
@@ -1199,7 +1205,7 @@ uint64_t model_about(const Model *m, uint8_t *out, size_t cap) {
         char name[64];
         snprintf(name, sizeof name, "%s", m->clips[i].name);
         for (char *c = name; *c; c++) if (*c == '\t' || *c == '\n') *c = ' ';
-        used += (size_t)snprintf(text + used, sizeof text - used, "clip\t%s\t%.4f\n", name, (double)m->clips[i].seconds);
+        used += (size_t)snprintf(text + used, sizeof text - used, "clip\t%s\t%.4f%s\n", name, (double)m->clips[i].seconds, m->clips[i].still ? "\tstill" : "");
     }
     for (uint32_t i = 0; m && i < m->material_count && used < sizeof text - 100; i++) used += (size_t)snprintf(text + used, sizeof text - used, "material\t%s\n", m->materials[i]);
     for (const char *line = m ? m->notes : ""; *line && used < sizeof text - 220;) {

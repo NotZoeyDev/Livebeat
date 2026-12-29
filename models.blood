@@ -4,11 +4,16 @@ namespace livebeat
 pub const MODEL_NODE: str = "3d model"
 /// Where a 3D model has its colours from.
 pub const COLOURS_FROM: [str; 2] = ["its own", "the knobs"]
+/// The nodes beside a 3D thing that say how it moves and where it is, and what they go into.
+pub const MOVES_NODE: str = "3d animation"
+pub const PLACE_NODE: str = "3d transform"
+pub const ANIMATION: str = "animation"
+pub const TRANSFORM: str = "transform"
 /// How a movement goes on.
 pub const GOES_ON: [str; 2] = ["on and on", "by position"]
 
 /// One movement of a model.
-pub struct Clip { pub name: str, pub seconds: f32 }
+pub struct Clip { pub name: str, pub seconds: f32, pub still: bool = false }
 
 /// What a model has to say for itself: its movements, and what is missing.
 pub struct ModelInfo { pub clips: Vec<Clip> = [], pub notes: Vec<str> = [], pub reach: f32 = 1.35, pub materials: Vec<str> = [] }
@@ -53,7 +58,7 @@ pub fn read_info(text: str) -> ModelInfo {
     let info = ModelInfo {}
     for line in text.lines() {
         let part = line.split("\t")
-        if part.len() == 3 && part[0] == "clip" { info.clips.push(Clip { name: part[1].clone(), seconds: (std.num.parse_f64(part[2]) ?? 0.0).to_f32() }) }
+        if part.len() >= 3 && part[0] == "clip" { info.clips.push(Clip { name: part[1].clone(), seconds: (std.num.parse_f64(part[2]) ?? 0.0).to_f32(), still: part.len() == 4 && part[3] == "still" }) }
         if part.len() == 2 && part[0] == "reach" { info.reach = (std.num.parse_f64(part[1]) ?? 1.35).to_f32() }
         if part.len() == 2 && part[0] == "material" { info.materials.push(part[1].clone()) }
         if part.len() == 2 && part[0] == "note" { info.notes.push(part[1].clone()) }
@@ -78,6 +83,27 @@ priv fn standing(words: str, font: str, style: str, fine: bool) -> u64 needs { R
     let room: Vec<f32> = Vec.filled(4096 * 3, 0.0f32)
     for name in PLAIN_FONTS { if Renderer.font_outline(name, how, "A", mut room) > 0 { return Renderer.words_load(name, how, words, if fine { 1 } else { 0 }) } }
     NONE
+}
+
+/// The movement of a model without a 3D animation: the first in which anything moves.
+pub fn first_movement(clips: Vec<Clip>) -> f32 { ((clips.find_index { c => !c.still } ?? 0) + 1).to_f32() }
+
+/// The step of the 3D animation or transform of a body, unless it is skipped.
+priv fn helper_of(s: Player, i: u64, job: Job) -> Option<u64> {
+    for d in s.steps[i].drawings { if d is .Some(j) && s.steps[j].job == job && !s.steps[j].skipped { return .Some(j) } }
+    .None
+}
+
+/// Gives a body the place, size and turns of its 3D transform.
+priv fn take_transform(mut s: Player, i: u64) {
+    if !(s.steps[i].job is .Solid | .Model | .Letters | .Board) { return }
+    let .Some(j) = helper_of(s, i, .Placed) else { return }
+    let k = [0.0f32; 10]
+    for n in 0..10 { k[n] = s.steps[j].values[n] }
+    let wide = stretch_at(s.steps[i].job)
+    // The places of these knobs in `in_space`, in the order of the transform's.
+    let to = [14u64, 15, 16, 0, wide, wide + 1, wide + 2, 3, 4, 17]
+    for n in 0..10 { if n != 6 || s.steps[i].job is .Solid | .Model { s.steps[i].values[to[n]] = k[n] } }
 }
 
 /// The movement `knob` asks for, from 1, the one it is on the way to, and how far. 0 is to stand still. Both count
@@ -108,9 +134,8 @@ priv fn put_pose(mut s: Player, i: u64, music: stage.Music) -> bool {
     }
     let count = s.steps[i].clips.len()
     if s.steps[i].job != .Model || count == 0 { return false }
-    let k = [s.steps[i].values[18], s.steps[i].values[19], s.steps[i].values[20]]
+    let (k, goes) = if helper_of(s, i, .Movement) is .Some(j) { ([s.steps[j].values[0], s.steps[j].values[1], s.steps[j].values[2]], s.steps[j].picks[0] == 0) } else { ([s.steps[i].starts_with, 0.0f32, 0.0], true) }
     let (a, b, mix) = between_clips(k[0], count)
-    let goes = s.steps[i].choice == 0
     let (one, two) = (if a < 0.0 { 0.0 } else { s.steps[i].clips[a.to_u64()] }, if b < 0.0 { 0.0 } else { s.steps[i].clips[b.to_u64()] })
     add_pass(mut s, Pass { kind: .More, a, b: second_of(one, k[1], k[2], goes, music.beat, music.time), c: b, d: second_of(two, k[1], k[2], goes, music.beat, music.time), e: mix })
     true

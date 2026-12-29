@@ -168,6 +168,8 @@ It is a path for other nodes too:
 | **3D shape** | Cubes, balls, rings, pyramids, gems, cards, a floor, cylinders, cones, capsules, soft cubes, knots, stars, hearts or a landscape, one or up to 300, in a ring, ball, grid, spiral or cloud |
 | **3D model** | A model from a file: FBX, glTF, GLB, OBJ, STL or PLY, on a Mac also USDZ and Alembic. See [Models that move](#models-that-move) |
 | **3D scene** | One room for many shapes and models, which hide each other. See [3D scenes](#3d-scenes) |
+| **3D animation** | Picks the movement of a 3D model, or brings some from other files. See [Models that move](#models-that-move) |
+| **3D transform** | Says where a 3D thing is, how large and how it is turned. See [3D scenes](#3d-scenes) |
 | **3D camera** | A camera for a 3D scene, with a movement of its own |
 | **3D light** | A sun, lamp or spot for a 3D scene. See [Lights and materials](#lights-and-materials) |
 | **3D picture** | Any drawing, video or effect in 2D, standing in a 3D scene. See [Pictures in a room](#pictures-in-a-room) |
@@ -183,6 +185,8 @@ Cable a drawing into a 3D shape, 3D model or Tunnel and it goes on the faces, th
 A 3D shape or 3D model has two outputs. **Drawing** is a picture of just that one. **Object** is the thing itself, for a **3D scene**, which puts up to 64 of them into one room and takes one picture of all.
 
 **X**, **Y** and **Z** say where it is, and **Size** how large. **Width**, **Height** and **Depth** stretch it on top of that, so a cube can be a wall or a pillar. The **Depth** of a 3D text is how thick its letters are.
+
+To keep all that apart from the thing itself, click **Place it with a 3D transform**, or connect a **3D transform** to its **Transform**. Those knobs then move over and nothing looks different. Whatever moves or turns things in the room below works on the transform. One transform on several things puts them all in the same place.
 
 Double-click the 3D scene, or click **Arrange in 3D**, to see the room from the outside:
 
@@ -233,7 +237,7 @@ A **3D material** goes into the **Material** of a 3D shape or 3D model, and many
 
 FBX, glTF and GLB files bring their own colours, pictures and movements. Choose one in a **3D model**, and it looks the way it was made. Set **Colours** to **The knobs** to paint it yourself, or connect a 3D material to make it glass or a hologram.
 
-The movements in the file are listed in the panel. **Add from a file** brings in more, see [below](#movements-from-other-files). Click one, or use the knobs:
+A model makes the first movement of its file by itself. For anything else connect a **3D animation** to its **Animation**, or click **Choose its movement with a 3D animation**. Its panel lists the movements of the model. Click one, or use the knobs:
 
 | Knob | What it does |
 |---|---|
@@ -259,7 +263,7 @@ Connect a drawing to a **3D picture**, and its **Object** to a **3D scene**. It 
 
 ### Movements from other files
 
-**Add from a file** in the panel of a 3D model takes movements from another file and puts them on this model:
+**Add from a file** in the panel of a [3D animation](#models-that-move) takes movements from another file and puts them on the model:
 
 - **FBX, glTF and GLB**, also those without a body in them, such as a dance from Mixamo.
 - **.anim** from Unity: humanoid clips, as VRChat uses them, and clips that move bones by name.

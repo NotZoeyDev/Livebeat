@@ -537,7 +537,8 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             let there = d.graph.hero_scenes(n)
             note(mut v, "there", if there.is_empty() { "No other scene has a hero of this name yet" } else { "Flies to and from ${std.text.join(there, ", ")}" }, if there.is_empty() { t.muted } else { cyan() })
         }
-        if kind.job == .Model { draw_clips(d, n, mut v); draw_coats(d, n, mut v) }
+        if kind.job == .Movement { draw_clips(d, n, mut v) }
+        if kind.job == .Model { draw_model_notes(d, n, mut v); draw_coats(d, n, mut v) }
         if kind.job == .Video && d.reading.length > 0.0 { draw_film(d, n, mut v) }
         if kind.job == .Space {
             let open = d.open_room() is .Some(_)
@@ -545,8 +546,12 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         }
         if kind.grows { draw_inputs(d, n, kind, mut v) }
         // The modes of a Blend are beside its drawings.
-        for word in kind.words { if word != "modes" && !(kind.job == .Model && (word == MOVES_WORD || word == PARTS_WORD)) { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else { label(word) }, mut v) } }
-        for k in kind.knob_order() { draw_knob(d, n, kind.knobs[k], label(kind.knobs[k].name), if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v) }
+        for word in kind.words { if word != "modes" && word != MOVES_WORD && word != PARTS_WORD { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else { label(word) }, mut v) } }
+        if !kind.placed_knobs().is_empty() {
+            if d.graph.cable_into(n.id, TRANSFORM) is .Some(_) { note(mut v, "placed", "Its 3D transform says where it is, how large and how it is turned", t.muted) }
+            else { helper_button(mut v, "place", "Place it with a 3D transform", n.id, PLACE_NODE, TRANSFORM) }
+        }
+        for k in kind.knob_order() { if !d.hides(n, kind, kind.knobs[k].name) { draw_knob(d, n, kind.knobs[k], label(kind.knobs[k].name), if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v) } }
         if !kind.knobs.is_empty() { note(mut v, "osc", "OSC: /livebeat/${osc_name(n.kind)}-${n.id}/${kind.knobs[0].name}, 0 to 1", t.muted) }
         for k in 0..std.num.min<u64>(kind.numbers.len(), d.reading.numbers.len()) {
             v.row("number $k", ui.Box { align: .Center }) { mut v =>
@@ -558,16 +563,30 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
     }
 }
 
-/// The movements a model came with, to pick one, and what it is missing.
-priv fn draw_clips(d: Desk, n: Node, mut v: ui.View<Msg>) {
+priv fn helper_button(mut v: ui.View<Msg>, id: str, text: str, node: u64, kind: str, input: str) {
+    ui.kit.button(mut v, id, text, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .GiveHelper { node, kind: kind.clone(), input: input.clone() })
+}
+
+/// What a model is missing, and the way to its movements.
+priv fn draw_model_notes(d: Desk, n: Node, mut v: ui.View<Msg>) {
     let m = d.reading.model
     for i in 0..m.notes.len() { note(mut v, "note $i", m.notes[i], amber()) }
+    if d.graph.cable_into(n.id, ANIMATION) is .Some(_) { return }
+    if m.clips.len() > 1 { note(mut v, "clips", "It has ${m.clips.len()} movements; without a 3D animation it makes the first that moves", ui.Theme.dark().muted) }
+    helper_button(mut v, "move", "Choose its movement with a 3D animation", n.id, MOVES_NODE, ANIMATION)
+}
+
+/// The movements of the model behind a 3D animation, to pick one, and the files with more.
+priv fn draw_clips(d: Desk, n: Node, mut v: ui.View<Msg>) {
+    let m = d.reading.model
+    if d.graph.at(n.id) is .Some(i) && d.model_behind(i) is .None { note(mut v, "alone", "Connect it to the Animation of a 3D model to see its movements", ui.Theme.dark().muted) }
+    for i in 0..m.notes.len() { note(mut v, "note $i", m.notes[i], amber()) }
     let files = [l.clone() for l in word_of(n, MOVES_WORD).lines() if !l.is_empty()]
-    let now = d.reading.values.len() > 18 && !d.is_fed(n.id, "movement")
-    let at = if now { d.reading.values[18] } else { -1.0 }
+    let now = !d.reading.values.is_empty() && !d.is_fed(n.id, "movement")
+    let at = if now { d.reading.values[0] } else { -1.0 }
     v.col("clips", ui.Box { gap: 6.0 }) { mut v =>
         v.row("title", ui.Box { align: .Center }) { mut v =>
-            note(mut v, "name", "Its movements", ui.Theme.dark().muted)
+            note(mut v, "name", "Movements", ui.Theme.dark().muted)
             v.space()
             ui.kit.button(mut v, "add", "Add from a file...", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .PickFile { word: MOVES_WORD.clone(), node: n.id })
         }

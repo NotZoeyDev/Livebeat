@@ -151,6 +151,8 @@ pub enum Msg {
     ShowPort { node: u64, name: str, is_word: bool, on: bool }
     /// Lets the drawing of a group leave from this node in it.
     GiveOut { node: u64 }
+    /// Puts a 3D animation or transform in front of a 3D thing.
+    GiveHelper { node: u64, kind: str, input: str }
     /// Makes the selected group a reusable node, or a new version of the one it is.
     SaveGroup
     AddSaved { name: str }
@@ -565,6 +567,15 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
 priv fn Desk.uses(d: Desk, kind: str) -> bool { d.graph.nodes.any { n => n.kind == kind } }
 
 /// Reads the engine, once per window frame.
+/// The 3D model a node is, or whose movements it picks.
+pub fn Desk.model_behind(d: Desk, i: u64) -> Option<u64> {
+    let n = d.graph.nodes[i]
+    if n.kind == MODEL_NODE { return .Some(n.id) }
+    if n.kind != MOVES_NODE { return .None }
+    for c in d.graph.cables { if c.from == n.id && c.input == ANIMATION { return .Some(c.to) } }
+    .None
+}
+
 priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
     while e.outcomes.try_recv() is .Ok(outcome) { d.take_outcome(move outcome) }
     // A second without a change ends a step, unless something is still held.
@@ -611,8 +622,8 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
         .Some(i) => Reading { values: p.steps[i].values.clone(), numbers: p.steps[i].numbers.clone(), shapes: p.steps[i].drawn.count, screens: p.screens(p.steps[i].drawn), second: p.steps[i].film_now().0, length: p.steps[i].film_now().1 }
         .None => Reading {}
     } }
-    if d.selected_node() is .Some(i) && d.graph.nodes[i].kind == MODEL_NODE {
-        let place = e.player.with { mut p => p.place_of(wanted) }
+    if d.selected_node() is .Some(i) && d.model_behind(i) is .Some(model) {
+        let place = e.player.with { mut p => p.place_of(model) }
         if place is .Some(at) { d.reading.model = model_info(at) }
     }
     let peek: Option<(u64, Sight)> = if d.open_room() is .Some(_) { .Some((d.room.node, d.room.view())) } else { .None }
@@ -1071,6 +1082,12 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         }
         .GiveOut { node } => {
             d.graph.give_out(node)
+            d.changed("")
+        }
+        .GiveHelper { node, kind, input } => {
+            let .Some(id) = d.graph.hand_over(d.kinds, node, kind, input) else { return }
+            d.draft = .None
+            d.select([id])
             d.changed("")
         }
         .SaveGroup => { if d.selected_group() is .Some(_) { d.errands.keep = d.only() } }

@@ -31,15 +31,16 @@ test "what a model says is read line by line, and a new one shows its own colour
 test "a model that moves sends its pose before its material and its place, for its shadow too" {
     provide { std.sys.MemFs, Renderer } {
         let g = Graph {}
-        for kind in [MODEL_NODE, "3d scene", LAMP_NODE, "output"] { let _ = g.add(kind, 0.0, 0.0) }
+        for kind in [MODEL_NODE, "3d scene", LAMP_NODE, "output", MOVES_NODE] { let _ = g.add(kind, 0.0, 0.0) }
         let kinds = built_in_kinds()
         wire(mut g, kinds, 1, OBJECT, 2, "1")?
         wire(mut g, kinds, 3, LIGHT_OUT, 2, "2")?
         wire(mut g, kinds, 2, DRAWING, 4, "drawing")?
         g.set_word(1, "look", "solid")
-        g.set_knob(1, "movement", .Some("1.25"))
-        g.set_knob(1, "beats", .Some("4"))
-        g.set_knob(1, "position", .Some("0.5"))
+        wire(mut g, kinds, 5, ANIMATION, 1, ANIMATION)?
+        g.set_knob(5, "movement", .Some("1.25"))
+        g.set_knob(5, "beats", .Some("4"))
+        g.set_knob(5, "position", .Some("0.5"))
         let s = Player.new()
         s.set_cues(cues_of(g))
         let (steps, _) = prepare(g, kinds)
@@ -81,5 +82,75 @@ test "each part of a model takes the material someone chose for it, and what one
             if wanted == 1 { assert shown.is_empty() } else { assert shown == [9u32, 4, 2] }
             for i in 0u64..5 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
         }
+    }
+}
+
+test "a model without a 3D animation makes the first movement in which anything moves" {
+    let clips = read_info("clip\tTake 001\t1.0\tstill\nclip\tDance\t2.0\n").clips
+    assert clips[0].still && !clips[1].still && first_movement(clips) == 2.0 && first_movement([]) == 1.0
+    provide { std.sys.MemFs, Renderer } {
+        let g = Graph {}
+        for kind in [MODEL_NODE, "output", MOVES_NODE] { let _ = g.add(kind, 0.0, 0.0) }
+        let kinds = built_in_kinds()
+        wire(mut g, kinds, 1, DRAWING, 2, "drawing")?
+        wire(mut g, kinds, 3, ANIMATION, 1, ANIMATION)?
+        // One that is left out counts as not there.
+        for (skip, wanted) in [("0", 0.0f32), ("1", 1.0)] {
+            g.set_knob(3, SKIP, .Some(skip.clone()))
+            let s = Player.new()
+            s.set_cues(cues_of(g))
+            let (steps, _) = prepare(g, kinds)
+            for i in 0..steps.len() { if steps[i].job == .Model { steps[i].slot = 20; steps[i].clips = [1.0f32, 2.0]; steps[i].starts_with = 2.0 } }
+            s.adopt(move steps)
+            assert passes_like(mut s, .More).any({ p => p.a == wanted })
+        }
+    }
+}
+
+test "a 3D transform takes over the place, size and turns of a 3D thing, and looks the same at first" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        for kind in ["3d shape", MODEL_NODE, "3d text", "3d picture"] {
+            let g = Graph {}
+            for k in [kind.clone(), "3d scene", "output"] { let _ = g.add(k, 0.0, 0.0) }
+            wire(mut g, kinds, 1, OBJECT, 2, "1")?
+            wire(mut g, kinds, 2, DRAWING, 3, "drawing")?
+            let names: Vec<str> = ["x", "y", "z", "size", "width", "height", "spin", "tumble", "lean"]
+            for n in 0..names.len() { g.set_knob(1, names[n], .Some("${n + 1} / 10")) }
+            if kind != "3d picture" { g.set_knob(1, "depth", .Some("0.35")) }
+            let _ = g.take_snapshot(0, "As it was")
+            let values: Vec<Vec<f32>> = []
+            for round in 0u64..2 {
+                if round == 1 {
+                    let made = g.hand_over(kinds, 1, PLACE_NODE, TRANSFORM)
+                    assert made is .Some(id) && g.cable_into(1, TRANSFORM) is .Some(c) && c.from == id
+                    assert g.hand_over(kinds, 1, PLACE_NODE, TRANSFORM) is .None
+                    // Only the letters keep a depth.
+                    assert setting_in(g.nodes[0].knobs, "x") is .None && (setting_in(g.nodes[0].knobs, "depth") is .Some(_)) == (kind == "3d text")
+                    assert g.shows_snapshot(g.snapshots[0])
+                }
+                let s = Player.new()
+                s.set_cues(cues_of(g))
+                let (steps, _) = prepare(g, kinds)
+                s.adopt(move steps)
+                let _ = passes_of(mut s, 1.0)
+                values.push(s.steps[s.step_of(1) ?? 0].values.clone())
+                for i in 0u64..3 { strict_frame(mut s, stage.Music { beat: i.to_f32(), bpm: 120.0, time: i.to_f32() }) }
+            }
+            assert values[0].len() == values[1].len()
+            for k in 0..values[0].len() { assert (values[0][k] - values[1][k]).abs() < 0.0001 }
+        }
+    }
+}
+
+test "a project whose models had their movements themselves gets a 3D animation for each" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("old.json", "{\"next_id\": 3, \"nodes\": [{\"id\": 1, \"kind\": \"3d model\", \"x\": 0, \"y\": 0, \"knobs\": [{\"name\": \"movement\", \"value\": \"2\"}, {\"name\": \"x\", \"value\": \"3\"}], \"words\": [{\"name\": \"moves\", \"value\": \"a.fbx\"}, {\"name\": \"file\", \"value\": \"b.glb\"}]}, {\"id\": 2, \"kind\": \"3d model\", \"x\": 0, \"y\": 0}]}")?
+        let g = Graph.load("old.json")?
+        assert g.nodes.len() == 3 && g.nodes[2].kind == MOVES_NODE && setting_in(g.nodes[2].knobs, "movement") == .Some("2") && word_of(g.nodes[2], MOVES_WORD) == "a.fbx"
+        assert setting_in(g.nodes[0].knobs, "movement") is .None && setting_in(g.nodes[0].knobs, "x") == .Some("3") && setting_in(g.nodes[0].words, MOVES_WORD) is .None && word_of(g.nodes[0], "file") == "b.glb"
+        assert g.cable_into(1, ANIMATION) is .Some(c) && c.from == g.nodes[2].id && g.cable_into(2, ANIMATION) is .None
+        g.save("old.json")?
+        assert Graph.load("old.json")?.nodes.len() == 3
     }
 }

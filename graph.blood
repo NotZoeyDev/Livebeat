@@ -338,6 +338,78 @@ pub fn Graph.remove(mut g: Graph, id: u64) {
     g.nodes.retain { n => n.id != id }
 }
 
+/// About how high a node is on the canvas, with a gap below.
+priv fn rough_height(k: Kind) -> f32 { 70.0 + 18.0 * (std.num.max<u64>(k.drawings.len() + k.knobs.len(), k.numbers.len())).to_f32() }
+
+/// A free place for a node of `kind` to the left of `n`, as near as there is one.
+priv fn Graph.room_beside(g: Graph, kinds: [Kind], n: Node, kind: Kind) -> (f32, f32) {
+    let high = rough_height(kind)
+    for column in 1u64..12 {
+        for row in 0u64..13 {
+            let steps = ((row + 1) / 2).to_f32() * 60.0
+            let (x, y) = (n.x - 190.0 * column.to_f32(), n.y + (if row % 2 == 1 { steps } else { 0.0 - steps }))
+            let taken = g.nodes.any { o => o.scene == n.scene && (o.x - x).abs() < 170.0 && y < o.y + (if kind_named(kinds, o.kind) is .Some(k) { rough_height(k) } else { 100.0 }) && o.y < y + high }
+            if !taken { return (x, y) }
+        }
+    }
+    (n.x - 190.0, n.y)
+}
+
+/// Puts a new node of `kind` in front of `id`, which takes over the knobs both have, with their cables, controls and
+/// snapshots. Everything looks as before. None where there is one already.
+pub fn Graph.hand_over(mut g: Graph, kinds: [Kind], id: u64, kind: str, input: str) -> Option<u64> {
+    let .Some(i) = g.at(id) else { return .None }
+    let n = g.nodes[i].clone()
+    let (.Some(body), .Some(helper)) = (kind_named(kinds, n.kind), kind_named(kinds, kind)) else { return .None }
+    if !body.takes(input) || g.cable_into(id, input) is .Some(_) { return .None }
+    let (x, y) = g.room_beside(kinds, n, helper)
+    let made = g.add(kind, x, y)
+    let last = g.nodes.len() - 1
+    g.nodes[last].scene = n.scene
+    g.nodes[last].group = n.group
+    let names = if kind == PLACE_NODE { body.placed_knobs() } else { [k.name.clone() for k in helper.knobs if k.name != SKIP] }
+    for name in names {
+        let .Some(at) = helper.knob_at(name) else { continue }
+        let start = helper.knobs[at].start.clone()
+        // A file from before may have knobs its kind no longer has.
+        let own = if body.knob_at(name) is .Some(k) { body.knobs[k].start.clone() } else { start.clone() }
+        let now = setting_in(n.knobs, name) ?? own.clone()
+        if now != start { g.nodes[last].knobs.push(Setting { name: name.clone(), value: now }) }
+        for s in 0..g.snapshots.len() {
+            let held = g.snapshots[s].nodes.clone()
+            let .Some(h) = held.find_index { q => q.node == id } else { continue }
+            let value = setting_in(held[h].knobs, name) ?? own.clone()
+            g.snapshots[s].nodes[h].knobs.retain { q => q.name != name }
+            let place = match held.find_index({ q => q.node == made }) {
+                .Some(there) => there
+                .None => { g.snapshots[s].nodes.push(Held { node: made }); g.snapshots[s].nodes.len() - 1 }
+            }
+            if value != start { g.snapshots[s].nodes[place].knobs.push(Setting { name: name.clone(), value }) }
+        }
+        for c in n.controls { if c.name == name { g.nodes[last].controls.push(c.clone()) } }
+        for c in 0..g.cables.len() { if g.cables[c].to == id && g.cables[c].input == name { g.cables[c].to = made } }
+        for q in 0..g.groups.len() { for p in 0..g.groups[q].inputs.len() { if g.groups[q].inputs[p].node == id && g.groups[q].inputs[p].name == name { g.groups[q].inputs[p].node = made } } }
+    }
+    g.nodes[i].knobs.retain { k => !names.contains(k.name) }
+    g.nodes[i].controls.retain { k => !names.contains(k.name) }
+    g.cables.push(Cable { from: made, output: input.clone(), to: id, input: input.clone() })
+    .Some(made)
+}
+
+/// A 3D model had its movements itself at first.
+priv fn Graph.split_movements(mut g: Graph) {
+    let words: Vec<str> = ["plays", MOVES_WORD.clone()]
+    let knobs: Vec<str> = ["movement", "beats", "position"]
+    for n in g.nodes.clone() {
+        if n.kind != MODEL_NODE { continue }
+        let has = n.words.any({ w => words.contains(w.name) }) || n.knobs.any({ k => knobs.contains(k.name) }) || n.controls.any({ k => knobs.contains(k.name) }) || g.cables.any({ c => c.to == n.id && knobs.contains(c.input) })
+        if !has { continue }
+        let .Some(made) = g.hand_over(built_in_kinds(), n.id, MOVES_NODE, ANIMATION) else { continue }
+        for w in n.words { if words.contains(w.name) { g.set_word(made, w.name, w.value) } }
+        if g.at(n.id) is .Some(i) { g.nodes[i].words.retain { w => !words.contains(w.name) } }
+    }
+}
+
 /// Whether a cable leads, over any number of nodes, from `from` to `to`.
 priv fn Graph.leads(g: Graph, from: u64, to: u64) -> bool {
     let seen: Vec<u64> = [from]
@@ -589,6 +661,7 @@ pub fn Graph.load(path: str) -> Graph needs { std.sys.Fs } fails { GraphError, s
     if g.rules.len() > MOST_RULES { g.rules.truncate(MOST_RULES) }
     if g.scene_at(g.scene) is .None { g.scene = g.scenes[0].id }
     for i in 0..g.nodes.len() { if g.scene_at(g.nodes[i].scene) is .None { g.nodes[i].scene = g.scenes[0].id } }
+    g.split_movements()
     g.update_inputs()
     g.mend()
     g

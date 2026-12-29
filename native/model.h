@@ -16,7 +16,7 @@ typedef struct {
 
 typedef struct { uint8_t *pixels; uint32_t width, height; bool is_color; } ModelTexture; // rgba
 
-typedef struct { char name[64]; float seconds; uint32_t frames; float *bones; } ModelClip; // `bones` for every frame
+typedef struct { char name[64]; float seconds; uint32_t frames; float *bones; bool still; } ModelClip; // `bones` for every frame; `still` if none moves
 
 typedef struct Model {
     VizCorner *corners;

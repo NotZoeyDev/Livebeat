@@ -180,8 +180,9 @@ priv fn room_view(s: Player, i: u64, time: f32) -> Sight {
 }
 
 /// How wide, high and deep a body is besides its size, never quite flat, as its light needs a side to fall on.
+priv fn stretch_at(job: Job) -> u64 { if job == .Letters { 24 } else { 18 } }
 priv fn stretch_of(t: Step) -> (f32, f32, f32) {
-    let at: u64 = match t.job { .Model => 21, .Letters => 24, _ => 18 }
+    let at = stretch_at(t.job)
     (std.f32.max(t.values[at], 0.001), std.f32.max(t.values[at + 1], 0.001), if t.job is .Solid | .Model { std.f32.max(t.values[at + 2], 0.001) } else { 1.0 })
 }
 

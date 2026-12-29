@@ -182,7 +182,7 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
         "connect" => {
             let (a, b) = (d.meant(c.from, labels)?, d.meant(c.to, labels)?)
             let giver = d.kind_at(a)?
-            let input = if c.input.is_empty() && giver.job == .Material { MATERIAL.clone() } else if c.input.is_empty() && giver.job == .Deform { DEFORM.clone() } else { input_of(d.graph, d.kind_at(b)?, d.graph.nodes[b].id, c.input)? }
+            let input = if c.input.is_empty() && giver.job == .Material { MATERIAL.clone() } else if c.input.is_empty() && giver.job == .Deform { DEFORM.clone() } else if c.input.is_empty() && giver.job == .Movement { ANIMATION.clone() } else if c.input.is_empty() && giver.job == .Placed { TRANSFORM.clone() } else { input_of(d.graph, d.kind_at(b)?, d.graph.nodes[b].id, c.input)? }
             let wanted = d.kind_at(b)?.wants(input)
             let outputs = [o.clone() for o in giver.output_names() if !c.output.is_empty() || giver.gives(o) == wanted]
             if outputs.is_empty() { refuse("$input takes ${wanted.called()}, and ${giver.name} gives ${std.text.join(giver.output_names(), ", ")}")? }
@@ -397,10 +397,10 @@ pub fn Desk.describe_kinds(d: Desk) -> str {
         if k.gathers { out = "$out  takes the object output of 3D nodes, 3d cameras and 3d lights: 1, 2, 3 and on, up to $MOST_INPUTS; connect without an input to use the next free one\n" }
         else if k.grows { out = "$out  takes drawings: 1, 2, 3 and on, up to $MOST_INPUTS; connect without an input to use the next free one\n" }
         else if !k.drawings.is_empty() { out = "$out  takes drawings: ${std.text.join(k.drawings, ", ")}\n" }
-        if k.job != .Output { out = "$out  gives: ${if k.job == .Eye { "camera, for a 3d scene" } else if k.job == .Lamp { "light, for a 3d scene" } else if k.job == .Deform { "deform, for the deform input of 3d shapes, models, texts and pictures" } else if k.job == .Material { "material, for the material input of 3d shapes and models" } else if k.job is .Solid | .Model | .Letters | .Board { "drawing, the picture by itself, and object, for a 3d scene" } else if k.draws() { "a drawing" } else { "numbers ${std.text.join(k.numbers, ", ")}" }}\n" }
+        if k.job != .Output { out = "$out  gives: ${if k.job == .Eye { "camera, for a 3d scene" } else if k.job == .Lamp { "light, for a 3d scene" } else if k.job == .Movement { "animation, for the animation of a 3d model" } else if k.job == .Placed { "transform, for the transform of a 3d shape, model, text or picture" } else if k.job == .Deform { "deform, for the deform input of 3d shapes, models, texts and pictures" } else if k.job == .Material { "material, for the material input of 3d shapes and models" } else if k.job is .Solid | .Model | .Letters | .Board { "drawing, the picture by itself, and object, for a 3d scene" } else if k.draws() { "a drawing" } else { "numbers ${std.text.join(k.numbers, ", ")}" }}\n" }
         for q in k.knob_order() { let b = k.knobs[q]; if b.name != SKIP { out = "$out  knob ${b.name} = ${b.start}  [${short(b.low, 3)} to ${short(b.high, 3)}] ${b.about}\n" } }
         for w in k.words {
-            if k.job == .Model && w == MOVES_WORD { out = "$out  word moves: files with more movements for it, one on each line: fbx, glb, gltf, or an .anim from Unity saved as text\n"; continue }
+            if k.job == .Movement && w == MOVES_WORD { out = "$out  word moves: files with more movements, one on each line, which count on after those of the model: fbx, glb, gltf, or an .anim from Unity saved as text\n"; continue }
             if k.job == .Model && w == PARTS_WORD { out = "$out  word parts: which material each part takes, a line for each: its name, =, and 0 for its own or 1 to 4 for that material input\n"; continue }
             if w == "font" { out = "$out  word font: the name of an installed font or the path of a .ttf, .otf or .ttc file; empty is the built-in one, which only has plain English letters\n"; continue }
             if w == "strokes" { out = "$out  word strokes: a line drawn by hand, as points right of and above the centre with commas between them and a slash between strokes, such as \"-600 0, 0 200, 600 0 / -100 -200, 100 -200\"; at most $MOST_MARKS points. End a stroke on its first point to close it\n"; continue }
