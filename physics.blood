@@ -1,0 +1,238 @@
+/// The Physics node: the pieces of a drawing fall, bounce and bump into each other, a hit throws them, and they can be
+/// gathered back to where they belong.
+namespace livebeat
+
+/// Its settings, in the order the code numbers them.
+pub const WALLS: [str; 3] = ["whole screen", "floor", "none"]
+pub const BUMPS: [str; 2] = ["each other", "only the walls"]
+
+/// One piece: where it is, how far it is turned from how it came, and how fast both change.
+@derive(Copy, Show)
+pub struct Body { pub x: f32 = 0.0, pub y: f32 = 0.0, pub turned: f32 = 0.0, pub vx: f32 = 0.0, pub vy: f32 = 0.0, pub spin: f32 = 0.0 }
+
+/// The most pieces that move. The rest stay where they are.
+pub const MOST_BODIES: u64 = 2048
+/// Of those, how many bump into each other.
+pub const MOST_BUMPING: u64 = 512
+
+@derive(Default)
+pub struct World {
+    bodies: Vec<Body> = []
+    /// The first bodies from left to right, to find neighbours fast.
+    order: Vec<u64> = []
+    /// How many pieces there were in the last frame.
+    count: u64 = 0
+    /// Whether the trigger was over half, and how many throws there were. One held from the start does not count.
+    high: bool = false
+    begun: bool = false
+    throws: u32 = 0
+}
+
+/// A frame may not ask for memory, so all room is there from the start.
+pub fn World.ready() -> World { World { bodies: Vec.filled(MOST_BODIES, Body {}), order: Vec.filled(MOST_BUMPING, 0) } }
+
+/// Puts everything back, as when its scene comes.
+pub fn World.reset(mut w: World) { w.count = 0; w.begun = false }
+
+@derive(Copy)
+pub struct Laws {
+    /// 1 is the usual one, under 0 things rise.
+    pub gravity: f32 = 1.0
+    pub wind: f32 = 0.0
+    pub bounce: f32 = 0.5
+    pub trigger: f32 = 0.0
+    pub strength: f32 = 0.0
+    pub spin: f32 = 0.0
+    /// How hard they are pulled to their places, 0 to 1.
+    pub gather: f32 = 0.0
+    pub walls: u64 = 0
+    pub bump: bool = true
+}
+
+/// How fast gravity makes things, in points a second for every second.
+priv const FALL: f32 = 2200.0
+/// The longest step it is worked out in, so nothing flies through a wall.
+priv const STEP: f32 = 1.0 / 120.0
+priv const HALF_WIDE: f32 = stage.WIDTH * 0.5
+priv const HALF_HIGH: f32 = stage.HEIGHT * 0.5
+
+priv fn is_round(s: stage.Shape) -> bool { s.kind is .Disc | .Arc || (s.kind is .Polygon | .Star && s.detail > 12.0) }
+
+/// How far a shape turned by `angle` reaches to the side (x, y) points to.
+pub fn reach_to(s: stage.Shape, angle: f32, x: f32, y: f32) -> f32 {
+    if is_round(s) { return s.w }
+    let (sn, cs) = std.f32.sin_cos(angle)
+    if s.kind is .Polygon | .Star {
+        let corners = std.f32.max(s.detail, 1.0).to_u32()
+        let far = -1.0e9f32
+        for i in 0..corners {
+            let (a, b) = std.f32.sin_cos(i.to_f32() / corners.to_f32() * stage.TAU)
+            far = std.f32.max(far, (a * cs - b * sn) * x + (a * sn + b * cs) * y)
+        }
+        return far * s.w
+    }
+    (cs * x + sn * y).abs() * s.w + (cs * y - sn * x).abs() * s.h
+}
+
+/// The size it has for the others, as a circle.
+priv fn radius_of(s: stage.Shape) -> f32 {
+    match s.kind {
+        .Disc | .Arc => s.w
+        .Polygon | .Star => s.w * 0.85
+        _ => std.f32.min(s.w, s.h)
+    }
+}
+
+/// How far it is from lying flat, the short way.
+pub fn tilt_of(s: stage.Shape, angle: f32) -> f32 {
+    if is_round(s) { return 0.0 }
+    let sides = if s.kind is .Polygon | .Star { std.f32.floor(std.f32.max(s.detail, 1.0)) } else { 4.0 }
+    let side = stage.TAU / sides
+    // With an even number of corners there is one at the bottom, unless it is a box.
+    let flat = if s.kind is .Polygon | .Star && sides.to_u32() % 2 == 0 { side * 0.5 } else { 0.0 }
+    let off = (angle - flat) / side
+    (off - (off + 0.5).floor()) * side
+}
+
+/// Moves everything on by one frame. `shapes` are the pieces as they come in, in their places.
+pub fn World.live(mut w: World, laws: Laws, shapes: [stage.Shape], seconds: f32) {
+    let count = std.num.min<u64>(shapes.len, w.bodies.len())
+    for i in std.num.min<u64>(w.count, count)..count { w.bodies[i] = Body { x: shapes[i].x, y: shapes[i].y } }
+    if count != w.count { for i in 0..std.num.min<u64>(count, w.order.len()) { w.order[i] = i } }
+    w.count = count
+    let high = laws.trigger > 0.5
+    if high && !w.high && w.begun { w.toss(laws) }
+    w.high = high
+    w.begun = true
+    // After a hitch it goes on from where it was instead of leaping.
+    let time = std.f32.clamp(seconds, 0.0, 0.1)
+    let steps = (time / STEP).ceil().to_u64()
+    for _ in 0..steps {
+        let dt = time / steps.to_f32()
+        for i in 0..count { w.bodies[i].go(laws, shapes[i], dt) }
+        if laws.bump && laws.gather < 0.5 { w.collide(laws, shapes, dt) }
+    }
+}
+
+/// Throws every piece away from where gravity pulls it, each a little differently.
+priv fn World.toss(mut w: World, laws: Laws) {
+    w.throws = w.throws.wrapping_add(1) % 1000
+    let up: f32 = if laws.gravity < 0.0 { -1.0 } else { 1.0 }
+    for i in 0..w.count {
+        let lane = 40 + w.throws * 3
+        let (a, b, c) = (stage.random(i.to_u32(), lane), stage.random(i.to_u32(), lane + 1), stage.random(i.to_u32(), lane + 2))
+        w.bodies[i].vx += (a - 0.5) * laws.strength
+        w.bodies[i].vy += (0.6 + 0.4 * b) * laws.strength * up
+        w.bodies[i].spin += (c - 0.5) * 2.0 * laws.spin * stage.TAU
+    }
+}
+
+priv fn Body.go(mut b: Body, laws: Laws, s: stage.Shape, dt: f32) {
+    let free = 1.0 - laws.gather
+    b.vx += laws.wind * free * FALL * dt
+    b.vy -= laws.gravity * free * FALL * dt
+    if laws.gather > 0.0 {
+        // Like on a spring that does not swing past its place.
+        let stiff = 90.0 * laws.gather
+        let slow = 2.0 * std.f32.sqrt(stiff)
+        b.turned -= (b.turned / stage.TAU + 0.5).floor() * stage.TAU
+        b.vx += ((s.x - b.x) * stiff - b.vx * slow) * dt
+        b.vy += ((s.y - b.y) * stiff - b.vy * slow) * dt
+        b.spin -= (b.turned * stiff + b.spin * slow) * dt
+    }
+    // The air keeps it from getting ever faster.
+    let air = 1.0 - 0.15 * dt
+    b.vx = std.f32.clamp(b.vx * air, -8000.0, 8000.0)
+    b.vy = std.f32.clamp(b.vy * air, -8000.0, 8000.0)
+    b.spin = std.f32.clamp(b.spin * (1.0 - 0.4 * dt), -60.0, 60.0)
+    // What has left for good stays out of sight, but not so far that it takes long to come back.
+    b.x = std.f32.clamp(b.x + b.vx * dt, -6000.0, 6000.0)
+    b.y = std.f32.clamp(b.y + b.vy * dt, -6000.0, 6000.0)
+    b.turned += b.spin * dt
+    if laws.walls == 2 || laws.gather >= 0.5 { return }
+    b.hit(laws, s, dt, 0.0, -1.0, HALF_HIGH)
+    if laws.walls == 1 { return }
+    b.hit(laws, s, dt, 0.0, 1.0, HALF_HIGH)
+    b.hit(laws, s, dt, -1.0, 0.0, HALF_WIDE)
+    b.hit(laws, s, dt, 1.0, 0.0, HALF_WIDE)
+}
+
+/// Keeps it inside the wall that (nx, ny) points to, `far` from the centre.
+priv fn Body.hit(mut b: Body, laws: Laws, s: stage.Shape, dt: f32, nx: f32, ny: f32, far: f32) {
+    let angle = s.turned + b.turned
+    // Something larger than the screen stays in its middle.
+    let over = b.x * nx + b.y * ny + std.f32.min(reach_to(s, angle, nx, ny), far) - far
+    if over < 0.0 { return }
+    b.x -= nx * over
+    b.y -= ny * over
+    let into = b.vx * nx + b.vy * ny
+    if into > 0.0 {
+        // The last little bounces are none, so it comes to rest.
+        let back = if into < 90.0 { into } else { into * (1.0 + laws.bounce) }
+        b.vx -= nx * back
+        b.vy -= ny * back
+    }
+    // What it lies on slows it down. Round things roll there, and others fall over until they lie flat.
+    let along = b.vy * nx - b.vx * ny
+    if is_round(s) {
+        b.spin -= (along / std.f32.max(s.w, 1.0) + b.spin) * std.f32.min(12.0 * dt, 1.0)
+        return
+    }
+    let rub = std.f32.min(4.0 * dt, 1.0)
+    b.vx -= b.vx * (ny * ny) * rub
+    b.vy -= b.vy * (nx * nx) * rub
+    if laws.gravity * ny < 0.0 { b.spin -= (tilt_of(s, angle) * 120.0 + b.spin * 14.0) * dt }
+}
+
+/// Pushes apart what overlaps and lets it bounce.
+priv fn World.collide(mut w: World, laws: Laws, shapes: [stage.Shape], dt: f32) {
+    let count = std.num.min<u64>(w.count, w.order.len())
+    let widest: f32 = 0.0
+    // They hardly change places from one step to the next, so this is quick.
+    for i in 0..count {
+        widest = std.f32.max(widest, radius_of(shapes[i]))
+        let one = w.order[i]
+        let at = i
+        while at > 0 && w.bodies[w.order[at - 1]].x > w.bodies[one].x { w.order[at] = w.order[at - 1]; at -= 1 }
+        w.order[at] = one
+    }
+    for i in 0..count {
+        let a = w.order[i]
+        let ra = radius_of(shapes[a])
+        for j in i + 1..count {
+            let b = w.order[j]
+            if w.bodies[b].x - w.bodies[a].x > ra + widest { break }
+            let rb = radius_of(shapes[b])
+            let (dx, dy) = (w.bodies[b].x - w.bodies[a].x, w.bodies[b].y - w.bodies[a].y)
+            let near = ra + rb
+            let square = dx * dx + dy * dy
+            if square >= near * near || near <= 0.0 { continue }
+            let far = std.f32.sqrt(square)
+            // Two in the very same place part any way.
+            let (nx, ny) = if far > 0.01 { (dx / far, dy / far) } else { let (sn, cs) = std.f32.sin_cos(stage.random(a.to_u32(), 950) * stage.TAU); (cs, sn) }
+            // The heavy one gives way less.
+            let share = rb * rb / (ra * ra + rb * rb)
+            // Letters of a word overlap a little from the start, so they part gently instead of bursting. Deep in each
+            // other, as under a pile, they push harder.
+            let deep = near - far
+            let apart = deep * std.f32.min(18.0 * dt, 1.0) + std.f32.max(deep - near * 0.2, 0.0) * std.f32.min(60.0 * dt, 0.5)
+            w.bodies[a].x -= nx * apart * share
+            w.bodies[a].y -= ny * apart * share
+            w.bodies[b].x += nx * apart * (1.0 - share)
+            w.bodies[b].y += ny * apart * (1.0 - share)
+            let into = (w.bodies[a].vx - w.bodies[b].vx) * nx + (w.bodies[a].vy - w.bodies[b].vy) * ny
+            if into <= 0.0 { continue }
+            let back = if into < 90.0 { into } else { into * (1.0 + laws.bounce) }
+            w.bodies[a].vx -= nx * back * share
+            w.bodies[a].vy -= ny * back * share
+            w.bodies[b].vx += nx * back * (1.0 - share)
+            w.bodies[b].vy += ny * back * (1.0 - share)
+        }
+    }
+}
+
+/// Piece `i` where it is now.
+pub fn World.piece(w: World, s: stage.Shape, i: u64) -> stage.Shape {
+    if i >= w.count { return s }
+    stage.Shape { x: w.bodies[i].x, y: w.bodies[i].y, turned: s.turned + w.bodies[i].turned, ..s }
+}

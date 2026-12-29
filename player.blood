@@ -152,6 +152,8 @@ pub struct Step {
     priv track: Track
     /// The outlines of a Morph shapes, worked out every frame.
     priv flow: Flow
+    /// Where the pieces of a Physics are.
+    priv world: World
     /// The points of a Curve.
     priv curve: Vec<CurvePoint>
     /// The points of a Drawn line, and whether a stroke starts at each.
@@ -286,7 +288,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
         }
         let s = Step {
             id, scene: n.scene, job: kind.job, formulas: [], from: [Formula.zero() for _ in kind.knobs], glides_on: Vec.filled(kind.knobs.len(), false), looks: g.looks_of(n, kind), lows: [k.low for k in kind.knobs], highs: [k.high for k in kind.knobs], wires: [], drawings: []
-            lines: [], face: Typeface {}, tracks: [0; 4], curve: [], sketch: [], modes: [], glides: if kind.job == .Push { Vec.filled(MOST_GLIDES, Glide {}) } else { [] }, track: if kind.job == .Follow { Track.ready() } else { Track {} }, flow: if kind.job == .Flow { Flow.ready() } else { Flow.none() }, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
+            lines: [], face: Typeface {}, tracks: [0; 4], curve: [], sketch: [], modes: [], glides: if kind.job == .Push { Vec.filled(MOST_GLIDES, Glide {}) } else { [] }, track: if kind.job == .Follow { Track.ready() } else { Track {} }, flow: if kind.job == .Flow { Flow.ready() } else { Flow.none() }, world: if kind.job == .Physics { World.ready() } else { World {} }, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
             values: Vec.filled(kind.knobs.len(), 0.0f32), numbers: Vec.filled(kind.numbers.len(), 0.0f32), drawn: Range { first: 0, count: 0 }
         }
         for k in kind.knobs {
@@ -512,6 +514,7 @@ priv fn begin_with_scene(mut s: Step, live: bool) {
         // A trigger that is still held does not count again.
         if s.job is .Animate | .Paint | .Arrange | .Moving | .Trace | .Curve | .Push { s.memory.stand.at = 0.0; s.memory.stand.way = 0.0 }
         for g in 0..s.glides.len() { s.glides[g] = Glide {} }
+        s.world.reset()
     }
     s.memory.on_screen = live
 }
@@ -589,6 +592,7 @@ pub fn Player.adopt(mut s: Player, move steps: Vec<Step>) {
                 steps[i].memory = old.memory.clone()
                 steps[i].warm = old.warm
                 if old.job == .Push { steps[i].glides = old.glides.clone() }
+                if old.job == .Physics { steps[i].world = old.world.clone() }
                 // The input a Switch showed may be gone.
                 if steps[i].job == .Switch {
                     let count = steps[i].drawings.len()
@@ -1213,6 +1217,13 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
                 put(mut s, moved.place(k[3], k[4], 1.0, std.f32.fract(k[5]) * stage.TAU))
             }
             s.steps[i].track = move track
+        }
+        .Physics => {
+            let source = incoming(s, i, 0)
+            let k = s.steps[i].values.view_of()
+            let laws = Laws { gravity: k[0], wind: k[1], bounce: k[2], trigger: k[3], strength: k[4], spin: k[5], gather: k[6], walls: s.steps[i].picks[0], bump: s.steps[i].picks[1] == 0 }
+            s.steps[i].world.live(laws, s.arena.view_of()[source.first..source.first + source.count], seconds)
+            for j in 0..source.count { let piece = s.steps[i].world.piece(s.arena[source.first + j], j); put(mut s, piece) }
         }
         .Flow => {
             // Only inputs with something in them count.

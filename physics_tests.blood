@@ -1,0 +1,111 @@
+/// Pieces that fall, bounce, pile up and come back.
+namespace livebeat
+
+priv fn lived(mut w: World, laws: Laws, shapes: Vec<stage.Shape>, seconds: f32, rate: f32) {
+    for _ in 0..(seconds * rate + 0.5).to_u64() { w.live(laws, shapes.view_of(), 1.0 / rate) }
+}
+
+test "a ball falls, bounces lower each time and comes to rest on the floor, at any frame rate" {
+    for rate in [30.0f32, 60.0, 144.0] {
+        let w = World.ready()
+        let ball: Vec<stage.Shape> = [stage.disc(100.0, 300.0, 50.0)]
+        let laws = Laws { bounce: 0.6 }
+        lived(mut w, laws, ball, 0.3, rate)
+        assert w.piece(ball[0], 0).y < 260.0 && w.piece(ball[0], 0).x == 100.0
+        let highest = -540.0f32
+        lived(mut w, laws, ball, 0.7, rate)
+        for _ in 0u64..60 { lived(mut w, laws, ball, 0.034, rate); let y = w.piece(ball[0], 0).y; assert y > -490.5; highest = std.f32.max(highest, y) }
+        assert highest < 100.0 && highest > -470.0
+        lived(mut w, laws, ball, 8.0, rate)
+        assert (w.piece(ball[0], 0).y + 490.0).abs() < 1.0
+    }
+}
+
+test "walls keep everything in, without them it leaves, and lighter than air it rises" {
+    let shapes = [stage.rect(i.to_f32() * 60.0 - 500.0, 0.0, 50.0, 80.0) for i in 0u32..16]
+    for (walls, gravity) in [(0u64, 1.0f32), (0, -1.0), (1, 1.0), (2, 1.0)] {
+        let w = World.ready()
+        for t in 0u64..240 { w.live(Laws { walls, gravity, strength: 3000.0, spin: 2.0, trigger: if t % 30 == 15 { 1.0 } else { 0.0 } }, shapes.view_of(), 0.016) }
+        lived(mut w, Laws { walls, gravity }, shapes, 12.0, 60.0)
+        for i in 0..shapes.len() {
+            let p = w.piece(shapes[i], i)
+            assert p.x.is_finite() && p.turned.is_finite()
+            if walls == 0 { assert p.x.abs() < 961.0 && p.y.abs() < 541.0 && (if gravity > 0.0 { p.y < 0.0 } else { p.y > 0.0 }) }
+            if walls == 2 { assert p.y < -540.0 }
+        }
+    }
+}
+
+test "a box and a triangle fall over until they lie flat" {
+    for s in [stage.rect(0.0, 0.0, 200.0, 60.0).turn(0.6), stage.polygon(0.0, 0.0, 80.0, 3.0).turn(0.7), stage.polygon(0.0, 0.0, 80.0, 6.0).turn(0.3), stage.star(0.0, 0.0, 80.0, 5.0, 0.4).turn(2.0)] {
+        let w = World.ready()
+        lived(mut w, Laws {}, [s], 6.0, 60.0)
+        let p = w.piece(s, 0)
+        assert tilt_of(s, p.turned).abs() < 0.02 && (p.y - reach_to(s, p.turned, 0.0, -1.0) + 540.0).abs() < 1.5
+    }
+    assert (reach_to(stage.polygon(0.0, 0.0, 80.0, 3.0), 0.0, 0.0, -1.0) - 40.0).abs() < 0.1 && (reach_to(stage.rect(0.0, 0.0, 200.0, 60.0), stage.TAU * 0.25, 0.0, -1.0) - 100.0).abs() < 0.1
+}
+
+test "a ball rolls the way it goes, on the floor and under the ceiling" {
+    for gravity in [1.0f32, -1.0] {
+        let w = World.ready()
+        let ball: Vec<stage.Shape> = [stage.disc(-600.0, -480.0 * gravity, 50.0)]
+        lived(mut w, Laws { gravity, wind: 0.1 }, ball, 1.0, 60.0)
+        let p = w.piece(ball[0], 0)
+        assert p.x > -550.0 && p.turned * gravity < -0.5
+    }
+}
+
+test "balls push each other apart, a heavy one less, and with bumping off they pass" {
+    let (small, large) = (stage.disc(-30.0, -400.0, 40.0), stage.disc(30.0, -400.0, 120.0))
+    for bump in [true, false] {
+        let w = World.ready()
+        lived(mut w, Laws { gravity: 0.0, bump }, [small, large], 2.0, 60.0)
+        let (a, b) = (w.piece(small, 0), w.piece(large, 1))
+        assert if bump { b.x - a.x > 155.0 && (a.x + 30.0).abs() > (b.x - 30.0).abs() * 5.0 } else { a.x == -30.0 && b.x == 30.0 }
+    }
+    // A pile of many, all from the very same place.
+    let pile = [stage.disc(0.0, 0.0, 30.0) for _ in 0u32..100]
+    let w = World.ready()
+    lived(mut w, Laws {}, pile, 8.0, 60.0)
+    let overlaps: u64 = 0
+    for i in 0u64..100 {
+        for j in 0..i {
+            let (p, q) = (w.piece(pile[i], i), w.piece(pile[j], j))
+            if (p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y) < 40.0 * 40.0 { overlaps += 1 }
+        }
+    }
+    assert overlaps < 5
+}
+
+test "a hit throws once, one held from the start does not, and gathering brings all home" {
+    let shapes = [stage.rect(i.to_f32() * 90.0 - 200.0, 50.0, 80.0, 120.0) for i in 0u32..5]
+    let w = World.ready()
+    w.live(Laws { gravity: 0.0, strength: 900.0, trigger: 1.0, bump: false }, shapes.view_of(), 0.016)
+    assert w.piece(shapes[0], 0).y == 50.0
+    w.live(Laws { gravity: 0.0, strength: 900.0, bump: false }, shapes.view_of(), 0.016)
+    for _ in 0u64..4 { w.live(Laws { gravity: 0.0, strength: 900.0, spin: 1.0, trigger: 1.0, bump: false }, shapes.view_of(), 0.016) }
+    let up = w.piece(shapes[0], 0).y - 50.0
+    assert up > 30.0 && up < 65.0
+    lived(mut w, Laws {}, shapes, 2.0, 60.0)
+    assert w.piece(shapes[2], 2).y < -300.0
+    lived(mut w, Laws { gather: 1.0 }, shapes, 2.0, 60.0)
+    for i in 0u64..5 { let p = w.piece(shapes[i], i); assert (p.x - shapes[i].x).abs() < 1.0 && (p.y - 50.0).abs() < 1.0 && p.turned.abs() < 0.02 }
+}
+
+test "pieces that come later start in their places, and too many or odd ones do no harm" {
+    let w = World.ready()
+    let few: Vec<stage.Shape> = [stage.disc(0.0, 100.0, 20.0)]
+    lived(mut w, Laws {}, few, 1.0, 60.0)
+    let more: Vec<stage.Shape> = [stage.disc(0.0, 100.0, 20.0), stage.disc(300.0, 200.0, 20.0)]
+    w.live(Laws {}, more.view_of(), 0.0)
+    assert w.piece(more[1], 1).y == 200.0 && w.piece(more[0], 0).y < 0.0
+    let odd: Vec<stage.Shape> = [stage.disc(0.0, 0.0, 0.0), stage.rect(0.0, 0.0, 5000.0, 3000.0), stage.polygon(0.0, 0.0, 0.0, 0.0), stage.disc(0.0, 0.0, 0.0)]
+    let v = World.ready()
+    lived(mut v, Laws { bounce: 1.0, strength: 4000.0 }, odd, 3.0, 60.0)
+    for i in 0u64..4 { let p = v.piece(odd[i], i); assert p.x.is_finite() && p.y.is_finite() && p.turned.is_finite() }
+    let crowd = [stage.disc((i % 90).to_f32() * 20.0 - 900.0, (i / 90).to_f32() * 20.0, 8.0) for i in 0u32..3000]
+    let c = World.ready()
+    lived(mut c, Laws {}, crowd, 0.5, 60.0)
+    assert c.piece(crowd[2999], 2999).y == crowd[2999].y && c.piece(crowd[1500], 1500).y < crowd[1500].y
+}

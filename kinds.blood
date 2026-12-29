@@ -6,7 +6,7 @@ namespace livebeat
 @derive(Copy, Eq)
 pub enum Job {
     AudioIn, Maths, Smooth, Lfo, Envelope, Counter, Random, Sequencer, Curve, Control
-    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Sketch, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Trace, Push, Follow, Flow, Repeat, Layers, Switch
+    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Sketch, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Trace, Push, Follow, Flow, Physics, Repeat, Layers, Switch
     /// From here to Shader a whole picture on the GPU.
     Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Tunnel, Shader
     Output
@@ -396,6 +396,14 @@ priv fn plain_kinds() -> Vec<Kind> {
             ]
         }
         Kind {
+            name: "physics", group: "Arrange", about: "Letters, shapes and copies fall, bounce and bump into each other; a hit throws them, and they can come back together", job: .Physics, drawings: ["drawing"], words: ["walls", "bump into"]
+            knobs: [
+                knob("gravity", "1", -5.0, 5.0, "how hard they fall; under 0 they rise"), knob("wind", "0", -5.0, 5.0, "blows them to the right, or left under 0"), knob("bounce", "0.5", 0.0, 1.0, "how much of the speed is left after one")
+                knob("throw", "kick", 0.0, 1.0, "throws them up when it passes half"), knob("strength", "1000", 0.0, 5000.0, "how hard the throw is"), knob("spin", "0.6", 0.0, 10.0, "how much a throw turns them")
+                knob("gather", "0", 0.0, 1.0, "pulls them back to their places; at 1 a throw only jolts them")
+            ]
+        }
+        Kind {
             name: "repeat", group: "Arrange", about: "Copies a drawing around a ring", job: .Repeat, drawings: ["drawing"]
             knobs: [
                 knob("copies", "8", 1.0, 64.0, "how many"), knob("radius", "300", 0.0, 1200.0, "how far out")
@@ -538,6 +546,8 @@ pub fn starting_words(kind: str, word: str) -> str {
         ("draw on", "letters") => "traced"
         ("push", "push") => "wave"
         ("morph shapes", "feel") => "smooth"
+        ("physics", "walls") => "whole screen"
+        ("physics", "bump into") => "each other"
         ("follow path", "path") => "circle"
         ("follow path", "pieces") => "keep spacing"
         ("follow path", "facing") => "along the path"
@@ -598,6 +608,8 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         ("draw on", "when") => [TRACE_WHENS[i].clone() for i in 0..TRACE_WHENS.len]
         ("push", "push") => [PUSHES[i].clone() for i in 0..PUSHES.len]
         ("morph shapes", "feel") => [FEELS[i].clone() for i in 0..FEELS.len]
+        ("physics", "walls") => [WALLS[i].clone() for i in 0..WALLS.len]
+        ("physics", "bump into") => [BUMPS[i].clone() for i in 0..BUMPS.len]
         ("follow path", "path") => [PATHS[i].clone() for i in 0..PATHS.len]
         ("follow path", "pieces") => [ON_PATH[i].clone() for i in 0..ON_PATH.len]
         ("follow path", "facing") => [FACINGS[i].clone() for i in 0..FACINGS.len]

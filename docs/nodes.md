@@ -179,6 +179,7 @@ Cable a drawing into one of these and it goes on the faces, the model or the wal
 | **Draw on** | Lines and outlines draw themselves, and draw away again. See [Draw on](#draw-on) |
 | **Push** | Shoves the pieces of a drawing aside, as a wave on every kick or around a point. See [Push](#push) |
 | **Follow path** | Moves letters, copies or shapes along a path. See [Follow path](#follow-path) |
+| **Physics** | Letters, shapes and copies fall, bounce and bump into each other. See [Physics](#physics) |
 | **Morph shapes** | One drawing turns into the next: a shape into a word, a word into what you drew. See [Morph shapes](#morph-shapes) |
 | **Repeat** | Copies a drawing around a ring, each turned outwards |
 | **Opacity** | Fades a whole drawing |
@@ -255,6 +256,17 @@ Cable two or more drawings into it: shapes, a Text, a Drawn line, a Repeat. Thei
 **Stagger** lets the lines leave one after another instead of all at once. **Feel** is how they move: try **Overshoot** or **Elastic**.
 
 A Text needs a **Font** of its own to flow letter by letter. Without one, and for pictures and videos, it is the edge that flows. A drawing with another number of lines works too: one circle splits up into eight.
+
+### Physics
+
+Put it behind a Text, an Arrange, a Repeat or a Shape. Every letter, copy or shape falls by itself, bounces off the edges of the screen and off the others, and every kick throws them up again.
+
+- **Gather** pulls them back to their places. With `breakdown` in it, a word comes together in the breakdown and falls apart when the bass is back. With `1 - drop` it stays together and only jolts on the kick, falls apart on the drop and slowly comes back.
+- **Gravity** under 0 lets them rise like balloons, and at 0 they float. **Wind** blows them sideways.
+- **Walls** can be the whole screen, only a floor, or none, so they fall out of the picture.
+- **Bump into** says whether they push each other away or pass through.
+
+Pieces bump into each other as if they were round, so letters in a pile overlap a little. The first 512 pieces do that, and 2048 can fall. When the scene comes on screen, all are in their places again.
 
 ## Effects
 
