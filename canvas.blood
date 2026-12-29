@@ -269,13 +269,14 @@ priv fn draw_scenes(d: Desk, mut v: ui.View<Msg>, wide: f32) {
         v.col("tabs", ui.Box { w: .Fixed { pt: tabs }, h: .Fill }) { mut v =>
             v.row("row", ui.Box { h: .Fixed { pt: 26.0 } }) { mut v =>
                 let end: f32 = 0.0
-                for i in 0..d.graph.scenes.len() {
-                    let left = i.to_f32() * (width + TAB_GAP) - at
+                for slot in 0..d.graph.scenes.len() {
+                    let i = d.tab_in(slot)
+                    let left = slot.to_f32() * (width + TAB_GAP) - at
                     let (from, to) = (std.f32.max(left, 0.0), std.f32.min(left + width, tabs))
                     if to - from < 1.0 { continue }
                     if from > end { v.spacer("gap $i", .Fixed { pt: from - end }, .Fill) }
                     end = to
-                    draw_tab(d, i, left - from, width, to - from, mut v)
+                    draw_tab(d, i, slot, left - from, width, to - from, room, at, mut v)
                 }
             }
             if most > 0.0 {
@@ -315,14 +316,17 @@ priv fn draw_scenes(d: Desk, mut v: ui.View<Msg>, wide: f32) {
 }
 
 /// The tab of the scene at place `i`, `width` wide, of which `shown` is in sight from `cut` before its left edge.
-priv fn draw_tab(d: Desk, i: u64, cut: f32, width: f32, shown: f32, mut v: ui.View<Msg>) {
+/// While tabs are dragged it stands in another `slot`. The row is `room` wide and scrolled to `at`.
+priv fn draw_tab(d: Desk, i: u64, slot: u64, cut: f32, width: f32, shown: f32, room: f32, at: f32, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let s = d.graph.scenes[i]
     let on = s.id == d.graph.scene
+    let id = s.id
+    let held = d.tab_drag is .Some(g) && g.scene == id
     let wrong = !on && d.graph.nodes.any { n => n.scene == s.id && !d.trouble_with(n.id).is_empty() }
     let look = v.style(ui.Style {
         pad: ui.Insets.zero(), radius: 6.0, bg: .Some(if on { ui.Color.over_srgb(t.surface, violet(), 0.4) } else { t.surface })
-        border_w: 1.0, border: .Some(if d.cueing && s.id == d.live { green() } else { ui.Color.clear() })
+        border_w: 1.0, border: .Some(if held { violet() } else if d.cueing && s.id == d.live { green() } else { ui.Color.clear() })
         hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), if on { 0.45 } else { 0.2 }))
     })
     let clip = v.style(ui.Style { clip_children: true, radius: 6.0 })
@@ -332,10 +336,16 @@ priv fn draw_tab(d: Desk, i: u64, cut: f32, width: f32, shown: f32, mut v: ui.Vi
         else {
             v.button_box("show", "", .Fill, .Fill, look, .Show { scene: s.id })
             v.describe_click_label(s.name)
+            v.on_drag { ev => match ev.kind {
+                .Move => if held || ev.dx.abs() > 6.0 { .Some(.DragTab { scene: id, x: ev.x - (LEFT + GAP + BAR_W), room, at }) } else { .None }
+                .End => .Some(.DropTab { scene: id })
+                .Cancel => .Some(.LeaveTab)
+                _ => .None
+            } }
         }
         v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
-            let _ = v.paint_text("${i + 1}  ${s.name}", ui.PaintText { at: ui.Rect.new(cut + 9.0, 5.0, width - 18.0, 16.0), color: if wrong { red() } else { t.text }, font: ui.Font { align: .Center, ..ui.Font.sized(12.0, ui.FACE_REGULAR) } })
+            let _ = v.paint_text("${slot + 1}  ${s.name}", ui.PaintText { at: ui.Rect.new(cut + 9.0, 5.0, width - 18.0, 16.0), color: if wrong { red() } else { t.text }, font: ui.Font { align: .Center, ..ui.Font.sized(12.0, ui.FACE_REGULAR) } })
         }
     }
 }

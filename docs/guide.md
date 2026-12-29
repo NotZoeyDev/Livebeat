@@ -164,6 +164,7 @@ A scene is one look, with its own nodes. Make one for every song, or for the qui
 
 - **+ Copy** makes another one like this, and **+ Empty** a new one.
 - Click its tab to show it, or press Ctrl and its number, 1 to 9.
+- Drag its tab to put it elsewhere in the row. Held at the end of a long row, it scrolls.
 - Click its tab with the middle mouse button to delete it. If there is something in it, Livebeat asks first.
 
 With nothing selected, the tabs on the right are for the scene and the whole project:

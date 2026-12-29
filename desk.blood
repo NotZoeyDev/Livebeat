@@ -144,6 +144,11 @@ pub enum Msg {
     ShowPlace { place: u64 }
     /// Scrolls the row of scenes to `x`.
     ScrollTabs { x: f32 }
+    /// A scene's tab is dragged, `x` along the row, which is `room` wide and scrolled to `at`.
+    DragTab { scene: u64, x: f32, room: f32, at: f32 }
+    /// It is let go: the scene stays there. Without having moved this is a click.
+    DropTab { scene: u64 }
+    LeaveTab
     /// Turns the cue on or off: preparing a scene on the canvas while another one is on screen.
     Cue
     /// Puts the scene on the canvas on screen.
@@ -218,6 +223,10 @@ pub enum Ask { Nothing, New, Open, SaveAs }
 @derive(Eq)
 pub enum Learner { Knob { node: u64, knob: str }, Scene { scene: u64 }, Shared { id: u64 }, Snapshot { id: u64 }, Morph { scene: u64 } }
 
+/// A dragged tab: where the mouse is along the row, how wide that is, and when it last scrolled.
+@derive(Copy)
+pub struct TabDrag { pub scene: u64, pub x: f32, pub room: f32, pub time_ns: u64 }
+
 /// A list that is longer than its room: how far below the top it starts, how high the room is, how much more there
 /// is, and how far it is scrolled. Without more there is no bar.
 @derive(Copy, Show)
@@ -285,6 +294,8 @@ pub struct Desk {
     /// How far the row of scenes is scrolled, and whether it keeps the scene on the canvas in sight.
     pub tabs_at: f32 = 0.0
     pub tabs_follow: bool = true
+    /// The tab that is being dragged.
+    pub tab_drag: Option<TabDrag> = .None
     priv views: Vec<View> = []
     /// Nodes and folded groups.
     pub selected: Vec<u64> = []
@@ -1022,6 +1033,20 @@ priv fn Desk.answer(mut d: Desk, move msg: Msg) {
         .Show { scene } => { d.open(scene); d.select([]) }
         .ShowPlace { place } => { if place < d.graph.scenes.len() { d.open(d.graph.scenes[place].id) } }
         .ScrollTabs { x } => { d.tabs_at = x; d.tabs_follow = false }
+        .DragTab { scene, x, room, at } => {
+            let time_ns = if d.tab_drag is .Some(g) { g.time_ns } else { d.tabs_at = at; d.tabs_follow = false; std.perf.now_ns() }
+            d.tab_drag = .Some(TabDrag { scene, x, room, time_ns })
+        }
+        .DropTab { scene } => {
+            if d.tab_drag is .None { return d.answer(.Show { scene }) }
+            let (from, to) = d.tab_move()
+            d.tab_drag = .None
+            if from == to { return }
+            for i in from..to { d.graph.scenes.swap(i, i + 1) }
+            for i in to..from { d.graph.scenes.swap(from + to - i, from + to - i - 1) }
+            d.changed("")
+        }
+        .LeaveTab => d.tab_drag = .None
         .Cue => {
             d.cueing = !d.cueing
             if !d.cueing { d.turn_canvas(d.live) }
@@ -1487,6 +1512,36 @@ priv fn Desk.wait_for(mut d: Desk, move who: Learner) {
     d.errands.learn = true
 }
 
+/// So near the end of the row a dragged tab scrolls it.
+priv const TAB_EDGE: f32 = 26.0
+
+/// From which place the dragged tab comes and to which it would go.
+priv fn Desk.tab_move(d: Desk) -> (u64, u64) {
+    let .Some(g) = d.tab_drag else { return (0, 0) }
+    let .Some(from) = d.graph.scene_at(g.scene) else { return (0, 0) }
+    let count = d.graph.scenes.len()
+    let (width, _, at) = tab_places(count, from, g.room, d.tabs_at, false)
+    // Never quite at the edge, so enough of the tab stays in sight to hold on to.
+    let along = (std.f32.clamp(g.x, TAB_EDGE, g.room - TAB_EDGE) + at) / (width + TAB_GAP)
+    (from, std.num.min<u64>(along.floor().to_u64(), count - 1))
+}
+
+/// Which scene has its tab at place `slot` now: while one is dragged, the others make room.
+pub fn Desk.tab_in(d: Desk, slot: u64) -> u64 {
+    let (from, to) = d.tab_move()
+    if slot == to { from } else if slot >= from && slot < to { slot + 1 } else if slot <= from && slot > to { slot - 1 } else { slot }
+}
+
+/// Scrolls the row while a tab is held at one of its ends.
+pub fn Desk.roll_tabs(mut d: Desk, now_ns: u64) {
+    let .Some(g) = d.tab_drag else { return }
+    let passed = std.f32.min(now_ns.saturating_sub(g.time_ns).to_f32() / 1.0e9, 0.1)
+    d.tab_drag = .Some(TabDrag { time_ns: now_ns, ..g })
+    let way = if g.x < TAB_EDGE { -1.0f32 } else if g.x > g.room - TAB_EDGE { 1.0 } else { return }
+    let (_, most, at) = tab_places(d.graph.scenes.len(), 0, g.room, d.tabs_at, false)
+    d.tabs_at = std.f32.clamp(at + way * passed * 500.0, 0.0, most)
+}
+
 /// Leaves a scene that is gone for `next`.
 priv fn Desk.leave_removed(mut d: Desk, next: u64) {
     let gone = d.graph.scene
@@ -1786,6 +1841,7 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
                 d.act(move msg)
                 move cmds
             }
+            desk.roll_tabs(std.perf.now_ns())
             move_list(mut desk, mut scene)
             desk.measure_lists(scene)
             show_look(mut window, pointer_look(desk, scene))

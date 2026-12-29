@@ -343,6 +343,54 @@ test "any tab can be closed, an empty one at once, and the canvas stays where it
     assert d.live == other && d.graph.scene == other && d.errands.show
 }
 
+priv fn tab_order(d: Desk) -> Vec<u64> { [s.id for s in d.graph.scenes] }
+
+test "dragging a tab puts its scene elsewhere, and a click still shows it" {
+    let d = desk_with(["shape", "output"])
+    for _ in 0u64..3 { d.act(.AddScene { copy: true }) }
+    let ids = [s.id for s in d.graph.scenes]
+    let scene = ui.Scene.open<Msg>(2048, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    let (left, y) = (LEFT + GAP + BAR_W, TOP + 12.0)
+    let (width, _, _) = tab_places(4, 0, 1480.0 - LEFT - RIGHT - 2.0 * GAP - 2.0 * BAR_W - TAB_BUTTONS - 8.0, 0.0, false)
+    let mids = [left + slot.to_f32() * (width + TAB_GAP) + width * 0.5 for slot in 0u64..10]
+    let here = d.graph.scene
+    // To the right, back to the left, and far past the end.
+    drag_by_mouse(mut scene, mut d, mut shell, (mids[0], y), (mids[2], y))
+    assert tab_order(d) == [ids[1], ids[2], ids[0], ids[3]] && d.graph.scene == here && d.tab_drag is .None
+    drag_by_mouse(mut scene, mut d, mut shell, (mids[2], y), (mids[0], y + 200.0))
+    assert tab_order(d) == ids
+    drag_by_mouse(mut scene, mut d, mut shell, (mids[1], y), (mids[9], y))
+    assert tab_order(d) == [ids[0], ids[2], ids[3], ids[1]]
+    d.act(.Undo)
+    assert tab_order(d) == ids
+    scene.invalidate()
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    // A hand that shakes a little still clicks.
+    drag_by_mouse(mut scene, mut d, mut shell, (mids[1], y), (mids[1] + 3.0, y))
+    assert tab_order(d) == ids && d.graph.scene == ids[1]
+}
+
+test "a tab held at the end of a long row scrolls it" {
+    let d = desk_with(["shape", "output"])
+    for _ in 0u64..11 { d.act(.AddScene { copy: true }) }
+    let first = d.graph.scenes[0].id
+    d.act(.DragTab { scene: first, x: 590.0, room: 600.0, at: 0.0 })
+    let start = (d.tab_drag ?? TabDrag { scene: 0, x: 0.0, room: 0.0, time_ns: 0 }).time_ns
+    for i in 1u64..60 {
+        d.roll_tabs(start + i * 50_000_000)
+        // Every scene has one tab, and the dragged one stays in sight.
+        let seen = [d.tab_in(slot) for slot in 0u64..12]
+        for scene in 0u64..12 { assert seen.any({ x => x == scene }) }
+    }
+    d.act(.DropTab { scene: first })
+    assert d.graph.scenes[11].id == first && d.graph.scenes.len() == 12
+    d.act(.DragTab { scene: first, x: 300.0, room: 600.0, at: 0.0 })
+    d.act(.LeaveTab)
+    assert d.graph.scenes[11].id == first && d.tab_drag is .None
+}
+
 test "both lists get a bar when they are too long, and none when they fit" {
     let d = Desk.new(Settings {}, Graph.starter(), "graph.json")
     let scene = ui.Scene.open<Msg>(1024, 1080.0, 700.0)
