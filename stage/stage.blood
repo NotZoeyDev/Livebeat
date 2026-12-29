@@ -66,7 +66,7 @@ pub struct Shape {
     /// Sides, points, half sweep, character code or picture slot.
     pub detail: f32 = 0.0
     /// Star inner radius as a share of the outer one. A picture is mirrored with 1 and upside down with 2;
-    /// from 4 on it also says which part of the picture shows, see [[Shape.part]].
+    /// from 4 on it also says which part of the picture shows, see [[Shape.part]]. For lines Livebeat sets it itself.
     pub inner: f32 = 0.0
     /// 0 covers what is below, 1 adds light to it.
     pub light: f32 = 0.0

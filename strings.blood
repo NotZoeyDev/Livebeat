@@ -1,0 +1,143 @@
+/// The Strings node: lines, rings or rays that are plucked and swing until they are quiet again.
+namespace livebeat
+
+/// Its settings, in the order the code numbers them.
+pub const STRUNG: [str; 3] = ["lines", "rings", "rays"]
+pub const PLUCKS: [str; 4] = ["all", "one by one", "random", "by their notes"]
+
+pub const MOST_STRINGS: u64 = 48
+/// How many tones one swings in at the same time: the lowest and those above it.
+priv const TONES: u64 = 8
+/// How many straight lines one is drawn with.
+pub const STRING_PARTS: u64 = 48
+
+/// Every tone of every string: how far out it is, and that a quarter of a swing earlier.
+@derive(Default)
+pub struct Harp {
+    tones: Vec<(f32, f32)> = []
+    /// How loud the notes of each string were in the last frame.
+    heard: Vec<f32> = []
+    high: bool = false
+    begun: bool = false
+    plucks: u32 = 0
+}
+
+/// A frame may not ask for memory, so all room is there from the start.
+pub fn Harp.ready() -> Harp { Harp { tones: Vec.filled(MOST_STRINGS * TONES, (0.0, 0.0)), heard: Vec.filled(MOST_STRINGS, 1.0) } }
+
+/// Quiet, as when its scene comes.
+pub fn Harp.reset(mut h: Harp) {
+    for i in 0..h.tones.len() { h.tones[i] = (0.0, 0.0) }
+    for i in 0..h.heard.len() { h.heard[i] = 1.0 }
+    h.begun = false
+}
+
+@derive(Copy)
+pub struct Playing {
+    pub count: u64
+    /// A place in [[PLUCKS]].
+    pub how: u64 = 0
+    pub trigger: f32 = 0.0
+    pub strength: f32 = 0.0
+    /// Where along the string, 0 to 1.
+    pub place: f32 = 0.3
+    /// Swings a second of the lowest string. The highest does twice as many.
+    pub speed: f32 = 2.5
+    /// Seconds until it is quiet.
+    pub fade: f32 = 1.0
+}
+
+/// Swings on by one frame, and plucks what there is to pluck. `sound` is how loud the notes are, from low to high.
+pub fn Harp.play(mut h: Harp, p: Playing, sound: [f32], seconds: f32) {
+    let count = std.num.min<u64>(p.count, h.heard.len())
+    for i in 0..count {
+        let turn = stage.TAU * p.speed * (1.0 + rank_in(0, i, count, 0)) * seconds
+        for t in 0..TONES {
+            let n = (t + 1).to_f32()
+            // Higher tones are gone sooner, as on a real one. Turning them keeps it the same at any frame rate.
+            let left = std.f32.exp(0.0 - 4.0 * std.f32.sqrt(n) * seconds / std.f32.max(p.fade, 0.01))
+            let (sn, cs) = std.f32.sin_cos(std.f32.fract(turn * n / stage.TAU) * stage.TAU)
+            let (a, b) = h.tones[i * TONES + t]
+            h.tones[i * TONES + t] = ((a * cs - b * sn) * left, (a * sn + b * cs) * left)
+        }
+    }
+    let high = p.trigger > 0.5
+    let hit = high && !h.high && h.begun
+    h.high = high
+    h.begun = true
+    if p.how == 3 {
+        for i in 0..count {
+            let now = along(sound, (i.to_f32() + 0.5) / count.to_f32())
+            let more = now - h.heard[i]
+            // It hears a note again once that has faded a little.
+            h.heard[i] = if more > 0.0 { now } else { std.f32.max(now, h.heard[i] - 3.0 * seconds) }
+            if more > 0.02 { h.pluck(i, p, std.f32.min(more * 2.0, 1.0), if i % 2 == 0 { 1.0 } else { -1.0 }) }
+        }
+        return
+    }
+    if !hit || count == 0 { return }
+    h.plucks = h.plucks.wrapping_add(1) % 100_000
+    let way: f32 = if h.plucks % 2 == 0 { 1.0 } else { -1.0 }
+    match p.how {
+        1 => h.pluck((h.plucks - 1).to_u64() % count, p, 1.0, way)
+        2 => h.pluck(std.num.min<u64>((stage.random(h.plucks, 77) * count.to_f32()).to_u64(), count - 1), p, 1.0, way)
+        _ => { for i in 0..count { h.pluck(i, p, 1.0, if i % 2 == 0 { way } else { 0.0 - way }) } }
+    }
+}
+
+/// Pulls a string to a corner at the place and lets it go. `much` is how much of its old swing that takes away.
+priv fn Harp.pluck(mut h: Harp, i: u64, p: Playing, much: f32, way: f32) {
+    let at = std.f32.clamp(p.place, 0.03, 0.97)
+    let pi = stage.TAU * 0.5
+    for t in 0..TONES {
+        let n = (t + 1).to_f32()
+        let out = 2.0 / (n * n * pi * pi * at * (1.0 - at)) * std.f32.sin(n * pi * at)
+        let (a, b) = h.tones[i * TONES + t]
+        h.tones[i * TONES + t] = (stage.mix(a, out * p.strength * way, much), b * (1.0 - much))
+    }
+}
+
+/// How far string `i` is out at `at`, 0 to 1. A ring has no ends, so there the tones go all the way round.
+pub fn Harp.out(h: Harp, i: u64, at: f32, ring: bool) -> f32 {
+    let (sn, cs) = std.f32.sin_cos(at * stage.TAU * (if ring { 1.0 } else { 0.5 }))
+    // Each tone from the two before it, without another sine.
+    let (before, now, sum) = (0.0f32, sn, 0.0f32)
+    for t in 0..TONES {
+        sum += h.tones[i * TONES + t].0 * now
+        let next = 2.0 * cs * now - before
+        before = now
+        now = next
+    }
+    sum
+}
+
+/// `k`: strings, pluck, strength, place, speed, fade, length, gap, thickness, halo, rainbow, x, y, turn, opacity, hue, colour, light.
+pub fn Harp.draw(h: Harp, inks: Inks, k: [f32], form: u64, mut out: [stage.Shape]) -> u64 {
+    let n: u64 = 0
+    let count = std.num.min<u64>(k[0].to_u64(), h.heard.len())
+    for i in 0..count {
+        let color = inks.paint(k[17], k[16] * 0.32, k[15] + k[10] * rank_in(0, i, count, 0))
+        let last = (0.0f32, 0.0f32)
+        let (ray_y, ray_x) = std.f32.sin_cos(stage.TAU * (0.25 - i.to_f32() / count.to_f32()))
+        for j in 0..STRING_PARTS + 1 {
+            let at = j.to_f32() / STRING_PARTS.to_f32()
+            let up = if j == STRING_PARTS { 0.0 } else { h.out(i, at, form == 1) }
+            let here = match form {
+                1 => {
+                    let far = std.f32.max(k[7] * (i + 1).to_f32() + up, 0.0)
+                    let (sn, cs) = std.f32.sin_cos(at * stage.TAU)
+                    (sn * far, cs * far)
+                }
+                2 => {
+                    let far = k[7] + (std.f32.max(k[6] * 0.5, k[7]) - k[7]) * at
+                    (ray_x * far - ray_y * up, ray_y * far + ray_x * up)
+                }
+                // The lowest at the bottom.
+                _ => ((at - 0.5) * k[6], (i.to_f32() - (count - 1).to_f32() * 0.5) * k[7] + up)
+            }
+            if j > 0 { stage.put(mut out, mut n, stage.line(last.0, last.1, here.0, here.1, k[8]).glow(k[9]).paint(color).fade(k[14]).place(k[11], k[12], 1.0, k[13] * stage.TAU)) }
+            last = here
+        }
+    }
+    n
+}

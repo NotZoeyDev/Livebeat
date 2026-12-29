@@ -141,7 +141,17 @@ fragment half4 shape_fragment(ShapeVertex in [[stage_in]], const device Shape *s
         cover = half(saturate(0.5 - d / pixel)); // sharp to the pixel at any size of the output
         if (s.glowing > 0.0) {
             half halo = half(saturate(1.0 - max(d, 0.0) / s.glowing));
-            cover = max(cover, halo * halo * halo * 0.55h);
+            // Where another line goes on, as `join_lines` in sketch.blood says, its own glow takes over.
+            float own = 1.0;
+            if (s.kind == BOX && s.inner > 0.0) {
+                const uint goes_on = uint(s.inner);
+                const float2 past = float2(-p.x, p.x) - (size.x - s.rounded);
+                // Softer further out, where a bend leaves a gap between the two.
+                const float soft = pixel + abs(p.y) * 0.6;
+                if (goes_on & 1) own *= saturate(0.5 - past.x / soft);
+                if (goes_on & 2) own *= saturate(0.5 - past.y / soft);
+            }
+            cover = max(cover, halo * halo * halo * 0.55h * half(own));
         }
     }
     cover *= color.a;

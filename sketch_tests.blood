@@ -23,6 +23,8 @@ test "a stroke keeps only the points that matter, and closes when its ends meet"
     assert tidied([(5.0, 5.0)], 3.0).is_empty() && tidied([(5.0, 5.0), (6.0, 5.0)], 3.0).is_empty() && tidied([], 3.0).is_empty()
 }
 
+priv fn glowing_line(a: (f32, f32), b: (f32, f32)) -> stage.Shape { stage.line(a.0, a.1, b.0, b.1, 4.0).glow(20.0) }
+
 test "lines that go on from each other are one, and a gap ends it" {
     let k = [1.0f32, 8.0, 0.0, 0.0, 100.0, 50.0, 0.1, 1.0, 0.5, 0.6, 0.7]
     let out: Vec<stage.Shape> = Vec.filled(256, stage.Shape {})
@@ -100,4 +102,21 @@ test "the mouse draws strokes, the first in place of the example, and each is on
     assert strokes_of(word_of(d.graph.nodes[0], "strokes")).len() == 1
     d.act(.SketchClear { node: id })
     assert strokes_of(word_of(d.graph.nodes[0], "strokes")).is_empty()
+}
+
+test "lines that go on from each other share their glow, corners and loose ones keep it" {
+
+    // Almost straight, then a sharp corner, then one somewhere else, one without a glow, and something else.
+    let some = [glowing_line((0.0, 0.0), (100.0, 0.0)), glowing_line((100.0, 0.0), (200.0, 10.0)), glowing_line((200.0, 10.0), (200.0, 100.0)), glowing_line((500.0, 0.0), (600.0, 0.0)), stage.line(600.0, 0.0, 700.0, 0.0, 4.0), stage.star(0.0, 0.0, 9.0, 5.0, 0.5).glow(9.0)]
+    // Marks of before, when they still lay otherwise.
+    for i in 0u64..4 { some[i].inner = 3.0 }
+    join_lines(mut some)
+    assert [some[i].inner for i in 0u64..6] == [2.0f32, 1.0, 0.0, 0.0, 0.0, 0.5]
+    let ring = [glowing_line((0.0, 0.0), (0.0, 0.0)); 32]
+    for i in 0u32..32 {
+        let ((a, b), (c, d)) = (std.f32.sin_cos(i.to_f32() / 32.0 * stage.TAU), std.f32.sin_cos((i + 1).to_f32() / 32.0 * stage.TAU))
+        ring[i.to_u64()] = glowing_line((a * 200.0, b * 200.0), (c * 200.0, d * 200.0))
+    }
+    join_lines(mut ring)
+    for s in ring { assert s.inner == 3.0 }
 }

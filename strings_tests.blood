@@ -1,0 +1,79 @@
+/// Strings that are plucked, swing and fall quiet.
+namespace livebeat
+
+/// The farthest a string is out anywhere.
+priv fn widest(h: Harp, i: u64) -> f32 {
+    let far: f32 = 0.0
+    for j in 0u32..49 { far = std.f32.max(far, h.out(i, j.to_f32() / 48.0, false).abs()) }
+    far
+}
+
+test "a plucked string starts at its corner, swings to the other side and falls quiet, at any frame rate" {
+    let silent = [0.0f32; 8]
+    let at = [0.0f32; 2]
+    for rate in 0u64..2 {
+        let h = Harp.ready()
+        let p = Playing { count: 1, strength: 100.0, place: 0.5, speed: 1.0, fade: 4.0 }
+        h.play(p, silent, 0.01)
+        assert widest(h, 0) == 0.0
+        h.play(Playing { trigger: 1.0, ..p }, silent, 0.01)
+        let start = h.out(0, 0.5, false)
+        assert start.abs() > 85.0 && start.abs() < 101.0 && h.out(0, 0.0, false) == 0.0 && h.out(0, 1.0, false).abs() < 0.01
+        let frames = 20 * (rate * 3 + 1)
+        for _ in 0..frames { h.play(Playing { trigger: 1.0, ..p }, silent, 0.5 / frames.to_f32()) }
+        // Half a swing later it is over there, and a held trigger has not plucked it again.
+        at[rate] = h.out(0, 0.5, false)
+        assert at[rate] * start < -900.0
+        for _ in 0u64..300 { h.play(p, silent, 0.03) }
+        assert widest(h, 0) < 0.1
+    }
+    assert (at[0] - at[1]).abs() < 0.5
+}
+
+test "they are plucked together, in turn, at random, or by their own notes" {
+    for how in 0u64..3 {
+        let h = Harp.ready()
+        let p = Playing { count: 6, how, strength: 50.0, fade: 0.01 }
+        // One that is held when the scene comes does not count.
+        h.play(Playing { trigger: 1.0, ..p }, [0.0], 0.1)
+        for i in 0u64..6 { assert widest(h, i) == 0.0 }
+        for hit in 0u64..8 {
+            h.play(p, [0.0], 0.1)
+            h.play(Playing { trigger: 1.0, ..p }, [0.0], 0.1)
+            let moving: u64 = 0
+            for i in 0u64..6 { if widest(h, i) > 20.0 { moving += 1 } }
+            assert moving == (if how == 0 { 6u64 } else { 1 })
+            if how == 1 { assert widest(h, hit % 6) > 20.0 }
+        }
+    }
+    let h = Harp.ready()
+    let p = Playing { count: 4, how: 3, strength: 50.0 }
+    for _ in 0u64..60 { h.play(p, [0.0; 4], 0.016) }
+    h.play(p, [0.0, 0.0, 0.0, 0.8], 0.016)
+    assert widest(h, 3) > 20.0 && widest(h, 0) < 1.0
+    // However often it is hit, it never goes far past the strength.
+    for i in 0u64..400 { h.play(p, [(i % 2).to_f32(); 4], 0.016); for s in 0u64..4 { assert widest(h, s) < 110.0 } }
+}
+
+test "each form is whole, a ring closes, and strange settings do no harm" {
+    let knobs = [6.0f32, 0.0, 80.0, 0.3, 2.0, 1.0, 1600.0, 60.0, 4.0, 10.0, 0.2, 0.0, 0.0, 0.0, 1.0, 0.5, 0.6, 0.7]
+    let room = Vec.filled(4000, stage.Shape {})
+    let h = Harp.ready()
+    h.play(Playing { count: 6, strength: 30.0 }, [0.0], 0.1)
+    h.play(Playing { count: 6, strength: 30.0, trigger: 1.0 }, [0.0], 0.1)
+    for form in 0..STRUNG.len {
+        let n = h.draw(Inks {}, knobs, form, mut room.slice_mut(0, 4000))
+        assert n == 6 * STRING_PARTS
+        for i in 0u64..6 { assert run_of(room.view_of()[i * STRING_PARTS..(i + 1) * STRING_PARTS], 0) == STRING_PARTS }
+        let (first, last) = (ends_of(room[0]) ?? ((9.0, 9.0), (0.0, 0.0)), ends_of(room[STRING_PARTS - 1]) ?? ((0.0, 0.0), (0.0, 0.0)))
+        if form == 1 { assert (first.0.0 - last.1.0).abs() < 0.1 && (first.0.1 - last.1.1).abs() < 0.1 }
+        for (strings, length, gap) in [(1.0f32, 0.0f32, 0.0f32), (48.0, 5.0, 400.0), (200.0, 1.0, 1.0)] {
+            let odd = knobs
+            odd[0] = strings; odd[6] = length; odd[7] = gap
+            let m = h.draw(Inks {}, odd, form, mut room.slice_mut(0, 4000))
+            for i in 0..m { assert room[i].x.is_finite() && room[i].w.is_finite() && room[i].turned.is_finite() }
+        }
+    }
+    let q = Harp.ready()
+    for i in 0u64..50 { q.play(Playing { count: 999, how: i % 4, strength: 500.0, place: (i % 2).to_f32(), speed: 20.0, fade: 0.0, trigger: (i % 2).to_f32() }, [0.0, 1.0], 2.0); assert widest(q, i % 48).is_finite() }
+}

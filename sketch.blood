@@ -131,6 +131,37 @@ pub fn ends_of(s: stage.Shape) -> Option<((f32, f32), (f32, f32))> {
     .Some(((s.x - far * cs, s.y - far * sn), (s.x + far * cs, s.y + far * sn)))
 }
 
+/// Says of every glowing line at which ends another goes on almost straight, 1 for its start and 2 for its end. There
+/// it does not glow past its end, or it would be twice as bright where two meet.
+pub fn join_lines(mut shapes: [stage.Shape]) {
+    let before: Option<((f32, f32), (f32, f32))> = .None
+    let start: u64 = 0
+    for i in 0..shapes.len + 1 {
+        let now: Option<((f32, f32), (f32, f32))> = if i < shapes.len && shapes[i].glowing > 0.0 { ends_of(shapes[i]) } else { .None }
+        if now is .Some(_) { shapes[i].inner = 0.0 }
+        if before is .Some(a) {
+            if now is .Some(b) && goes_on(a, b) {
+                shapes[i - 1].inner += 2.0
+                shapes[i].inner = 1.0
+            } else {
+                // The end of a closed line goes on with its start.
+                if i - start > 2 && ends_of(shapes[start]) is .Some(b) && goes_on(a, b) {
+                    shapes[i - 1].inner += 2.0
+                    shapes[start].inner += 1.0
+                }
+                start = i
+            }
+        } else { start = i }
+        before = now
+    }
+}
+
+priv fn goes_on(a: ((f32, f32), (f32, f32)), b: ((f32, f32), (f32, f32))) -> bool {
+    if gap_of(a.1, b.0) > 0.5 { return false }
+    let (p, q) = ((a.1.0 - a.0.0, a.1.1 - a.0.1), (b.1.0 - b.0.0, b.1.1 - b.0.1))
+    p.0 * q.0 + p.1 * q.1 > 0.97 * gap_of(p, (0.0, 0.0)) * gap_of(q, (0.0, 0.0))
+}
+
 /// How many shapes from `first` on are one line, each starting where the one before ends. 1 for any other shape.
 pub fn run_of(shapes: [stage.Shape], first: u64) -> u64 {
     let count: u64 = 1

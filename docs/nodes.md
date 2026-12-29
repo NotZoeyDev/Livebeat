@@ -111,6 +111,7 @@ On a Mac, the camera needs [your permission](guide.md#allow-the-microphone-and-t
 | **Text** | Words, or a list of them that takes turns. See [Words that take turns](#words-that-take-turns) |
 | **Shape** | A circle, polygon or star, filled or as an outline. Under 3 sides it is a circle |
 | **Motion shapes** | Small designs that move by themselves: bursts, rings, bars, ripples, a line that draws itself, confetti, arcs and squares. In a loop, or once on every trigger |
+| **Strings** | Strings that the kick plucks, or the notes they hear. See [Strings](#strings) |
 | **Drawn line** | What you draw with the mouse. See [Drawn line](#drawn-line) |
 | **Background** | One colour over everything |
 | **Gradient** | Colours that run into each other, as a line or a ring |
@@ -140,6 +141,14 @@ Type the name of any font on your computer under **Font**, or part of it and pic
 The built-in font only has plain English letters, so pick another for accents and other alphabets. Letters a font lacks come from one of your system's. Right-to-left and joined scripts such as Arabic do not come out right yet, and neither do coloured emoji.
 
 A project remembers a font by its name or file, so take it along to other computers.
+
+### Strings
+
+A hit plucks them, and they swing until they are quiet again. **Form** makes them lines, rings inside each other or rays.
+
+**Pluck** says which ones: all, one by one, a random one, or **By their notes**. Then every string listens to its own part of the sound, the first to the bass and the last to the highest notes, and swings when that gets louder.
+
+**Place** is where along them they are plucked: 0.5 gives a calm, round swing and 0.1 a sharp one that runs back and forth. Lower **Speed** and raise **Fade** for slow waves. [Push](#push) and [Morph shapes](#morph-shapes) work behind it too.
 
 ### Drawn line
 

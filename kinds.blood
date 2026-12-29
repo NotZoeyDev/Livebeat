@@ -6,7 +6,7 @@ namespace livebeat
 @derive(Copy, Eq)
 pub enum Job {
     AudioIn, Maths, Smooth, Lfo, Envelope, Counter, Random, Sequencer, Curve, Control
-    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Sketch, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Trace, Push, Follow, Flow, Physics, Repeat, Layers, Switch
+    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Sketch, Strings, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Trace, Push, Follow, Flow, Physics, Repeat, Layers, Switch
     /// From here to Shader a whole picture on the GPU.
     Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Tunnel, Shader
     Output
@@ -281,6 +281,18 @@ priv fn plain_kinds() -> Vec<Kind> {
             ]))
         }
         Kind {
+            name: "strings", group: "Draw", about: "Strings that a hit plucks, or the notes they hear, and that swing until they are quiet", job: .Strings, words: ["form", "pluck"]
+            knobs: {
+                let all: Vec<KnobKind> = [
+                    knob("strings", "12", 1.0, 48.0, "how many"), knob("trigger", "kick", 0.0, 1.0, "plucks when it passes half, but not by their notes"), knob("strength", "90", 0.0, 500.0, "how far they swing")
+                    knob("place", "0.3", 0.0, 1.0, "where along them they are plucked"), knob("speed", "2.5", 0.1, 20.0, "swings a second of the lowest; the highest does twice as many"), knob("fade", "1.5", 0.1, 20.0, "seconds until they are quiet")
+                    knob("length", "1700", 0.0, 3000.0, "of lines, and across all rays"), knob("gap", "64", 0.0, 400.0, "between them, and the hole in the middle of rays"), knob("thickness", "4", 0.5, 60.0, "of each"), knob("halo", "16", 0.0, 100.0, "soft light around them")
+                    knob("rainbow", "0.25", -1.0, 1.0, "how the colour changes from the first to the last")
+                ]
+                coloured(placing(all))
+            }
+        }
+        Kind {
             name: "drawn line", group: "Draw", about: "What you draw with the mouse. Cable it into Follow path or Draw on as well", job: .Sketch, words: ["strokes", "line"]
             knobs: coloured(placing([
                 knob("size", "1", 0.0, 5.0, "how large it is; 1 is as you drew it"), knob("thickness", "10", 0.5, 100.0, "of the line"), knob("halo", "0", 0.0, 100.0, "soft light around it"), knob("spread", "0", -2.0, 2.0, "how the colour changes along the line")
@@ -548,6 +560,8 @@ pub fn starting_words(kind: str, word: str) -> str {
         ("morph shapes", "feel") => "smooth"
         ("physics", "walls") => "whole screen"
         ("physics", "bump into") => "each other"
+        ("strings", "form") => "lines"
+        ("strings", "pluck") => "all"
         ("follow path", "path") => "circle"
         ("follow path", "pieces") => "keep spacing"
         ("follow path", "facing") => "along the path"
@@ -610,6 +624,8 @@ pub fn word_choices(kind: str, word: str) -> Vec<str> {
         ("morph shapes", "feel") => [FEELS[i].clone() for i in 0..FEELS.len]
         ("physics", "walls") => [WALLS[i].clone() for i in 0..WALLS.len]
         ("physics", "bump into") => [BUMPS[i].clone() for i in 0..BUMPS.len]
+        ("strings", "form") => [STRUNG[i].clone() for i in 0..STRUNG.len]
+        ("strings", "pluck") => [PLUCKS[i].clone() for i in 0..PLUCKS.len]
         ("follow path", "path") => [PATHS[i].clone() for i in 0..PATHS.len]
         ("follow path", "pieces") => [ON_PATH[i].clone() for i in 0..ON_PATH.len]
         ("follow path", "facing") => [FACINGS[i].clone() for i in 0..FACINGS.len]
