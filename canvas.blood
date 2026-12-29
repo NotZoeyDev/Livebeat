@@ -204,7 +204,7 @@ priv fn Desk.free_place_in(d: Desk, height: f32, but: u64, scene: u64, group: u6
 /// Drawings and numbers each have a colour, for their dots and cables.
 priv fn flow_color(is_drawing: bool) -> ui.Color { if is_drawing { violet() } else { cyan() } }
 
-priv fn cable_line(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), zoom: f32, color: ui.Color) {
+pub fn cable_line(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), zoom: f32, color: ui.Color) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1)
     let bend = std.f32.clamp(std.f32.sqrt(dx * dx + dy * dy) * 0.45, 20.0 * zoom, 120.0 * zoom)
     c.cubic_bezier(ui.canvas.Pt.new(a.0, a.1), ui.canvas.Pt.new(a.0 + bend, a.1), ui.canvas.Pt.new(b.0 - bend, b.1), ui.canvas.Pt.new(b.0, b.1), ui.canvas.StrokeStyle { width: std.f32.max(2.0 * zoom, 1.0), ink: color })
@@ -212,6 +212,23 @@ priv fn cable_line(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), zoom: f32
 
 /// Whether the cable's output gives a drawing.
 priv fn Desk.carries_drawing(d: Desk, from: u64) -> bool { if d.graph.at(from) is .Some(i) { d.gives_drawing(i) } else { true } }
+
+/// Both ends of every cable in sight, and whether it carries a drawing.
+priv fn Desk.cable_lines(d: Desk) -> Vec<((f32, f32), (f32, f32), bool)> {
+    let all: Vec<((f32, f32), (f32, f32), bool)> = []
+    for cable in d.graph.cables {
+        // Both ends in the same folded group.
+        let group = d.graph.group_of(cable.to)
+        if group != d.inside && group == d.graph.group_of(cable.from) { continue }
+        if d.grab is .Loose { old: .Some(held), .. } && held == cable { continue }
+        let (.Some(a), .Some(b)) = (d.dot(cable.from, cable.output, false), d.dot(cable.to, cable.input, true)) else { continue }
+        all.push((a, b, d.carries_drawing(cable.from)))
+    }
+    all
+}
+
+/// A `ui` canvas leaves out what is over its 256 strokes, and a long cable takes 16.
+pub const CABLES_EACH: u64 = ui.canvas.CTX_STROKES / 16
 
 /// Larger than a canvas can get. While the window is being resized nothing is drawn anew, only
 /// moved and cut, so the cables must already be there.
@@ -322,14 +339,10 @@ priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
     let t = ui.Theme.dark()
     let floor = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.bg, t.surface, 0.45)), radius: 10.0, clip_children: true, border_w: 1.0, border: .Some(t.border) })
     v.stack("canvas", ui.Box { w: .Fill, h: .Fill, style: floor }) { mut v =>
-        v.canvas("cables", ANY_WINDOW) { mut c, _ =>
-            for cable in d.graph.cables {
-                // Both ends in the same folded group.
-                let group = d.graph.group_of(cable.to)
-                if group != d.inside && group == d.graph.group_of(cable.from) { continue }
-                if d.grab is .Loose { old: .Some(held), .. } && held == cable { continue }
-                let (.Some(a), .Some(b)) = (d.dot(cable.from, cable.output, false), d.dot(cable.to, cable.input, true)) else { continue }
-                cable_line(mut c, a, b, d.zoom, flow_color(d.carries_drawing(cable.from)))
+        let lines = d.cable_lines()
+        for part in 0..(lines.len() + CABLES_EACH - 1) / CABLES_EACH {
+            v.canvas("cables $part", ANY_WINDOW) { mut c, _ =>
+                for i in part * CABLES_EACH..std.num.min<u64>((part + 1) * CABLES_EACH, lines.len()) { cable_line(mut c, lines[i].0, lines[i].1, d.zoom, flow_color(lines[i].2)) }
             }
         }
         for c in d.cards() { draw_card(d, c, mut v) }

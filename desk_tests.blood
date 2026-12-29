@@ -316,6 +316,12 @@ test "the whole window lays out without faults whatever is selected" {
     }
 }
 
+test "a canvas has room for its share of cables, however long and bent they are" {
+    let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 8192.0, 8192.0), 0)
+    for i in 0..CABLES_EACH { cable_line(mut c, (4000.0, i.to_f32() * 9.0), (0.0, 4000.0), ZOOM_MAX, violet()) }
+    assert c.dropped() == 0
+}
+
 test "learning waits for one control, and skip flips all selected nodes at once" {
     let d = desk_with(["glow", "trails", "output"])
     d.act(.Press { x: 100.0, y: 30.0 })
