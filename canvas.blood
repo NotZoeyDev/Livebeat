@@ -116,7 +116,7 @@ pub fn Desk.port_label(d: Desk, among: [Port], p: Port) -> str {
     let same: u64 = 0
     for o in among { if o.name == p.name { same += 1 } }
     if same < 2 { return label(p.name) }
-    let kind = if d.graph.at(p.node) is .Some(i) { label(d.graph.nodes[i].kind) } else { "" }
+    let kind = if d.graph.at(p.node) is .Some(i) { d.graph.nodes[i].called() } else { "" }
     if p.name == DRAWING { kind } else { "$kind ${label(p.name)}" }
 }
 
@@ -240,22 +240,27 @@ pub fn Desk.peek_into(mut d: Desk, x: f32, y: f32) {
     if d.cards().any({ c => c.id == id && d.is_small(c) }) { d.opened = id } else { d.opened = 0 }
 }
 
-/// The end of the cable in hand: the node it hangs on, whether that gives or takes, and what the other end can be.
-pub struct HeldEnd { pub node: u64, pub gives: bool, pub sorts: Vec<Sort>, pub is_camera: bool }
+/// The end of the cable in hand: the node it hangs on, whether that gives or takes, what the other end can be,
+/// and the dot it would go to now.
+pub struct HeldEnd { pub node: u64, pub gives: bool, pub sorts: Vec<Sort>, pub is_camera: bool, pub over: Option<(u64, str)> }
 
 pub fn Desk.held_end(d: Desk) -> Option<HeldEnd> {
     match d.grab {
-        .Loose { from, output, .. } => {
+        .Loose { from, output, x, y, .. } => {
             let .Some(i) = d.graph.at(from) else { return .None }
             let .Some(k) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return .None }
             // Its other outputs count too, as the one that fits is taken when it is let go.
             let sorts: Vec<Sort> = [k.gives(output)]
             for o in k.output_names() { if k.gives(o) != .Number && !sorts.any({ s => s == k.gives(o) }) { sorts.push(k.gives(o)) } }
-            .Some(HeldEnd { node: from, gives: true, sorts: move sorts, is_camera: k.job == .Eye })
+            let held = HeldEnd { node: from, gives: true, sorts: move sorts, is_camera: k.job == .Eye, over: .None }
+            if d.cable_to(d.grab, x, y) is .Some(c) && d.graph.at(c.to) is .Some(j) && d.fits_held(held, Dot { node: c.to, name: c.input.clone(), text: "", sort: d.takes_sort(j, c.input) }, true) { held.over = .Some((c.to, c.input.clone())) }
+            .Some(held)
         }
-        .Seeking { to, input, .. } => {
+        .Seeking { to, input, x, y } => {
             let .Some(i) = d.graph.at(to) else { return .None }
-            .Some(HeldEnd { node: to, gives: false, sorts: [d.takes_sort(i, input)], is_camera: input == MAIN_CAMERA })
+            let held = HeldEnd { node: to, gives: false, sorts: [d.takes_sort(i, input)], is_camera: input == MAIN_CAMERA, over: .None }
+            if d.cable_to(d.grab, x, y) is .Some(c) && d.graph.at(c.from) is .Some(j) && d.fits_held(held, Dot { node: c.from, name: c.output.clone(), text: "", sort: d.gives_sort(j, c.output) }, false) { held.over = .Some((c.from, c.output.clone())) }
+            .Some(held)
         }
         _ => .None
     }
@@ -275,6 +280,56 @@ pub fn Desk.card_at(d: Desk, x: f32, y: f32) -> Option<u64> {
     let found: Option<u64> = .None
     for c in d.cards() { if left >= c.x - reach && left <= c.x + NODE_W + reach && top >= c.y && top <= c.y + c.face.height() { found = .Some(c.id) } }
     found
+}
+
+/// How close, in the window, a node in hand has to be to line up.
+priv const SNAP: f32 = 7.0
+
+/// How far to move what is selected for the mouse to have moved by `dx` and `dy`: so that the card `id` lines up with
+/// the left or the top of one close by, or a cable of it runs level.
+pub fn Desk.lined_up(mut d: Desk, id: u64, dx: f32, dy: f32) -> (f32, f32) {
+    d.guides.clear()
+    // Without the pull of before.
+    let (over, down) = (dx - d.slip[0], dy - d.slip[1])
+    d.slip = [0.0; 2]
+    if d.unbound { return (over, down) }
+    let cards = d.cards()
+    let .Some(m) = cards.find_index { c => c.id == id } else { return (over, down) }
+    let (x, y, high) = (cards[m].x + over, cards[m].y + down, cards[m].face.height())
+    let (near_x, near_y) = (SNAP / d.zoom, SNAP / d.zoom)
+    let (guide_x, guide_y): (Option<[f32; 4]>, Option<[f32; 4]>) = (.None, .None)
+    for c in cards {
+        if d.selected.contains(c.id) { continue }
+        let tall = c.face.height()
+        // Only with those around it, or it would stick to something everywhere.
+        if (c.x - x).abs() < near_x && y < c.y + tall + 400.0 && c.y < y + high + 400.0 {
+            near_x = (c.x - x).abs()
+            d.slip[0] = c.x - x
+            guide_x = .Some([c.x, std.f32.min(c.y, y), c.x, std.f32.max(c.y + tall, y + high)])
+        }
+        if (c.y - y).abs() < near_y && (c.x - x).abs() < 700.0 {
+            near_y = (c.y - y).abs()
+            d.slip[1] = c.y - y
+            guide_y = .Some([std.f32.min(c.x, x), c.y, std.f32.max(c.x, x) + NODE_W, c.y])
+        }
+    }
+    for (c, a, b) in d.cables_here() {
+        let (from, to) = (d.card_of(cards, c.from), d.card_of(cards, c.to))
+        if from == to || from != .Some(m) && to != .Some(m) { continue }
+        let other = if from == .Some(m) { to } else { from }
+        if other is .None || other is .Some(o) && d.selected.contains(cards[o].id) { continue }
+        // Where the two dots are with the mouse alone.
+        let off = (if from == .Some(m) { b.1 - a.1 } else { a.1 - b.1 }) / d.zoom - down
+        if off.abs() < near_y {
+            near_y = off.abs()
+            d.slip[1] = off
+            let level = ((if from == .Some(m) { b.1 } else { a.1 }) - d.pan_y) / d.zoom
+            guide_y = .Some([(std.f32.min(a.0, b.0) - d.pan_x) / d.zoom, level, (std.f32.max(a.0, b.0) - d.pan_x) / d.zoom, level])
+        }
+    }
+    if guide_x is .Some(g) { d.guides.push([g[0], g[1] + d.slip[1], g[2], g[3] + d.slip[1]]) }
+    if guide_y is .Some(g) { d.guides.push([g[0] + d.slip[0], g[1], g[2] + d.slip[0], g[3]]) }
+    (over + d.slip[0], down + d.slip[1])
 }
 
 /// Puts what is selected in order, or `all`, which then fills a `w` by `h` canvas.
@@ -580,15 +635,26 @@ priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
         for c in d.cards() { draw_card(d, c, held, mut v) }
         // The cable in hand is over everything.
         v.canvas("held", ANY_WINDOW) { mut c, _ =>
+            // Its end jumps to the dot it would go to.
+            let caught: Option<(f32, f32)> = if held is .Some(h) && h.over is .Some(over) { d.dot(over.0, over.1, h.gives) } else { .None }
             match d.grab {
-                .Loose { from, output, x, y, .. } => { if d.dot(from, output, false) is .Some(a) { cable_line(mut c, a, (x, y), d.zoom, t.text) } }
-                .Seeking { to, input, x, y } => { if d.dot(to, input, true) is .Some(b) { cable_line(mut c, (x, y), b, d.zoom, t.text) } }
+                .Loose { from, output, x, y, .. } => { if d.dot(from, output, false) is .Some(a) { cable_line(mut c, a, caught ?? (x, y), d.zoom, t.text) } }
+                .Seeking { to, input, x, y } => { if d.dot(to, input, true) is .Some(b) { cable_line(mut c, caught ?? (x, y), b, d.zoom, t.text) } }
                 _ => ()
             }
             // It stays while one picks what it goes to.
             if d.popup is .Some(p) {
                 if p.on is .After { node, output, place } && d.dot(node, output, false) is .Some(a) { cable_line(mut c, a, (place.0 * d.zoom + d.pan_x, place.1 * d.zoom + d.pan_y), d.zoom, t.text) }
                 if p.on is .Before { node, input, place } && d.dot(node, input, true) is .Some(b) { cable_line(mut c, (place.0 * d.zoom + d.pan_x, place.1 * d.zoom + d.pan_y), b, d.zoom, t.text) }
+            }
+        }
+        if !d.guides.is_empty() {
+            v.stack("guides", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                for g in d.guides {
+                    let (x, y) = (g[0] * d.zoom + d.pan_x, g[1] * d.zoom + d.pan_y)
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, std.f32.max((g[2] - g[0]) * d.zoom, 1.0), std.f32.max((g[3] - g[1]) * d.zoom, 1.0)), fill: cyan() })
+                }
             }
         }
         if d.grab is .Box { x0, y0, x, y, .. } {
@@ -621,7 +687,7 @@ priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
         .Down { button: .Left, clicks } => .Send(.Press { x: ev.x, y: ev.y, more: ev.mods.shift || ev.mods.cmd, twice: clicks == 2 })
         .Down { button: .Right, .. } => .Send(.RightPress { x: ev.x, y: ev.y, left: ev.rect.x, top: ev.rect.y })
         .Down { .. } => .Send(.Pan { x: ev.x, y: ev.y })
-        .Move => { if d.grab is .Nothing { .Pass } else { .Send(.Drag { x: ev.x, y: ev.y }) } }
+        .Move => { if d.grab is .Nothing { .Pass } else if ev.mods.opt { .Send(.DragFree { x: ev.x, y: ev.y }) } else { .Send(.Drag { x: ev.x, y: ev.y }) } }
         // Beside the canvas there is no place for a node.
         .Up { .. } if d.grab is .Loose { old: .None, .. } | .Seeking { .. } && (ev.x < 0.0 || ev.y < 0.0 || ev.x > ev.rect.w || ev.y > ev.rect.h) => .Send(.LetGo)
         .Up { .. } => .Send(.Release { x: ev.x, y: ev.y })
@@ -665,7 +731,7 @@ priv fn draw_card(d: Desk, card: Card, held: Option<HeldEnd>, mut v: ui.View<Msg
     if card.is_group { members = d.graph.members(card.id) }
     let out = members.all { m => d.skipped.contains(m) }
     let wrong = members.any { m => !d.trouble_with(m).is_empty() }
-    let name = if card.is_group { d.graph.groups[card.place].name.clone() } else { label(d.graph.nodes[card.place].kind) }
+    let name = if card.is_group { d.graph.groups[card.place].name.clone() } else { d.graph.nodes[card.place].called() }
     let waiting = !card.is_group && d.building.contains(d.graph.nodes[card.place].kind)
     let edge = if wrong { red() } else if chosen && d.landing_on is .Some(_) { t.text } else if chosen { violet() } else { t.border }
     let small = ui.Font.sized(11.0 * z, ui.FACE_REGULAR)
@@ -696,14 +762,14 @@ priv fn draw_card(d: Desk, card: Card, held: Option<HeldEnd>, mut v: ui.View<Msg
             let o = f.inputs[r]
             let live = d.is_fed(o.node, o.name)
             let (size, ink, words) = d.dot_look(held, o, true, if live { t.text } else { t.muted })
-            draw_dot(mut v, x, y + row_y(r) * z, z * size, ink, live)
+            draw_dot(mut v, x, y + row_y(r) * z, z * size, ink, live || size > 1.5)
             let _ = v.paint_text(o.text, ui.PaintText { at: ui.Rect.new(x + 11.0 * z, y + (row_y(r) - 7.0) * z, (if card.is_group { 92.0f32 } else { 76.0 }) * z, 14.0 * z), color: words, font: small })
         }
         for r in 0..f.outputs.len() {
             let o = f.outputs[r]
             let live = d.graph.cables.any { c => c.from == o.node && c.output == o.name }
             let (size, ink, words) = d.dot_look(held, o, false, if live { t.text } else { t.muted })
-            draw_dot(mut v, x + NODE_W * z, y + row_y(r) * z, z * size, ink, live)
+            draw_dot(mut v, x + NODE_W * z, y + row_y(r) * z, z * size, ink, live || size > 1.5)
             let right = ui.Font { align: .Right, ..small }
             let _ = v.paint_text(o.text, ui.PaintText { at: ui.Rect.new(x + (NODE_W - 71.0) * z, y + (row_y(r) - 7.0) * z, 60.0 * z, 14.0 * z), color: words, font: right })
         }
@@ -716,6 +782,7 @@ priv fn Desk.dot_look(d: Desk, held: Option<HeldEnd>, o: Dot, is_input: bool, wo
     let (t, ink) = (ui.Theme.dark(), flow_color(o.sort))
     let .Some(h) = held else { return (1.0, ink, words) }
     if o.node == h.node && is_input != h.gives { return (1.0, ink, words) }
+    if is_input == h.gives && h.over is .Some(over) && over.0 == o.node && over.1 == o.name { return (1.6, ink, t.text) }
     if d.fits_held(h, o, is_input) { (1.3, ink, t.text) } else { (1.0, ui.Color.over_srgb(t.surface, ink, 0.25), ui.Color.over_srgb(t.surface, t.muted, 0.35)) }
 }
 

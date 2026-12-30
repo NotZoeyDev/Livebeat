@@ -37,6 +37,7 @@ pub fn Part.print(p: Part) -> str {
     let lines: Vec<str> = []
     for n in p.nodes {
         lines.push("node ${n.id} ${n.kind}")
+        if !n.name.is_empty() { lines.push("name ${n.id} ${n.name}") }
         for k in n.knobs {
             // Skipping a whole group is for that copy alone.
             if q.inputs.contains(Port { node: n.id, name: k.name.clone() }) || k.name == SKIP && k.value == "1" { continue }

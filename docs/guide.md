@@ -246,6 +246,10 @@ Turn on **Cue** next to the scenes. Now a scene you click opens only for you. Th
 
 **Drag a node on the canvas** onto a cable to put it in there. This only happens with nodes that are not connected to a chain yet, so arranging nodes never changes how they are connected.
 
+**Rename a node** with F2 or **Rename...** in its right-click menu. An empty name gives it back the one of its kind.
+
+**Nodes line up** with those around them as you drag, and with the other end of their cables. Hold Alt (Option on a Mac) to move them freely.
+
 **Press Space or double-click empty canvas** to add a node right there: type a few letters of its name and press Enter.
 
 **While you drag a cable,** the dots that take it light up and the others fade.
@@ -332,6 +336,8 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 | Ctrl+=, Ctrl+-, Ctrl+0 | Zoom in, zoom out, show everything |
 | Ctrl+N, Ctrl+O | New project, open a project |
 | Ctrl+S, Ctrl+Shift+S | Save, save as |
+| F1 | Show all of these, and what the mouse can do |
+| F2 | Rename a node or group |
 | Space | Add a node where the mouse is |
 | Ctrl+Shift+F | Hide both side bars, show them again. **View** has each on its own. Without the right one, double-click a node for its settings |
 | F11 (Windows, Linux), Control+Command+F (Mac) | Full screen |

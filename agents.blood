@@ -160,6 +160,11 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
             d.graph.nodes[i].x = x
             d.graph.nodes[i].y = y
         }
+        "rename" => {
+            let name = c.text.trim().replace("\n", " ")
+            if d.meant_group(c.node, labels) is .Some(q) { if name.is_empty() { refuse("a group needs a name")? }; d.graph.groups[q].name = name; return }
+            d.graph.nodes[d.meant(c.node, labels)?].name = name
+        }
         "knob" => {
             let i = d.meant(c.node, labels)?
             let kind = d.kind_at(i)?
@@ -309,7 +314,7 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
             if c.text != "on" && c.text != "off" { refuse("auto takes the text on or off")? }
             d.graph.auto = c.text == "on"
         }
-        _ => refuse("\"${c.action}\" is not an action; use add, remove, move, knob, word, connect, disconnect, group, ungroup, show_on_group, hide_on_group, add_scene, scene, remove_scene, shared, remove_shared, rule, remove_rule, transition, snapshot, recall, remove_snapshot, morph, palette or auto")?
+        _ => refuse("\"${c.action}\" is not an action; use add, remove, move, rename, knob, word, connect, disconnect, group, ungroup, show_on_group, hide_on_group, add_scene, scene, remove_scene, shared, remove_shared, rule, remove_rule, transition, snapshot, recall, remove_snapshot, morph, palette or auto")?
     }
 }
 
@@ -376,7 +381,7 @@ priv fn Desk.describe_scene(d: Desk, scene: u64) -> str {
     }
     for n in d.graph.nodes {
         if n.scene != scene { continue }
-        out = "$out\n#${n.id} ${n.kind} at ${short(n.x, 0)}, ${short(n.y, 0)}${if d.skipped.contains(n.id) { " (skipped now)" } else { "" }}${if n.group == 0 { "" } else { " in group #${n.group}" }}\n"
+        out = "$out\n#${n.id} ${n.kind}${if n.name.is_empty() { "" } else { " called \"${n.name}\"" }} at ${short(n.x, 0)}, ${short(n.y, 0)}${if d.skipped.contains(n.id) { " (skipped now)" } else { "" }}${if n.group == 0 { "" } else { " in group #${n.group}" }}\n"
         for c in d.graph.cables {
             if c.to == n.id { out = "$out  ${c.input} <- #${c.from} ${c.output}\n" }
         }

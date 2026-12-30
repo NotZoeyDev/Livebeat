@@ -436,3 +436,90 @@ test "a scene is renamed at its tab, whichever is shown" {
     d.act(.Undo)
     assert d.graph.scene_name(first) != "Drop" && !d.graph.scene_name(first).starts_with("D")
 }
+
+test "a node has a name of its own, which stays with it" {
+    let d = desk_with(["3d shape", "3d scene", "output"])
+    d.graph.connect(d.kinds, Cable { from: 1, output: OBJECT.clone(), to: 2, input: "1" })?
+    d.select([1])
+    d.act(.RenameIt)
+    assert d.popup is .Some(p) && p.on is .RenameNode { id: 1 } && d.wants_keys() == .Some(rename_field())
+    for text in ["F", "Fl", "Floor"] { d.act(.NameNode { id: 1, text: text.clone() }) }
+    let n = d.graph.nodes[d.graph.at(1) ?? 0].clone()
+    assert d.popup is .Some(_) && n.called() == "Floor" && called_in_room(n) == "Floor"
+    assert d.popup_items(.Wire { cable: d.graph.cables[0].clone() }, 0.0, 0.0).any({ i => i.name == "Go to Floor" })
+    d.act(.ClosePopup)
+    // In the file, a copy and after replacing it; all of the typing is one step.
+    let text = std.json.encode(d.graph)
+    assert (std.json.decode<Graph>(text) ?? Graph {}).nodes.any({ o => o.name == "Floor" })
+    d.act(.Duplicate)
+    assert d.graph.nodes.len() == 4 && d.graph.nodes[3].called() == "Floor"
+    d.act(.Undo)
+    d.act(.Undo)
+    assert d.graph.nodes.all { o => o.name.is_empty() } && d.graph.nodes[0].called() == label(d.graph.nodes[0].kind)
+}
+
+priv fn spot_of(d: Desk, id: u64) -> (f32, f32) { if d.graph.at(id) is .Some(i) { (d.graph.nodes[i].x, d.graph.nodes[i].y) } else { (0.0, 0.0) } }
+
+test "a node in hand lines up with those around it, and not with Alt" {
+    let d = desk_with(["shape", "glow", "3d shape"])
+    put_at(mut d, 1, 100.0, 100.0)
+    put_at(mut d, 2, 400.0, 160.0)
+    put_at(mut d, 3, 2000.0, 3000.0)
+    let (x, y) = ((400.0 + 60.0) * d.zoom + d.pan_x, (160.0 + 10.0) * d.zoom + d.pan_y)
+    d.act(.Press { x, y, more: false, twice: false })
+    // Up to the top of the shape, in steps as the mouse does it.
+    for i in 1u64..12 { d.act(.Drag { x, y: y - i.to_f32() * 5.0 * d.zoom }) }
+    assert spot_of(d, 2).1 == 100.0 && spot_of(d, 2).0 == 400.0 && d.guides.len() == 1
+    // Further on it lets go, and is where the mouse is.
+    d.act(.Drag { x, y: y - 80.0 * d.zoom })
+    assert (spot_of(d, 2).1 - 80.0).abs() < 0.01 && d.guides.is_empty()
+    // Back again without lining up.
+    d.act(.DragFree { x, y: y - 57.0 * d.zoom })
+    assert (spot_of(d, 2).1 - 103.0).abs() < 0.01 && d.guides.is_empty()
+    d.act(.Drag { x, y: y - 58.0 * d.zoom })
+    assert spot_of(d, 2).1 == 100.0
+    d.act(.Release { x, y: y - 58.0 * d.zoom })
+    assert d.guides.is_empty() && d.slip[1] == 0.0 && spot_of(d, 2).1 == 100.0
+    // A cable that can run level counts as well.
+    d.graph.connect(d.kinds, Cable { from: 1, output: DRAWING.clone(), to: 2, input: DRAWING.clone() })?
+    put_at(mut d, 2, 1100.0, 140.0)
+    let (x2, y2) = ((1100.0 + 60.0) * d.zoom + d.pan_x, (140.0 + 10.0) * d.zoom + d.pan_y)
+    d.act(.Press { x: x2, y: y2, more: false, twice: false })
+    let off = ((d.dot(1, DRAWING, false) ?? (0.0, 0.0)).1 - (d.dot(2, DRAWING, true) ?? (0.0, 0.0)).1)
+    d.act(.Drag { x: x2 + 20.0, y: y2 + off + 4.0 })
+    assert ((d.dot(1, DRAWING, false) ?? (0.0, 0.0)).1 - (d.dot(2, DRAWING, true) ?? (1.0, 1.0)).1).abs() < 0.01 && d.guides.len() == 1
+}
+
+test "a cable held over a dot that takes it is caught by it" {
+    let d = desk_with(["shape", "glow", "output"])
+    put_at(mut d, 2, 900.0, 0.0)
+    let (x, y) = d.dot(2, DRAWING, true) ?? (0.0, 0.0)
+    d.grab = .Loose { from: 1, output: DRAWING.clone(), old: .None, x: x + 3.0, y: y - 2.0 }
+    assert d.held_end() is .Some(h) && h.over == .Some((2, DRAWING.clone()))
+    // Its row will do, but not a number's.
+    d.grab = .Loose { from: 1, output: DRAWING.clone(), old: .None, x: x + 40.0, y }
+    assert d.held_end() is .Some(h) && h.over is .Some(_)
+    let (a, b) = d.dot(2, "amount", true) ?? (0.0, 0.0)
+    d.grab = .Loose { from: 1, output: DRAWING.clone(), old: .None, x: a, y: b }
+    assert d.held_end() is .Some(h) && h.over is .None
+    let (p, q) = d.dot(1, DRAWING, false) ?? (0.0, 0.0)
+    d.grab = .Seeking { to: 2, input: DRAWING.clone(), x: p, y: q }
+    assert d.held_end() is .Some(h) && h.over == .Some((1, DRAWING.clone()))
+}
+
+test "the list of shortcuts opens and closes with F1, in any window" {
+    let d = desk_with(["shape", "output"])
+    let shell = ui.FakeShell {}
+    for (w, h) in [(1480.0f32, 860.0f32), (1080.0, 560.0)] {
+        let scene = ui.Scene.open<Msg>(4096, w, h)
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        scene.input_with(mut d, .Key { key: .F { n: 1 }, mods: ui.Mods {} }, draw_desk, on_message)
+        assert d.help && d.menu_state(false).1 >> 41 & 1 == 1
+        scene.invalidate()
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        assert scene.rect_of(ui.key("help").child("down").child("across").child("panel")) is .Some(r) && r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
+        assert ui.lint_layout(scene, ui.LayoutLintConfig {}).is_empty()
+        scene.input_with(mut d, .Key { key: .Escape, mods: ui.Mods {} }, draw_desk, on_message)
+        assert !d.help
+    }
+}

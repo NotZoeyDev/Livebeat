@@ -103,6 +103,8 @@ void viz_menu_make(void) {
         add(view, @"Expand All", VIZ_MENU_EXPAND_ALL, @"");
         [view addItem:NSMenuItem.separatorItem];
         add(view, @"Reload Nodes", VIZ_MENU_RELOAD, @"");
+        [view addItem:NSMenuItem.separatorItem];
+        add(view, @"Shortcuts", VIZ_MENU_HELP, @"");
         examples = menu_named(@"Examples", 5);
         viz_menu_recent(NULL, 0);
     }

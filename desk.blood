@@ -200,6 +200,13 @@ pub enum Msg {
     QuickAdd { w: f32, h: f32 }
     AddChosen { kind: str }
     NameTab { scene: u64, text: str }
+    /// Opens the field for the name of the one node or group that is selected, and names it.
+    RenameIt
+    NameNode { id: u64, text: str }
+    /// Shows or hides the list of keys and what the mouse does.
+    Help
+    /// As `Drag`, without lining up with other nodes.
+    DragFree { x: f32, y: f32 }
     /// Which side bars there are.
     Sides { left: bool, right: bool }
     Plug { cable: Cable }
@@ -413,6 +420,12 @@ pub struct Desk {
     pub carry: Option<Carry> = .None
     /// Whether the settings lie over the canvas, and where in the window the mouse is.
     pub floating: bool = false
+    pub help: bool = false
+    pub unbound: bool = false
+    /// How far the nodes in hand are off the mouse to line up with others, and the lines that show with which: from
+    /// one end to the other, on the canvas.
+    pub slip: [f32; 2] = [0.0; 2]
+    pub guides: Vec<[f32; 4]> = []
     pub mouse: [f32; 2] = [0.0; 2]
     /// The cable the node being moved would go into.
     pub landing_on: Option<Cable> = .None
@@ -1089,6 +1102,19 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.open_quick(at.0 - left, at.1 - top)
         }
         .AddChosen { kind } => { d.choose(kind); d.chooser = .None; d.editing = .None }
+        .RenameIt => {
+            if d.selected.len() != 1 { return }
+            let id = d.selected[0]
+            for c in d.cards() { if c.id == id { return d.answer(.OpenPopup { on: .RenameNode { id }, x: d.canvas_left() + c.x * d.zoom + d.pan_x, y: TOP + STRIP + c.y * d.zoom + d.pan_y - 6.0 }) } }
+        }
+        .NameNode { id, text } => {
+            d.popup = move popup
+            let name = text.replace("\n", " ")
+            if d.graph.at(id) is .Some(i) { d.graph.nodes[i].name = name }
+            else if d.graph.group_at(id) is .Some(q) { d.graph.groups[q].name = name }
+            d.changed("name of $id")
+        }
+        .Help => d.help = !d.help
         .NameTab { scene, text } => {
             d.popup = move popup
             if d.graph.scene_at(scene) is .Some(i) { d.graph.scenes[i].name = text.replace("\n", " "); d.changed("scene name $scene") }
@@ -1129,7 +1155,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         .OpenPopup { on, x, y } => {
             // What the menu is for is what is selected.
             if on is .Node { id } && !d.selected.contains(id) { d.select([id]) }
-            if on is .Rename { .. } { d.editing = .Some(Editing { field: rename_field(), there: false }) }
+            if on is .Rename { .. } | .RenameNode { .. } { d.editing = .Some(Editing { field: rename_field(), there: false }) }
             d.popup = .Some(Popup { on: on.clone(), x, y })
         }
         .ClosePopup => ()
@@ -1257,6 +1283,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.press(x, y, more)
         }
         .Pan { x, y } => d.grab = .Canvas { x: x - d.pan_x, y: y - d.pan_y }
+        .DragFree { x, y } => { d.unbound = true; d.answer(.Drag { x, y }); d.unbound = false }
         .Drag { x, y } => {
             // Moving the canvas is no click.
             if d.right_at is .Some((x0, y0, _, _)) { if (x - x0).abs() < 4.0 && (y - y0).abs() < 4.0 { return }; d.right_at = .None }
@@ -1276,7 +1303,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.release(x, y)
             d.opened = 0
         }
-        .LetGo => { d.grab = .Nothing; d.landing_on = .None; d.opened = 0; d.right_at = .None }
+        .LetGo => { d.grab = .Nothing; d.guides.clear(); d.slip = [0.0; 2]; d.landing_on = .None; d.opened = 0; d.right_at = .None }
         .Scroll { dx, dy } => { d.pan_x -= dx; d.pan_y -= dy }
         .Zoom { by, x, y } => d.zoom_by(by, x, y)
         .Fit { w, h } => d.fit(w, h)
@@ -2146,13 +2173,14 @@ priv fn Desk.drag(mut d: Desk, x: f32, y: f32) {
             let (dx, dy) = (x - from_x, y - from_y)
             // A click is allowed to tremble.
             if !moved && dx.abs() < 3.0 && dy.abs() < 3.0 { return }
+            let (over, down) = d.lined_up(id, dx / d.zoom, dy / d.zoom)
             for s in d.selected {
                 if d.graph.at(s) is .Some(i) {
-                    d.graph.nodes[i].x += dx / d.zoom
-                    d.graph.nodes[i].y += dy / d.zoom
+                    d.graph.nodes[i].x += over
+                    d.graph.nodes[i].y += down
                 } else if d.graph.group_at(s) is .Some(q) {
-                    d.graph.groups[q].x += dx / d.zoom
-                    d.graph.groups[q].y += dy / d.zoom
+                    d.graph.groups[q].x += over
+                    d.graph.groups[q].y += down
                 }
             }
             d.edited = .Some("move")
@@ -2171,15 +2199,9 @@ priv fn Desk.drag(mut d: Desk, x: f32, y: f32) {
     }
 }
 
-priv fn Desk.release(mut d: Desk, x: f32, y: f32) {
-    let grab: Grab = .Nothing
-    std.mem.swap(mut grab, mut d.grab)
-    // A plain click on one of several selected nodes picks just that one.
-    if grab is .Nodes { id, moved: false, more: false, .. } { return d.select([id]) }
-    let onto: Option<Cable> = .None
-    std.mem.swap(mut onto, mut d.landing_on)
-    if grab is .Nodes { moved: true, .. } && onto is .Some(cable) { return d.insert_held(cable) }
-    let wanted: Option<Cable> = match (grab, d.hit(x, y)) {
+/// What a cable in hand would be if it were let go at a point.
+pub fn Desk.cable_to(d: Desk, grab: Grab, x: f32, y: f32) -> Option<Cable> {
+    match (grab, d.hit(x, y)) {
         (.Loose { from, output, .. }, .Input { id, name }) => .Some(Cable { from, output: output.clone(), to: id, input: name })
         // Anywhere on an input's row will do.
         (.Loose { from, output, .. }, .Body { row: .Some((id, name)), .. }) => .Some(Cable { from, output: output.clone(), to: id, input: name })
@@ -2191,6 +2213,19 @@ priv fn Desk.release(mut d: Desk, x: f32, y: f32) {
         (.Seeking { to, input, .. }, .Output { id, name }) => .Some(Cable { from: id, output: name, to, input: input.clone() })
         _ => .None
     }
+}
+
+priv fn Desk.release(mut d: Desk, x: f32, y: f32) {
+    d.guides.clear()
+    d.slip = [0.0; 2]
+    let grab: Grab = .Nothing
+    std.mem.swap(mut grab, mut d.grab)
+    // A plain click on one of several selected nodes picks just that one.
+    if grab is .Nodes { id, moved: false, more: false, .. } { return d.select([id]) }
+    let onto: Option<Cable> = .None
+    std.mem.swap(mut onto, mut d.landing_on)
+    if grab is .Nodes { moved: true, .. } && onto is .Some(cable) { return d.insert_held(cable) }
+    let wanted = d.cable_to(grab, x, y)
     let old: Option<Cable> = if grab is .Loose { old: .Some(c), .. } { .Some(c.clone()) } else { .None }
     if wanted is .None && old is .None && d.hit(x, y) is .Nothing {
         // On nothing it asks what to put there, unless it hardly left its dot.
@@ -2265,7 +2300,7 @@ pub fn Desk.menu_state(d: Desk, typing: bool) -> (u64, u64) {
         (32, d.is_bare()), (33, d.selected.len() < 2), (34, !shrinks.0), (35, !shrinks.1), (36, !shrinks.2), (37, !shrinks.3)
     ] { if dead { off |= 1u64 << item } }
     let on: u64 = 0
-    for (item, lit) in [(23u64, d.cueing), (25, d.graph.auto), (26, d.screen), (38, !d.settings.hide_left), (39, !d.settings.hide_right), (40, d.settings.hide_left && d.settings.hide_right)] { if lit { on |= 1u64 << item } }
+    for (item, lit) in [(23u64, d.cueing), (25, d.graph.auto), (26, d.screen), (38, !d.settings.hide_left), (39, !d.settings.hide_right), (40, d.settings.hide_left && d.settings.hide_right), (41, d.help)] { if lit { on |= 1u64 << item } }
     (off, on)
 }
 
@@ -2301,6 +2336,7 @@ pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
         38 => .Some(.Sides { left: d.settings.hide_left, right: !d.settings.hide_right })
         39 => .Some(.Sides { left: !d.settings.hide_left, right: d.settings.hide_right })
         40 => .Some(d.only_canvas())
+        41 => .Some(.Help)
         _ => if item >= MENU_EXAMPLE && item - MENU_EXAMPLE < d.examples.len() { .Some(.OpenExample { name: d.examples[item - MENU_EXAMPLE].clone() }) }
             else if item >= MENU_RECENT && item - MENU_RECENT < d.settings.recent.len() { .Some(.OpenRecent { path: d.settings.recent[item - MENU_RECENT].clone() }) }
             else { .None }
@@ -2400,7 +2436,7 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
             }
             // Beside the window it is nowhere, and where it was last counts.
             if scene.eph.pointer_x >= 0.0 && scene.eph.pointer_y >= 0.0 { desk.mouse = [scene.eph.pointer_x, scene.eph.pointer_y] }
-            if desk.popup is .Some(p) && p.on is .Chooser | .Rename { .. } && desk.wants_keys() is .Some(field) && scene.rect_of(field) is .Some(_) { scene.input_with(mut desk, .Focus { id: field }, draw_desk, hand_on) }
+            if desk.popup is .Some(p) && p.on is .Chooser | .Rename { .. } | .RenameNode { .. } && desk.wants_keys() is .Some(field) && scene.rect_of(field) is .Some(_) { scene.input_with(mut desk, .Focus { id: field }, draw_desk, hand_on) }
             desk.mind_editing(scene.focused())
             desk.roll_tabs(std.perf.now_ns())
             move_list(mut desk, mut scene)

@@ -19,6 +19,8 @@ pub struct Node {
     pub twin: u64 = 0
     /// Whether the canvas only shows what is connected to it.
     pub small: bool = false
+    /// What someone calls it, empty for the name of its kind.
+    pub name: str = ""
     /// Formulas that differ from the kind's own.
     pub knobs: Vec<Setting> = []
     pub words: Vec<Setting> = []
@@ -336,6 +338,9 @@ pub fn Graph.unplug(mut g: Graph, to: u64, input: str) {
     if g.at(to) is .Some(at) { g.free_control(at, input) }
     if g.at(to) is .Some(i) && setting_in(g.nodes[i].knobs, input) is .Some(formula) && g.reads_x(formula) { g.set_knob(to, input, .None) }
 }
+
+/// What it is called on the canvas and wherever it is mentioned.
+pub fn Node.called(n: Node) -> str { if n.name.trim().is_empty() { label(n.kind) } else { n.name.trim() } }
 
 /// What passes through a node: each cable into it with the one that carries the same on.
 pub fn Graph.passing(g: Graph, kinds: [Kind], id: u64) -> Vec<(Cable, Cable)> {

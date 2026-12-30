@@ -1,0 +1,80 @@
+/// The list of keys and of what the mouse does, over the window.
+namespace livebeat
+
+/// The two columns, each line with the part it belongs to, the key or gesture, and what it does.
+priv const HELP: [[(str, str, str); 20]; 2] = [
+    [
+        ("Nodes", "Space", "Add a node at the mouse"), ("Nodes", "F2", "Rename")
+        ("Nodes", "Delete", "Delete, and connect its neighbours"), ("Nodes", "Ctrl+D", "Duplicate")
+        ("Nodes", "Ctrl+X, C, V", "Cut, copy, paste"), ("Nodes", "Ctrl+Shift+C, V", "Copy and paste values")
+        ("Nodes", "Ctrl+B", "Skip, or take in again"), ("Nodes", "Ctrl+E", "Minimize, with Shift expand")
+        ("Nodes", "Ctrl+G", "Group, with Shift ungroup"), ("Nodes", "Ctrl+A", "Select all")
+        ("View", "Ctrl+L", "Tidy up, with Shift the selection"), ("View", "Ctrl+=, -, 0", "Zoom in, out, fit everything")
+        ("View", "Ctrl+Shift+F", "Only the canvas"), ("View", "F1", "This list")
+        ("Scenes", "Ctrl+1 to 9", "Show that scene"), ("Scenes", "Ctrl+T, W", "New scene, delete scene")
+        ("Scenes", "Ctrl+Enter", "Take the cue live"), ("Project", "Ctrl+Z", "Undo, with Shift redo")
+        ("Project", "Ctrl+N, O", "New project, open"), ("Project", "Ctrl+S", "Save, with Shift save as")
+    ]
+    [
+        ("Canvas", "Scroll", "Move around, with Ctrl zoom"), ("Canvas", "Right-drag", "Move around")
+        ("Canvas", "Double-click", "Add a node there"), ("Canvas", "Drag", "Select with a box")
+        ("On nodes", "Right-click", "Replace, take out, and more"), ("On nodes", "Shift+click", "Select more")
+        ("On nodes", "Drag", "Move; it lines up with others"), ("On nodes", "Alt+drag", "Move without lining up")
+        ("On nodes", "Drag onto a cable", "Put it in there"), ("On nodes", "Double-click", "Open a group or 3D scene")
+        ("Cables", "Drag from a dot", "Connect"), ("Cables", "Drop on nothing", "Add a node that fits")
+        ("Cables", "Pull off an input", "Unplug"), ("Cables", "Right-click", "Insert a node")
+        ("Values", "Drag a number", "Change it"), ("Values", "Shift, Alt", "Faster, finer")
+        ("Values", "Right-click", "Copy, paste, reset, learn"), ("Scene tabs", "Drag", "Change their order")
+        ("Scene tabs", "Right-click", "Rename, duplicate, and more"), ("Scene tabs", "Middle-click", "Delete")
+    ]
+]
+
+priv const HELP_W: f32 = 820.0
+priv const HELP_H: f32 = 640.0
+
+pub fn draw_help(d: Desk, mut v: ui.View<Msg>) {
+    if !d.help { return }
+    let t = ui.Theme.dark()
+    let size = v.vp()
+    let (wide, high) = (std.f32.min(HELP_W, size.w - 24.0), std.f32.min(HELP_H, size.h - 24.0))
+    v.stack("help", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("beside", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.45)) }) })
+        v.on_click(.Help)
+        v.col("down", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: (size.h - high) * 0.5 })
+            v.row("across", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                v.spacer("left", .Fixed { pt: (size.w - wide) * 0.5 }, .Fixed { pt: 1.0 })
+                let panel = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(20.0) })
+                v.col("panel", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, gap: 6.0, style: panel }) { mut v =>
+                    v.row("head", ui.Box { align: .Center }) { mut v =>
+                        v.text("title", "Shortcuts", v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) }))
+                        v.space()
+                        ui.kit.button(mut v, "done", "Done", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Help)
+                    }
+                    scrolled(mut v, "all", 0.0) { mut v =>
+                        v.row("columns", ui.Box { gap: 28.0 }) { mut v =>
+                            for side in 0u64..2 { v.col_ix(side, ui.Box { w: .Fixed { pt: (wide - 68.0) * 0.5 }, gap: 5.0 }) { mut v => draw_help_side(side, mut v) } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_help_side(side: u64, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let part = ""
+    for i in 0u64..20 {
+        let (about, keys, what) = HELP[side][i]
+        if about != part {
+            part = about.clone()
+            v.col("part $part", ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 1.0 } }) }) { mut v => note(mut v, "name", part, violet()) }
+        }
+        let shown = if ON_MAC { keys.replace("Ctrl", "Cmd").replace("Alt", "Option") } else { keys.clone() }
+        v.row_ix(i, ui.Box { align: .Center }) { mut v =>
+            v.col("keys", ui.Box { w: .Fixed { pt: 128.0 } }) { mut v => note(mut v, "text", shown, t.text) }
+            note(mut v, "what", what, t.muted)
+        }
+    }
+}

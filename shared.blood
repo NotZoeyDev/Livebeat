@@ -132,7 +132,7 @@ pub fn Graph.readers(g: Graph, name: str) -> Vec<str> {
     if (g.scenes.any { s => mentions(s.morph, name) }) { all.push("a morph") }
     if (g.snapshots.any { s => s.nodes.any { h => h.knobs.any { k => mentions(k.value, name) } } }) { all.push("a snapshot") }
     for n in g.nodes {
-        let what = label(n.kind)
+        let what = n.called()
         if (formulas_in(n).any { f => mentions(f, name) }) && !all.contains(what) { all.push(what) }
     }
     all

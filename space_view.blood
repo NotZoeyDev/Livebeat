@@ -71,6 +71,7 @@ pub fn Room.things_at(r: Room, x: f32, y: f32) -> Vec<Thing> {
 
 /// What a node in a room is called there: a cube, the name of its file, or its kind.
 pub fn called_in_room(n: Node) -> str {
+    if !n.name.trim().is_empty() { return n.called() }
     if n.kind == "3d shape" { return label(word_of(n, "shape")) }
     let file = if n.kind == "3d model" { word_of(n, "file").replace("\\", "/") } else { "" }
     let parts = file.split("/")

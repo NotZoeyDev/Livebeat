@@ -274,7 +274,8 @@ void viz_menu_make(void) {
         {VIZ_MENU_TIDY, L"&Tidy Up\tCtrl+L"}, {VIZ_MENU_TIDY_SELECTION, L"Tidy Up &Selection\tCtrl+Shift+L"}, {0},
         {VIZ_MENU_MINIMIZE, L"&Minimize Selection\tCtrl+E"}, {VIZ_MENU_EXPAND, L"E&xpand Selection\tCtrl+Shift+E"},
         {VIZ_MENU_MINIMIZE_ALL, L"Minimize &All"}, {VIZ_MENU_EXPAND_ALL, L"Expan&d All"}, {0},
-        {VIZ_MENU_RELOAD, L"&Reload Nodes"},
+        {VIZ_MENU_RELOAD, L"&Reload Nodes"}, {0},
+        {VIZ_MENU_HELP, L"S&hortcuts\tF1"},
     };
     HWND window = app_window();
     if (bar || !window) return;
