@@ -17,12 +17,15 @@ pub const SCENE_TIME: u64 = 17
 /// Here start the project's shared values, in the order of its list.
 pub const SHARED: u64 = 18
 pub const MOST_SHARED: u64 = 32
+/// Behind them the variables of its scene.
+pub const VARIABLES: u64 = 50
+pub const MOST_VARIABLES: u64 = 16
 /// Room for all a formula can read.
-pub const ROOM: u64 = 50
+pub const ROOM: u64 = 66
 
 /// The music part filled in, the rest at 0.
-pub fn signals_of(m: stage.Music) -> [f32; 50] {
-    let all = [0.0f32; 50]
+pub fn signals_of(m: stage.Music) -> [f32; 66] {
+    let all = [0.0f32; 66]
     let music = [m.volume, m.lows, m.mids, m.highs, m.kick, m.snare, m.hat, m.drop, m.build, m.breakdown, m.energy, m.beat, m.bpm, m.time]
     for i in 0..SOUNDS { all[i] = music[i] }
     all
@@ -45,13 +48,16 @@ pub struct Formula { priv steps: Vec<Op>, priv cells: Vec<f32>, pub text: str }
 pub struct FormulaError { pub message: str }
 
 /// Reads one formula, front to back. `depth` is how many values wait on the stack while it runs.
-priv struct Reader { text: str, at: u64, steps: Vec<Op>, names: Vec<str>, shared: Vec<str>, cells: u64, depth: u64, nested: u64 }
+priv struct Reader { text: str, at: u64, steps: Vec<Op>, names: Vec<str>, shared: Vec<str>, variables: Vec<str>, cells: u64, depth: u64, nested: u64 }
 
 pub fn Formula.parse(text: str) -> Formula fails { FormulaError } { Formula.parse_with(text, [])? }
 
 /// The same, where `shared` are the names of the project's shared values.
-pub fn Formula.parse_with(text: str, shared: Vec<str>) -> Formula fails { FormulaError } {
-    let r = Reader { text: text.clone(), at: 0, steps: [], names: [], shared: shared.clone(), cells: 0, depth: 0, nested: 0 }
+pub fn Formula.parse_with(text: str, shared: Vec<str>) -> Formula fails { FormulaError } { Formula.parse_among(text, shared, [])? }
+
+/// The same in a scene with these variables.
+pub fn Formula.parse_among(text: str, shared: Vec<str>, variables: Vec<str>) -> Formula fails { FormulaError } {
+    let r = Reader { text: text.clone(), at: 0, steps: [], names: [], shared: shared.clone(), variables: variables.clone(), cells: 0, depth: 0, nested: 0 }
     while read_naming(mut r)? { }
     read_either(mut r)?
     skip_spaces(mut r)
@@ -251,9 +257,10 @@ priv fn signal_named(name: str) -> Option<u64> {
 /// Whether formulas know `name` without a project.
 pub fn means_something(name: str) -> bool { signal_named(name) is .Some(_) || call_named(name) is .Some(_) || name == "and" || name == "or" || name == "not" }
 
-priv fn known_names(shared: [str]) -> str {
+priv fn known_names(shared: [str], variables: [str]) -> str {
     let names = [SIGNALS[i].clone() for i in 0..SIGNALS.len]
     for s in shared { names.push(s.clone()) }
+    for s in variables { names.push(s.clone()) }
     std.text.join(names, ", ")
 }
 
@@ -418,7 +425,9 @@ priv fn read_name(mut r: Reader) fails { FormulaError } {
     if known is .Some(place) { return emit(mut r, .Use { place }, r.depth + 1)? }
     let common = r.shared.find_index { n => n == word }
     if common is .Some(place) && place < MOST_SHARED { return emit(mut r, .Read { signal: SHARED + place }, r.depth + 1)? }
-    let .Some(signal) = signal_named(word) else { fail FormulaError { message: "nothing is called \"$word\"; there is ${known_names(r.shared)}" } }
+    let variable = r.variables.find_index { n => n == word }
+    if signal_named(word) is .None && variable is .Some(place) && place < MOST_VARIABLES { return emit(mut r, .Read { signal: VARIABLES + place }, r.depth + 1)? }
+    let .Some(signal) = signal_named(word) else { fail FormulaError { message: "nothing is called \"$word\"; there is ${known_names(r.shared, r.variables)}" } }
     emit(mut r, .Read { signal }, r.depth + 1)?
 }
 
@@ -437,7 +446,7 @@ pub fn is_word(text: str) -> bool {
 
 /// `text` with every whole word `old` turned into `new`, however it is capitalised.
 pub fn swap_word(text: str, old: str, new: str) -> str {
-    let r = Reader { text: text.clone(), at: 0, steps: [], names: [], shared: [], cells: 0, depth: 0, nested: 0 }
+    let r = Reader { text: text.clone(), at: 0, steps: [], names: [], shared: [], variables: [], cells: 0, depth: 0, nested: 0 }
     let out = ""
     while r.at < text.len() {
         let from = r.at

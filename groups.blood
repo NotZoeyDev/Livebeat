@@ -42,6 +42,7 @@ priv fn add_port(mut ports: Vec<Port>, node: u64, name: str) {
 /// Puts the groups right after a change to the graph: a cable that crosses the edge of one always has a
 /// dot there, and what is gone leaves no trace.
 pub fn Graph.mend(mut g: Graph) {
+    g.name_variables()
     g.mend_snapshots()
     for i in 0..g.nodes.len() {
         if g.nodes[i].group == 0 { continue }

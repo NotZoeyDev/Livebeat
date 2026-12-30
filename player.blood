@@ -89,6 +89,8 @@ priv struct Memory {
     /// Where an Animate is, and the beats since the words of a Text came.
     stand: Stand = Stand {}
     since: f32 = 0.0
+    /// The condition a variable stays with.
+    held: u64 = 0
     /// Whether its scene was on screen the last frame.
     on_screen: bool = false
 }
@@ -189,6 +191,13 @@ pub struct Step {
     priv picks: [u64; 4]
     /// Which values are x, y, turn, width and height, where other nodes can say those.
     priv spots: [u64; 5] = [NONE; 5]
+    /// The conditions of a variable, and its place among those of its scene. `hears` is whether that has any.
+    priv rungs: Vec<Rung> = []
+    priv named: u64 = NONE
+    priv hears: bool = false
+    /// The text variable that says what this one says, and for 3D text a body with its reach for each text.
+    priv told: Option<u64> = .None
+    priv spoken: Vec<(u64, f32)> = []
     /// Where an effect's result goes, while it is visible. Trails has two.
     priv pictures: [u64; 2]
     /// Where its particles are, while they are visible.
@@ -317,12 +326,26 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
             lines: [], face: Typeface {}, tracks: [0; 4], reach: 1.35, masks: ALL_THE_FIRST, clips: [], starts_with: 1.0, curve: [], sketch: [], modes: [], glides: if kind.job == .Push { Vec.filled(MOST_GLIDES, Glide {}) } else { [] }, track: if kind.job == .Follow { Track.ready() } else { Track {} }, flow: if kind.job is .Flow | .Hero { Flow.ready() } else { Flow.none() }, world: if kind.job == .Physics { World.ready() } else { World {} }, harp: if kind.job == .Strings { Harp.ready() } else { Harp {} }, called: if kind.job == .Hero { word_of(n, "name").trim() } else { "" }, kept: if kind.job == .Hero { Vec.filled(MOST_OF_HERO, stage.Shape {}) } else { [] }, kept_count: 0, kept_at: 0, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, flat: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
             values: Vec.filled(kind.knobs.len(), 0.0f32), numbers: Vec.filled(kind.numbers.len(), 0.0f32), drawn: Range { first: 0, count: 0 }
         }
+        let variables = g.variables_in(n.scene)
+        s.hears = !variables.is_empty()
+        if is_variable(n.kind) {
+            s.named = variables.find_index({ v => v == word_of(n, "name") }) ?? NONE
+            let (rungs, wrong) = rungs_of(g, n)
+            s.rungs = move rungs
+            for message in wrong { troubles.push(Trouble { node: id, message: message.clone() }) }
+        }
+        // Everything it could say is made ready now, so a change costs nothing.
+        let texts: Vec<str> = []
+        if kind.takes(WORDING) && g.cable_into(id, WORDING) is .Some(c) && g.at(c.from) is .Some(from) && g.nodes[from].kind == TEXT_VARIABLE {
+            s.told = steps.find_index { t => t.id == c.from }
+            texts = texts_of(g.nodes[from])
+        }
         if kind.takes(FLAT_SPOT) { s.spots[0] = kind.knob_at("x") ?? NONE; s.spots[1] = kind.knob_at("y") ?? NONE }
         if kind.is_flat() && kind.takes(TRANSFORM) { s.spots[2] = kind.knob_at("turn") ?? NONE }
         if kind.takes(DIMENSIONS) { s.spots[3] = kind.knob_at("width") ?? NONE; s.spots[4] = kind.knob_at("height") ?? NONE }
         for k in kind.knobs {
             // The window only saves formulas that parse; a file edited by hand may hold any.
-            let formula = g.parse(formula_of(n, k)) catch { FormulaError { message } => {
+            let formula = g.parse_in(n.scene, formula_of(n, k)) catch { FormulaError { message } => {
                 troubles.push(Trouble { node: id, message: "${k.name}: $message" })
                 Formula.zero()
             } }
@@ -361,12 +384,15 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
                 .Solid => Renderer.body_make(s.picks[0].to_u32() + (if bends { FINE } else { 0 }))
                 .Board => Renderer.body_make(if bends { CARD + FINE } else { CARD })
                 .Model => Renderer.model_load(word_of(n, "file"), if g.cable_into(id, ANIMATION) is .Some(c) && g.at(c.from) is .Some(a) { word_of(g.nodes[a], MOVES_WORD) } else { "" })
-                .Letters => standing(word_of(n, "words"), word_of(n, "font"), word_of(n, "style"), bends)
+                .Letters => {
+                    for text in texts { let place = if text.trim().is_empty() { NONE } else { standing(text, word_of(n, "font"), word_of(n, "style"), bends) }; s.spoken.push((place, if place == NONE { 1.35 } else { model_info(place).reach })) }
+                    if s.told is .Some(_) { (s.spoken.map { p => p.0 }).find({ p => p != NONE }) ?? NONE } else { standing(word_of(n, "words"), word_of(n, "font"), word_of(n, "style"), bends) }
+                }
                 .Camera => Renderer.live_open(1, word_of(n, CAMERA))
                 .Receive => Renderer.live_open(0, word_of(n, "source"))
                 _ => NONE
             }
-            let problem = if kind.job == .Shader { load_shader(mut s, word_of(n, "file"), false) } else if kind.job == .Material { let file = word_of(n, "shader"); if file.is_empty() { "" } else { load_shader(mut s, file, true) } } else if s.slot == NONE { last_native_error() } else { "" }
+            let problem = if kind.job == .Shader { load_shader(mut s, word_of(n, "file"), false) } else if kind.job == .Material { let file = word_of(n, "shader"); if file.is_empty() { "" } else { load_shader(mut s, file, true) } } else if s.slot == NONE && !(s.told is .Some(_) && texts.all({ x => x.trim().is_empty() })) { last_native_error() } else { "" }
             if !problem.is_empty() { troubles.push(Trouble { node: id, message: problem }) }
             if kind.job == .Model && s.slot != NONE {
                 let info = model_info(s.slot)
@@ -379,7 +405,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
         }
         match kind.job {
             .Text => {
-                let (words, font) = (lines_of(word_of(n, "words")), word_of(n, "font"))
+                let (words, font) = (if s.told is .Some(_) { texts.clone() } else { lines_of(word_of(n, "words")) }, word_of(n, "font"))
                 s.face = plain_face()
                 s.lines = plain_lines(words)
                 if !font.is_empty() {
@@ -403,7 +429,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
                 s.modes = [ if own_mode(own, name) is .Some(mode) { MODES.find_index({ m => m == mode }) ?? 0 } else { s.picks[0] } for name in g.inputs_of(kind, id)]
             }
             .Maths => {
-                s.maths = try { g.parse(word_of(n, "formula"))? } catch { FormulaError { message } => {
+                s.maths = try { g.parse_in(n.scene, word_of(n, "formula"))? } catch { FormulaError { message } => {
                     troubles.push(Trouble { node: id, message })
                     Formula.zero()
                 } }
@@ -556,6 +582,7 @@ priv fn next_words(mut s: Step, music: stage.Music, seconds: f32) {
 priv fn begin_with_scene(mut s: Step, live: bool) {
     if live && !s.memory.on_screen {
         if s.job == .Text { s.memory.turn = Turn {}; s.memory.since = 0.0 }
+        if !s.rungs.is_empty() { restart_variable(mut s) }
         if s.job == .Video { s.memory.reel.fresh = true }
         // A trigger that is still held does not count again.
         if s.job is .Animate | .Paint | .Arrange | .Moving | .Trace | .Curve | .Push { s.memory.stand.at = 0.0; s.memory.stand.way = 0.0 }
@@ -674,6 +701,7 @@ pub fn Player.adopt(mut s: Player, move steps: Vec<Step>) {
                     for k in 0..std.num.min<u64>(steps[i].looks[a].len(), old.looks[a].len()) { steps[i].looks[a][k].resume(old.looks[a][k]) }
                 }
                 steps[i].maths.resume(old.maths)
+                if !steps[i].rungs.is_empty() { resume_variable(mut steps[i], old) }
             }
             if old.id == steps[i].id && old.job == steps[i].job && old.job is .Image | .Folder | .Video | .Shader | .Model | .Letters | .Material && steps[i].slot == NONE {
                 steps[i].slot = old.slot
@@ -735,7 +763,7 @@ pub fn Player.morph_of(s: Player, scene: u64) -> f32 {
 }
 
 /// Sees which pads were pressed, and works out the morphs and the palette.
-priv fn look_around(mut s: Player, signals: [f32; 50], seconds: f32) {
+priv fn look_around(mut s: Player, signals: [f32; 66], seconds: f32) {
     for i in 0..s.pads.len() {
         let down = s.controls[s.pads[i].place] > s.pads[i].over
         if down && !s.pads[i].down && s.pads[i].scene == s.scene { s.looked = .Some(s.pads[i].id) }
@@ -767,7 +795,7 @@ priv fn Player.between(s: Player, i: u64) -> Option<(u64, u64, f32)> {
 priv fn tamed(value: f32, low: f32, high: f32) -> f32 { if value.is_finite() { std.f32.max(low, std.f32.min(value, high)) } else { low } }
 
 /// What knob `k` says in one of the snapshots, or `now` if that is from before the node.
-priv fn look_value(mut t: Step, a: u64, k: u64, now: f32, heard: [f32; 50], seconds: f32) -> f32 {
+priv fn look_value(mut t: Step, a: u64, k: u64, now: f32, heard: [f32; 66], seconds: f32) -> f32 {
     if k < t.looks[a].len() { tamed(t.looks[a][k].value(heard, seconds), t.lows[k], t.highs[k]) } else { now }
 }
 
@@ -911,7 +939,7 @@ priv fn Player.goal(s: Player, goal: Goal) -> Option<u64> {
 }
 
 /// Asks for another scene when a rule says so.
-priv fn follow_rules(mut s: Player, signals: [f32; 50], now: Since, seconds: f32) {
+priv fn follow_rules(mut s: Player, signals: [f32; 66], now: Since, seconds: f32) {
     let heard = signals
     // Switching the rules on counts as arriving, or a scene that is there for long would leave at once.
     heard[SCENE_BEATS] = std.f32.min(heard[SCENE_BEATS], now.beat - s.ruled.beat)
@@ -929,7 +957,7 @@ priv fn follow_rules(mut s: Player, signals: [f32; 50], now: Since, seconds: f32
 }
 
 /// Works out the shared values and puts them where formulas read them.
-priv fn share(mut s: Player, mut signals: [f32; 50], seconds: f32) {
+priv fn share(mut s: Player, mut signals: [f32; 66], seconds: f32) {
     for i in 0..s.commons.len() { signals[SHARED + i] = s.shared[i] }
     for i in 0..s.commons.len() {
         signals[X] = if s.commons[i].place is .Some(place) { s.controls[place] } else { 0.0 }
@@ -1001,7 +1029,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
 }
 
 /// Whether a step only shows in the room of a 3D scene.
-priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material | .Deform | .Movement || t.job.is_place() || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
+priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material | .Deform | .Movement | .NumberVariable | .TextVariable || t.job.is_place() || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
 
 /// Draws the steps of the show, or all the others.
 priv fn draw_steps(mut s: Player, live: bool, music: stage.Music, seconds: f32) needs { Renderer } {
@@ -1068,8 +1096,9 @@ priv fn add_pass(mut s: Player, pass: Pass) {
 }
 
 /// Works out a step's knobs and the numbers it gives.
-priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 50], seconds: f32) needs { Renderer } {
+priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 66], seconds: f32) needs { Renderer } {
     let heard = signals
+    if s.steps[i].hears { hear_variables(s, s.steps[i].scene, mut heard) }
     let between = s.between(i)
     let done = if s.glide > 0.0 { stage.ease_in_out(s.glided / s.glide) } else { 1.0 }
     for k in 0..s.steps[i].values.len() {
@@ -1095,7 +1124,7 @@ priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 50
     if s.steps[i].skipped {
         // A number passes through too, where there is one to pass.
         for n in 0..s.steps[i].numbers.len() { s.steps[i].numbers[n] = 0.0 }
-        if job == .Maths || job == .Smooth { s.steps[i].numbers[0] = s.steps[i].values[0] }
+        if job is .Maths | .Smooth | .NumberVariable { s.steps[i].numbers[0] = s.steps[i].values[0] }
         return
     }
     match job {
@@ -1110,7 +1139,9 @@ priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 50
             let _ = Renderer.node_numbers(handle, music, s.steps[i].values.view_of()[0..last - 1], mut s.steps[i].numbers)
         }
         .Switch => take_turn(mut s.steps[i], music)
-        .Text => next_words(mut s.steps[i], music, seconds)
+        .Text => { if told_now(s, i) is .Some(now) { say_line(mut s.steps[i], now, music, seconds) } else { next_words(mut s.steps[i], music, seconds) } }
+        .Letters => { if told_now(s, i) is .Some(now) && now < s.steps[i].spoken.len() { let (slot, reach) = s.steps[i].spoken[now]; s.steps[i].slot = slot; s.steps[i].reach = reach } }
+        .NumberVariable | .TextVariable => run_variable(mut s.steps[i], heard, music, seconds)
         .Animate => {
             let (beats, trigger, when) = (s.steps[i].values[0], s.steps[i].values[1], s.steps[i].picks[1])
             s.steps[i].memory.stand.follow(when, trigger, seconds * music.bpm / 60.0 / beats)
@@ -1758,7 +1789,7 @@ pub fn Player.place_of(s: Player, id: u64) -> Option<u64> { if s.step_of(id) is 
 /// A bit for every 3D body in use.
 pub fn Player.bodies(s: Player) -> u64 {
     let places: u64 = 0
-    for t in s.steps { if t.job is .Solid | .Model | .Letters | .Board && t.slot != NONE { places |= 1u64 << t.slot } else if t.job == .Space { places |= 1u64 << GRID } }
+    for t in s.steps { if t.job is .Solid | .Model | .Letters | .Board && t.slot != NONE { places |= 1u64 << t.slot } else if t.job == .Space { places |= 1u64 << GRID }; for (place, _) in t.spoken { if place != NONE { places |= 1u64 << place } } }
     places
 }
 

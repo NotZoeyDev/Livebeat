@@ -1,0 +1,307 @@
+/// Variables: nodes that hold a number or a text under a name, and change it on conditions. Formulas of their scene read
+/// them by that name.
+namespace livebeat
+
+pub const NUMBER_VARIABLE: str = "number variable"
+pub const TEXT_VARIABLE: str = "text variable"
+/// The output of a text variable, and the input of what shows its text.
+pub const TEXT_OUT: str = "text"
+pub const WORDING: str = "wording"
+/// How many conditions one can have.
+pub const MOST_CASES: u64 = 15
+
+/// How long a condition counts: while it is true, from then on, or for some beats from when it came true.
+pub const WHILE: u64 = 0
+pub const THEN: u64 = 1
+pub const FOR: u64 = 2
+
+/// One condition with what the variable is by it. A project keeps each as a line: `for 8: drop > 0.5 => DROP IT`.
+@derive(Eq, Show)
+pub struct Case { pub timing: u64 = 0, pub beats: str = "8", pub when: str, pub value: str }
+
+pub fn is_variable(kind: str) -> bool { kind == NUMBER_VARIABLE || kind == TEXT_VARIABLE }
+
+pub fn cases_of(text: str) -> Vec<Case> {
+    let all: Vec<Case> = []
+    for line in text.lines() {
+        if case_of(line) is .Some(c) && all.len() < MOST_CASES { all.push(c.clone()) }
+    }
+    all
+}
+
+/// One line of them, or none if it cannot be read.
+pub fn case_of(line: str) -> Option<Case> {
+    let head = line.split(":")[0].clone()
+    if head.len() == line.len() { return .None }
+    let rest = line[head.len() + 1..line.len()].clone()
+    let when = rest.split("=>")[0].clone()
+    if when.len() == rest.len() { return .None }
+    let value = rest[when.len() + 2..rest.len()].clone()
+    // Only the one space that is always there, so a text can start or end with some.
+    if value.starts_with(" ") { value = value[1..value.len()].clone() }
+    let timing = head.trim()
+    let c = Case { when: when.trim(), value }
+    if timing == "while" { return .Some(c) }
+    if timing == "then" { return .Some(Case { timing: THEN, ..c }) }
+    if !timing.starts_with("for ") { return .None }
+    let beats = timing[4..timing.len()].trim()
+    if beats_in(beats) is .None { return .None }
+    .Some(Case { timing: FOR, beats, ..c })
+}
+
+/// The beats someone typed, if there are any.
+pub fn beats_in(text: str) -> Option<f32> {
+    let n: Option<f64> = try std.num.parse_f64(text.trim())
+    if n is .Some(b) && b > 0.0 && b <= 1024.0 { .Some(b.to_f32()) } else { .None }
+}
+
+pub fn cases_text(cases: [Case]) -> str {
+    std.text.join(["${if c.timing == THEN { "then" } else if c.timing == FOR { "for ${c.beats}" } else { "while" }}: ${c.when} => ${c.value}" for c in cases], "\n")
+}
+
+/// One comparison of a condition, as the panel shows it: `kick`, over, `0.5`. With `every`, `than` is the beats.
+@derive(Eq, Show)
+pub struct Term { pub what: str, pub how: u64 = 0, pub than: str = "0.5" }
+
+pub const HOWS: [str; 3] = ["is over", "is under", "is"]
+priv const SIGNS: [str; 3] = [">", "<", "=="]
+pub const EVERY: str = "every"
+
+/// The comparisons a condition is made of and whether any of them is enough, or none when it says more than that.
+pub fn terms_of(text: str) -> Option<(bool, Vec<Term>)> {
+    let (both, either) = (text.split(" and "), text.split(" or "))
+    if both.len() > 1 && either.len() > 1 { return .None }
+    let any = either.len() > 1
+    let all: Vec<Term> = []
+    for part in (if any { either } else { both }) {
+        let .Some(t) = term_of(part.trim()) else { return .None }
+        all.push(t.clone())
+    }
+    .Some((any, all))
+}
+
+priv fn term_of(text: str) -> Option<Term> {
+    if text.starts_with("every(") && text.ends_with(") > 0.5") {
+        let beats = text[6..text.len() - 7].trim()
+        return if beats_in(beats) is .Some(_) { .Some(Term { what: EVERY.clone(), than: beats }) } else { .None }
+    }
+    for how in 0..SIGNS.len {
+        let sides = text.split(SIGNS[how])
+        if sides.len() != 2 { continue }
+        let (what, than) = (sides[0].trim(), sides[1].trim())
+        let number: Option<f64> = try std.num.parse_f64(than)
+        if is_word(what) && number is .Some(_) { return .Some(Term { what, how, than }) }
+    }
+    .None
+}
+
+pub fn terms_text(any: bool, terms: [Term]) -> str {
+    std.text.join([if t.what == EVERY { "every(${t.than}) > 0.5" } else { "${t.what} ${SIGNS[t.how]} ${t.than}" } for t in terms], if any { " or " } else { " and " })
+}
+
+// ── In the graph ──
+
+/// The names formulas of a scene can read, in the order the player fills them.
+pub fn Graph.variables_in(g: Graph, scene: u64) -> Vec<str> { [word_of(n, "name") for n in g.nodes if n.scene == scene && is_variable(n.kind)] }
+
+/// Reads a formula of a node in this scene.
+pub fn Graph.parse_in(g: Graph, scene: u64, text: str) -> Formula fails { FormulaError } { Formula.parse_among(text, g.shared_names(), g.variables_in(scene))? }
+
+/// Everything a variable says that is a formula.
+pub fn formulas_in_variable(n: Node) -> Vec<str> {
+    let all: Vec<str> = []
+    if !is_variable(n.kind) { return all }
+    if n.kind == NUMBER_VARIABLE { all.push(word_of(n, "value")) }
+    for c in cases_of(word_of(n, "cases")) { all.push(c.when.clone()); if n.kind == NUMBER_VARIABLE { all.push(c.value.clone()) } }
+    all
+}
+
+/// Has every formula of a variable read `new` for `old`. What a text says stays.
+pub fn Graph.swap_in_variable(mut g: Graph, i: u64, old: str, new: str) {
+    let n = g.nodes[i].clone()
+    if !is_variable(n.kind) || !(formulas_in_variable(n).any { f => mentions(f, old) }) { return }
+    let number = n.kind == NUMBER_VARIABLE
+    let cases = [Case { when: swap_word(c.when, old, new), value: if number { swap_word(c.value, old, new) } else { c.value.clone() }, ..c.clone() } for c in cases_of(word_of(n, "cases"))]
+    g.set_word(n.id, "cases", cases_text(cases))
+    if number { g.set_word(n.id, "value", swap_word(word_of(n, "value"), old, new)) }
+}
+
+/// Why a variable cannot have this name in formulas, or nothing.
+pub fn Graph.variable_problem(g: Graph, id: u64, name: str) -> str {
+    let .Some(i) = g.at(id) else { return "it is gone" }
+    if name.is_empty() || !is_word(name) { return "use letters, digits and _, with a letter first" }
+    if name.len() > 24 { return "that name is too long" }
+    if means_something(name) { return "\"$name\" already means something in formulas" }
+    if (g.shared.any { s => s.name == name }) { return "a shared value is called \"$name\"" }
+    let scene = g.nodes[i].scene
+    if (g.nodes.any { n => n.id != id && n.scene == scene && is_variable(n.kind) && word_of(n, "name") == name }) { return "another variable of this scene is called \"$name\"" }
+    ""
+}
+
+/// Gives a variable the name in formulas that goes with what it is called, also where they read it. One that cannot be
+/// leaves it as it was, as while someone still types.
+pub fn Graph.name_variable(mut g: Graph, id: u64, called: str) {
+    let .Some(i) = g.at(id) else { return }
+    if !is_variable(g.nodes[i].kind) { return }
+    let (old, new, scene) = (word_of(g.nodes[i], "name"), shared_name(called.trim()), g.nodes[i].scene)
+    if old == new || !g.variable_problem(id, new).is_empty() { return }
+    // A step of a formula may have that name.
+    if (g.nodes.any { n => n.scene == scene && formulas_in(n).any { f => mentions(f, new) } }) { return }
+    g.set_word(id, "name", new)
+    if old.is_empty() { return }
+    for j in 0..g.nodes.len() {
+        if g.nodes[j].scene != scene { continue }
+        for k in 0..g.nodes[j].knobs.len() { g.nodes[j].knobs[k].value = swap_word(g.nodes[j].knobs[k].value, old, new) }
+        if g.nodes[j].kind == MATHS { let formula = swap_word(word_of(g.nodes[j], "formula"), old, new); g.set_word(g.nodes[j].id, "formula", formula) }
+        g.swap_in_variable(j, old, new)
+    }
+    for j in 0..g.snapshots.len() {
+        if g.snapshots[j].scene != scene { continue }
+        for h in 0..g.snapshots[j].nodes.len() { for k in 0..g.snapshots[j].nodes[h].knobs.len() { g.snapshots[j].nodes[h].knobs[k].value = swap_word(g.snapshots[j].nodes[h].knobs[k].value, old, new) } }
+    }
+}
+
+/// Gives every variable without a name of its own one: new ones, and copies beside what they are copies of.
+pub fn Graph.name_variables(mut g: Graph) {
+    let seen: Vec<(u64, str)> = []
+    for i in 0..g.nodes.len() {
+        if !is_variable(g.nodes[i].kind) { continue }
+        let (name, scene, id) = (word_of(g.nodes[i], "name"), g.nodes[i].scene, g.nodes[i].id)
+        if !name.is_empty() && !(seen.any { s => s.0 == scene && s.1 == name }) { seen.push((scene, name)); continue }
+        let base = if !name.is_empty() { name } else if g.nodes[i].kind == TEXT_VARIABLE { "words" } else { "value" }
+        let free = base.clone()
+        let q: u64 = if name.is_empty() { 1 } else { 2 }
+        while !g.variable_problem(id, free).is_empty() || free == base { free = "${base}_$q"; q += 1 }
+        g.set_word(id, "name", free)
+        if name.is_empty() && !g.nodes[i].name.trim().is_empty() { g.name_variable(id, g.nodes[i].name.clone()) } else { g.nodes[i].name = label(free.replace("_", " ")) }
+        seen.push((scene, word_of(g.nodes[i], "name")))
+    }
+}
+
+/// All a text variable can say, what it says without a condition first.
+pub fn texts_of(n: Node) -> Vec<str> {
+    let all: Vec<str> = [word_of(n, "value")]
+    for c in cases_of(word_of(n, "cases")) { all.push(c.value.clone()) }
+    all
+}
+
+/// What is wrong with the conditions someone wrote as text, or nothing.
+pub fn Graph.cases_problem(g: Graph, i: u64, text: str) -> str {
+    let lines = [l.clone() for l in text.lines() if !l.trim().is_empty()]
+    if lines.len() > MOST_CASES { return "a variable has at most $MOST_CASES conditions" }
+    for l in lines {
+        let .Some(c) = case_of(l) else { return "\"$l\" is no condition; write it as \"while: kick > 0.5 => value\", \"for 8: ...\" or \"then: ...\"" }
+        let all: Vec<str> = [c.when.clone()]
+        if g.nodes[i].kind == NUMBER_VARIABLE { all.push(c.value.clone()) }
+        for f in all { let _ = g.parse_in(g.nodes[i].scene, f) catch { FormulaError { message } => return "\"$f\": $message" } }
+    }
+    ""
+}
+
+// ── While it runs ──
+
+/// A condition, ready to run. The first one of a variable is what it is without any.
+pub struct Rung {
+    priv timing: u64
+    priv beats: f32
+    priv when: Formula
+    priv value: Formula
+    /// Whether it was true the last frame, and the beats it still counts.
+    priv was: bool = false
+    priv left: f32 = 0.0
+}
+
+/// Those of a node, and what is wrong with them.
+priv fn rungs_of(g: Graph, n: Node) -> (Vec<Rung>, Vec<str>) {
+    let all: Vec<Rung> = []
+    let wrong: Vec<str> = []
+    let number = n.kind == NUMBER_VARIABLE
+    let cases: Vec<Case> = [Case { when: "0", value: word_of(n, "value") }]
+    for c in cases_of(word_of(n, "cases")) { cases.push(c.clone()) }
+    for c in cases {
+        let when = g.parse_in(n.scene, c.when) catch { FormulaError { message } => { wrong.push("condition \"${c.when}\": $message"); Formula.zero() } }
+        let value = if number { g.parse_in(n.scene, c.value) catch { FormulaError { message } => { wrong.push("value \"${c.value}\": $message"); Formula.zero() } } } else { Formula.zero() }
+        all.push(Rung { timing: c.timing, beats: beats_in(c.beats) ?? 8.0, when: move when, value: move value })
+    }
+    (move all, move wrong)
+}
+
+/// Which condition counts now, 0 for none. Those that last a while come first, from the top; without one it is as the
+/// last "from then on" left it.
+priv fn pick_rung(mut t: Step, heard: [f32; 66], beats: f32, seconds: f32) -> u64 {
+    let first: u64 = 0
+    let caught = false
+    for r in 1..t.rungs.len() {
+        let on = t.rungs[r].when.value(heard, seconds) > 0.5
+        let came = on && !t.rungs[r].was
+        t.rungs[r].was = on
+        let counts = on
+        if t.rungs[r].timing == THEN {
+            if came && !caught { t.memory.held = r; caught = true }
+            counts = false
+        } else if t.rungs[r].timing == FOR {
+            t.rungs[r].left = if came { t.rungs[r].beats } else { std.f32.max(t.rungs[r].left - beats, 0.0) }
+            counts = t.rungs[r].left > 0.0
+        }
+        if counts && first == 0 { first = r }
+    }
+    if first > 0 { first } else { t.memory.held }
+}
+
+/// Works out what a variable is now.
+priv fn run_variable(mut t: Step, signals: [f32; 66], music: stage.Music, seconds: f32) {
+    let heard = signals
+    heard[X] = t.values[0]
+    heard[Y] = t.values[1]
+    let now = pick_rung(mut t, heard, seconds * music.bpm / 60.0, seconds)
+    if t.job == .TextVariable { t.numbers[0] = now.to_f32(); return }
+    let goal = t.rungs[now].value.value(heard, seconds)
+    if !goal.is_finite() { goal = 0.0 }
+    // It is there, but for a twentieth, after three times that.
+    t.memory.number = if t.memory.set { approach(t.memory.number, goal, t.values[2] / 3.0, seconds) } else { goal }
+    t.memory.set = true
+    t.numbers[0] = t.memory.number
+    t.numbers[1] = now.to_f32()
+}
+
+/// A variable begins anew with its scene.
+priv fn restart_variable(mut t: Step) {
+    t.memory.held = 0
+    t.memory.set = false
+    for r in 0..t.rungs.len() { t.rungs[r].was = false; t.rungs[r].left = 0.0 }
+}
+
+/// Goes on where the same variable was before someone changed something.
+priv fn resume_variable(mut t: Step, old: Step) {
+    let held = t.memory.held
+    t.memory.held = 0
+    for r in 0..t.rungs.len() {
+        for o in 0..old.rungs.len() {
+            if (r == 0) != (o == 0) || old.rungs[o].when.text != t.rungs[r].when.text || old.rungs[o].timing != t.rungs[r].timing { continue }
+            t.rungs[r].when.resume(old.rungs[o].when)
+            t.rungs[r].value.resume(old.rungs[o].value)
+            t.rungs[r].was = old.rungs[o].was
+            t.rungs[r].left = old.rungs[o].left
+            if o == held { t.memory.held = r }
+            break
+        }
+    }
+}
+
+/// Puts what the variables of a scene are where its formulas read them.
+priv fn hear_variables(s: Player, scene: u64, mut heard: [f32; 66]) {
+    for t in s.steps { if t.scene == scene && t.named < MOST_VARIABLES { heard[VARIABLES + t.named] = t.numbers[0] } }
+}
+
+/// The text its variable has now, by its place.
+priv fn told_now(s: Player, i: u64) -> Option<u64> { if s.steps[i].told is .Some(j) { .Some(s.steps[j].numbers[0].to_u64()) } else { .None } }
+
+/// Shows another line of a Text once its variable says so, with the effect of the Text.
+priv fn say_line(mut t: Step, now: u64, music: stage.Music, seconds: f32) {
+    t.memory.since += seconds * music.bpm / 60.0
+    if now == t.memory.turn.now || now >= t.lines.len() { return }
+    t.memory.turn.before = t.memory.turn.now
+    t.memory.turn.now = now
+    t.memory.turn.changes = t.memory.turn.changes.wrapping_add(1)
+    t.memory.since = 0.0
+}

@@ -60,6 +60,13 @@ pub enum Msg {
     ShowModes { node: u64, input: str }
     /// Smooths what a knob says over that many seconds, or no longer with 0.
     Soften { node: u64, knob: str, seconds: f32 }
+    /// Types into condition `at` of a variable: its "when", "value" or "beats", or the number of "term 0" and on. "otherwise"
+    /// is what it is without any.
+    TypeCase { node: u64, at: u64, what: str, text: str }
+    /// Opens or closes what a comparison of a condition can look at.
+    OpenSource { node: u64, at: u64, term: u64 }
+    /// Shows a condition as the formula it is, or not.
+    CaseFormula { node: u64, at: u64 }
     /// Opens or closes the list of shared values a knob can move with.
     OpenMoves { node: u64, knob: str }
     /// Lets it move with one; 0 makes a new one.
@@ -461,6 +468,9 @@ pub struct Desk {
     pub panel: u64 = 0
     /// The rule whose list of places to go is open, 0 for none.
     pub goals_open: u64 = 0
+    /// The comparison of a variable whose list of sources is open, and the condition shown as a formula.
+    pub source_open: Option<(u64, u64, u64)> = .None
+    pub case_formula: Option<(u64, u64)> = .None
     /// The knob whose list of shared values is open.
     pub moves_open: Option<(u64, str)> = .None
     /// The shared values of the last frame.
@@ -1110,7 +1120,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         .NameNode { id, text } => {
             d.popup = move popup
             let name = text.replace("\n", " ")
-            if d.graph.at(id) is .Some(i) { d.graph.nodes[i].name = name }
+            if d.graph.at(id) is .Some(i) { d.graph.nodes[i].name = name.clone(); d.graph.name_variable(id, name) }
             else if d.graph.group_at(id) is .Some(q) { d.graph.groups[q].name = name }
             d.changed("name of $id")
         }
@@ -1750,6 +1760,9 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
                 d.changed("")
             }
         }
+        .TypeCase { node, at, what, text } => d.type_case(node, at, what, text.replace("\n", " "))
+        .OpenSource { node, at, term } => d.source_open = if d.source_open == .Some((node, at, term)) { .None } else { .Some((node, at, term)) }
+        .CaseFormula { node, at } => { d.case_formula = if d.case_formula == .Some((node, at)) { .None } else { .Some((node, at)) }; d.draft = .None }
         .ShowModes { node, input } => { let same = d.mixing == .Some((node, input.clone())); d.mixing = if same { .None } else { .Some((node, input)) } }
         .OpenMoves { node, knob } => { if moves_open is .Some(open) && open.0 == node && open.1 == knob { return }; d.moves_open = .Some((node, knob)) }
         .MoveWith { node, knob, shared } => {
@@ -1892,6 +1905,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         .Word { word, text, node } => {
             if d.meaning(node) is .Some(id) {
                 d.graph.set_word(id, word, text)
+                d.source_open = .None
                 d.changed("word $id $word")
             }
         }
@@ -2024,6 +2038,41 @@ priv fn Desk.knob_of(d: Desk, node: u64, name: str) -> Option<KnobKind> {
 /// What is wrong with a formula in this project, or nothing.
 pub fn Desk.formula_problem(d: Desk, text: str) -> str { try { let _ = d.graph.parse(text)?; "" } catch { FormulaError { message } => message } }
 
+/// The same for a node in this scene, which may read its variables.
+pub fn Desk.formula_problem_in(d: Desk, scene: u64, text: str) -> str { try { let _ = d.graph.parse_in(scene, text)?; "" } catch { FormulaError { message } => message } }
+
+priv fn Desk.scene_of(d: Desk, node: u64) -> u64 { if d.graph.at(d.meaning(node) ?? 0) is .Some(i) { d.graph.nodes[i].scene } else { d.graph.scene } }
+
+/// Takes what was typed for a variable, or keeps it as a draft while it is not right.
+priv fn Desk.type_case(mut d: Desk, node: u64, at: u64, what: str, text: str) {
+    let .Some(i) = d.graph.at(node) else { return }
+    let n = d.graph.nodes[i].clone()
+    let is_number = n.kind == NUMBER_VARIABLE
+    let cases = cases_of(word_of(n, "cases"))
+    let problem = ""
+    let term: Option<u64> = if what.starts_with("term ") { try std.num.parse_u64(what[5..what.len()]) } else { .None }
+    if what == "when" || is_number && (what == "value" || what == "otherwise") { problem = d.formula_problem_in(n.scene, text) }
+    if what == "when" && problem.is_empty() && text.contains("=>") { problem = "write >= for at least" }
+    if what == "beats" && beats_in(text) is .None { problem = "say for how many beats" }
+    if term is .Some(_) { let read: Option<f64> = try std.num.parse_f64(text.trim()); if read is .None { problem = "this has to be a number" } }
+    if !d.is_right(node, "$what $at", text, problem) { return }
+    if what == "otherwise" { d.graph.set_word(node, "value", text); d.changed("case $node otherwise"); return }
+    if at >= cases.len() { return }
+    match what {
+        "when" => cases[at].when = text.trim()
+        "value" => cases[at].value = text.clone()
+        "beats" => cases[at].beats = text.trim()
+        _ => {
+            let (.Some(place), .Some((any, terms))) = (term, terms_of(cases[at].when)) else { return }
+            if place >= terms.len() { return }
+            terms[place].than = text.trim()
+            cases[at].when = terms_text(any, terms)
+        }
+    }
+    d.graph.set_word(node, "cases", cases_text(cases))
+    d.changed("case $node $what $at")
+}
+
 /// Whether something typed for a shared value or rule can be taken; if not, it stays a draft.
 priv fn Desk.is_right(mut d: Desk, id: u64, what: str, text: str, problem: str) -> bool {
     d.draft = if problem.is_empty() { .None } else { .Some(Draft { node: id, knob: what.clone(), text: text.clone(), problem: problem.clone() }) }
@@ -2053,7 +2102,7 @@ priv fn Desk.pull_to(mut d: Desk, x: f32, speed: f32) {
 /// Puts what was copied into a knob, if it is a number or formula.
 pub fn Desk.put_value(mut d: Desk, node: u64, knob: str, text: str) {
     let value = text.trim()
-    if value.is_empty() || value.len() > 500 || !d.formula_problem(value).is_empty() { d.notice = "What was copied is no number or formula"; return }
+    if value.is_empty() || value.len() > 500 || !d.formula_problem_in(d.scene_of(node), value).is_empty() { d.notice = "What was copied is no number or formula"; return }
     let before = d.graph.clone()
     d.edited = .None
     d.step = ""
@@ -2123,7 +2172,7 @@ pub fn Desk.mind_editing(mut d: Desk, focused: ui.Id) {
 
 priv fn Desk.type_formula(mut d: Desk, node: u64, knob: str, move text: str) {
     let .Some(id) = d.meaning(node) else { return }
-    let problem = d.formula_problem(text)
+    let problem = d.formula_problem_in(d.scene_of(node), text)
     if problem.is_empty() {
         d.graph.set_knob(id, knob, .Some(text.clone()))
         d.changed("knob $id $knob")

@@ -56,6 +56,23 @@ These make or change numbers between Audio in and a knob.
 | **MIDI in** | One control of your MIDI controller, for as many cables as you like |
 | **OSC in** | The same for an OSC message |
 
+### Variables
+
+A variable is a value or a text with a name, which changes on conditions you set. **Number variable** holds a number, **Text variable** a text.
+
+Click it and give it a name, such as "Mood". Any formula in the same scene can now read it as `mood`, without a cable: `mood * 2`. Of course you can also connect it, to as many nodes as you like. Every scene has its own variables; for one value in all scenes there are [shared values](guide.md#shared-values).
+
+Without a condition it has its **normal value**. Add as many as 15 conditions, with **On a drop**, **In a breakdown** or **On a kick** to start from:
+
+- **When** compares something with a number: a sound, the time in the scene, another variable, a shared value, or **X** and **Y**, which are its cables. **Every** is true at every so many beats. Click the first button to choose, and the second for **is over**, **is under** or **is**.
+- **+ And** and **+ Or** add another comparison. Then choose whether **All of them** have to be true or **Any of them** is enough.
+- **Formula** shows the condition as one, for anything more: `(kick > 0.5 or snare > 0.5) and not mood == 2`.
+- **While it is** counts as long as the condition is true. **For some beats** counts from the moment it comes true, such as 8 beats from the drop. **From then on** replaces the normal value until another one of these comes true or the scene starts over.
+
+If several count at once, the first one from the top wins, before those with **From then on**. The value of a number variable is a formula too, and **Glide** says how many seconds it takes to get to a new one. The second output, **Condition**, is the number of the condition that counts now, or 0. For a text variable, that is also what its name says in formulas.
+
+To let a text change, click a **Text** or **3D text** and then **Change them on conditions**, or drag a cable from its **Words** onto the empty canvas. The effect of the Text plays with every change. All the texts are made ready before the show needs them. In 3D every different text counts as one model.
+
 ### Sequencer
 
 Click the steps you want in its four rows, **A** to **D**. Each row is a trigger that jumps to 1 on its steps and falls until the next, so cable it to a **Trigger**, a **Size** or anything else. The 16 steps take 4 beats at first, which makes each a sixteenth note. **Swing** makes every second one late.
@@ -552,7 +569,7 @@ Every knob takes a formula instead of a number.
 - Everything [Audio in](#sound) gives, by name: `kick`, `lows`, `beat` and so on.
 - `x`, which is what comes in through the cable, or from a MIDI or OSC control.
 - `scene_beats` and `scene_time`: the beats and seconds since the scene came.
-- The names of your shared values.
+- The names of your shared values, and of the [variables](#variables) in the scene.
 
 **Maths:** `+ - * /` and brackets. To compare: `<`, `>`, `<=`, `>=`, `==` and `!=`, joined by `and`, `or` and `not`. A comparison gives 1 or 0.
 

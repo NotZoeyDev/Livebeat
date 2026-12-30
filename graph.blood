@@ -245,7 +245,7 @@ priv fn Graph.update_inputs(mut g: Graph) {
     for id in same { if g.group_at(id) is .Some(q) { let print = g.library_part(id, 1).print(); g.groups[q].print = print } }
 }
 
-pub fn Graph.reads_x(g: Graph, formula: str) -> bool { (try g.parse(formula)) is .Ok(f) && f.reads(X) }
+pub fn Graph.reads_x(g: Graph, formula: str) -> bool { g.scenes.any { s => (try g.parse_in(s.id, formula)) is .Ok(f) && f.reads(X) } }
 
 /// The key of the MIDI or OSC control that feeds a knob, such as "midi 1 cc 74".
 pub fn control_of(n: Node, knob: str) -> Option<str> {
@@ -400,7 +400,7 @@ pub fn Graph.hand_over(mut g: Graph, kinds: [Kind], id: u64, kind: str, input: s
     let last = g.nodes.len() - 1
     g.nodes[last].scene = n.scene
     g.nodes[last].group = n.group
-    let names = if input == TRANSFORM { body.placed_knobs() } else if TRIOS.find_index({ t => t == input }) is .Some(t) { body.trio_knobs(t) } else { [k.name.clone() for k in helper.knobs if k.name != SKIP] }
+    let names: Vec<str> = if input == WORDING { [] } else if input == TRANSFORM { body.placed_knobs() } else if TRIOS.find_index({ t => t == input }) is .Some(t) { body.trio_knobs(t) } else { [k.name.clone() for k in helper.knobs if k.name != SKIP] }
     let trio = TRIOS.find_index { t => t == input }
     for name in names {
         // What the new node calls it.
@@ -429,6 +429,8 @@ pub fn Graph.hand_over(mut g: Graph, kinds: [Kind], id: u64, kind: str, input: s
     }
     // Those behind it go along to a 3D transform.
     if input == TRANSFORM { for c in 0..g.cables.len() { if g.cables[c].to == id && TRIOS.any({ t => t == g.cables[c].input && helper.takes(t) }) { g.cables[c].to = made } } }
+    // It says what the text says now.
+    if input == WORDING { let lines = lines_of(word_of(n, "words")); g.set_word(made, "value", if lines.is_empty() { "" } else { lines[0].clone() }) }
     // 0 would be the one that just left.
     if input == MAIN_CAMERA { g.nodes[i].knobs.retain { k => k.name != "camera" || k.value != "0" } }
     g.nodes[i].knobs.retain { k => !names.contains(k.name) }

@@ -1,0 +1,181 @@
+/// The panel of a variable: its name, what it is, and the conditions that change it.
+namespace livebeat
+
+/// Ready-made conditions to start from.
+priv const FIRST_CASES: [(str, u64, str, str); 3] = [("On a drop", 2, "8", "drop > 0.5"), ("In a breakdown", 0, "8", "breakdown > 0.5"), ("On a kick", 0, "8", "kick > 0.5")]
+
+/// What a comparison can look at: the music, time, its cables, and what has a name.
+priv fn Desk.case_sources(d: Desk, n: Node) -> Vec<str> {
+    let all: Vec<str> = []
+    for i in 0..SIGNALS.len { all.push(SIGNALS[i].clone()) }
+    all.push(EVERY.clone())
+    let own = word_of(n, "name")
+    for name in d.graph.variables_in(n.scene) { if name != own { all.push(name.clone()) } }
+    for name in d.graph.shared_names() { all.push(name.clone()) }
+    all
+}
+
+priv fn case_source(name: str) -> str { match name { "bpm" => "BPM", "every" => "Every", "scene_beats" => "Scene beats", "scene_time" => "Scene time", _ => label(name.replace("_", " ")) } }
+
+/// What is in a field of a condition: what is being typed, or what is kept.
+priv fn Desk.in_case(d: Desk, node: u64, key: str, saved: str) -> (str, str) {
+    if d.draft is .Some(draft) && draft.node == node && draft.knob == key { (draft.text.clone(), draft.problem.clone()) } else { (saved.clone(), "") }
+}
+
+priv fn case_field(d: Desk, node: u64, at: u64, what: str, hint: str, saved: str, mut v: ui.View<Msg>) -> str {
+    let (text, problem) = d.in_case(node, "$what $at", saved)
+    let look = field_style(mut v, !problem.is_empty())
+    v.field("case $node $at $what", hint, text, .{ style: look }) { move new => .TypeCase { node, at, what: what.clone(), text: move new } }
+    problem
+}
+
+priv fn set_cases(n: Node, cases: [Case]) -> Msg { .Word { word: "cases", text: cases_text(cases), node: n.id } }
+
+/// The conditions with another one in place of one of them.
+priv fn case_changed(n: Node, cases: Vec<Case>, at: u64, new: Case) -> Msg {
+    let all = cases.clone()
+    all[at] = new.clone()
+    set_cases(n, all)
+}
+
+priv fn terms_changed(n: Node, cases: Vec<Case>, at: u64, any: bool, terms: Vec<Term>) -> Msg { case_changed(n, cases, at, Case { when: terms_text(any, terms), ..cases[at].clone() }) }
+
+priv fn draw_variable(d: Desk, n: Node, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let number = n.kind == NUMBER_VARIABLE
+    let cases = cases_of(word_of(n, "cases"))
+    let now = if d.reading.numbers.is_empty() { 0 } else { d.reading.numbers[d.reading.numbers.len() - 1].to_u64() }
+    v.col("variable ${n.id}", ui.Box { gap: 10.0 }) { mut v =>
+        v.col("name", ui.Box { gap: 5.0 }) { mut v =>
+            note(mut v, "title", "Name", t.muted)
+            let look = field_style(mut v, false)
+            v.field("variable name ${n.id}", "Name of the variable", n.name, .{ style: look }) { move text => .NameNode { id: n.id, text: move text } }
+            let name = word_of(n, "name")
+            let problem = if n.name.trim().is_empty() { "" } else { d.graph.variable_problem(n.id, shared_name(n.name.trim())) }
+            if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
+            note(mut v, "reads", if number { "In formulas of this scene: $name" } else { "In formulas of this scene $name is the number of its condition, 0 for none" }, cyan())
+        }
+        v.col("otherwise", ui.Box { gap: 5.0 }) { mut v =>
+            v.row("head", ui.Box { align: .Center }) { mut v =>
+                note(mut v, "title", if number { "Normal value" } else { "Normal text" }, t.muted)
+                v.space()
+                if now == 0 { note(mut v, "now", "Now", cyan()) }
+            }
+            let problem = case_field(d, n.id, 0, "otherwise", if number { "Its value without a condition" } else { "Its text without a condition" }, word_of(n, "value"), mut v)
+            if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
+        }
+        for i in 0..cases.len() { draw_case(d, n, cases, i, now == i + 1, mut v) }
+        if cases.len() < MOST_CASES {
+            note(mut v, "add", "Add a condition:", t.muted)
+            v.row("ready", ui.Box { gap: 6.0 }) { mut v =>
+                for q in 0..FIRST_CASES.len {
+                    let all = cases.clone()
+                    all.push(Case { timing: FIRST_CASES[q].1, beats: FIRST_CASES[q].2.clone(), when: FIRST_CASES[q].3.clone(), value: if number { "1" } else { "NEW TEXT" } })
+                    chip(mut v, FIRST_CASES[q].0, FIRST_CASES[q].0, false, THIRD, set_cases(n, all))
+                }
+            }
+        }
+        if cases.len() > 1 { note(mut v, "order", "The first that is true wins", t.muted) }
+    }
+}
+
+/// A [[chip]] on a card, whose colour it would have otherwise.
+priv fn case_chip(mut v: ui.View<Msg>, key: str, text: str, on: bool, width: f32, move msg: Msg) {
+    let t = ui.Theme.dark()
+    let base = if on { ui.Color.over_srgb(t.surface, violet(), 0.4) } else { t.bg }
+    let look = v.style(ui.Style {
+        pad: ui.Insets.xy(6.0, 4.0), radius: 6.0, bg: .Some(base), hover_bg: .Some(ui.Color.over_srgb(base, violet(), 0.2)), border_w: 1.0, border: .Some(t.border)
+        color: .Some(t.text), font: ui.Font { align: .Center, ..ui.Font.sized(12.0, ui.FACE_REGULAR) }
+    })
+    v.button_box(key, text, .Fixed { pt: width }, .Fixed { pt: 28.0 }, look, move msg)
+}
+
+/// One condition: what has to be true, for how long that counts, and what the variable is then.
+priv fn draw_case(d: Desk, n: Node, cases: Vec<Case>, i: u64, on: bool, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
+    let c = cases[i].clone()
+    let wide = RIGHT - 24.0
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0), border_w: 1.0, border: .Some(if on { violet() } else { t.surface }) })
+    v.col("case $i", ui.Box { gap: 8.0, style: card }) { mut v =>
+        let terms = terms_of(c.when)
+        let as_formula = terms is .None || d.case_formula == .Some((n.id, i))
+        v.row("head", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+            v.text("title", "When", v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) }))
+            if on { note(mut v, "now", "Now", cyan()) }
+            v.space()
+            if terms is .Some(_) { ui.kit.button(mut v, "formula", if as_formula { "Simple" } else { "Formula" }, ghost, .Dark, .CaseFormula { node: n.id, at: i }) }
+            if i > 0 { let all = cases.clone(); all[i] = cases[i - 1].clone(); all[i - 1] = c.clone(); ui.kit.button(mut v, "up", "Up", ghost, .Dark, set_cases(n, all)) }
+            ui.kit.button(mut v, "delete", "Delete", ghost, .Dark, set_cases(n, [cases[q].clone() for q in 0..cases.len() if q != i]))
+        }
+        let problem = ""
+        if as_formula { problem = case_field(d, n.id, i, "when", "The condition as a formula", c.when, mut v) }
+        else if terms is .Some((any, all)) { problem = draw_terms(d, n, cases, i, any, all, mut v) }
+        if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
+        v.row("timing", ui.Box { gap: 6.0 }) { mut v =>
+            let third = (wide - 12.0) / 3.0
+            case_chip(mut v, "while", "While it is", c.timing == WHILE, third, case_changed(n, cases, i, Case { timing: WHILE, ..c.clone() }))
+            case_chip(mut v, "for", "For some beats", c.timing == FOR, third, case_changed(n, cases, i, Case { timing: FOR, ..c.clone() }))
+            case_chip(mut v, "then", "From then on", c.timing == THEN, third, case_changed(n, cases, i, Case { timing: THEN, ..c.clone() }))
+        }
+        if c.timing == FOR {
+            let wrong = ""
+            v.row("beats", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.col("many", ui.Box { w: .Fixed { pt: 72.0 } }) { mut v => wrong = case_field(d, n.id, i, "beats", "For how many beats", c.beats, mut v) }
+                note(mut v, "unit", "beats", t.muted)
+            }
+            if !wrong.is_empty() { note(mut v, "beats problem", sentence(wrong), red()) }
+        }
+        note(mut v, "is", if n.kind == NUMBER_VARIABLE { "Then it is" } else { "Then it says" }, t.muted)
+        let wrong = case_field(d, n.id, i, "value", "What it is then", c.value, mut v)
+        if !wrong.is_empty() { note(mut v, "value problem", sentence(wrong), red()) }
+    }
+}
+
+/// The comparisons of a condition to click together. Returns what is wrong with a number in them.
+priv fn draw_terms(d: Desk, n: Node, cases: Vec<Case>, i: u64, any: bool, terms: Vec<Term>, mut v: ui.View<Msg>) -> str {
+    let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
+    let wide = RIGHT - 24.0
+    let wrong = ""
+    for q in 0..terms.len() {
+        let every = terms[q].what == EVERY
+        v.row("term $q", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            case_chip(mut v, "what", case_source(terms[q].what), d.source_open == .Some((n.id, i, q)), 118.0, .OpenSource { node: n.id, at: i, term: q })
+            if !every { let all = terms.clone(); all[q].how = (terms[q].how + 1) % HOWS.len; case_chip(mut v, "how", HOWS[terms[q].how], false, 72.0, terms_changed(n, cases, i, any, all)) }
+            v.col("than", ui.Box { w: .Fixed { pt: 70.0 } }) { mut v => let p = case_field(d, n.id, i, "term $q", if every { "Beats" } else { "Compared with" }, terms[q].than, mut v); if !p.is_empty() { wrong = p } }
+            if every { note(mut v, "unit", "beats", ui.Theme.dark().muted) }
+            v.space()
+            if terms.len() > 1 { ui.kit.button(mut v, "less", "x", ghost, .Dark, terms_changed(n, cases, i, any, [terms[k].clone() for k in 0..terms.len() if k != q])) }
+        }
+        if d.source_open == .Some((n.id, i, q)) {
+            let all = d.case_sources(n)
+            v.col("sources", ui.Box { gap: 4.0 }) { mut v =>
+                for row in 0..(all.len() + 2) / 3 {
+                    v.row_ix(row, ui.Box { gap: 6.0 }) { mut v =>
+                        for k in row * 3..std.num.min<u64>(row * 3 + 3, all.len()) {
+                            let new = terms.clone()
+                            // Beats and half of something are no numbers for each other.
+                            if (all[k] == EVERY) != every { new[q].than = if every { "0.5" } else { "8" }; new[q].how = 0 }
+                            new[q].what = all[k].clone()
+                            case_chip(mut v, all[k], case_source(all[k]), all[k] == terms[q].what, (wide - 12.0) / 3.0, terms_changed(n, cases, i, any, new))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    v.row("more", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        let more = terms.clone()
+        more.push(Term { what: "lows" })
+        if terms.len() > 1 {
+            case_chip(mut v, "all", "All of them", !any, 92.0, terms_changed(n, cases, i, false, terms))
+            case_chip(mut v, "any", "Any of them", any, 92.0, terms_changed(n, cases, i, true, terms))
+            v.space()
+            ui.kit.button(mut v, "add", "+ Add", ghost, .Dark, terms_changed(n, cases, i, any, more))
+        } else {
+            ui.kit.button(mut v, "and", "+ And", ghost, .Dark, terms_changed(n, cases, i, false, more))
+            ui.kit.button(mut v, "or", "+ Or", ghost, .Dark, terms_changed(n, cases, i, true, more))
+        }
+    }
+    wrong
+}

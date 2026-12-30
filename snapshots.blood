@@ -86,7 +86,7 @@ pub fn Graph.looks_of(g: Graph, n: Node, kind: Kind) -> Vec<Vec<Formula>> {
     if !g.scenes[i].morphs() { return all }
     for s in g.snapshots_of(n.scene) {
         let look: Vec<Formula> = []
-        for h in s.nodes { if h.node == n.id { for k in kind.knobs { look.push(g.parse(setting_in(h.knobs, k.name) ?? k.start.clone()) ?? Formula.zero()) } } }
+        for h in s.nodes { if h.node == n.id { for k in kind.knobs { look.push(g.parse_in(n.scene, setting_in(h.knobs, k.name) ?? k.start.clone()) ?? Formula.zero()) } } }
         all.push(move look)
     }
     all

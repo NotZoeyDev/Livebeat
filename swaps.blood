@@ -37,7 +37,7 @@ pub fn Graph.fits_between(g: Graph, kinds: [Kind], cable: Cable) -> Vec<str> {
     let .Some(giver) = kind_named(kinds, g.nodes[a].kind) else { return [] }
     let sort = giver.gives(cable.output)
     if !(sort is .Drawing | .Number) || g.nodes[a].scene != g.nodes[b].scene { return [] }
-    [k.name.clone() for k in kinds if k.job != .Output && k.job != .AudioIn && k.way_in(sort) is .Some(_) && k.output_names().any({ o => k.gives(o) == sort })]
+    [k.name.clone() for k in kinds if !(k.job is .Output | .AudioIn | .NumberVariable | .TextVariable) && k.way_in(sort) is .Some(_) && k.output_names().any({ o => k.gives(o) == sort })]
 }
 
 /// The few of them to try first, by what is at the ends of the cable.
@@ -208,7 +208,7 @@ pub fn Graph.good_into(g: Graph, kinds: [Kind], node: u64, input: str) -> Vec<st
     let .Some(i) = g.at(node) else { return [] }
     let .Some(taker) = kind_named(kinds, g.nodes[i].kind) else { return [] }
     let list = match taker.wants(input) {
-        .Number => "lfo,random,sequencer,curve,midi in,osc in"
+        .Number => "lfo,random,sequencer,curve,number variable,midi in,osc in"
         .Drawing => "shape,text,image,video,motion shapes,gradient,shader"
         .Object => "3d shape,3d model,3d text,3d picture,3d light,3d camera"
         _ => return fitting

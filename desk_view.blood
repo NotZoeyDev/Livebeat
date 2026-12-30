@@ -653,7 +653,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             if leaves { note(mut v, "leaves", "The group's drawing leaves from here", t.muted) }
             else { ui.kit.button(mut v, "leave", "Make it the group's output", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .GiveOut { node: n.id }) }
         }
-        if kind.job == .Switch || kind.job == .Text && lines_of(word_of(n, "words")).len() > 1 { ui.kit.button(mut v, "next", "Show the next one now", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Next) }
+        if kind.job == .Switch || kind.job == .Text && d.graph.cable_into(n.id, WORDING) is .None && lines_of(word_of(n, "words")).len() > 1 { ui.kit.button(mut v, "next", "Show the next one now", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Next) }
         if kind.job == .Hero {
             let there = d.graph.hero_scenes(n)
             note(mut v, "there", if there.is_empty() { "No other scene has a hero of this name yet" } else { "Flies to and from ${std.text.join(there, ", ")}" }, if there.is_empty() { t.muted } else { cyan() })
@@ -671,8 +671,9 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             else if d.cameras_of(n.id) == 0 { helper_button(mut v, "eye", "Give the camera its own node", n.id, "3d camera", MAIN_CAMERA) }
         }
         if kind.grows { draw_inputs(d, n, kind, mut v) }
+        if is_variable(n.kind) { draw_variable(d, n, mut v) }
         // The modes of a Blend are beside its drawings.
-        for word in kind.words { if word != "modes" && word != MOVES_WORD && word != PARTS_WORD { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else { label(word) }, mut v) } }
+        for word in kind.words { if !is_variable(n.kind) && word != "modes" && word != MOVES_WORD && word != PARTS_WORD { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else { label(word) }, mut v) } }
         if !kind.placed_knobs().is_empty() {
             if d.graph.cable_into(n.id, TRANSFORM) is .Some(_) { back_row(mut v, "placed", if kind.is_flat() { "Its transform places it" } else { "Its 3D transform places it" }, n.id, TRANSFORM) }
             else { helper_button(mut v, "place", if kind.is_flat() { "Place it with a transform" } else { "Place it with a 3D transform" }, n.id, kind.place_node(), TRANSFORM) }
@@ -839,7 +840,13 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
         if word == CAMERA || word == "source" { return draw_live_choices(d, n, word, mut v) }
         let choices = word_choices(n.kind, word)
         if !choices.is_empty() { return draw_choices(mut v, n.id, word, choices, word_of(n, word)) }
-        if word == "words" { return draw_lines(n, word, mut v) }
+        if word == "words" {
+            if d.graph.cable_into(n.id, WORDING) is .Some(c) {
+                return ui.kit.button(mut v, "told", "${if d.graph.at(c.from) is .Some(i) { d.graph.nodes[i].called() } else { "A variable" }} says them", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickNode { id: c.from })
+            }
+            draw_lines(n, word, mut v)
+            return helper_button(mut v, "tell", "Change them on conditions", n.id, TEXT_VARIABLE, WORDING)
+        }
         if n.kind == "sequencer" { return draw_track(d, n, word, mut v) }
         if word == "font" { return draw_font(d, n, mut v) }
         if n.kind == "curve" { return draw_curve(d, n, mut v) }

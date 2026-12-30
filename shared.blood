@@ -74,6 +74,7 @@ pub fn Graph.name_problem(g: Graph, id: u64, name: str) -> str {
     if !is_word(name) { return "use letters, digits and _, with a letter first" }
     if means_something(name) { return "\"$name\" already means something in formulas" }
     if (g.shared.any { s => s.id != id && s.name == name }) { return "there is a \"$name\" already" }
+    if (g.nodes.any { n => is_variable(n.kind) && word_of(n, "name") == name }) { return "a variable is called \"$name\"" }
     // A step of a formula may have this name; the formula would then read that instead.
     if g.shared_at(id) is .Some(i) {
         let old = g.shared[i].name.clone()
@@ -95,6 +96,7 @@ priv fn Graph.formulas(g: Graph) -> Vec<str> {
 priv fn formulas_in(n: Node) -> Vec<str> {
     let all = [k.value.clone() for k in n.knobs]
     if n.kind == MATHS { all.push(word_of(n, "formula")) }
+    for f in formulas_in_variable(n) { all.push(f.clone()) }
     all
 }
 
@@ -119,6 +121,7 @@ pub fn Graph.rename_shared(mut g: Graph, id: u64, name: str) {
     for j in 0..g.snapshots.len() { for h in 0..g.snapshots[j].nodes.len() { for k in 0..g.snapshots[j].nodes[h].knobs.len() { g.snapshots[j].nodes[h].knobs[k].value = swap_word(g.snapshots[j].nodes[h].knobs[k].value, old, name) } } }
     for j in 0..g.nodes.len() {
         for k in 0..g.nodes[j].knobs.len() { g.nodes[j].knobs[k].value = swap_word(g.nodes[j].knobs[k].value, old, name) }
+        g.swap_in_variable(j, old, name)
         if g.nodes[j].kind != MATHS { continue }
         for w in 0..g.nodes[j].words.len() { if g.nodes[j].words[w].name == "formula" { g.nodes[j].words[w].value = swap_word(g.nodes[j].words[w].value, old, name) } }
     }

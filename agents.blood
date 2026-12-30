@@ -163,13 +163,16 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
         "rename" => {
             let name = c.text.trim().replace("\n", " ")
             if d.meant_group(c.node, labels) is .Some(q) { if name.is_empty() { refuse("a group needs a name")? }; d.graph.groups[q].name = name; return }
-            d.graph.nodes[d.meant(c.node, labels)?].name = name
+            let i = d.meant(c.node, labels)?
+            d.graph.nodes[i].name = name.clone()
+            d.graph.name_variables()
+            d.graph.name_variable(d.graph.nodes[i].id, name)
         }
         "knob" => {
             let i = d.meant(c.node, labels)?
             let kind = d.kind_at(i)?
             if kind.knob_at(c.knob) is .None { refuse("${kind.name} has no knob \"${c.knob}\"; it has ${std.text.join([k.name.clone() for k in kind.knobs], ", ")}")? }
-            if c.formula is .Some(f) { let _ = d.graph.parse(f) catch { FormulaError { message } => fail GraphError { message: "the formula \"$f\": $message" } } }
+            if c.formula is .Some(f) { let _ = d.graph.parse_in(d.graph.nodes[i].scene, f) catch { FormulaError { message } => fail GraphError { message: "the formula \"$f\": $message" } } }
             let id = d.graph.nodes[i].id
             d.graph.set_knob(id, c.knob, c.formula)
         }
@@ -180,14 +183,19 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
             if !kind.words.contains(c.word) { refuse(if kind.words.is_empty() { "${kind.name} has no words to set" } else { "${kind.name} has no word \"${c.word}\"; it has ${std.text.join(kind.words, ", ")}" })? }
             let choices = word_choices(kind.name, c.word)
             if !choices.is_empty() && !choices.contains(c.text) { refuse("${c.word} can be ${std.text.join(choices, ", ")}")? }
-            if kind.name == "maths" { let _ = d.graph.parse(c.text) catch { FormulaError { message } => fail GraphError { message: "the formula \"${c.text}\": $message" } } }
+            if kind.name == "maths" { let _ = d.graph.parse_in(d.graph.nodes[i].scene, c.text) catch { FormulaError { message } => fail GraphError { message: "the formula \"${c.text}\": $message" } } }
+            if is_variable(kind.name) {
+                if c.word == "name" { refuse("use rename to name a variable")? }
+                let problem = if c.word == "cases" { d.graph.cases_problem(i, c.text) } else if kind.name == NUMBER_VARIABLE { d.formula_problem_in(d.graph.nodes[i].scene, c.text) } else { "" }
+                if !problem.is_empty() { refuse(problem)? }
+            }
             let id = d.graph.nodes[i].id
             d.graph.set_word(id, c.word, c.text)
         }
         "connect" => {
             let (a, b) = (d.meant(c.from, labels)?, d.meant(c.to, labels)?)
             let giver = d.kind_at(a)?
-            let input = if c.input.is_empty() && giver.job == .Material { MATERIAL.clone() } else if c.input.is_empty() && giver.job == .Deform { DEFORM.clone() } else if c.input.is_empty() && giver.job == .Movement { ANIMATION.clone() } else if c.input.is_empty() && giver.job is .Placed | .Placement { TRANSFORM.clone() } else if c.input.is_empty() && giver.job == .Position { POSITION.clone() } else if c.input.is_empty() && giver.job == .Spot { FLAT_SPOT.clone() } else if c.input.is_empty() && giver.job == .Stretch { STRETCH.clone() } else if c.input.is_empty() && giver.job == .Rotation { ROTATION.clone() } else if c.input.is_empty() && giver.job == .Dimensions { DIMENSIONS.clone() } else { input_of(d.graph, d.kind_at(b)?, d.graph.nodes[b].id, c.input)? }
+            let input = if c.input.is_empty() && giver.job == .TextVariable && d.kind_at(b)?.takes(WORDING) { WORDING.clone() } else if c.input.is_empty() && giver.job == .Material { MATERIAL.clone() } else if c.input.is_empty() && giver.job == .Deform { DEFORM.clone() } else if c.input.is_empty() && giver.job == .Movement { ANIMATION.clone() } else if c.input.is_empty() && giver.job is .Placed | .Placement { TRANSFORM.clone() } else if c.input.is_empty() && giver.job == .Position { POSITION.clone() } else if c.input.is_empty() && giver.job == .Spot { FLAT_SPOT.clone() } else if c.input.is_empty() && giver.job == .Stretch { STRETCH.clone() } else if c.input.is_empty() && giver.job == .Rotation { ROTATION.clone() } else if c.input.is_empty() && giver.job == .Dimensions { DIMENSIONS.clone() } else { input_of(d.graph, d.kind_at(b)?, d.graph.nodes[b].id, c.input)? }
             let wanted = d.kind_at(b)?.wants(input)
             let outputs = [o.clone() for o in giver.output_names() if !c.output.is_empty() || giver.gives(o) == wanted]
             if outputs.is_empty() { refuse("$input takes ${wanted.called()}, and ${giver.name} gives ${std.text.join(giver.output_names(), ", ")}")? }
@@ -396,7 +404,7 @@ priv fn Desk.describe_scene(d: Desk, scene: u64) -> str {
 
 /// Every kind of node there is, with all that can be connected and set.
 pub fn Desk.describe_kinds(d: Desk) -> str {
-    let out = "Formulas can read ${std.text.join([SIGNALS[i].clone() for i in 0..SOUNDS], ", ")}, the shared values of the project by name, scene_beats and scene_time, which count since the scene came, and x, which is what a cable brings (0 without one).\nEvery node but audio in and output also has the knob skip: 1 leaves it out.\n"
+    let out = "Formulas can read ${std.text.join([SIGNALS[i].clone() for i in 0..SOUNDS], ", ")}, the shared values of the project and the variables of the scene by name, scene_beats and scene_time, which count since the scene came, and x, which is what a cable brings (0 without one).\nEvery node but audio in and output also has the knob skip: 1 leaves it out.\n"
     for k in d.kinds {
         out = "$out\n${k.name} (${k.group}): ${k.about}\n"
         if k.gathers { out = "$out  takes the object output of 3D nodes, 3d cameras and 3d lights: 1, 2, 3 and on, up to $MOST_INPUTS; connect without an input to use the next free one. Its input $MAIN_CAMERA takes one 3d camera, which counts as the first\n" }
@@ -407,6 +415,8 @@ pub fn Desk.describe_kinds(d: Desk) -> str {
         for w in k.words {
             if k.job == .Movement && w == MOVES_WORD { out = "$out  word moves: files with more movements, one on each line, which count on after those of the model: fbx, glb, gltf, or an .anim from Unity saved as text\n"; continue }
             if k.job == .Model && w == PARTS_WORD { out = "$out  word parts: which material each part takes, a line for each: its name, =, and 0 for its own or 1 to 4 for that material input\n"; continue }
+            if is_variable(k.name) && w == "name" { out = "$out  word name: how formulas in its scene read it; set it with rename\n"; continue }
+            if is_variable(k.name) && w == "cases" { out = "$out  word cases: the conditions, a line for each, at most $MOST_CASES: \"while: kick > 0.5 and lows > 0.3 => value\" counts while it is true, \"for 8: drop > 0.5 => value\" for 8 beats from when it comes true, and the first of those from the top wins. \"then: breakdown > 0.5 => value\" replaces the normal value from then on. The value is ${if k.name == TEXT_VARIABLE { "the plain text" } else { "a formula" }}, and word value is what it is without any\n"; continue }
             if w == "font" { out = "$out  word font: the name of an installed font or the path of a .ttf, .otf or .ttc file; empty is the built-in one, which only has plain English letters\n"; continue }
             if w == "strokes" { out = "$out  word strokes: a line drawn by hand, as points right of and above the centre with commas between them and a slash between strokes, such as \"-600 0, 0 200, 600 0 / -100 -200, 100 -200\"; at most $MOST_MARKS points. End a stroke on its first point to close it\n"; continue }
             if k.name == "blend" && w == "modes" { out = "$out  word modes: empty  inputs with a mode of their own, such as \"2 multiply, 4 screen\"; the others take mode\n"; continue }

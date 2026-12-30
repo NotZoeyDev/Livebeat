@@ -99,7 +99,7 @@ priv fn Desk.is_used(d: Desk, o: Dot) -> bool { d.graph.cables.any { c => c.from
 pub fn Desk.group_face(d: Desk, q: u64) -> Face {
     let g = d.graph.groups[q]
     let f = Face { inputs: [], outputs: [] }
-    for sort in [Sort.Drawing, Sort.Material, Sort.Deform, Sort.Animation, Sort.Transform, Sort.Position, Sort.Stretch, Sort.Rotation, Sort.Placement, Sort.Spot, Sort.Dimensions, Sort.Object, Sort.Number] {
+    for sort in [Sort.Drawing, Sort.Material, Sort.Deform, Sort.Animation, Sort.Transform, Sort.Position, Sort.Stretch, Sort.Rotation, Sort.Placement, Sort.Spot, Sort.Dimensions, Sort.Words, Sort.Object, Sort.Number] {
         for p in g.inputs {
             if d.graph.at(p.node) is .Some(i) && d.takes_sort(i, p.name) == sort { f.inputs.push(Dot { node: p.node, name: p.name.clone(), text: d.port_label(g.inputs, p), sort }) }
         }
@@ -433,7 +433,7 @@ priv fn Desk.free_place_in(d: Desk, height: f32, but: u64, scene: u64, group: u6
 }
 
 /// Drawings, 3D objects and numbers each have a colour, for their dots and cables.
-priv fn flow_color(sort: Sort) -> ui.Color { match sort { .Drawing => violet(), .Object => body_ink(), .Material => sand(), .Deform => ui.Color.from_rgb(0x7bd88f, 1.0), .Animation => ui.Color.from_rgb(0xff9d57, 1.0), .Transform | .Placement => ui.Color.from_rgb(0x6fa8ff, 1.0), .Position | .Spot => ui.Color.from_rgb(0xc3d95b, 1.0), .Stretch | .Dimensions => ui.Color.from_rgb(0xe0705a, 1.0), .Rotation => ui.Color.from_rgb(0xb8c4d6, 1.0), .Number => cyan() } }
+priv fn flow_color(sort: Sort) -> ui.Color { match sort { .Drawing => violet(), .Object => body_ink(), .Material => sand(), .Deform => ui.Color.from_rgb(0x7bd88f, 1.0), .Animation => ui.Color.from_rgb(0xff9d57, 1.0), .Transform | .Placement => ui.Color.from_rgb(0x6fa8ff, 1.0), .Position | .Spot => ui.Color.from_rgb(0xc3d95b, 1.0), .Stretch | .Dimensions => ui.Color.from_rgb(0xe0705a, 1.0), .Rotation => ui.Color.from_rgb(0xb8c4d6, 1.0), .Words => ui.Color.from_rgb(0xf0ece0, 1.0), .Number => cyan() } }
 
 pub fn cable_line(mut c: ui.canvas.Ctx, a: (f32, f32), b: (f32, f32), zoom: f32, color: ui.Color) {
     let bend = cable_bend(a, b, zoom)
