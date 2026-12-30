@@ -100,6 +100,7 @@ The **Examples** menu has ready-made projects. Play some music, open one and cli
 | **Dancing words** | Letters that drop in, fall down, run around a heart, find their places and fly apart |
 | **Shapes in motion** | Small designs, a grid with waves in it, shapes that turn into each other, strings, and a line that draws itself |
 | **3D and tunnels** | A logo on a cube, a planet of gems, cards that show the sound, and two tunnels |
+| **Rooms in 3D** | Words on a stage with spots and shadows, one shape in every material, flat drawings standing in a room, and an endless flight with two cameras |
 | **Light and particles** | Sparks, a logo made of them, rays, two kinds of feedback, and a kaleidoscope |
 | **Picture effects** | The same picture through seven looks, such as halftone, letters and an old TV, and a shader to change. The picture is a group; double-click it to look inside |
 | **Moving by numbers** | The four waves of an LFO, a drum machine, a curve you draw, and random surprises |

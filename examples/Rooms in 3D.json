@@ -1,0 +1,2251 @@
+{
+  "nodes": [
+    {
+      "id": 2,
+      "kind": "3d shape",
+      "x": 222.0,
+      "y": 16.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Floor",
+      "knobs": [
+        {
+          "name": "y",
+          "value": "-1.3"
+        },
+        {
+          "name": "size",
+          "value": "6"
+        },
+        {
+          "name": "spin",
+          "value": "0"
+        },
+        {
+          "name": "tumble",
+          "value": "0"
+        },
+        {
+          "name": "hue",
+          "value": "0.72"
+        },
+        {
+          "name": "colour",
+          "value": "0.35"
+        },
+        {
+          "name": "light",
+          "value": "0.35"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "floor"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 3,
+      "kind": "3d text",
+      "x": 222.0,
+      "y": 88.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "",
+      "knobs": [
+        {
+          "name": "y",
+          "value": "-0.35 + kick * 0.25"
+        },
+        {
+          "name": "size",
+          "value": "1.2"
+        },
+        {
+          "name": "spin",
+          "value": "sin(beat / 8) * 0.03"
+        },
+        {
+          "name": "tumble",
+          "value": "0"
+        },
+        {
+          "name": "hue",
+          "value": "0.08"
+        },
+        {
+          "name": "colour",
+          "value": "0.15"
+        },
+        {
+          "name": "light",
+          "value": "0.75"
+        }
+      ],
+      "words": [
+        {
+          "name": "words",
+          "value": "LIVEBEAT"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 4,
+      "kind": "3d shape",
+      "x": 222.0,
+      "y": 160.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Gems",
+      "knobs": [
+        {
+          "name": "copies",
+          "value": "16"
+        },
+        {
+          "name": "spread",
+          "value": "3.2 + kick * 0.3"
+        },
+        {
+          "name": "size",
+          "value": "0.3"
+        },
+        {
+          "name": "y",
+          "value": "1.7"
+        },
+        {
+          "name": "orbit",
+          "value": "beat / 64"
+        },
+        {
+          "name": "hue",
+          "value": "0.55"
+        },
+        {
+          "name": "rainbow",
+          "value": "0.35"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "gem"
+        },
+        {
+          "name": "arrange",
+          "value": "ring"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 5,
+      "kind": "3d material",
+      "x": 12.0,
+      "y": 88.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "",
+      "knobs": [
+        {
+          "name": "metal",
+          "value": "0.6"
+        },
+        {
+          "name": "rough",
+          "value": "0.25"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 6,
+      "kind": "3d light",
+      "x": 222.0,
+      "y": 232.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Pink spot",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "-3 + sin(beat / 8) * 2"
+        },
+        {
+          "name": "y",
+          "value": "5"
+        },
+        {
+          "name": "z",
+          "value": "4"
+        },
+        {
+          "name": "strength",
+          "value": "5 + kick * 5"
+        },
+        {
+          "name": "width",
+          "value": "45"
+        },
+        {
+          "name": "hue",
+          "value": "0.92"
+        },
+        {
+          "name": "colour",
+          "value": "0.85"
+        }
+      ],
+      "words": [
+        {
+          "name": "kind",
+          "value": "spot"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 7,
+      "kind": "3d light",
+      "x": 222.0,
+      "y": 304.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Blue spot",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "3 - sin(beat / 8) * 2"
+        },
+        {
+          "name": "y",
+          "value": "5"
+        },
+        {
+          "name": "z",
+          "value": "4"
+        },
+        {
+          "name": "strength",
+          "value": "5 + snare * 5"
+        },
+        {
+          "name": "width",
+          "value": "45"
+        },
+        {
+          "name": "hue",
+          "value": "0.55"
+        },
+        {
+          "name": "colour",
+          "value": "0.85"
+        }
+      ],
+      "words": [
+        {
+          "name": "kind",
+          "value": "spot"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 8,
+      "kind": "3d light",
+      "x": 222.0,
+      "y": 376.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Light from behind",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "0"
+        },
+        {
+          "name": "y",
+          "value": "3"
+        },
+        {
+          "name": "z",
+          "value": "-4"
+        },
+        {
+          "name": "strength",
+          "value": "2"
+        },
+        {
+          "name": "hue",
+          "value": "0.75"
+        },
+        {
+          "name": "colour",
+          "value": "0.6"
+        }
+      ],
+      "words": [
+        {
+          "name": "kind",
+          "value": "lamp"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 9,
+      "kind": "3d camera",
+      "x": 222.0,
+      "y": 448.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "",
+      "knobs": [
+        {
+          "name": "orbit",
+          "value": "sin(beat / 16) * 0.07"
+        },
+        {
+          "name": "tilt",
+          "value": "0.03"
+        },
+        {
+          "name": "distance",
+          "value": "7.2 - drop * 1.2"
+        },
+        {
+          "name": "y",
+          "value": "0.45"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 10,
+      "kind": "3d scene",
+      "x": 432.0,
+      "y": 175.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "knobs": [
+        {
+          "name": "ambient",
+          "value": "0.12"
+        },
+        {
+          "name": "fog",
+          "value": "0.06"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 11,
+      "kind": "glow",
+      "x": 642.0,
+      "y": 175.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 12,
+      "kind": "output",
+      "x": 852.0,
+      "y": 175.0,
+      "scene": 1,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 14,
+      "kind": "3d shape",
+      "x": 222.0,
+      "y": 16.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Floor",
+      "knobs": [
+        {
+          "name": "y",
+          "value": "-1.3"
+        },
+        {
+          "name": "size",
+          "value": "6"
+        },
+        {
+          "name": "spin",
+          "value": "0"
+        },
+        {
+          "name": "tumble",
+          "value": "0"
+        },
+        {
+          "name": "hue",
+          "value": "0.7"
+        },
+        {
+          "name": "colour",
+          "value": "0.3"
+        },
+        {
+          "name": "light",
+          "value": "0.18"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "floor"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 15,
+      "kind": "3d material",
+      "x": 12.0,
+      "y": 88.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Metal",
+      "knobs": [
+        {
+          "name": "metal",
+          "value": "1"
+        },
+        {
+          "name": "rough",
+          "value": "0.2"
+        }
+      ],
+      "words": [
+        {
+          "name": "made of",
+          "value": "real"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 16,
+      "kind": "3d shape",
+      "x": 222.0,
+      "y": 88.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Metal knot",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "-3.4"
+        },
+        {
+          "name": "y",
+          "value": "0 + max(sin(beat * 3.1416 + 0), 0) * 0.3"
+        },
+        {
+          "name": "size",
+          "value": "0.75"
+        },
+        {
+          "name": "spin",
+          "value": "beat / 16 + 0 / 5"
+        },
+        {
+          "name": "tumble",
+          "value": "0.03"
+        },
+        {
+          "name": "hue",
+          "value": "0.1"
+        },
+        {
+          "name": "colour",
+          "value": "0.75"
+        },
+        {
+          "name": "light",
+          "value": "0.6"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "knot"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 17,
+      "kind": "3d material",
+      "x": 12.0,
+      "y": 160.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Glass",
+      "knobs": [],
+      "words": [
+        {
+          "name": "made of",
+          "value": "glass"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 18,
+      "kind": "3d shape",
+      "x": 222.0,
+      "y": 160.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Glass ball",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "-1.7"
+        },
+        {
+          "name": "y",
+          "value": "0 + max(sin(beat * 3.1416 + 1), 0) * 0.3"
+        },
+        {
+          "name": "size",
+          "value": "0.75"
+        },
+        {
+          "name": "spin",
+          "value": "beat / 16 + 1 / 5"
+        },
+        {
+          "name": "tumble",
+          "value": "0.03"
+        },
+        {
+          "name": "hue",
+          "value": "0.5"
+        },
+        {
+          "name": "colour",
+          "value": "0.75"
+        },
+        {
+          "name": "light",
+          "value": "0.6"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ball"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 19,
+      "kind": "3d material",
+      "x": 12.0,
+      "y": 232.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Toon",
+      "knobs": [],
+      "words": [
+        {
+          "name": "made of",
+          "value": "toon"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 20,
+      "kind": "3d shape",
+      "x": 222.0,
+      "y": 232.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Toon star",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "0"
+        },
+        {
+          "name": "y",
+          "value": "0 + max(sin(beat * 3.1416 + 2), 0) * 0.3"
+        },
+        {
+          "name": "size",
+          "value": "0.75"
+        },
+        {
+          "name": "spin",
+          "value": "beat / 16 + 2 / 5"
+        },
+        {
+          "name": "tumble",
+          "value": "0.03"
+        },
+        {
+          "name": "hue",
+          "value": "0.92"
+        },
+        {
+          "name": "colour",
+          "value": "0.75"
+        },
+        {
+          "name": "light",
+          "value": "0.6"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "star"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 21,
+      "kind": "3d material",
+      "x": 12.0,
+      "y": 304.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Hologram",
+      "knobs": [],
+      "words": [
+        {
+          "name": "made of",
+          "value": "hologram"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 22,
+      "kind": "3d shape",
+      "x": 222.0,
+      "y": 304.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Hologram cube",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "1.7"
+        },
+        {
+          "name": "y",
+          "value": "0 + max(sin(beat * 3.1416 + 3), 0) * 0.3"
+        },
+        {
+          "name": "size",
+          "value": "0.75"
+        },
+        {
+          "name": "spin",
+          "value": "beat / 16 + 3 / 5"
+        },
+        {
+          "name": "tumble",
+          "value": "0.03"
+        },
+        {
+          "name": "hue",
+          "value": "0.45"
+        },
+        {
+          "name": "colour",
+          "value": "0.75"
+        },
+        {
+          "name": "light",
+          "value": "0.6"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "soft cube"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 23,
+      "kind": "3d material",
+      "x": 12.0,
+      "y": 376.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Lava",
+      "knobs": [
+        {
+          "name": "a",
+          "value": "0.4"
+        },
+        {
+          "name": "b",
+          "value": "0.5"
+        }
+      ],
+      "words": [
+        {
+          "name": "made of",
+          "value": "real"
+        },
+        {
+          "name": "shader",
+          "value": "surfaces/lava.glsl"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 24,
+      "kind": "3d shape",
+      "x": 222.0,
+      "y": 376.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Lava ball",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "3.4"
+        },
+        {
+          "name": "y",
+          "value": "0 + max(sin(beat * 3.1416 + 4), 0) * 0.3"
+        },
+        {
+          "name": "size",
+          "value": "0.75"
+        },
+        {
+          "name": "spin",
+          "value": "beat / 16 + 4 / 5"
+        },
+        {
+          "name": "tumble",
+          "value": "0.03"
+        },
+        {
+          "name": "hue",
+          "value": "0.05"
+        },
+        {
+          "name": "colour",
+          "value": "0.75"
+        },
+        {
+          "name": "light",
+          "value": "0.6"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ball"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 25,
+      "kind": "3d light",
+      "x": 222.0,
+      "y": 448.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Sun",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "3"
+        },
+        {
+          "name": "y",
+          "value": "6"
+        },
+        {
+          "name": "z",
+          "value": "5"
+        },
+        {
+          "name": "strength",
+          "value": "1.6 + kick"
+        }
+      ],
+      "words": [
+        {
+          "name": "kind",
+          "value": "sun"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 26,
+      "kind": "3d light",
+      "x": 222.0,
+      "y": 520.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Moving lamp",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "sin(beat / 8) * 4"
+        },
+        {
+          "name": "y",
+          "value": "2"
+        },
+        {
+          "name": "z",
+          "value": "2"
+        },
+        {
+          "name": "strength",
+          "value": "2.5"
+        },
+        {
+          "name": "hue",
+          "value": "0.8"
+        },
+        {
+          "name": "colour",
+          "value": "0.7"
+        }
+      ],
+      "words": [
+        {
+          "name": "kind",
+          "value": "lamp"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 27,
+      "kind": "3d camera",
+      "x": 222.0,
+      "y": 592.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "",
+      "knobs": [
+        {
+          "name": "orbit",
+          "value": "sin(beat / 32) * 0.06"
+        },
+        {
+          "name": "tilt",
+          "value": "0.03"
+        },
+        {
+          "name": "distance",
+          "value": "7.4"
+        },
+        {
+          "name": "lens",
+          "value": "1.15"
+        },
+        {
+          "name": "y",
+          "value": "-0.1"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 28,
+      "kind": "3d scene",
+      "x": 432.0,
+      "y": 230.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "knobs": [
+        {
+          "name": "ambient",
+          "value": "0.3"
+        },
+        {
+          "name": "fog",
+          "value": "0.03"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 29,
+      "kind": "glow",
+      "x": 642.0,
+      "y": 230.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 30,
+      "kind": "output",
+      "x": 852.0,
+      "y": 230.0,
+      "scene": 13,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 32,
+      "kind": "3d shape",
+      "x": 222.0,
+      "y": 16.0,
+      "scene": 31,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Floor",
+      "knobs": [
+        {
+          "name": "y",
+          "value": "-1.3"
+        },
+        {
+          "name": "size",
+          "value": "6"
+        },
+        {
+          "name": "spin",
+          "value": "0"
+        },
+        {
+          "name": "tumble",
+          "value": "0"
+        },
+        {
+          "name": "hue",
+          "value": "0.68"
+        },
+        {
+          "name": "colour",
+          "value": "0.35"
+        },
+        {
+          "name": "light",
+          "value": "0.2"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "floor"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 33,
+      "kind": "spectrum",
+      "x": 12.0,
+      "y": 88.0,
+      "scene": 31,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "",
+      "knobs": [
+        {
+          "name": "width",
+          "value": "1700"
+        },
+        {
+          "name": "height",
+          "value": "850"
+        },
+        {
+          "name": "y",
+          "value": "-380"
+        },
+        {
+          "name": "bars",
+          "value": "28"
+        },
+        {
+          "name": "rainbow",
+          "value": "0.6"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "line"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 34,
+      "kind": "waveform",
+      "x": 12.0,
+      "y": 232.0,
+      "scene": 31,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "",
+      "knobs": [
+        {
+          "name": "width",
+          "value": "1600"
+        },
+        {
+          "name": "height",
+          "value": "700"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 35,
+      "kind": "text",
+      "x": 12.0,
+      "y": 160.0,
+      "scene": 31,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "",
+      "knobs": [
+        {
+          "name": "size",
+          "value": "420 + kick * 60"
+        },
+        {
+          "name": "hue",
+          "value": "0.92"
+        },
+        {
+          "name": "colour",
+          "value": "0.7"
+        }
+      ],
+      "words": [
+        {
+          "name": "words",
+          "value": "DANCE"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 36,
+      "kind": "3d picture",
+      "x": 222.0,
+      "y": 88.0,
+      "scene": 31,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Bars in the room",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "-2.9"
+        },
+        {
+          "name": "y",
+          "value": "0.55"
+        },
+        {
+          "name": "z",
+          "value": "0"
+        },
+        {
+          "name": "size",
+          "value": "2.6"
+        },
+        {
+          "name": "spin",
+          "value": "0.09"
+        },
+        {
+          "name": "tumble",
+          "value": "0"
+        }
+      ],
+      "words": [
+        {
+          "name": "colours",
+          "value": "its own"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 37,
+      "kind": "3d picture",
+      "x": 222.0,
+      "y": 160.0,
+      "scene": 31,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Word in the room",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "0"
+        },
+        {
+          "name": "y",
+          "value": "0.55"
+        },
+        {
+          "name": "z",
+          "value": "-1.2"
+        },
+        {
+          "name": "size",
+          "value": "2.6"
+        },
+        {
+          "name": "spin",
+          "value": "0"
+        },
+        {
+          "name": "tumble",
+          "value": "0"
+        }
+      ],
+      "words": [
+        {
+          "name": "colours",
+          "value": "its own"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 38,
+      "kind": "3d picture",
+      "x": 222.0,
+      "y": 232.0,
+      "scene": 31,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Wave in the room",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "2.9"
+        },
+        {
+          "name": "y",
+          "value": "0.55"
+        },
+        {
+          "name": "z",
+          "value": "0"
+        },
+        {
+          "name": "size",
+          "value": "2.6"
+        },
+        {
+          "name": "spin",
+          "value": "-0.09"
+        },
+        {
+          "name": "tumble",
+          "value": "0"
+        }
+      ],
+      "words": [
+        {
+          "name": "colours",
+          "value": "its own"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 39,
+      "kind": "3d shape",
+      "x": 222.0,
+      "y": 304.0,
+      "scene": 31,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Balls",
+      "knobs": [
+        {
+          "name": "copies",
+          "value": "24"
+        },
+        {
+          "name": "spread",
+          "value": "3.6"
+        },
+        {
+          "name": "size",
+          "value": "0.14 + lows * 0.14"
+        },
+        {
+          "name": "y",
+          "value": "-1.1"
+        },
+        {
+          "name": "orbit",
+          "value": "beat / 32"
+        },
+        {
+          "name": "hue",
+          "value": "0.6"
+        },
+        {
+          "name": "rainbow",
+          "value": "0.8"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ball"
+        },
+        {
+          "name": "arrange",
+          "value": "ring"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 40,
+      "kind": "3d light",
+      "x": 222.0,
+      "y": 376.0,
+      "scene": 31,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "0"
+        },
+        {
+          "name": "y",
+          "value": "6"
+        },
+        {
+          "name": "z",
+          "value": "3"
+        },
+        {
+          "name": "strength",
+          "value": "5 + kick * 4"
+        },
+        {
+          "name": "width",
+          "value": "80"
+        },
+        {
+          "name": "hue",
+          "value": "0.7"
+        },
+        {
+          "name": "colour",
+          "value": "0.4"
+        }
+      ],
+      "words": [
+        {
+          "name": "kind",
+          "value": "spot"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 41,
+      "kind": "3d camera",
+      "x": 222.0,
+      "y": 448.0,
+      "scene": 31,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "",
+      "knobs": [
+        {
+          "name": "orbit",
+          "value": "sin(beat / 16) * 0.09"
+        },
+        {
+          "name": "tilt",
+          "value": "0.035"
+        },
+        {
+          "name": "distance",
+          "value": "6.8"
+        },
+        {
+          "name": "y",
+          "value": "0.3"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 42,
+      "kind": "3d scene",
+      "x": 432.0,
+      "y": 175.0,
+      "scene": 31,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "knobs": [
+        {
+          "name": "ambient",
+          "value": "0.25"
+        },
+        {
+          "name": "fog",
+          "value": "0.04"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 43,
+      "kind": "glow",
+      "x": 642.0,
+      "y": 175.0,
+      "scene": 31,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 44,
+      "kind": "output",
+      "x": 852.0,
+      "y": 175.0,
+      "scene": 31,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 46,
+      "kind": "3d shape",
+      "x": 222.0,
+      "y": 16.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Landscape",
+      "knobs": [
+        {
+          "name": "y",
+          "value": "-1.6"
+        },
+        {
+          "name": "z",
+          "value": "fract(beat / 16) * 10"
+        },
+        {
+          "name": "size",
+          "value": "1"
+        },
+        {
+          "name": "spin",
+          "value": "0"
+        },
+        {
+          "name": "tumble",
+          "value": "0"
+        },
+        {
+          "name": "hue",
+          "value": "0.83"
+        },
+        {
+          "name": "colour",
+          "value": "0.8"
+        },
+        {
+          "name": "light",
+          "value": "0.45"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "landscape"
+        },
+        {
+          "name": "look",
+          "value": "both"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 47,
+      "kind": "3d deform",
+      "x": 12.0,
+      "y": 88.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "",
+      "knobs": [
+        {
+          "name": "twist",
+          "value": "build * 0.8"
+        },
+        {
+          "name": "explode",
+          "value": "drop * 1.6"
+        },
+        {
+          "name": "lumps",
+          "value": "lows * 0.25"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 48,
+      "kind": "3d shape",
+      "x": 222.0,
+      "y": 88.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Cube",
+      "knobs": [
+        {
+          "name": "y",
+          "value": "0.5"
+        },
+        {
+          "name": "size",
+          "value": "0.95 + kick * 0.2"
+        },
+        {
+          "name": "spin",
+          "value": "beat / 16"
+        },
+        {
+          "name": "tumble",
+          "value": "beat / 24"
+        },
+        {
+          "name": "hue",
+          "value": "0.52"
+        },
+        {
+          "name": "colour",
+          "value": "0.8"
+        },
+        {
+          "name": "light",
+          "value": "0.6"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "soft cube"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 49,
+      "kind": "3d shape",
+      "x": 222.0,
+      "y": 160.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Red sun",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "0"
+        },
+        {
+          "name": "y",
+          "value": "2.4"
+        },
+        {
+          "name": "z",
+          "value": "-18"
+        },
+        {
+          "name": "size",
+          "value": "4"
+        },
+        {
+          "name": "spin",
+          "value": "0"
+        },
+        {
+          "name": "hue",
+          "value": "0.04"
+        },
+        {
+          "name": "colour",
+          "value": "1"
+        },
+        {
+          "name": "light",
+          "value": "0.5"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ball"
+        },
+        {
+          "name": "look",
+          "value": "solid"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 50,
+      "kind": "3d material",
+      "x": 12.0,
+      "y": 160.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "",
+      "knobs": [
+        {
+          "name": "glow",
+          "value": "0.5 + kick * 0.3"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 51,
+      "kind": "3d light",
+      "x": 222.0,
+      "y": 232.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Daylight",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "2"
+        },
+        {
+          "name": "y",
+          "value": "5"
+        },
+        {
+          "name": "z",
+          "value": "5"
+        },
+        {
+          "name": "strength",
+          "value": "1.4"
+        }
+      ],
+      "words": [
+        {
+          "name": "kind",
+          "value": "sun"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 52,
+      "kind": "3d light",
+      "x": 222.0,
+      "y": 304.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Red lamp",
+      "knobs": [
+        {
+          "name": "x",
+          "value": "0"
+        },
+        {
+          "name": "y",
+          "value": "2"
+        },
+        {
+          "name": "z",
+          "value": "-3"
+        },
+        {
+          "name": "strength",
+          "value": "3 + kick * 4"
+        },
+        {
+          "name": "hue",
+          "value": "0.95"
+        },
+        {
+          "name": "colour",
+          "value": "0.8"
+        }
+      ],
+      "words": [
+        {
+          "name": "kind",
+          "value": "lamp"
+        }
+      ],
+      "controls": []
+    },
+    {
+      "id": 53,
+      "kind": "3d camera",
+      "x": 222.0,
+      "y": 448.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "First camera",
+      "knobs": [
+        {
+          "name": "orbit",
+          "value": "sin(beat / 16) * 0.03"
+        },
+        {
+          "name": "tilt",
+          "value": "0.02"
+        },
+        {
+          "name": "distance",
+          "value": "6"
+        },
+        {
+          "name": "y",
+          "value": "0.6"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 54,
+      "kind": "3d camera",
+      "x": 222.0,
+      "y": 376.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "small": true,
+      "name": "Second camera",
+      "knobs": [
+        {
+          "name": "orbit",
+          "value": ".1"
+        },
+        {
+          "name": "tilt",
+          "value": "0.06"
+        },
+        {
+          "name": "distance",
+          "value": "4"
+        },
+        {
+          "name": "y",
+          "value": "0.5"
+        },
+        {
+          "name": "roll",
+          "value": "sin(beat / 8) * 0.02"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 55,
+      "kind": "3d scene",
+      "x": 432.0,
+      "y": 175.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "knobs": [
+        {
+          "name": "camera",
+          "value": "1 + smooth(floor(fract(beat / 32) * 2), 0.8)"
+        },
+        {
+          "name": "ambient",
+          "value": "0.3"
+        },
+        {
+          "name": "fog",
+          "value": "0.03"
+        }
+      ],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 56,
+      "kind": "glow",
+      "x": 642.0,
+      "y": 175.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 57,
+      "kind": "output",
+      "x": 852.0,
+      "y": 175.0,
+      "scene": 45,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "knobs": [],
+      "words": [],
+      "controls": []
+    }
+  ],
+  "cables": [
+    {
+      "from": 5,
+      "output": "material",
+      "to": 3,
+      "input": "material"
+    },
+    {
+      "from": 5,
+      "output": "material",
+      "to": 4,
+      "input": "material"
+    },
+    {
+      "from": 2,
+      "output": "object",
+      "to": 10,
+      "input": "1"
+    },
+    {
+      "from": 3,
+      "output": "object",
+      "to": 10,
+      "input": "2"
+    },
+    {
+      "from": 4,
+      "output": "object",
+      "to": 10,
+      "input": "3"
+    },
+    {
+      "from": 6,
+      "output": "light",
+      "to": 10,
+      "input": "4"
+    },
+    {
+      "from": 7,
+      "output": "light",
+      "to": 10,
+      "input": "5"
+    },
+    {
+      "from": 8,
+      "output": "light",
+      "to": 10,
+      "input": "6"
+    },
+    {
+      "from": 9,
+      "output": "camera",
+      "to": 10,
+      "input": "main camera"
+    },
+    {
+      "from": 10,
+      "output": "drawing",
+      "to": 11,
+      "input": "drawing"
+    },
+    {
+      "from": 11,
+      "output": "drawing",
+      "to": 12,
+      "input": "drawing"
+    },
+    {
+      "from": 15,
+      "output": "material",
+      "to": 16,
+      "input": "material"
+    },
+    {
+      "from": 17,
+      "output": "material",
+      "to": 18,
+      "input": "material"
+    },
+    {
+      "from": 19,
+      "output": "material",
+      "to": 20,
+      "input": "material"
+    },
+    {
+      "from": 21,
+      "output": "material",
+      "to": 22,
+      "input": "material"
+    },
+    {
+      "from": 23,
+      "output": "material",
+      "to": 24,
+      "input": "material"
+    },
+    {
+      "from": 14,
+      "output": "object",
+      "to": 28,
+      "input": "1"
+    },
+    {
+      "from": 16,
+      "output": "object",
+      "to": 28,
+      "input": "2"
+    },
+    {
+      "from": 18,
+      "output": "object",
+      "to": 28,
+      "input": "3"
+    },
+    {
+      "from": 20,
+      "output": "object",
+      "to": 28,
+      "input": "4"
+    },
+    {
+      "from": 22,
+      "output": "object",
+      "to": 28,
+      "input": "5"
+    },
+    {
+      "from": 24,
+      "output": "object",
+      "to": 28,
+      "input": "6"
+    },
+    {
+      "from": 25,
+      "output": "light",
+      "to": 28,
+      "input": "7"
+    },
+    {
+      "from": 26,
+      "output": "light",
+      "to": 28,
+      "input": "8"
+    },
+    {
+      "from": 27,
+      "output": "camera",
+      "to": 28,
+      "input": "main camera"
+    },
+    {
+      "from": 28,
+      "output": "drawing",
+      "to": 29,
+      "input": "drawing"
+    },
+    {
+      "from": 29,
+      "output": "drawing",
+      "to": 30,
+      "input": "drawing"
+    },
+    {
+      "from": 33,
+      "output": "drawing",
+      "to": 36,
+      "input": "drawing"
+    },
+    {
+      "from": 35,
+      "output": "drawing",
+      "to": 37,
+      "input": "drawing"
+    },
+    {
+      "from": 34,
+      "output": "drawing",
+      "to": 38,
+      "input": "drawing"
+    },
+    {
+      "from": 32,
+      "output": "object",
+      "to": 42,
+      "input": "1"
+    },
+    {
+      "from": 36,
+      "output": "object",
+      "to": 42,
+      "input": "2"
+    },
+    {
+      "from": 37,
+      "output": "object",
+      "to": 42,
+      "input": "3"
+    },
+    {
+      "from": 38,
+      "output": "object",
+      "to": 42,
+      "input": "4"
+    },
+    {
+      "from": 39,
+      "output": "object",
+      "to": 42,
+      "input": "5"
+    },
+    {
+      "from": 40,
+      "output": "light",
+      "to": 42,
+      "input": "6"
+    },
+    {
+      "from": 41,
+      "output": "camera",
+      "to": 42,
+      "input": "main camera"
+    },
+    {
+      "from": 42,
+      "output": "drawing",
+      "to": 43,
+      "input": "drawing"
+    },
+    {
+      "from": 43,
+      "output": "drawing",
+      "to": 44,
+      "input": "drawing"
+    },
+    {
+      "from": 47,
+      "output": "deform",
+      "to": 48,
+      "input": "deform"
+    },
+    {
+      "from": 50,
+      "output": "material",
+      "to": 49,
+      "input": "material"
+    },
+    {
+      "from": 46,
+      "output": "object",
+      "to": 55,
+      "input": "1"
+    },
+    {
+      "from": 48,
+      "output": "object",
+      "to": 55,
+      "input": "2"
+    },
+    {
+      "from": 49,
+      "output": "object",
+      "to": 55,
+      "input": "3"
+    },
+    {
+      "from": 51,
+      "output": "light",
+      "to": 55,
+      "input": "4"
+    },
+    {
+      "from": 52,
+      "output": "light",
+      "to": 55,
+      "input": "5"
+    },
+    {
+      "from": 54,
+      "output": "camera",
+      "to": 55,
+      "input": "6"
+    },
+    {
+      "from": 53,
+      "output": "camera",
+      "to": 55,
+      "input": "main camera"
+    },
+    {
+      "from": 55,
+      "output": "drawing",
+      "to": 56,
+      "input": "drawing"
+    },
+    {
+      "from": 56,
+      "output": "drawing",
+      "to": 57,
+      "input": "drawing"
+    }
+  ],
+  "groups": [],
+  "next_id": 58,
+  "scenes": [
+    {
+      "id": 1,
+      "name": "Words on a stage",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 13,
+      "name": "Made of everything",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 31,
+      "name": "Drawings in a room",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 45,
+      "name": "Endless flight",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    }
+  ],
+  "scene": 1,
+  "transition": {
+    "style": "zoom",
+    "seconds": 0.8
+  },
+  "shared": [],
+  "snapshots": [],
+  "palette": {
+    "on": false,
+    "inks": []
+  },
+  "rules": [],
+  "auto": false
+}
