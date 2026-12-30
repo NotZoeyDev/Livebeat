@@ -82,6 +82,8 @@ pub fn tool_for(t: Thing, tool: u64) -> u64 { if t.being == .Body { tool } else 
 pub fn handle_at(t: Thing, v: Sight, tool: u64, x: f32, y: f32) -> Option<u64> {
     let at = (t.x, t.y, t.z)
     let .Some(p) = v.shows(at) else { return .None }
+    // The middle stays free, to move it along the floor, however short an arrow towards the viewer looks.
+    if tool != TURNING && from_segment(x, y, (p.0, p.1), (p.0, p.1)) < NEARBY { return .None }
     let (best, least): (Option<u64>, f32) = (.None, NEARBY)
     if tool == SIZING {
         let far = from_segment(x, y, (p.0 + ARM * 0.2, p.1 + ARM * 0.2), size_end((p.0, p.1)))
@@ -91,7 +93,6 @@ pub fn handle_at(t: Thing, v: Sight, tool: u64, x: f32, y: f32) -> Option<u64> {
         if tool == SIZING && n == 2 && t.is_flat { continue }
         let way = if tool == SIZING { side_of(t, v, n) } else { axis_of(n) }
         let far = if tool == TURNING { on_ring(t, v, n, x, y, .None).1 } else {
-            // The middle stays free, to move it along the floor.
             let arm = v.arm(at)
             match (v.shows(added(at, way, arm * 0.25)), v.shows(added(at, way, arm))) { (.Some(a), .Some(b)) => from_segment(x, y, (a.0, a.1), (b.0, b.1)), _ => 1000.0 }
         }

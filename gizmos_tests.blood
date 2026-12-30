@@ -57,6 +57,32 @@ test "each arrow moves along its own axis, a ring turns its knob, and the last o
     assert setting_in(d.graph.nodes[0].knobs, "size") == .Some("(1 + kick * 0.12) * 2")
 }
 
+test "the middle of a selected light moves it along the floor, even with an arrow pointing at the viewer" {
+    let g = small_room()?
+    let lamp = g.add("3d light", 0.0, 0.0)
+    wire(mut g, built_in_kinds(), lamp, LIGHT_OUT, 4, "4")?
+    let d = Desk.new(Settings {}, move g, "room.json")
+    d.act(.OpenRoom { node: 4 })
+    // Where a new light is. From here its z arrow looks short.
+    d.room.things = [Thing { id: lamp, input: 4, x: 3.0, y: 5.0, z: 4.0, reach: 1.0, being: .Lamp }]
+    d.select([lamp])
+    let v = d.room.view()
+    let (.Some(t), .Some(m)) = (d.handled(), v.shows((3.0, 5.0, 4.0))) else { assert false; return }
+    let arm = v.arm((3.0, 5.0, 4.0))
+    let .Some(tip) = v.shows((3.0, 5.0, 4.0 + arm)) else { assert false; return }
+    // The arrow can still be taken by its end, but not by its start.
+    assert handle_at(t, v, MOVING, tip.0, tip.1) == .Some(2)
+    for (dx, dy) in [(0.0f32, 0.0f32), (-0.016, 0.016), (-0.016, -0.016)] {
+        assert handle_at(t, v, MOVING, m.0 + dx, m.1 + dy) is .None
+        d.act(.RoomPress { x: m.0 + dx, y: m.1 + dy, push: false })
+        d.act(.RoomDrag { x: m.0 + dx + 0.5, y: m.1 + dy, up: false })
+        d.act(.RoomLetGo)
+        let .Some(i) = d.graph.at(lamp) else { assert false; return }
+        assert setting_in(d.graph.nodes[i].knobs, "x") is .Some(_) && setting_in(d.graph.nodes[i].knobs, "y") is .None
+        d.act(.Undo)
+    }
+}
+
 test "looking around draws the room again for the window, with its floor, even one the show does not use" {
     provide { std.sys.MemFs, Renderer } {
         let g = small_room()?

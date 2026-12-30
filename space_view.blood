@@ -307,7 +307,13 @@ priv fn draw_space(d: Desk, r: Room, wide: f32, mut v: ui.View<Msg>) {
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - dot, y - dot, dot * 2.0, dot * 2.0), fill: ink, radius: if o.being == .Eye { 2.0 } else { dot } })
                 if o.being == .Aim { continue }
                 let name = if d.graph.at(o.id) is .Some(i) { called_in_room(d.graph.nodes[i]) } else { "" }
-                let _ = v.paint_text(if o.input == 0 { name } else { "${o.input}  $name" }, ui.PaintText { at: ui.Rect.new(x + 11.0, y - 8.0 + below, 160.0, 16.0), color: if chosen { t.text } else { t.muted }, font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
+                let words = if o.input == 0 { name } else { "${o.input}  $name" }
+                if words.is_empty() { continue }
+                // On a plate of its own, as what is behind it can be bright or dark.
+                let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
+                let long = std.f32.min(v.measure_text(words, font), 160.0)
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + 9.0, y - 7.0 + below, long + 10.0, 14.0), fill: t.bg.with_alpha(0.92), radius: 4.0 })
+                let _ = v.paint_text(words, ui.PaintText { at: ui.Rect.new(x + 14.0, y - 8.0 + below, 160.0, 16.0), color: t.text, font })
             }
             for (at, ink) in tips { let q = in_view(at, wide); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(q.x - 6.0, q.y - 6.0, 12.0, 12.0), fill: ink, radius: if r.tool == SIZING { 2.0 } else { 6.0 } }) }
             if r.things.is_empty() { let _ = v.paint_text("Connect the Object output of a 3D shape or 3D model to this scene", ui.PaintText { at: ui.Rect.new(0.0, half - 8.0, wide, 16.0), color: t.muted, font: ui.Font { align: .Center, ..ui.Font.sized(12.0, ui.FACE_REGULAR) } }) }
