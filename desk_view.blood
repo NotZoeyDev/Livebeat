@@ -484,9 +484,15 @@ priv fn draw_picture(d: Desk, mut v: ui.View<Msg>, width: f32) {
     v.row("status", ui.Box { gap: 14.0, align: .Center }) { mut v =>
         note(mut v, "fps", "${fixed(d.fps.to_f64(), 0)} FPS", if d.fps > d.settings.fps.to_f32() - 1.0 { green() } else { amber() })
         note(mut v, "missed", "${d.missed} missed", if d.missed == 0 { t.muted } else { amber() })
-        // Only when something is wrong.
-        if d.crowded { note(mut v, "crowded", "Too many effects", red()) }
-        if d.thermal >= 2 { note(mut v, "heat", "$COMPUTER too hot", red()) }
+        v.space()
+        violet_button(mut v, "cue", "Cue", d.cueing, .Cue)
+    }
+    // Only when something is wrong.
+    if d.crowded || d.thermal >= 2 {
+        v.row("trouble", ui.Box { gap: 14.0 }) { mut v =>
+            if d.crowded { note(mut v, "crowded", "Too many effects", red()) }
+            if d.thermal >= 2 { note(mut v, "heat", "$COMPUTER too hot", red()) }
+        }
     }
 }
 
@@ -538,7 +544,6 @@ priv fn draw_sound(d: Desk, mut v: ui.View<Msg>, width: f32) {
     }
 }
 
-/// The selected node: what it costs, what is wrong with it and everything that can be set.
 /// Whether the settings lie over the canvas now.
 pub fn Desk.has_floating(d: Desk) -> bool { d.floating && d.settings.hide_right && !d.selected.is_empty() }
 
@@ -591,6 +596,7 @@ priv fn draw_floating(d: Desk, mut v: ui.View<Msg>, middle: ui.Size) {
     }
 }
 
+/// The selected node: what it costs, what is wrong with it and everything that can be set.
 priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     if d.selected.len() > 1 {
@@ -608,7 +614,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
     if d.selected_group() is .Some(q) { return draw_group(d, d.graph.groups[q], mut v) }
     let .Some(i) = d.selected_node() else {
         v.col("panels", ui.Box { gap: 6.0 }) { mut v =>
-            for row in 0u64..2 { v.row_ix(row, ui.Box { gap: 6.0 }) { mut v => for p in row * 3..row * 3 + 3 { chip(mut v, PANELS[p], PANELS[p], p == d.panel, THIRD, .Panel { place: p }) } } }
+            for row in 0u64..2 { v.row_ix(row, ui.Box { gap: 6.0 }) { mut v => for p in row * 3..row * 3 + 3 { chip(mut v, PANELS[p], if p == 2 && d.graph.auto { "Auto (on)" } else { PANELS[p].clone() }, p == d.panel, THIRD, .Panel { place: p }) } } }
         }
         return match d.panel { 1 => draw_transition(d, mut v), 2 => draw_rules(d, mut v), 3 => draw_shared(d, mut v), 4 => draw_snapshots(d, mut v), 5 => draw_palette(d, mut v), _ => draw_scene(d, mut v) }
     }

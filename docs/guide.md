@@ -212,7 +212,7 @@ With nothing selected, the tabs on the right are for the scene and the whole pro
 ![The panels for transitions, automatic scenes and shared values](images/guide/panels.png)
 
 - **Transition:** how one scene turns into the next, and how long that takes.
-- **Auto:** changes scenes by itself. Start from **Every 32 beats**, **On a drop** or **In a breakdown**, choose which scene comes, and switch it on.
+- **Auto:** changes scenes by itself. Start from **Every 32 beats**, **On a drop** or **In a breakdown**, choose which scene comes, and switch it on. The tab then says **Auto (on)**.
 - **Shared:** values for all scenes, as above.
 - **Snapshots** and **Palette:** see below.
 
@@ -234,7 +234,7 @@ The **Hue** of a node says which colour it takes: 0 the first, 0.2 the second, 0
 
 ### Preparing a scene while another one plays
 
-Turn on **Cue** next to the scenes. Now a scene you click opens only for you. The audience keeps seeing the one with the green frame, which also stays in the small picture. When yours is ready, click **Go live** or press Ctrl+Enter.
+Turn on **Cue** under the live picture. Now a scene you click opens only for you. The audience keeps seeing the one with the green frame, which also stays in the small picture. When yours is ready, click **Go live** or press Ctrl+Enter.
 
 ![One scene is live while another is prepared in the cue](images/guide/cue.png)
 
