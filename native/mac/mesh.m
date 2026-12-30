@@ -211,12 +211,16 @@ static NSMutableData *read_model(NSString *file) {
         if (mesh.vertexBuffers.count == 0) continue;
         simd_float4x4 place = [MDLTransform globalTransformWithObject:mesh atTime:0];
         simd_float3x3 turn = {{place.columns[0].xyz, place.columns[1].xyz, place.columns[2].xyz}};
-        const float *vertices = mesh.vertexBuffers[0].map.bytes;
+        NS_VALID_UNTIL_END_OF_SCOPE MDLMeshBufferMap *corners_map = mesh.vertexBuffers[0].map;
+        const float *vertices = corners_map.bytes;
         for (MDLSubmesh *given in mesh.submeshes) {
             MDLSubmesh *part = given;
             if (part.geometryType != MDLGeometryTypeTriangles) part = [[MDLSubmesh alloc] initWithMDLSubmesh:given indexType:MDLIndexBitDepthUInt32 geometryType:MDLGeometryTypeTriangles];
             if (!part) continue;
-            const uint32_t *indices = [part indexBufferAsIndexType:MDLIndexBitDepthUInt32].map.bytes;
+            // Smaller indices come as a new buffer that nothing else holds on to.
+            NS_VALID_UNTIL_END_OF_SCOPE id<MDLMeshBuffer> wide = [part indexBufferAsIndexType:MDLIndexBitDepthUInt32];
+            NS_VALID_UNTIL_END_OF_SCOPE MDLMeshBufferMap *mapped = wide.map;
+            const uint32_t *indices = mapped.bytes;
             if (to.length / sizeof(VizCorner) + part.indexCount > MOST_TRIANGLES * 3) {
                 viz_fail("%s is too detailed for a show: it has more than %d triangles", file.lastPathComponent.UTF8String, MOST_TRIANGLES);
                 return nil;
