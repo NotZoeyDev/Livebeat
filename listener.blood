@@ -51,6 +51,16 @@ priv const KICK_BASS: [f32; 4] = [3.5, -1.9, 0.6, -1.0]
 priv const KICK_PUNCH: [f32; 4] = [0.7, 2.0, 1.9, 0.4]
 priv const KICK_AT: f32 = 0.9
 
+/// Above this tempo the bass can be such a wall that some kicks cannot be told from it. The beat then
+/// fills them in, if it was found in the same place so many times in a row (about three a second), the
+/// bass has been this strong lately, and a kick was heard on the beat within so many beats.
+priv const FILL_BPM: f32 = 178.0
+priv const FILL_STEADY: f32 = 6.0
+priv const FILL_BASS: f32 = 0.4
+priv const FILL_BEATS: f64 = 8.5
+/// How long after the beat, in beats, so that a kick that can be heard comes first.
+priv const FILL_AFTER: f64 = 0.05
+
 /// How near its recent peak the bass must hit to rule a breakdown out, and for how many beats it does.
 priv const FULL_BASS: f32 = 0.9
 priv const FULL_LASTS: f32 = 2.2
@@ -181,6 +191,11 @@ pub struct Listener {
     priv time: f64
     priv beat: f64
     priv drift: f64
+    /// How often lately the beat was found where it was running, up to 12.
+    priv steady: f32
+    /// The beat at the last kick, and at the last one heard on a beat.
+    priv kick_beat: f64
+    priv heard_beat: f64
     priv energy: f32
     priv bass_now: f32
     priv quiet_for: f32
@@ -210,7 +225,7 @@ pub fn Listener.new(sample_rate: f32) -> Listener {
         bpm: 120.0, rival: 0.0, rival_votes: 0, locked: false
         landed: Vec.filled(SLICES, 0.0f32), trust_from: HISTORY
         bars_now: Vec.filled(BARS, 0.0f32), bars: Vec.filled(BARS, 0.0f32), bars_peak: SILENCE, wave_peak: SILENCE
-        time: 0.0, beat: 0.0, drift: 0.0
+        time: 0.0, beat: 0.0, drift: 0.0, steady: 0.0, kick_beat: 0.0, heard_beat: 0.0 - FILL_BEATS
         energy: 0.0, bass_now: 0.0, quiet_for: 0.0, drop: 0.0, bass_slow: BASS_THERE, bright: 0.0, bright_before: 0.0, build: 0.0, built: 0.0, breakdown: 0.0, since_full: 0.0
     }
 }
@@ -236,7 +251,12 @@ pub fn Listener.frame(mut l: Listener, seconds: f32) -> stage.Music {
     let step = seconds.to_f64() * l.bpm.to_f64() / 60.0
     let nudge = std.f64.clamp(l.drift, 0.0 - step * 0.3, step * 0.3)
     l.drift -= nudge
+    let before = l.beat
     l.beat += step + nudge
+    if std.f64.floor(l.beat - FILL_AFTER) > std.f64.floor(before - FILL_AFTER) && misses_kick(l) {
+        l.kick.take(true, 0.0, 0.16)
+        l.kick_beat = l.beat
+    }
     l.time += seconds.to_f64()
     l.drop *= std.f32.exp(0.0 - seconds * l.bpm / 60.0 / 3.0)
     let fall = std.f32.exp(0.0 - seconds / 0.11)
@@ -249,6 +269,12 @@ pub fn Listener.frame(mut l: Listener, seconds: f32) -> stage.Music {
         kick: l.kick.show(seconds, 0.13), snare: l.snare.show(seconds, 0.12), hat: l.hat.show(seconds, 0.06)
         drop: l.drop, build: l.build, breakdown: l.breakdown, kicks: l.kick.count, snares: l.snare.count
     }
+}
+
+/// Whether this beat most likely has a kick that the bass hides.
+priv fn misses_kick(l: Listener) -> bool {
+    let wall = l.bass_slow > FILL_BASS && l.bass.now > 0.3 * l.bass.peak
+    l.bpm > FILL_BPM && l.steady >= FILL_STEADY && wall && l.beat - l.kick_beat > 0.6 && l.beat - l.heard_beat < FILL_BEATS
 }
 
 /// Writes [[SOUND]] numbers: every pitch from 0 to 1, then a stretch of the wave from -1 to 1 that
@@ -359,7 +385,12 @@ priv fn hear_hop(mut l: Listener) {
     l.bass.hear(bass, seconds)
     l.mid.hear(mid, seconds)
     l.high.hear(high, seconds)
+    let kicks = l.kick.count
     l.kick.take(kicked > 0.0, seconds, 0.16)
+    if l.kick.count != kicks {
+        l.kick_beat = l.beat
+        if (l.beat - std.f64.round(l.beat)).abs() < 0.2 { l.heard_beat = l.beat }
+    }
     l.snare.hear(mid_rise, l.mid, seconds, 0.16)
     l.hat.hear(high_rise, l.high, seconds, 0.06)
 
@@ -545,11 +576,15 @@ priv fn find_beat(mut l: Listener, lag: f32, count: u64) {
         offset += 0.25
     }
     // Without a clear kick, as in a breakdown, the running beat is the better guess.
-    if best_sum < CLEAR_BEAT * total / tried { return }
+    if best_sum < CLEAR_BEAT * total / tried {
+        l.steady = std.f32.max(l.steady - 0.5, 0.0)
+        return
+    }
     let since_beat = best + THUMP_DELAY + l.pending.to_f32() / HOP.to_f32()
     let measured = (since_beat / lag).to_f64()
     let raw = measured - std.f64.fract(l.beat)
     let error = raw - std.f64.round(raw)
+    l.steady = if error.abs() < 0.08 { std.f32.min(l.steady + 1.0, 12.0) } else { std.f32.max(l.steady - 4.0, 0.0) }
     if error.abs() < 0.15 {
         l.drift = error
         return
