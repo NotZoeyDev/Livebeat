@@ -67,6 +67,40 @@ test "counts each kick and snare once" {
     assert snares >= 18 && snares <= 42
 }
 
+test "counts kicks whose jump comes before their bass, wherever they fall between two spectra" {
+    for bpm in [124.0f32, 128.0, 140.0] {
+        let samples: Vec<f32> = Vec.with_capacity(480_000)
+        for i in 0..(20.0 * 60.0 / bpm * RATE).to_u64() {
+            let since = (std.f64.fract(i.to_f64() / 48000.0 * bpm.to_f64() / 60.0) * 60.0 / bpm.to_f64()).to_f32()
+            let turns = 50.0 * since + 2.0 * (1.0 - std.f32.exp(0.0 - since / 0.01))
+            samples.push(0.7 * std.f32.exp(0.0 - since / 0.12) * std.f32.sin(stage.TAU * turns))
+        }
+        let l = Listener.new(RATE)
+        let kicks: u32 = 0
+        play(mut l, samples) { m, _t => kicks = m.kicks }
+        assert kicks == 20
+    }
+}
+
+test "a bass note between the kicks is not a kick" {
+    let l = Listener.new(RATE)
+    let beat: f32 = 60.0 / 128.0
+    let samples: Vec<f32> = Vec.with_capacity(960_000)
+    for i in 0..(40.0 * beat * RATE).to_u64() {
+        let since = (std.f64.fract(i.to_f64() / 48000.0 / beat.to_f64())).to_f32() * beat
+        let s = 0.6 * std.f32.exp(0.0 - since * 9.0) * std.f32.sin(stage.TAU * (48.0 * since + 3.7 * (1.0 - std.f32.exp(0.0 - since * 30.0))))
+        let held = since - beat / 2.0
+        if held >= 0.0 {
+            let note = std.f32.sin(stage.TAU * 55.0 * held) + 0.4 * std.f32.sin(stage.TAU * 110.0 * held)
+            s += 0.25 * std.f32.min(held * 200.0, 1.0) * std.f32.exp(0.0 - held * 3.0) * note
+        }
+        samples.push(s)
+    }
+    let kicks: u32 = 0
+    play(mut l, samples) { m, _t => kicks = m.kicks }
+    assert kicks >= 39 && kicks <= 41
+}
+
 test "beat never runs backwards when the tempo changes" {
     let l = Listener.new(RATE)
     let last: f32 = 0.0

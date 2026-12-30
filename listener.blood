@@ -32,6 +32,16 @@ priv const BRIGHT_BEFORE: f32 = 11.0
 /// The bass, against its recent peak, that counts as gone altogether and as fully there.
 priv const BASS_GONE: f32 = 0.2
 priv const BASS_THERE: f32 = 0.35
+
+/// What tells a kick from a bass note, fitted to the drums of 92 tracks from house to frenchcore: the
+/// parts of the spectrum in Hz, then what each one's rise, its rise a hop earlier and its level (powers
+/// of ten below its recent peak) count for. Above `KICK_AT` it is a kick.
+priv const KICK_PARTS: [(f32, f32); 5] = [(30.0, 100.0), (100.0, 250.0), (250.0, 1000.0), (1000.0, 4000.0), (4000.0, 16000.0)]
+priv const KICK_RISE: [f32; 5] = [1.0, 2.4, 2.1, 0.7, -3.3]
+priv const KICK_BEFORE: [f32; 5] = [0.4, 1.9, -0.4, 3.1, 2.1]
+priv const KICK_LEVEL: [f32; 5] = [-0.4, 3.9, 1.1, -1.0, 0.0]
+priv const KICK_AT: f32 = 2.3
+
 /// How near its recent peak the bass must hit to rule a breakdown out, and for how many beats it does.
 priv const FULL_BASS: f32 = 0.9
 priv const FULL_LASTS: f32 = 2.2
@@ -54,24 +64,29 @@ priv fn Band.show(mut b: Band, seconds: f32, release: f32) -> f32 {
     b.shown
 }
 
-/// Finds hits in one stream of rises: a value well above the recent average, on its way up.
+/// Finds hits in one stream of rises: a value well above the recent average.
 @derive(Copy)
-priv struct Hits { mean: f32, spread: f32, last: f32, wait: f32, count: u32, fade: f32 }
+priv struct Hits { mean: f32, spread: f32, wait: f32, count: u32, fade: f32 }
 
-priv fn Hits.new() -> Hits { Hits { mean: 0.0, spread: 0.0, last: 0.0, wait: 0.0, count: 0, fade: 0.0 } }
+priv fn Hits.new() -> Hits { Hits { mean: 0.0, spread: 0.0, wait: 0.0, count: 0, fade: 0.0 } }
 
-/// `band` must be near its own peak too, or a hi-hat's rumble would count as a kick.
-priv fn Hits.hear(mut h: Hits, rise: f32, band: Band, seconds: f32, gap: f32) {
+/// Counts a hit unless the last one was less than `gap` seconds ago, so none counts twice.
+priv fn Hits.take(mut h: Hits, hit: bool, seconds: f32, gap: f32) {
     h.wait = std.f32.max(h.wait - seconds, 0.0)
-    if band.now > 0.3 * band.peak && rise > h.mean + 1.6 * h.spread + 0.12 && rise > h.last && h.wait == 0.0 {
+    if hit && h.wait == 0.0 {
         h.count += 1
         h.fade = 1.0
         h.wait = gap
     }
+}
+
+/// `band` must be near its own peak too, or a faint rumble would count. It can get there after the
+/// rise has peaked, so a falling rise counts as well.
+priv fn Hits.hear(mut h: Hits, rise: f32, band: Band, seconds: f32, gap: f32) {
+    h.take(band.now > 0.3 * band.peak && rise > h.mean + 1.6 * h.spread + 0.12, seconds, gap)
     let blend = seconds / 1.2
     h.mean += (rise - h.mean) * blend
     h.spread += ((rise - h.mean).abs() - h.spread) * blend
-    h.last = rise
 }
 
 priv fn Hits.show(mut h: Hits, seconds: f32, release: f32) -> f32 {
@@ -93,6 +108,9 @@ pub struct Listener {
     priv bass: Band
     priv mid: Band
     priv high: Band
+    /// The parts a kick is told by, and how much each rose in the last hop.
+    priv parts: [Band; 5]
+    priv part_rises: [f32; 5]
     priv kick: Hits
     priv snare: Hits
     priv hat: Hits
@@ -147,6 +165,7 @@ pub fn Listener.new(sample_rate: f32) -> Listener {
         recent: Vec.filled(WINDOW, 0.0f32), pending: 0
         re: Vec.filled(WINDOW, 0.0f32), im: Vec.filled(WINDOW, 0.0f32), before: Vec.filled(WINDOW / 2, 0.0f32)
         level: Band.new(), bass: Band.new(), mid: Band.new(), high: Band.new()
+        parts: [Band.new(); 5], part_rises: [0.0f32; 5]
         kick: Hits.new(), snare: Hits.new(), hat: Hits.new()
         usual: 0.0, rises: Vec.filled(HISTORY, 0.0f32), thumps: Vec.filled(HISTORY, 0.0f32), lags: Vec.filled(MAX_LAG + 2, 0.0f32), hops: 0
         bpm: 120.0, rival: 0.0, rival_votes: 0, locked: false
@@ -238,6 +257,19 @@ priv fn hear_bars(mut l: Listener, seconds: f32) {
 /// Whether a steady tempo has been found.
 pub fn Listener.is_locked(l: Listener) -> bool { l.locked }
 
+/// Whether this hop sounds like a kick, by all parts of the spectrum together.
+priv fn hear_kick(mut l: Listener, seconds: f32) -> bool {
+    let sum: f32 = 0.0
+    for i in 0..KICK_PARTS.len() {
+        let (level, rise) = scan(l, KICK_PARTS[i].0, KICK_PARTS[i].1)
+        l.parts[i].hear(level, seconds)
+        let below = std.f32.log10(std.f32.max(level / l.parts[i].peak, 0.01))
+        sum += rise * KICK_RISE[i] + l.part_rises[i] * KICK_BEFORE[i] + below * KICK_LEVEL[i]
+        l.part_rises[i] = rise
+    }
+    sum > KICK_AT
+}
+
 /// The level and average rise of the bins between two frequencies, against the last spectrum.
 priv fn scan(l: Listener, from_hz: f32, to_hz: f32) -> (f32, f32) {
     let width = l.rate / WINDOW.to_f32()
@@ -275,6 +307,7 @@ priv fn hear_hop(mut l: Listener) {
     let (bass, low_rise) = scan(l, 30.0, 150.0)
     let (mid, mid_rise) = scan(l, 180.0, 4000.0)
     let (high, high_rise) = scan(l, 6000.0, 16000.0)
+    let kicked = hear_kick(mut l, seconds)
     for k in 0..WINDOW / 2 { l.before[k] = l.re[k] }
 
     let level = std.f32.sqrt(bass * bass + mid * mid + high * high)
@@ -282,7 +315,7 @@ priv fn hear_hop(mut l: Listener) {
     l.bass.hear(bass, seconds)
     l.mid.hear(mid, seconds)
     l.high.hear(high, seconds)
-    l.kick.hear(low_rise, l.bass, seconds, 0.16)
+    l.kick.take(kicked, seconds, 0.16)
     l.snare.hear(mid_rise, l.mid, seconds, 0.16)
     l.hat.hear(high_rise, l.high, seconds, 0.06)
 
