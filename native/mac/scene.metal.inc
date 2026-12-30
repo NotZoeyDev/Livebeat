@@ -188,13 +188,25 @@ fragment half4 trail_fragment(Screen in [[stage_in]], constant Settings &set [[b
     return half4(base + max(fresh.rgb - base * added, 0.0h), fresh.a + old.a * (1.0h - fresh.a));
 }
 
+static half4 smooth_sample(texture2d<half> t, float2 uv) {
+    // A cubic spline out of four bilinear reads, or the small pictures would show as blocks.
+    float2 size = float2(t.get_width(), t.get_height()), at = uv * size - 0.5, f = fract(at);
+    at -= f;
+    float2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+    float2 w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
+    float2 g0 = w0 + w1, g1 = w2 + w3;
+    float2 h0 = (at - 0.5 + w1 / g0) / size, h1 = (at + 1.5 + w3 / g1) / size;
+    return (t.sample(edge, h0) * half(g0.x) + t.sample(edge, float2(h1.x, h0.y)) * half(g1.x)) * half(g0.y)
+         + (t.sample(edge, float2(h0.x, h1.y)) * half(g0.x) + t.sample(edge, h1) * half(g1.x)) * half(g1.y);
+}
+
 // a: strength.
 fragment half4 glow_fragment(Screen in [[stage_in]], constant Settings &set [[buffer(0)]], texture2d<half> source [[texture(0)]],
                              texture2d<half> b1 [[texture(1)]], texture2d<half> b2 [[texture(2)]],
                              texture2d<half> b3 [[texture(3)]], texture2d<half> b4 [[texture(4)]]) {
     half4 c = source.read(uint2(in.position.xy));
-    half3 bloom = b1.sample(edge, in.uv).rgb * 0.20h + b2.sample(edge, in.uv).rgb * 0.25h
-                + b3.sample(edge, in.uv).rgb * 0.30h + b4.sample(edge, in.uv).rgb * 0.35h;
+    half3 bloom = smooth_sample(b1, in.uv).rgb * 0.20h + smooth_sample(b2, in.uv).rgb * 0.25h
+                + smooth_sample(b3, in.uv).rgb * 0.30h + smooth_sample(b4, in.uv).rgb * 0.35h;
     return half4(c.rgb + bloom * half(set.a), c.a);
 }
 
@@ -275,18 +287,6 @@ fragment half4 kaleidoscope_fragment(Screen in [[stage_in]], constant Settings &
     float a = atan2(p.y, p.x) - set.b;
     a = abs(a - slice * floor(a / slice) - slice * 0.5) + set.d;
     return source.sample(folded, float2(cos(a), sin(a)) * length(p) / (HALF_CANVAS * 2.0) + 0.5);
-}
-
-static half4 smooth_sample(texture2d<half> t, float2 uv) {
-    // A cubic spline out of four bilinear reads, or the small pictures would show as blocks.
-    float2 size = float2(t.get_width(), t.get_height()), at = uv * size - 0.5, f = fract(at);
-    at -= f;
-    float2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
-    float2 w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
-    float2 g0 = w0 + w1, g1 = w2 + w3;
-    float2 h0 = (at - 0.5 + w1 / g0) / size, h1 = (at + 1.5 + w3 / g1) / size;
-    return (t.sample(edge, h0) * half(g0.x) + t.sample(edge, float2(h1.x, h0.y)) * half(g1.x)) * half(g0.y)
-         + (t.sample(edge, float2(h0.x, h1.y)) * half(g0.x) + t.sample(edge, h1) * half(g1.x)) * half(g1.y);
 }
 
 static float speckle(float2 at, uint seed) {

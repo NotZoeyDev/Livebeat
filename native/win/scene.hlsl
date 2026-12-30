@@ -256,11 +256,23 @@ float4 trail_fragment(Screen i) : SV_Target {
     return float4(base + max(fresh.rgb - base * added, 0.0), fresh.a + old.a * (1.0 - fresh.a));
 }
 
+float4 smooth_sample(Texture2D<float4> t, float2 uv) {
+    // A cubic spline out of four bilinear reads, or the small pictures would show as blocks.
+    float2 size = size_of(t), at = uv * size - 0.5, f = frac(at);
+    at -= f;
+    float2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+    float2 w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
+    float2 g0 = w0 + w1, g1 = w2 + w3;
+    float2 h0 = (at - 0.5 + w1 / g0) / size, h1 = (at + 1.5 + w3 / g1) / size;
+    return (t.SampleLevel(edge, h0, 0) * g0.x + t.SampleLevel(edge, float2(h1.x, h0.y), 0) * g1.x) * g0.y
+         + (t.SampleLevel(edge, float2(h0.x, h1.y), 0) * g0.x + t.SampleLevel(edge, h1, 0) * g1.x) * g1.y;
+}
+
 // a: strength.
 float4 glow_fragment(Screen i) : SV_Target {
     float4 c = here(source, i);
-    float3 bloom = sizes[1].SampleLevel(edge, i.uv, 0).rgb * 0.20 + sizes[2].SampleLevel(edge, i.uv, 0).rgb * 0.25
-                 + sizes[3].SampleLevel(edge, i.uv, 0).rgb * 0.30 + sizes[4].SampleLevel(edge, i.uv, 0).rgb * 0.35;
+    float3 bloom = smooth_sample(sizes[1], i.uv).rgb * 0.20 + smooth_sample(sizes[2], i.uv).rgb * 0.25
+                 + smooth_sample(sizes[3], i.uv).rgb * 0.30 + smooth_sample(sizes[4], i.uv).rgb * 0.35;
     return float4(c.rgb + bloom * set.a, c.a);
 }
 
@@ -337,18 +349,6 @@ float4 kaleidoscope_fragment(Screen i) : SV_Target {
     float a = atan2(p.y, p.x) - set.b;
     a = abs(a - slice * floor(a / slice) - slice * 0.5) + set.d;
     return source.SampleLevel(folded, float2(cos(a), sin(a)) * length(p) / (HALF_CANVAS * 2.0) + 0.5, 0);
-}
-
-float4 smooth_sample(Texture2D<float4> t, float2 uv) {
-    // A cubic spline out of four bilinear reads, or the small pictures would show as blocks.
-    float2 size = size_of(t), at = uv * size - 0.5, f = frac(at);
-    at -= f;
-    float2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
-    float2 w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
-    float2 g0 = w0 + w1, g1 = w2 + w3;
-    float2 h0 = (at - 0.5 + w1 / g0) / size, h1 = (at + 1.5 + w3 / g1) / size;
-    return (t.SampleLevel(edge, h0, 0) * g0.x + t.SampleLevel(edge, float2(h1.x, h0.y), 0) * g1.x) * g0.y
-         + (t.SampleLevel(edge, float2(h0.x, h1.y), 0) * g0.x + t.SampleLevel(edge, h1, 0) * g1.x) * g1.y;
 }
 
 // One of the smaller copies, as Direct3D 11 wants to know at once which texture is read.
