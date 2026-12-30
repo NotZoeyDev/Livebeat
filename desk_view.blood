@@ -367,6 +367,7 @@ priv fn list_menu(mut v: ui.View<Msg>, on: MenuOn) {
 /// A name from the code as people read it: `neon_rings` is `Neon rings`. Projects keep one name for `syphon in` on
 /// all systems.
 pub fn label(name: str) -> str {
+    if name == FLAT_SPOT { return "Position" }
     if name.starts_with("3d ") { return "3D ${name[3..name.len()]}" }
     match name { "bpm" => "BPM", "lfo" => "LFO", "midi in" => "MIDI in", "osc in" => "OSC in", "rgb split" => "RGB split", "ascii" => "ASCII", "old tv" => "Old TV", "syphon in" => "$SHARING in", _ => sentence(name.replace("_", " ")) }
 }
@@ -657,7 +658,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             let there = d.graph.hero_scenes(n)
             note(mut v, "there", if there.is_empty() { "No other scene has a hero of this name yet" } else { "Flies to and from ${std.text.join(there, ", ")}" }, if there.is_empty() { t.muted } else { cyan() })
         }
-        if kind.job is .Placed | .Position | .Stretch | .Rotation && d.graph.cables.any({ c => c.from == n.id }) || kind.job == .Eye && word_of(n, "moves") == "around a point" && d.graph.cables.any({ c => c.from == n.id && c.input == MAIN_CAMERA }) {
+        if kind.job.is_place() && d.graph.cables.any({ c => c.from == n.id }) || kind.job == .Eye && word_of(n, "moves") == "around a point" && d.graph.cables.any({ c => c.from == n.id && c.input == MAIN_CAMERA }) {
             ui.kit.button(mut v, "merge", "Merge it back", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .MergeHelper { node: n.id })
         }
         if kind.job == .Movement { draw_clips(d, n, mut v) }
@@ -673,13 +674,13 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         // The modes of a Blend are beside its drawings.
         for word in kind.words { if word != "modes" && word != MOVES_WORD && word != PARTS_WORD { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else { label(word) }, mut v) } }
         if !kind.placed_knobs().is_empty() {
-            if d.graph.cable_into(n.id, TRANSFORM) is .Some(_) { back_row(mut v, "placed", "Its 3D transform places it", n.id, TRANSFORM) }
-            else { helper_button(mut v, "place", "Place it with a 3D transform", n.id, PLACE_NODE, TRANSFORM) }
+            if d.graph.cable_into(n.id, TRANSFORM) is .Some(_) { back_row(mut v, "placed", if kind.is_flat() { "Its transform places it" } else { "Its 3D transform places it" }, n.id, TRANSFORM) }
+            else { helper_button(mut v, "place", if kind.is_flat() { "Place it with a transform" } else { "Place it with a 3D transform" }, n.id, kind.place_node(), TRANSFORM) }
         }
-        let shown = [false; 4]
+        let shown = [false; 6]
         for k in kind.knob_order() {
             let name = kind.knobs[k].name.clone()
-            if kind.trio_of(name) is .Some(trio) && !shown[trio] && d.graph.cable_into(n.id, TRANSFORM) is .None { shown[trio] = true; draw_trio(d, n, kind, trio, mut v) }
+            if kind.trio_of(name) is .Some(trio) && !shown[trio] && (trio == 4 || d.graph.cable_into(n.id, TRANSFORM) is .None) { shown[trio] = true; draw_trio(d, n, kind, trio, mut v) }
             if !d.hides(n, name) && !d.in_trio(n, kind, name) { draw_knob(d, n, kind.knobs[k], label(kind.knobs[k].name), if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v) }
         }
         if !kind.knobs.is_empty() { note(mut v, "osc", "OSC: /livebeat/${osc_name(n.kind)}-${n.id}/${kind.knobs[0].name}, 0 to 1", t.muted) }
@@ -735,25 +736,26 @@ priv fn pull_area(d: Desk, n: Node, k: KnobKind, field: ui.Id, mut v: ui.View<Ms
 priv fn draw_trio(d: Desk, n: Node, kind: Kind, trio: u64, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let input = TRIOS[trio].clone()
-    if d.graph.cable_into(n.id, input) is .Some(_) { return back_row(mut v, "by $input", "Its ${label(TRIO_NODES[trio])} says ${["where it is", "how it is stretched", "how it is turned", "where it shines to"][trio]}", n.id, input) }
+    if d.graph.cable_into(n.id, input) is .Some(_) { return back_row(mut v, "by $input", if trio == 4 { "Its dimensions node says how large it is" } else if trio == 5 { "Its position node says where it is" } else { "Its ${label(TRIO_NODES[trio])} says ${["where it is", "how it is stretched", "how it is turned", "where it shines to"][trio]}" }, n.id, input) }
     let free = [name.clone() for name in kind.trio_knobs(trio) if d.in_trio(n, kind, name)]
     if free.is_empty() { return }
     let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
     let title = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     v.col("$input ${n.id}", ui.Box { gap: 7.0, style: card }) { mut v =>
         v.row("head", ui.Box { align: .Center }) { mut v =>
-            v.text("name", label(input), title)
+            v.text("name", kind.input_label(input), title)
             v.space()
             if free.any({ name => setting_in(n.knobs, name) is .Some(_) }) { ui.kit.button(mut v, "reset", "Reset", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ResetTrio { node: n.id, trio }) }
             helper_button(mut v, "own", "Its own node", n.id, TRIO_NODES[trio], input)
         }
         let problems: Vec<str> = []
+        let wide = if kind.trio_knobs(trio).len() == 2 { (RIGHT - 32.0) * 0.5 } else { (RIGHT - 40.0) / 3.0 }
         v.row("values", ui.Box { gap: 8.0 }) { mut v =>
             for name in free {
                 let .Some(k) = kind.knob_at(name) else { continue }
                 let (typed, problem) = if d.draft is .Some(draft) && draft.node == n.id && draft.knob == name { (draft.text.clone(), draft.problem.clone()) } else { (formula_of(n, kind.knobs[k]), "") }
                 let value = if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }
-                v.col("one $name", ui.Box { w: .Fixed { pt: (RIGHT - 40.0) / 3.0 }, gap: 4.0 }) { mut v =>
+                v.col("one $name", ui.Box { w: .Fixed { pt: wide }, gap: 4.0 }) { mut v =>
                     note(mut v, "value", "${label(name)}  ${fixed(value.to_f64(), 2)}", t.muted)
                     let look = field_style(mut v, !problem.is_empty())
                     number_field(d, n, kind.knobs[k], typed, look, mut v)

@@ -76,11 +76,17 @@ test "looking around draws the room again for the window, with its floor, even o
     }
 }
 
-test "a 3D thing lists its place first, then its size and how it is turned" {
+test "everything lists its place first, then its size, and 3D things how they are turned" {
     for kind in built_in_kinds() {
         let names = [kind.knobs[i].name.clone() for i in kind.knob_order()]
         assert names.len() == kind.knobs.len()
-        if !(kind.job is .Solid | .Model | .Letters | .Board) { assert names == [k.name.clone() for k in kind.knobs]; continue }
+        if !(kind.job is .Solid | .Model | .Letters | .Board) {
+            // Of a flat one only what is shown on one line moves up; the rest keeps its order.
+            let up = [n.clone() for n in ["x", "y", "width", "height"] if kind.is_flat() && kind.trio_of(n) is .Some(_)]
+            let rest = [k.name.clone() for k in kind.knobs if !up.contains(k.name)]
+            for i in 0..names.len() { assert names[i] == (if i < up.len() { up[i].clone() } else { rest[i - up.len()].clone() }) }
+            continue
+        }
         let first: Vec<str> = if kind.job == .Board { ["x", "y", "z", "size", "width", "height", "spin", "tumble", "lean"] } else { ["x", "y", "z", "size", "width", "height", "depth", "spin", "tumble", "lean"] }
         for i in 0..first.len() { assert names[i] == first[i] }
         assert names[names.len() - 1] == SKIP

@@ -13,10 +13,15 @@ pub enum Job {
     Eye, Lamp, Material, Deform
     /// Which movement a model makes, and where a body is.
     Movement, Placed, Position, Stretch, Rotation
+    /// The same for flat things.
+    Placement, Spot, Dimensions
     Output
     /// Built from `nodes/`, by the native layer's handle.
     Custom { handle: u64 }
 }
+
+/// Whether it only says where something is, how large or how it is turned.
+pub fn Job.is_place(j: Job) -> bool { j is .Placed | .Position | .Stretch | .Rotation | .Placement | .Spot | .Dimensions }
 
 pub fn Job.is_effect(j: Job) -> bool {
     j is .Opacity | .Blend | .Mask | .Colour | .Trails | .Glow | .Blur | .Feedback | .Kaleidoscope | .Mirror | .Split | .Glitch | .Vignette | .Pixelate | .Halftone | .Ascii | .Edges | .Posterize | .Recolour | .Warp | .Displace | .Tiles | .Tv | .Rays | .Cut | .Gradient | .Particles | .Solid | .Model | .Letters | .Board | .Space | .Tunnel | .Shader
@@ -24,9 +29,9 @@ pub fn Job.is_effect(j: Job) -> bool {
 
 /// What a cable carries.
 @derive(Copy, Eq, Show)
-pub enum Sort { Drawing, Object, Material, Deform, Animation, Transform, Position, Stretch, Rotation, Number }
+pub enum Sort { Drawing, Object, Material, Deform, Animation, Transform, Position, Stretch, Rotation, Placement, Spot, Dimensions, Number }
 
-pub fn Sort.called(s: Sort) -> str { match s { .Drawing => "a drawing", .Object => "a 3D object, camera or light", .Material => "a 3D material", .Deform => "a 3D deform", .Animation => "a 3D animation", .Transform => "a 3D transform", .Position => "a 3D position", .Stretch => "a 3D stretch", .Rotation => "a 3D rotation", .Number => "a number" } }
+pub fn Sort.called(s: Sort) -> str { match s { .Drawing => "a drawing", .Object => "a 3D object, camera or light", .Material => "a 3D material", .Deform => "a 3D deform", .Animation => "a 3D animation", .Transform => "a 3D transform", .Position => "a 3D position", .Stretch => "a 3D stretch", .Rotation => "a 3D rotation", .Placement => "a transform", .Spot => "a position", .Dimensions => "dimensions", .Number => "a number" } }
 
 /// `whole` is for what there is no half of, such as copies. `step` is how far a slider goes at once, where less is of use
 /// now and then; 0 is any way.
@@ -87,23 +92,45 @@ pub fn place_of_input(input: str) -> Option<u64> {
 /// The name of the one output of a node that draws.
 pub const DRAWING: str = "drawing"
 
-pub fn Kind.draws(k: Kind) -> bool { k.numbers.is_empty() && !(k.job is .Output | .Eye | .Lamp | .Material | .Deform | .Movement | .Placed | .Position | .Stretch | .Rotation) }
+pub fn Kind.draws(k: Kind) -> bool { k.numbers.is_empty() && !(k.job is .Output | .Eye | .Lamp | .Material | .Deform | .Movement) && !k.job.is_place() }
 
 /// What an input takes. Knobs take numbers.
-pub fn Kind.wants(k: Kind, input: str) -> Sort { if !k.takes(input) { .Number } else if k.gathers || k.job == .Deform { .Object } else if input == DEFORM { .Deform } else if input == ANIMATION { .Animation } else if input == TRANSFORM { .Transform } else if input == POSITION || input == TARGET { .Position } else if input == STRETCH { .Stretch } else if input == ROTATION { .Rotation } else if k.job is .Solid | .Model | .Letters | .Board && input.starts_with(MATERIAL) { .Material } else { .Drawing } }
+pub fn Kind.wants(k: Kind, input: str) -> Sort { if !k.takes(input) { .Number } else if k.gathers || k.job == .Deform { .Object } else if input == DEFORM { .Deform } else if input == ANIMATION { .Animation } else if input == TRANSFORM { if k.is_flat() { .Placement } else { .Transform } } else if input == POSITION || input == TARGET { .Position } else if input == FLAT_SPOT { .Spot } else if input == DIMENSIONS { .Dimensions } else if input == STRETCH { .Stretch } else if input == ROTATION { .Rotation } else if k.job is .Solid | .Model | .Letters | .Board && input.starts_with(MATERIAL) { .Material } else { .Drawing } }
 
 /// What an output gives.
-pub fn Kind.gives(k: Kind, output: str) -> Sort { if k.job is .Eye | .Lamp || k.job is .Solid | .Model | .Letters | .Board && output == OBJECT { .Object } else if k.job == .Material { .Material } else if k.job == .Deform { .Deform } else if k.job == .Movement { .Animation } else if k.job == .Placed { .Transform } else if k.job == .Position { .Position } else if k.job == .Stretch { .Stretch } else if k.job == .Rotation { .Rotation } else if k.draws() { .Drawing } else { .Number } }
+pub fn Kind.gives(k: Kind, output: str) -> Sort { if k.job is .Eye | .Lamp || k.job is .Solid | .Model | .Letters | .Board && output == OBJECT { .Object } else if k.job == .Material { .Material } else if k.job == .Deform { .Deform } else if k.job == .Movement { .Animation } else if k.job == .Placed { .Transform } else if k.job == .Position { .Position } else if k.job == .Stretch { .Stretch } else if k.job == .Rotation { .Rotation } else if k.job == .Placement { .Placement } else if k.job == .Spot { .Spot } else if k.job == .Dimensions { .Dimensions } else if k.draws() { .Drawing } else { .Number } }
 
-pub fn Kind.output_names(k: Kind) -> Vec<str> { if k.job == .Eye { [CAMERA_OUT.clone()] } else if k.job == .Lamp { [LIGHT_OUT.clone()] } else if k.job == .Material { [MATERIAL.clone()] } else if k.job == .Deform { [DEFORM.clone()] } else if k.job == .Movement { [ANIMATION.clone()] } else if k.job == .Placed { [TRANSFORM.clone()] } else if k.job == .Position { [POSITION.clone()] } else if k.job == .Stretch { [STRETCH.clone()] } else if k.job == .Rotation { [ROTATION.clone()] } else if k.job is .Solid | .Model | .Letters | .Board { [DRAWING.clone(), OBJECT.clone()] } else if k.draws() { [DRAWING.clone()] } else { k.numbers.clone() } }
+pub fn Kind.output_names(k: Kind) -> Vec<str> { if k.job == .Eye { [CAMERA_OUT.clone()] } else if k.job == .Lamp { [LIGHT_OUT.clone()] } else if k.job == .Material { [MATERIAL.clone()] } else if k.job == .Deform { [DEFORM.clone()] } else if k.job == .Movement { [ANIMATION.clone()] } else if k.job == .Placed { [TRANSFORM.clone()] } else if k.job == .Position { [POSITION.clone()] } else if k.job == .Stretch { [STRETCH.clone()] } else if k.job == .Rotation { [ROTATION.clone()] } else if k.job == .Placement { [TRANSFORM.clone()] } else if k.job == .Spot { [FLAT_SPOT.clone()] } else if k.job == .Dimensions { [DIMENSIONS.clone()] } else if k.job is .Solid | .Model | .Letters | .Board { [DRAWING.clone(), OBJECT.clone()] } else if k.draws() { [DRAWING.clone()] } else { k.numbers.clone() } }
 
 /// What someone sets first on a 3D thing: where it is, how large, and how it is turned.
 priv const FIRST_KNOBS: [str; 10] = ["x", "y", "z", "size", "width", "height", "depth", "spin", "tumble", "lean"]
 
 /// The knobs of a 3D thing that a 3D transform takes over. The depth of letters is how thick they are, and stays.
 pub fn Kind.placed_knobs(k: Kind) -> Vec<str> {
+    if k.is_flat() { return if k.takes(TRANSFORM) { ["x", "y", "turn"] } else { [] } }
     if !(k.job is .Solid | .Model | .Letters | .Board) { return [] }
     [name.clone() for name in FIRST_KNOBS if k.knob_at(name) is .Some(_) && !(k.job == .Letters && name == "depth")]
+}
+
+/// Whether it counts in points of the canvas rather than in the units of a 3D scene.
+pub fn Kind.is_flat(k: Kind) -> bool { k.group != "3D" }
+
+/// The node for all of its [[Kind.placed_knobs]].
+pub fn Kind.place_node(k: Kind) -> str { if k.is_flat() { FLAT_PLACE_NODE.clone() } else { PLACE_NODE.clone() } }
+
+/// What an input is called on the node and in its panel.
+pub fn Kind.input_label(k: Kind, input: str) -> str { if input != FLAT_SPOT { label(input) } else if k.job == .Feedback { "Drift" } else if k.job == .Video { "Place" } else { "Position" } }
+
+/// Gives a flat node that has a place, or a width and a height, the inputs that take them over.
+priv fn with_places(move k: Kind) -> Kind {
+    if !k.is_flat() || k.grows || !(k.draws() || k.job == .Placement) { return move k }
+    if k.knob_at("x") is .Some(_) && k.knob_at("y") is .Some(_) {
+        // The turn of a feedback goes on and on, and is no place.
+        if k.knob_at("turn") is .Some(_) && !(k.job is .Feedback | .Placement) { k.drawings.push(TRANSFORM.clone()) }
+        k.drawings.push(FLAT_SPOT.clone())
+    }
+    if k.knob_at("width") is .Some(_) && k.knob_at("height") is .Some(_) { k.drawings.push(DIMENSIONS.clone()) }
+    move k
 }
 
 /// The knobs of a node shown as one, by the place among [[TRIOS]].
@@ -120,6 +147,7 @@ pub fn Kind.trio_of(k: Kind, knob: str) -> Option<u64> {
 pub fn Kind.knob_order(k: Kind) -> Vec<u64> {
     let all: Vec<u64> = []
     if k.job is .Solid | .Model | .Letters | .Board { for name in FIRST_KNOBS { if k.knob_at(name) is .Some(i) { all.push(i) } } }
+    else if k.is_flat() { for name in ["x", "y", "width", "height"] { if k.trio_of(name) is .Some(_) && k.knob_at(name) is .Some(i) { all.push(i) } } }
     for i in 0..k.knobs.len() { if !all.contains(i) { all.push(i) } }
     all
 }
@@ -195,7 +223,7 @@ priv const GROUPS: [str; 8] = ["Sound", "Numbers", "Media", "Draw", "3D", "Arran
 pub fn built_in_kinds() -> Vec<Kind> {
     let plain = plain_kinds()
     let all: Vec<Kind> = []
-    for group in GROUPS { for k in plain { if k.group == group { all.push(with_skip(k.clone())) } } }
+    for group in GROUPS { for k in plain { if k.group == group { all.push(with_skip(with_places(k.clone()))) } } }
     all
 }
 
@@ -517,6 +545,18 @@ priv fn plain_kinds() -> Vec<Kind> {
                 knob("lines", "0.03 + kick * 0.05", 0.0, 0.5, "how thick they are"), knob("hue", "0.75", 0.0, 1.0, "around the colour wheel"), knob("rainbow", "0.12", -1.0, 1.0, "how the colour changes along the way")
                 knob("colour", "0.6", 0.0, 1.0, "from grey to vivid"), knob("light", "0.65", 0.0, 1.0, "from black to white")
             ]
+        }
+        Kind {
+            name: FLAT_PLACE_NODE.clone(), group: "Arrange", about: "Says where something flat is and how it is turned, in place of its own knobs. Connect it to the Transform of one or many", job: .Placement
+            knobs: [knob("x", "0", -960.0, 960.0, "right of the centre"), knob("y", "0", -540.0, 540.0, "above the centre"), knob("turn", "0", -10000.0, 10000.0, "full turns to the left")]
+        }
+        Kind {
+            name: FLAT_SPOT_NODE.clone(), group: "Arrange", about: "X and Y on their own, to move each with cables and controls. Connect it to the Position of one or many", job: .Spot
+            knobs: [knob("x", "0", -960.0, 960.0, "right of the centre"), knob("y", "0", -540.0, 540.0, "above the centre")]
+        }
+        Kind {
+            name: DIMENSIONS.clone(), group: "Arrange", about: "Width and height on their own, in points of the canvas. Connect it to the Dimensions of one or many", job: .Dimensions
+            knobs: [knob("width", "960", 0.0, 3000.0, "from the left to the right"), knob("height", "540", 0.0, 2000.0, "from the bottom to the top")]
         }
         Kind {
             name: "move", group: "Arrange", about: "Shifts, grows and turns a drawing", job: .Move, drawings: ["drawing"]

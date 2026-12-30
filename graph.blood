@@ -400,7 +400,7 @@ pub fn Graph.hand_over(mut g: Graph, kinds: [Kind], id: u64, kind: str, input: s
     let last = g.nodes.len() - 1
     g.nodes[last].scene = n.scene
     g.nodes[last].group = n.group
-    let names = if kind == PLACE_NODE { body.placed_knobs() } else if TRIOS.find_index({ t => t == input }) is .Some(t) { body.trio_knobs(t) } else { [k.name.clone() for k in helper.knobs if k.name != SKIP] }
+    let names = if input == TRANSFORM { body.placed_knobs() } else if TRIOS.find_index({ t => t == input }) is .Some(t) { body.trio_knobs(t) } else { [k.name.clone() for k in helper.knobs if k.name != SKIP] }
     let trio = TRIOS.find_index { t => t == input }
     for name in names {
         // What the new node calls it.
@@ -428,7 +428,7 @@ pub fn Graph.hand_over(mut g: Graph, kinds: [Kind], id: u64, kind: str, input: s
         for q in 0..g.groups.len() { for p in 0..g.groups[q].inputs.len() { if g.groups[q].inputs[p].node == id && g.groups[q].inputs[p].name == name { g.groups[q].inputs[p].node = made; g.groups[q].inputs[p].name = theirs.clone() } } }
     }
     // Those behind it go along to a 3D transform.
-    if kind == PLACE_NODE { for c in 0..g.cables.len() { if g.cables[c].to == id && TRIOS.any({ t => t == g.cables[c].input }) { g.cables[c].to = made } } }
+    if input == TRANSFORM { for c in 0..g.cables.len() { if g.cables[c].to == id && TRIOS.any({ t => t == g.cables[c].input && helper.takes(t) }) { g.cables[c].to = made } } }
     // 0 would be the one that just left.
     if input == MAIN_CAMERA { g.nodes[i].knobs.retain { k => k.name != "camera" || k.value != "0" } }
     g.nodes[i].knobs.retain { k => !names.contains(k.name) }

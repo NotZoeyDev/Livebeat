@@ -363,11 +363,22 @@ If something is wrong with it, the panel says in which line. After a change to t
 | **Hero** | Flies from its place in one scene to its place in the next. See [Hero](#hero) |
 | **Morph shapes** | One drawing turns into the next: a shape into a word, a word into what you drew. See [Morph shapes](#morph-shapes) |
 | **Repeat** | Copies a drawing around a ring, each turned outwards |
+| **Transform**, **Position**, **Dimensions** | Say where things are, how they are turned and how large. See [Where things are](#where-things-are) |
 | **Opacity** | Fades a whole drawing |
 
 **Layers**, **Blend**, **Switch** and **Morph shapes** grow as you connect: there is always a free input below the last one, up to 64. You can also drop a cable on the node's name. Click the node to move its drawings **Up** and **Down** or remove one.
 
 **Blend** mixes each drawing with all that is below it. **Mode** counts for all of them. To give one its own, click the mode under its name; it stays with the drawing when you move it. For less of only one drawing, put an **Opacity** before it.
+
+### Where things are
+
+Every flat thing with a place has its **X** and **Y** on one line, as **Position**. Those with a width and a height have both as **Dimensions**. They work as in 3D: type a number or a formula, drag it, or click **Its own node** to move each value with cables, sliders, MIDI or OSC. **Merge it back** undoes that.
+
+- **Position** has X and Y. Connect one to several things, and they move together.
+- **Transform** has X, Y and Turn, and takes a Position itself. **Place it with a transform** in the panel hands them over.
+- **Dimensions** has Width and Height.
+
+These count in points of the picture, which is 1920 by 1080, while a 3D scene has units of its own. So a **Position** does not go into a 3D node, and a **3D position** only goes into those.
 
 ### Animate
 

@@ -16,11 +16,17 @@ pub const STRETCH: str = "stretch"
 pub const ROTATION_NODE: str = "3d rotation"
 pub const ROTATION: str = "rotation"
 /// Three knobs shown as one: the input that takes them over, the node for it, and the knobs.
-pub const TRIOS: [str; 4] = ["position", "stretch", "rotation", "target"]
-pub const TRIO_NODES: [str; 4] = ["3d position", "3d stretch", "3d rotation", "3d position"]
-pub const TRIO_KNOBS: [[str; 3]; 4] = [["x", "y", "z"], ["width", "height", "depth"], ["spin", "tumble", "lean"], ["to x", "to y", "to z"]]
+pub const TRIOS: [str; 6] = ["position", "stretch", "rotation", "target", "dimensions", "2d position"]
+pub const TRIO_NODES: [str; 6] = ["3d position", "3d stretch", "3d rotation", "3d position", "dimensions", "position"]
+pub const TRIO_KNOBS: [[str; 3]; 6] = [["x", "y", "z"], ["width", "height", "depth"], ["spin", "tumble", "lean"], ["to x", "to y", "to z"], ["width", "height", ""], ["x", "y", ""]]
 /// What the node calls them.
-pub const TRIO_GIVES: [[str; 3]; 4] = [["x", "y", "z"], ["width", "height", "depth"], ["spin", "tumble", "lean"], ["x", "y", "z"]]
+pub const TRIO_GIVES: [[str; 3]; 6] = [["x", "y", "z"], ["width", "height", "depth"], ["spin", "tumble", "lean"], ["x", "y", "z"], ["width", "height", ""], ["x", "y", ""]]
+/// The same for what is flat, which counts in points of the canvas, so none of these goes into a 3D node or back.
+pub const FLAT_PLACE_NODE: str = "transform"
+pub const FLAT_SPOT_NODE: str = "position"
+/// Its output and the inputs for it. A video has a position of its own, which is where it is in the film.
+pub const FLAT_SPOT: str = "2d position"
+pub const DIMENSIONS: str = "dimensions"
 /// The first camera of a 3D scene, and the knobs of the scene that it takes over.
 pub const MAIN_CAMERA: str = "main camera"
 pub const CAMERA_KNOBS: [str; 7] = ["orbit", "tilt", "distance", "x", "y", "z", "lens"]
@@ -119,7 +125,7 @@ priv fn take_trios(mut s: Player, i: u64) {
         .Solid | .Model | .Letters | .Board => [[14, 15, 16], [wide, wide + 1, wide + 2], [3, 4, 17], [0, 0, 0]]
         .Placed => [[0, 1, 2], [4, 5, 6], [7, 8, 9], [0, 0, 0]]
         .Eye | .Lamp => [[0, 1, 2], [0, 0, 0], [0, 0, 0], [3, 4, 5]]
-        _ => return
+        _ => return take_places(mut s, i)
     }
     for t in 0u64..4 {
         // A light has two positions, told apart by their inputs.
@@ -135,6 +141,15 @@ priv fn take_trios(mut s: Player, i: u64) {
             s.steps[i].values[to[t][n]] = value
         }
     }
+}
+
+/// The same for a flat node: `spots` says which of its values are x, y, turn, width and height.
+priv fn take_places(mut s: Player, i: u64) {
+    let spots = s.steps[i].spots
+    if spots[3] != NONE && helper_of(s, i, .Dimensions) is .Some(j) { for n in 0u64..2 { let value = s.steps[j].values[n]; s.steps[i].values[spots[3 + n]] = value } }
+    if spots[0] == NONE { return }
+    if helper_of(s, i, .Spot) is .Some(j) { for n in 0u64..2 { let value = s.steps[j].values[n]; s.steps[i].values[spots[n]] = value } }
+    if spots[2] != NONE && helper_of(s, i, .Placement) is .Some(j) { for n in 0u64..3 { let value = s.steps[j].values[n]; s.steps[i].values[spots[n]] = value } }
 }
 
 /// Gives a body the place, size and turns of its 3D transform.

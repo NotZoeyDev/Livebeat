@@ -190,3 +190,59 @@ test "a project whose models had their movements themselves gets a 3D animation 
         assert Graph.load("old.json")?.nodes.len() == 3
     }
 }
+
+test "flat things have a place and dimensions as 3D ones have, with nodes of their own" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let found: Vec<str> = []
+        for kind in kinds {
+            if !kind.is_flat() || !(kind.takes(FLAT_SPOT) || kind.takes(DIMENSIONS)) || kind.job.is_place() { continue }
+            found.push(kind.name.clone())
+            let g = Graph {}
+            for k in [kind.name.clone(), "output", "shape"] { let _ = g.add(k, 0.0, 0.0) }
+            g.connect(kinds, Cable { from: 1, output: DRAWING.clone(), to: 2, input: DRAWING.clone() })?
+            if kind.way_in(.Drawing) is .Some(input) { g.connect(kinds, Cable { from: 3, output: DRAWING.clone(), to: 1, input })? }
+            for (name, value) in [("x", "120"), ("y", "beat * 7"), ("turn", "0.2"), ("width", "777"), ("height", "333")] { if kind.trio_of(name) is .Some(_) || kind.placed_knobs().contains(name) { g.set_knob(1, name, .Some(value.clone())) } }
+            let own = g.nodes[0].knobs.clone()
+            let values: Vec<Vec<f32>> = []
+            for round in 0u64..5 {
+                // Each on its own, then its position inside a transform, one after the other, and all back.
+                if round == 1 {
+                    for t in [4u64, 5] { if kind.takes(TRIOS[t]) { assert g.hand_over(kinds, 1, TRIO_NODES[t], TRIOS[t]) is .Some(_) } }
+                    assert !(g.nodes[0].knobs.any { k => k.name is "x" | "width" })
+                }
+                if round == 2 && kind.takes(TRANSFORM) {
+                    let made = g.hand_over(kinds, 1, kind.place_node(), TRANSFORM)
+                    assert made is .Some(id) && g.cable_into(id, FLAT_SPOT) is .Some(_) && g.cable_into(1, FLAT_SPOT) is .None
+                    assert !kind.takes(DIMENSIONS) || g.cable_into(1, DIMENSIONS) is .Some(_)
+                }
+                if round == 3 && kind.takes(TRANSFORM) { g.take_back(kinds, 1, TRANSFORM); assert g.cable_into(1, FLAT_SPOT) is .Some(_) }
+                if round == 4 {
+                    for t in [4u64, 5] { g.take_back(kinds, 1, TRIOS[t]) }
+                    assert g.nodes.len() == 3 && own.all({ k => setting_in(g.nodes[0].knobs, k.name) == .Some(k.value.clone()) })
+                }
+                let s = Player.new()
+                s.set_cues(cues_of(g))
+                let (steps, troubles) = prepare(g, kinds)
+                assert !(troubles.any { t => t.node > 3 })
+                s.adopt(move steps)
+                let _ = passes_of(mut s, 1.0)
+                values.push(s.steps[s.step_of(1) ?? 0].values.clone())
+                strict_frame(mut s, stage.Music { beat: 2.0, bpm: 120.0, time: 1.0 })
+            }
+            for round in 1u64..5 { for k in 0..values[0].len() { assert (values[0][k] - values[round][k]).abs() < 0.001 } }
+        }
+        // Those with an X and Y or with a width and a height, and no others.
+        assert found == ["spectrum", "waveform", "image", "image folder", "video", "camera", "syphon in", "text", "shape", "motion shapes", "strings", "drawn line", "move", "arrange", "push", "follow path", "feedback", "rays"]
+    }
+}
+
+test "a flat place does not go into a 3D node, nor the other way round" {
+    let kinds = built_in_kinds()
+    let g = Graph {}
+    for k in ["position", "3d position", "shape", "3d shape"] { let _ = g.add(k, 0.0, 0.0) }
+    for (from, to, fits) in [(1u64, 3u64, true), (2, 4, true), (1, 4, false), (2, 3, false)] {
+        let ok = try { g.connect(kinds, Cable { from, output: if from == 1 { FLAT_SPOT.clone() } else { POSITION.clone() }, to, input: if to == 3 { FLAT_SPOT.clone() } else { POSITION.clone() } })?; true } catch { GraphError { .. } => false }
+        assert ok == fits
+    }
+}

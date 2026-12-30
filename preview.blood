@@ -64,9 +64,9 @@ priv fn finish_around(mut g: Graph, kinds: [Kind]) fails { GraphError } {
         let body = g.add("3d shape", 0.0, 0.0)
         g.connect(kinds, Cable { from: body, output: OBJECT.clone(), to: 1, input: "1" })?
     }
-    if kind.drawings.len() > 0 {
+    if kind.drawings.find({ name => kind.wants(name) == .Drawing }) is .Some(input) {
         let words = g.add("text", 0.0, 0.0)
-        g.connect(kinds, Cable { from: words, output: "drawing", to: 1, input: kind.drawings[0].clone() })?
+        g.connect(kinds, Cable { from: words, output: "drawing", to: 1, input: input.clone() })?
     }
     let last: u64 = 1
     for name in ["trails", "glow", "output"] {

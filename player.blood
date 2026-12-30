@@ -187,6 +187,8 @@ pub struct Step {
     priv choice: u64
     /// The same for a node with several, in the order of its settings.
     priv picks: [u64; 4]
+    /// Which values are x, y, turn, width and height, where other nodes can say those.
+    priv spots: [u64; 5] = [NONE; 5]
     /// Where an effect's result goes, while it is visible. Trails has two.
     priv pictures: [u64; 2]
     /// Where its particles are, while they are visible.
@@ -315,6 +317,9 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
             lines: [], face: Typeface {}, tracks: [0; 4], reach: 1.35, masks: ALL_THE_FIRST, clips: [], starts_with: 1.0, curve: [], sketch: [], modes: [], glides: if kind.job == .Push { Vec.filled(MOST_GLIDES, Glide {}) } else { [] }, track: if kind.job == .Follow { Track.ready() } else { Track {} }, flow: if kind.job is .Flow | .Hero { Flow.ready() } else { Flow.none() }, world: if kind.job == .Physics { World.ready() } else { World {} }, harp: if kind.job == .Strings { Harp.ready() } else { Harp {} }, called: if kind.job == .Hero { word_of(n, "name").trim() } else { "" }, kept: if kind.job == .Hero { Vec.filled(MOST_OF_HERO, stage.Shape {}) } else { [] }, kept_count: 0, kept_at: 0, maths: Formula.zero(), slot: NONE, aspect: 1.0, fit: 0, choice: 0, picks: [0; 4], pictures: [NONE; 2], cloud: NONE, count: .Beats, wave: .Sine, shuffled: false, memory: Memory {}, can_skip: kind.knob_at(SKIP) is .Some(_), skipped: false, seen: false, flat: false, warm: false, film: 0.0, echoes: if kind.job == .Echo { Echoes.ready() } else { Echoes.none() }
             values: Vec.filled(kind.knobs.len(), 0.0f32), numbers: Vec.filled(kind.numbers.len(), 0.0f32), drawn: Range { first: 0, count: 0 }
         }
+        if kind.takes(FLAT_SPOT) { s.spots[0] = kind.knob_at("x") ?? NONE; s.spots[1] = kind.knob_at("y") ?? NONE }
+        if kind.is_flat() && kind.takes(TRANSFORM) { s.spots[2] = kind.knob_at("turn") ?? NONE }
+        if kind.takes(DIMENSIONS) { s.spots[3] = kind.knob_at("width") ?? NONE; s.spots[4] = kind.knob_at("height") ?? NONE }
         for k in kind.knobs {
             // The window only saves formulas that parse; a file edited by hand may hold any.
             let formula = g.parse(formula_of(n, k)) catch { FormulaError { message } => {
@@ -996,7 +1001,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
 }
 
 /// Whether a step only shows in the room of a 3D scene.
-priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material | .Deform | .Movement | .Placed | .Position | .Stretch | .Rotation || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
+priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material | .Deform | .Movement || t.job.is_place() || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
 
 /// Draws the steps of the show, or all the others.
 priv fn draw_steps(mut s: Player, live: bool, music: stage.Music, seconds: f32) needs { Renderer } {
