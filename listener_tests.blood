@@ -124,6 +124,20 @@ test "hears kicks whose tails fill the whole beat, by the dip before each" {
     assert kicks >= 58 && kicks <= 62
 }
 
+test "hears kicks half a beat apart in uptempo" {
+    let l = Listener.new(RATE)
+    let apart: f32 = 30.0 / 210.0
+    let samples: Vec<f32> = [0.0f32 for _ in 0..(80.0 * apart * RATE).to_u64()]
+    for i in 0..samples.len() {
+        let since = std.f64.fract(i.to_f64() / 48000.0 / apart.to_f64()).to_f32() * apart
+        let turns = 50.0 * since + 3.0 * (1.0 - std.f32.exp(0.0 - since / 0.01))
+        samples[i] = 0.7 * std.f32.exp(0.0 - since / 0.03) * std.f32.sin(stage.TAU * turns)
+    }
+    let kicks: u32 = 0
+    play(mut l, samples) { m, _t => kicks = m.kicks }
+    assert kicks >= 78 && kicks <= 81
+}
+
 /// Kicks for 60 beats, each a dip and a hit whose tail fills the beat, then the same bass without a gap.
 /// With `broken` every fourth kick is left out. Returns the kicks in the first 16 beats of that wall and
 /// in the 7 after them.

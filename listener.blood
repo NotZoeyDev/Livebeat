@@ -50,6 +50,9 @@ priv const KICK: Drum = Drum {
     rise: [1.7, 3.1, 2.3, 0.0, -2.2], level: [-0.6, 2.0, -0.2, -0.1, 0.3]
     bass: [3.5, -1.9, 0.6, -1.0], punch: [0.7, 2.0, 1.9, 0.4], at: 0.9
 }
+/// Seconds after a kick before the next can count. Kicks half a beat apart in uptempo are 0.14 s apart, and
+/// one kick hardly ever counts twice from 0.1 s on.
+priv const KICK_GAP: f32 = 0.1
 /// A snare or clap and not a hat or a kick, fitted to 116 tracks from house to drum & bass.
 priv const SNARE: Drum = Drum {
     rise: [0.7, 0.8, -0.8, 7.1, 2.6], level: [-0.4, 0.9, 0.5, 4.1, 0.9]
@@ -425,7 +428,7 @@ priv fn hear_hop(mut l: Listener) {
     l.mid.hear(mid, seconds)
     l.high.hear(high, seconds)
     let kicks = l.kick.count
-    l.kick.take(kicked > 0.0, seconds, 0.16)
+    l.kick.take(kicked > 0.0, seconds, KICK_GAP)
     if l.kick.count != kicks { tally_kick(mut l) }
     l.snare.take(snared > 0.0, seconds, 0.16)
     l.hat.hear(high_rise, l.high, seconds, 0.06)
