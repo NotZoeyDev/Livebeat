@@ -47,7 +47,7 @@ pub fn docs_of(k: Kind) -> str {
         "colour pieces" | "arrange" | "echo" => "colour-layout-and-echo"
         "3d scene" | "3d camera" | "3d transform" | "3d position" | "3d stretch" | "3d rotation" => "3d-scenes"
         "transform" | "position" | "dimensions" => "where-things-are"
-        "number variable" | "text variable" => "variables"
+        "number variable" | "text variable" | "colour variable" | "image variable" => "variables"
         "3d light" | "3d material" => "lights-and-materials"
         "3d model" | "3d animation" => "models-that-move"
         "3d picture" => "pictures-in-a-room"
@@ -245,7 +245,7 @@ priv fn Desk.items_into(d: Desk, node: u64, input: str, place: Option<(f32, f32)
     let .Some(i) = d.graph.at(node) else { return all }
     let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return all }
     // These take over what the node has now.
-    let helper: Option<str> = if input == TRANSFORM { .Some(kind.place_node()) } else if input == WORDING { .Some(TEXT_VARIABLE.clone()) } else if input == MAIN_CAMERA { .Some("3d camera") } else if TRIOS.find_index({ t => t == input }) is .Some(t) { .Some(TRIO_NODES[t].clone()) } else { .None }
+    let helper: Option<str> = if input == TRANSFORM { .Some(kind.place_node()) } else if input == WORDING { .Some(TEXT_VARIABLE.clone()) } else if input == INK_IN { .Some(COLOUR_VARIABLE.clone()) } else if input == PICTURE_IN { .Some(IMAGE_VARIABLE.clone()) } else if input == MAIN_CAMERA { .Some("3d camera") } else if TRIOS.find_index({ t => t == input }) is .Some(t) { .Some(TRIO_NODES[t].clone()) } else { .None }
     if helper is .Some(name) {
         all.push(PopupItem { name: "Add a ${label(name)}", keys: "", msg: .Some(if place is .Some(at) { .GiveAt { node, kind: name.clone(), input: input.clone(), place: at } } else { .GiveHelper { node, kind: name.clone(), input: input.clone() } }) })
         return all

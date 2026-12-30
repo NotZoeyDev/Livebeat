@@ -633,10 +633,13 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         d.errands.pick = .None
         let kind = if d.graph.at(node) is .Some(i) { d.graph.nodes[i].kind.clone() } else { "" }
         let what: Pick = if word == MOVES_WORD { .Moves } else { match kind { "video" => .Video, "image folder" => .Folder, "shader" | "3d material" => .Shader, "3d model" => .Model, "text" | "3d text" => .Font, _ => .Image } }
-        if ask_file(what, "Choose the $word for ${label(kind)}", "") is .Some(path) {
+        if ask_file(what, if kind == IMAGE_VARIABLE { "Choose a picture" } else { "Choose the $word for ${label(kind)}" }, "") is .Some(path) {
             let before = if word == MOVES_WORD && d.graph.at(node) is .Some(i) { word_of(d.graph.nodes[i], word) } else { "" }
             // More movements go below those there are.
-            d.act(.Word { word, text: if before.is_empty() { path } else { "$before\n$path" }, node })
+            // The picture of a condition.
+            let place: Option<u64> = if word.starts_with("case ") { try std.num.parse_u64(word[5..word.len()]) } else { .None }
+            if place is .Some(at) { d.act(.TypeCase { node, at, what: "value", text: path }) }
+            else { d.act(.Word { word, text: if before.is_empty() { path } else { "$before\n$path" }, node }) }
         }
     }
     if d.errands.copy is .Some(text) {
@@ -2044,7 +2047,8 @@ pub fn Desk.formula_problem_in(d: Desk, scene: u64, text: str) -> str { try { le
 priv fn Desk.scene_of(d: Desk, node: u64) -> u64 { if d.graph.at(d.meaning(node) ?? 0) is .Some(i) { d.graph.nodes[i].scene } else { d.graph.scene } }
 
 /// Takes what was typed for a variable, or keeps it as a draft while it is not right.
-priv fn Desk.type_case(mut d: Desk, node: u64, at: u64, what: str, text: str) {
+priv fn Desk.type_case(mut d: Desk, node: u64, at: u64, what: str, typed: str) {
+    let text = typed.clone()
     let .Some(i) = d.graph.at(node) else { return }
     let n = d.graph.nodes[i].clone()
     let is_number = n.kind == NUMBER_VARIABLE
@@ -2054,8 +2058,11 @@ priv fn Desk.type_case(mut d: Desk, node: u64, at: u64, what: str, text: str) {
     if what == "when" || is_number && (what == "value" || what == "otherwise") { problem = d.formula_problem_in(n.scene, text) }
     if what == "when" && problem.is_empty() && text.contains("=>") { problem = "write >= for at least" }
     if what == "beats" && beats_in(text) is .None { problem = "say for how many beats" }
+    let tint: Option<Ink> = if n.kind == COLOUR_VARIABLE && (what == "value" || what == "otherwise") { tint_of(text) } else { .None }
+    if n.kind == COLOUR_VARIABLE && (what == "value" || what == "otherwise") && tint is .None { problem = "write a colour as #ff2d95" }
     if term is .Some(_) { let read: Option<f64> = try std.num.parse_f64(text.trim()); if read is .None { problem = "this has to be a number" } }
     if !d.is_right(node, "$what $at", text, problem) { return }
+    if tint is .Some(k) { text = tint_text(k) }
     if what == "otherwise" { d.graph.set_word(node, "value", text); d.changed("case $node otherwise"); return }
     if at >= cases.len() { return }
     match what {

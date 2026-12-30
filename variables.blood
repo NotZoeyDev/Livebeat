@@ -4,9 +4,18 @@ namespace livebeat
 
 pub const NUMBER_VARIABLE: str = "number variable"
 pub const TEXT_VARIABLE: str = "text variable"
+pub const COLOUR_VARIABLE: str = "colour variable"
+pub const IMAGE_VARIABLE: str = "image variable"
 /// The output of a text variable, and the input of what shows its text.
 pub const TEXT_OUT: str = "text"
 pub const WORDING: str = "wording"
+/// The same for a whole colour, which stands in for the hue, colour and light of a node, and for a picture.
+pub const INK_OUT: str = "colour"
+pub const INK_IN: str = "tone"
+pub const PICTURE_OUT: str = "picture"
+pub const PICTURE_IN: str = "shown"
+/// The knobs a colour takes over.
+pub const INK_KNOBS: [str; 3] = ["hue", "colour", "light"]
 /// How many conditions one can have.
 pub const MOST_CASES: u64 = 15
 
@@ -19,7 +28,7 @@ pub const FOR: u64 = 2
 @derive(Eq, Show)
 pub struct Case { pub timing: u64 = 0, pub beats: str = "8", pub when: str, pub value: str }
 
-pub fn is_variable(kind: str) -> bool { kind == NUMBER_VARIABLE || kind == TEXT_VARIABLE }
+pub fn is_variable(kind: str) -> bool { kind == NUMBER_VARIABLE || kind == TEXT_VARIABLE || kind == COLOUR_VARIABLE || kind == IMAGE_VARIABLE }
 
 pub fn cases_of(text: str) -> Vec<Case> {
     let all: Vec<Case> = []
@@ -99,6 +108,38 @@ pub fn terms_text(any: bool, terms: [Term]) -> str {
     std.text.join([if t.what == EVERY { "every(${t.than}) > 0.5" } else { "${t.what} ${SIGNS[t.how]} ${t.than}" } for t in terms], if any { " or " } else { " and " })
 }
 
+/// The colour a text stands for: a web colour, or a hue, colour and light from 0 to 1.
+pub fn tint_of(text: str) -> Option<Ink> {
+    if ink_of(text) is .Some(ink) { return .Some(ink) }
+    let parts = [p.clone() for p in text.trim().split(" ") if !p.is_empty()]
+    if parts.len() != 3 { return .None }
+    let all = [0.0f32; 3]
+    for i in 0u64..3 {
+        let read: Option<f64> = try std.num.parse_f64(parts[i])
+        let .Some(x) = read else { return .None }
+        if !x.is_finite() { return .None }
+        all[i] = std.f32.clamp(x.to_f32(), 0.0, 1.0)
+    }
+    .Some(Ink { hue: all[0], colour: all[1], light: all[2] })
+}
+
+/// As a project keeps it. The web colour would lose the hue of a grey.
+pub fn tint_text(k: Ink) -> str { "${short(k.hue, 4)} ${short(k.colour, 4)} ${short(k.light, 4)}" }
+
+/// The colour a node has now, for the variable that takes it over: its value, and the formula that turns its hue.
+pub fn tint_now(n: Node, body: Kind) -> (str, str) {
+    let (parts, turns) = ([0.0f32, 0.6, 0.7], "0")
+    for i in 0u64..3 {
+        let .Some(k) = body.knob_at(INK_KNOBS[i]) else { continue }
+        let now: Option<f64> = try std.num.parse_f64(formula_of(n, body.knobs[k]))
+        let start: Option<f64> = try std.num.parse_f64(body.knobs[k].start)
+        if now is .Some(x) { parts[i] = x.to_f32() }
+        else if i == 0 && !mentions(formula_of(n, body.knobs[k]), "x") { turns = formula_of(n, body.knobs[k]) }
+        else if start is .Some(x) { parts[i] = x.to_f32() }
+    }
+    (tint_text(Ink { hue: std.f32.clamp(parts[0], 0.0, 1.0), colour: std.f32.clamp(parts[1], 0.0, 1.0), light: std.f32.clamp(parts[2], 0.0, 1.0) }), turns)
+}
+
 // ── In the graph ──
 
 /// The names formulas of a scene can read, in the order the player fills them.
@@ -168,7 +209,7 @@ pub fn Graph.name_variables(mut g: Graph) {
         if !is_variable(g.nodes[i].kind) { continue }
         let (name, scene, id) = (word_of(g.nodes[i], "name"), g.nodes[i].scene, g.nodes[i].id)
         if !name.is_empty() && !(seen.any { s => s.0 == scene && s.1 == name }) { seen.push((scene, name)); continue }
-        let base = if !name.is_empty() { name } else if g.nodes[i].kind == TEXT_VARIABLE { "words" } else { "value" }
+        let base = if !name.is_empty() { name } else if g.nodes[i].kind == TEXT_VARIABLE { "words" } else if g.nodes[i].kind == COLOUR_VARIABLE { "colour" } else if g.nodes[i].kind == IMAGE_VARIABLE { "picture" } else { "value" }
         let free = base.clone()
         let q: u64 = if name.is_empty() { 1 } else { 2 }
         while !g.variable_problem(id, free).is_empty() || free == base { free = "${base}_$q"; q += 1 }
@@ -178,7 +219,7 @@ pub fn Graph.name_variables(mut g: Graph) {
     }
 }
 
-/// All a text variable can say, what it says without a condition first.
+/// All a text variable can say or an image variable show, what it is without a condition first.
 pub fn texts_of(n: Node) -> Vec<str> {
     let all: Vec<str> = [word_of(n, "value")]
     for c in cases_of(word_of(n, "cases")) { all.push(c.value.clone()) }
@@ -193,6 +234,7 @@ pub fn Graph.cases_problem(g: Graph, i: u64, text: str) -> str {
         let .Some(c) = case_of(l) else { return "\"$l\" is no condition; write it as \"while: kick > 0.5 => value\", \"for 8: ...\" or \"then: ...\"" }
         let all: Vec<str> = [c.when.clone()]
         if g.nodes[i].kind == NUMBER_VARIABLE { all.push(c.value.clone()) }
+        if g.nodes[i].kind == COLOUR_VARIABLE && tint_of(c.value) is .None { return "\"${c.value}\" is no colour; write it as #ff2d95, or as hue, colour and light from 0 to 1 with spaces between" }
         for f in all { let _ = g.parse_in(g.nodes[i].scene, f) catch { FormulaError { message } => return "\"$f\": $message" } }
     }
     ""
@@ -206,6 +248,7 @@ pub struct Rung {
     priv beats: f32
     priv when: Formula
     priv value: Formula
+    priv ink: Ink = Ink {}
     /// Whether it was true the last frame, and the beats it still counts.
     priv was: bool = false
     priv left: f32 = 0.0
@@ -221,7 +264,8 @@ priv fn rungs_of(g: Graph, n: Node) -> (Vec<Rung>, Vec<str>) {
     for c in cases {
         let when = g.parse_in(n.scene, c.when) catch { FormulaError { message } => { wrong.push("condition \"${c.when}\": $message"); Formula.zero() } }
         let value = if number { g.parse_in(n.scene, c.value) catch { FormulaError { message } => { wrong.push("value \"${c.value}\": $message"); Formula.zero() } } } else { Formula.zero() }
-        all.push(Rung { timing: c.timing, beats: beats_in(c.beats) ?? 8.0, when: move when, value: move value })
+        if n.kind == COLOUR_VARIABLE && tint_of(c.value) is .None { wrong.push("\"${c.value}\" is no colour") }
+        all.push(Rung { timing: c.timing, beats: beats_in(c.beats) ?? 8.0, when: move when, value: move value, ink: if n.kind == COLOUR_VARIABLE { tint_of(c.value) ?? Ink {} } else { Ink {} } })
     }
     (move all, move wrong)
 }
@@ -254,7 +298,15 @@ priv fn run_variable(mut t: Step, signals: [f32; 66], music: stage.Music, second
     heard[X] = t.values[0]
     heard[Y] = t.values[1]
     let now = pick_rung(mut t, heard, seconds * music.bpm / 60.0, seconds)
-    if t.job == .TextVariable { t.numbers[0] = now.to_f32(); return }
+    if t.job is .TextVariable | .ImageVariable { t.numbers[0] = now.to_f32(); return }
+    if t.job == .ColourVariable {
+        let (hue, colour, light) = glide_ink(mut t, t.rungs[now].ink, seconds)
+        t.numbers[0] = std.f32.fract(std.f32.fract(hue + t.values[3]) + 1.0)
+        t.numbers[1] = colour
+        t.numbers[2] = light
+        t.numbers[3] = now.to_f32()
+        return
+    }
     let goal = t.rungs[now].value.value(heard, seconds)
     if !goal.is_finite() { goal = 0.0 }
     // It is there, but for a twentieth, after three times that.
@@ -262,6 +314,50 @@ priv fn run_variable(mut t: Step, signals: [f32; 66], music: stage.Music, second
     t.memory.set = true
     t.numbers[0] = t.memory.number
     t.numbers[1] = now.to_f32()
+}
+
+/// The colour on its way to `goal`, straight there as light mixes and not around the wheel.
+priv fn glide_ink(mut t: Step, goal: Ink, seconds: f32) -> (f32, f32, f32) {
+    let (sn, cs) = std.f32.sin_cos(goal.hue * stage.TAU)
+    let to = [goal.light, goal.colour * cs, goal.colour * sn]
+    let over = if t.memory.set { t.values[2] / 3.0 } else { 0.0 }
+    for i in 0u64..3 { t.memory.tint[i] = approach(t.memory.tint[i], to[i], over, seconds) }
+    t.memory.set = true
+    let (a, b) = (t.memory.tint[1], t.memory.tint[2])
+    let colour = std.f32.sqrt(a * a + b * b)
+    // A grey has no hue of its own.
+    if over <= 0.0 || colour < 0.002 { (goal.hue, if over <= 0.0 { goal.colour } else { colour }, t.memory.tint[0]) } else { (std.f32.fract(std.f32.atan2(b, a) / stage.TAU + 1.0), colour, t.memory.tint[0]) }
+}
+
+/// Gives a node the colour of its variable, in place of its own knobs.
+priv fn take_ink(mut s: Player, i: u64) {
+    if s.steps[i].dye[0] == NONE { return }
+    let .Some(j) = helper_of(s, i, .ColourVariable) else { return }
+    for n in 0u64..3 { let (at, value) = (s.steps[i].dye[n], s.steps[j].numbers[n]); if at != NONE { s.steps[i].values[at] = value } }
+}
+
+/// Has an Image show the picture its variable says, and fade over to it.
+priv fn show_told(mut s: Player, i: u64, now: u64, seconds: f32) {
+    let .Some(j) = s.steps[i].told else { return }
+    let count = s.steps[i].spoken.len()
+    if now >= count { return }
+    s.steps[i].fading = s.steps[j].values[2]
+    if s.steps[i].memory.turn.before >= count { s.steps[i].memory.turn.before = now }
+    say_line(mut s.steps[i], now, count, seconds)
+    let (slot, aspect) = s.steps[i].spoken[now]
+    s.steps[i].slot = slot
+    s.steps[i].aspect = aspect
+}
+
+/// The pictures of such an Image: the one from before stays until the new one is half there.
+priv fn put_told(mut s: Player, i: u64) {
+    let (turn, since, over, fit) = (s.steps[i].memory.turn, s.steps[i].memory.since, s.steps[i].fading, s.steps[i].fit)
+    let t = if over > 0.0 && turn.changes > 0 && turn.before != turn.now { std.f32.clamp(since / over, 0.0, 1.0) } else { 1.0 }
+    if t < 1.0 && turn.before < s.steps[i].spoken.len() {
+        let (slot, aspect) = s.steps[i].spoken[turn.before]
+        if slot != NONE { let shape = picture_shape(slot, s.steps[i].values, fit, aspect, 0.0).fade(std.f32.min(2.0 - 2.0 * t, 1.0)); put(mut s, shape) }
+    }
+    if s.steps[i].slot != NONE { let shape = picture_shape(s.steps[i].slot, s.steps[i].values, fit, s.steps[i].aspect, 0.0).fade(std.f32.min(2.0 * t, 1.0)); put(mut s, shape) }
 }
 
 /// A variable begins anew with its scene.
@@ -290,16 +386,16 @@ priv fn resume_variable(mut t: Step, old: Step) {
 
 /// Puts what the variables of a scene are where its formulas read them.
 priv fn hear_variables(s: Player, scene: u64, mut heard: [f32; 66]) {
-    for t in s.steps { if t.scene == scene && t.named < MOST_VARIABLES { heard[VARIABLES + t.named] = t.numbers[0] } }
+    for t in s.steps { if t.scene == scene && t.named < MOST_VARIABLES { heard[VARIABLES + t.named] = if t.job == .NumberVariable { t.numbers[0] } else { t.numbers[t.numbers.len() - 1] } } }
 }
 
 /// The text its variable has now, by its place.
-priv fn told_now(s: Player, i: u64) -> Option<u64> { if s.steps[i].told is .Some(j) { .Some(s.steps[j].numbers[0].to_u64()) } else { .None } }
+priv fn told_now(s: Player, i: u64) -> Option<u64> { if s.steps[i].told is .Some(j) { .Some(s.steps[j].numbers[s.steps[j].numbers.len() - 1].to_u64()) } else { .None } }
 
-/// Shows another line of a Text once its variable says so, with the effect of the Text.
-priv fn say_line(mut t: Step, now: u64, music: stage.Music, seconds: f32) {
-    t.memory.since += seconds * music.bpm / 60.0
-    if now == t.memory.turn.now || now >= t.lines.len() { return }
+/// Goes over to another line of a Text or picture of an Image, of `count`, once its variable says so.
+priv fn say_line(mut t: Step, now: u64, count: u64, passed: f32) {
+    t.memory.since += passed
+    if now == t.memory.turn.now || now >= count { return }
     t.memory.turn.before = t.memory.turn.now
     t.memory.turn.now = now
     t.memory.turn.changes = t.memory.turn.changes.wrapping_add(1)

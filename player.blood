@@ -91,6 +91,8 @@ priv struct Memory {
     since: f32 = 0.0
     /// The condition a variable stays with.
     held: u64 = 0
+    /// The light of its colour, and how far that is from grey in two directions.
+    tint: [f32; 3] = [0.0; 3]
     /// Whether its scene was on screen the last frame.
     on_screen: bool = false
 }
@@ -197,7 +199,11 @@ pub struct Step {
     priv hears: bool = false
     /// The text variable that says what this one says, and for 3D text a body with its reach for each text.
     priv told: Option<u64> = .None
+    /// The same for an Image, with the shape of each picture, and the seconds it takes to fade over.
     priv spoken: Vec<(u64, f32)> = []
+    priv fading: f32 = 0.0
+    /// Which values are its hue, colour and light, where a variable can say those.
+    priv dye: [u64; 3] = [NONE; 3]
     /// Where an effect's result goes, while it is visible. Trails has two.
     priv pictures: [u64; 2]
     /// Where its particles are, while they are visible.
@@ -336,10 +342,14 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
         }
         // Everything it could say is made ready now, so a change costs nothing.
         let texts: Vec<str> = []
-        if kind.takes(WORDING) && g.cable_into(id, WORDING) is .Some(c) && g.at(c.from) is .Some(from) && g.nodes[from].kind == TEXT_VARIABLE {
-            s.told = steps.find_index { t => t.id == c.from }
-            texts = texts_of(g.nodes[from])
+        for (input, teller) in [(WORDING.clone(), TEXT_VARIABLE.clone()), (PICTURE_IN.clone(), IMAGE_VARIABLE.clone())] {
+            if !kind.takes(input) { continue }
+            if g.cable_into(id, input) is .Some(c) && g.at(c.from) is .Some(from) && g.nodes[from].kind == teller {
+                s.told = steps.find_index { t => t.id == c.from }
+                texts = texts_of(g.nodes[from])
+            }
         }
+        if kind.takes(INK_IN) { for q in 0u64..3 { s.dye[q] = kind.knob_at(INK_KNOBS[q]) ?? NONE } }
         if kind.takes(FLAT_SPOT) { s.spots[0] = kind.knob_at("x") ?? NONE; s.spots[1] = kind.knob_at("y") ?? NONE }
         if kind.is_flat() && kind.takes(TRANSFORM) { s.spots[2] = kind.knob_at("turn") ?? NONE }
         if kind.takes(DIMENSIONS) { s.spots[3] = kind.knob_at("width") ?? NONE; s.spots[4] = kind.knob_at("height") ?? NONE }
@@ -378,7 +388,14 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
             // What bends needs triangles small enough for it.
             let bends = g.cable_into(id, DEFORM) is .Some(_)
             s.slot = match kind.job {
-                .Image => Renderer.image_load(word_of(n, "file"))
+                .Image => {
+                    for file in texts {
+                        let place = if file.trim().is_empty() { NONE } else { Renderer.image_load(file) }
+                        if place == NONE && !file.trim().is_empty() { troubles.push(Trouble { node: id, message: last_native_error() }) }
+                        s.spoken.push((place, if place == NONE { 1.0 } else { Renderer.image_aspect(place) }))
+                    }
+                    if s.told is .Some(_) { (s.spoken.map { p => p.0 }).find({ p => p != NONE }) ?? NONE } else { Renderer.image_load(word_of(n, "file")) }
+                }
                 .Folder => Renderer.folder_open(id, word_of(n, "folder"))
                 .Video => Renderer.video_open(id, word_of(n, "file"))
                 .Solid => Renderer.body_make(s.picks[0].to_u32() + (if bends { FINE } else { 0 }))
@@ -581,7 +598,7 @@ priv fn next_words(mut s: Step, music: stage.Music, seconds: f32) {
 /// Text and movements begin anew with their scene.
 priv fn begin_with_scene(mut s: Step, live: bool) {
     if live && !s.memory.on_screen {
-        if s.job == .Text { s.memory.turn = Turn {}; s.memory.since = 0.0 }
+        if s.job is .Text | .Image { s.memory.turn = Turn {}; s.memory.since = 0.0 }
         if !s.rungs.is_empty() { restart_variable(mut s) }
         if s.job == .Video { s.memory.reel.fresh = true }
         // A trigger that is still held does not count again.
@@ -1008,6 +1025,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
         run_numbers(mut s, i, music, if s.steps[i].scene == s.left && s.left != s.scene { leaving } else { signals }, seconds)
         take_trios(mut s, i)
         take_transform(mut s, i)
+        take_ink(mut s, i)
     }
     mark_seen(mut s, music.time)
     // What is hidden now lets go first, so a scene that comes can have its places.
@@ -1029,7 +1047,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
 }
 
 /// Whether a step only shows in the room of a 3D scene.
-priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material | .Deform | .Movement | .NumberVariable | .TextVariable || t.job.is_place() || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
+priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material | .Deform | .Movement | .NumberVariable | .TextVariable | .ColourVariable | .ImageVariable || t.job.is_place() || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
 
 /// Draws the steps of the show, or all the others.
 priv fn draw_steps(mut s: Player, live: bool, music: stage.Music, seconds: f32) needs { Renderer } {
@@ -1139,9 +1157,10 @@ priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 66
             let _ = Renderer.node_numbers(handle, music, s.steps[i].values.view_of()[0..last - 1], mut s.steps[i].numbers)
         }
         .Switch => take_turn(mut s.steps[i], music)
-        .Text => { if told_now(s, i) is .Some(now) { say_line(mut s.steps[i], now, music, seconds) } else { next_words(mut s.steps[i], music, seconds) } }
+        .Text => { if told_now(s, i) is .Some(now) { let count = s.steps[i].lines.len(); say_line(mut s.steps[i], now, count, seconds * music.bpm / 60.0) } else { next_words(mut s.steps[i], music, seconds) } }
         .Letters => { if told_now(s, i) is .Some(now) && now < s.steps[i].spoken.len() { let (slot, reach) = s.steps[i].spoken[now]; s.steps[i].slot = slot; s.steps[i].reach = reach } }
-        .NumberVariable | .TextVariable => run_variable(mut s.steps[i], heard, music, seconds)
+        .Image => { if told_now(s, i) is .Some(now) { show_told(mut s, i, now, seconds) } }
+        .NumberVariable | .TextVariable | .ColourVariable | .ImageVariable => run_variable(mut s.steps[i], heard, music, seconds)
         .Animate => {
             let (beats, trigger, when) = (s.steps[i].values[0], s.steps[i].values[1], s.steps[i].picks[1])
             s.steps[i].memory.stand.follow(when, trigger, seconds * music.bpm / 60.0 / beats)
@@ -1446,8 +1465,9 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
             pass_on(mut s, incoming(s, i, turn.now), t)
         }
         .Image => {
+            if s.steps[i].told is .Some(_) { put_told(mut s, i) }
             let t = s.steps[i]
-            if t.slot != NONE { let shape = picture_shape(t.slot, t.values, t.fit, t.aspect, 0.0); put(mut s, shape) }
+            if t.told is .None && t.slot != NONE { let shape = picture_shape(t.slot, t.values, t.fit, t.aspect, 0.0); put(mut s, shape) }
         }
         .Video | .Folder | .Camera | .Receive => draw_media(mut s, i, job, music, seconds)
         .Output | .AudioIn | .Maths | .Smooth | .Lfo | .Envelope | .Counter | .Random | .Sequencer | .Curve | .Control => ()
@@ -1789,13 +1809,13 @@ pub fn Player.place_of(s: Player, id: u64) -> Option<u64> { if s.step_of(id) is 
 /// A bit for every 3D body in use.
 pub fn Player.bodies(s: Player) -> u64 {
     let places: u64 = 0
-    for t in s.steps { if t.job is .Solid | .Model | .Letters | .Board && t.slot != NONE { places |= 1u64 << t.slot } else if t.job == .Space { places |= 1u64 << GRID }; for (place, _) in t.spoken { if place != NONE { places |= 1u64 << place } } }
+    for t in s.steps { if t.job is .Solid | .Model | .Letters | .Board && t.slot != NONE { places |= 1u64 << t.slot } else if t.job == .Space { places |= 1u64 << GRID }; if t.job == .Letters { for (place, _) in t.spoken { if place != NONE { places |= 1u64 << place } } } }
     places
 }
 
 priv fn places_of(steps: [Step], shaders: bool) -> u64 {
     let places: u64 = 0
-    for t in steps { if t.job is .Image | .Text | .Folder | .Video | .Camera | .Receive | .Shader | .Material && t.job is .Shader | .Material == shaders && t.slot != NONE { places |= 1u64 << t.slot } }
+    for t in steps { if t.job is .Image | .Text | .Folder | .Video | .Camera | .Receive | .Shader | .Material && t.job is .Shader | .Material == shaders && t.slot != NONE { places |= 1u64 << t.slot }; if t.job == .Image && !shaders { for (place, _) in t.spoken { if place != NONE { places |= 1u64 << place } } } }
     places
 }
 

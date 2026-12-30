@@ -678,6 +678,10 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             if d.graph.cable_into(n.id, TRANSFORM) is .Some(_) { back_row(mut v, "placed", if kind.is_flat() { "Its transform places it" } else { "Its 3D transform places it" }, n.id, TRANSFORM) }
             else { helper_button(mut v, "place", if kind.is_flat() { "Place it with a transform" } else { "Place it with a 3D transform" }, n.id, kind.place_node(), TRANSFORM) }
         }
+        if kind.takes(INK_IN) {
+            if d.graph.cable_into(n.id, INK_IN) is .Some(c) { teller_button(d, c.from, "says its colour", mut v) }
+            else { helper_button(mut v, "tint", "Change its colour on conditions", n.id, COLOUR_VARIABLE, INK_IN) }
+        }
         let shown = [false; 6]
         for k in kind.knob_order() {
             let name = kind.knobs[k].name.clone()
@@ -842,7 +846,7 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
         if !choices.is_empty() { return draw_choices(mut v, n.id, word, choices, word_of(n, word)) }
         if word == "words" {
             if d.graph.cable_into(n.id, WORDING) is .Some(c) {
-                return ui.kit.button(mut v, "told", "${if d.graph.at(c.from) is .Some(i) { d.graph.nodes[i].called() } else { "A variable" }} says them", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickNode { id: c.from })
+                return teller_button(d, c.from, "says them", mut v)
             }
             draw_lines(n, word, mut v)
             return helper_button(mut v, "tell", "Change them on conditions", n.id, TEXT_VARIABLE, WORDING)
@@ -851,10 +855,18 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
         if word == "font" { return draw_font(d, n, mut v) }
         if n.kind == "curve" { return draw_curve(d, n, mut v) }
         if word == "strokes" { return draw_strokes(d, n, mut v) }
+        let shown = word == "file" && n.kind == "image"
+        if shown && d.graph.cable_into(n.id, PICTURE_IN) is .Some(c) { return teller_button(d, c.from, "says which", mut v) }
         if word == "file" || word == "folder" || word == "shader" { ui.kit.button(mut v, "choose", "Choose...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickFile { word: word.clone(), node: n.id }) }
         let look = field_style(mut v, false)
         v.field("${n.id} $word", label(word), word_of(n, word), .{ style: look }) { move text => .Word { word: word.clone(), text: move text, node: n.id } }
+        if shown { helper_button(mut v, "tell", "Change it on conditions", n.id, IMAGE_VARIABLE, PICTURE_IN) }
     }
+}
+
+/// Says which variable does it, and leads there.
+priv fn teller_button(d: Desk, from: u64, what: str, mut v: ui.View<Msg>) {
+    ui.kit.button(mut v, "told by $from", "${if d.graph.at(from) is .Some(i) { d.graph.nodes[i].called() } else { "A variable" }} $what", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickNode { id: from })
 }
 
 /// What a node that grows takes, in its order, to move and take out.

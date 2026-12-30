@@ -58,7 +58,7 @@ These make or change numbers between Audio in and a knob.
 
 ### Variables
 
-A variable is a value or a text with a name, which changes on conditions you set. **Number variable** holds a number, **Text variable** a text.
+A variable is a value or a text with a name, which changes on conditions you set. **Number variable** holds a number, **Text variable** a text, **Colour variable** a colour and **Image variable** a picture.
 
 Click it and give it a name, such as "Mood". Any formula in the same scene can now read it as `mood`, without a cable: `mood * 2`. Of course you can also connect it, to as many nodes as you like. Every scene has its own variables; for one value in all scenes there are [shared values](guide.md#shared-values).
 
@@ -69,9 +69,13 @@ Without a condition it has its **normal value**. Add as many as 15 conditions, w
 - **Formula** shows the condition as one, for anything more: `(kick > 0.5 or snare > 0.5) and not mood == 2`.
 - **While it is** counts as long as the condition is true. **For some beats** counts from the moment it comes true, such as 8 beats from the drop. **From then on** replaces the normal value until another one of these comes true or the scene starts over.
 
-If several count at once, the first one from the top wins, before those with **From then on**. The value of a number variable is a formula too, and **Glide** says how many seconds it takes to get to a new one. The second output, **Condition**, is the number of the condition that counts now, or 0. For a text variable, that is also what its name says in formulas.
+If several count at once, the first one from the top wins, before those with **From then on**. The value of a number variable is a formula too, and **Glide** says how many seconds it takes to get to a new one. The second output, **Condition**, is the number of the condition that counts now, or 0. For all but number variables, that is also what its name says in formulas.
 
 To let a text change, click a **Text** or **3D text** and then **Change them on conditions**, or drag a cable from its **Words** onto the empty canvas. The effect of the Text plays with every change. All the texts are made ready before the show needs them. In 3D every different text counts as one model.
+
+For a **colour**, type one as on the web, such as `#ff2d95`, or drag **Hue**, **Colour** and **Light**. Click any node with a colour and then **Change its colour on conditions**, or connect the variable to the **Full colour** of as many nodes as you like. It takes the place of their own **Hue**, **Colour** and **Light**, which come back when you unplug it. **Glide** is how many seconds it takes from one colour to the next, and **Shift** turns it around the colour wheel, such as `beat / 32`. With a [palette](guide.md) on, its hue picks one of those five colours, as for every other node.
+
+For a **picture**, click an **Image** and then **Change it on conditions**, or connect the variable to its **Picture**. A condition without a picture shows nothing. **Fade** is how many seconds it takes to go over to the next one. A project can have 32 different pictures loaded.
 
 ### Sequencer
 
