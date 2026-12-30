@@ -19,8 +19,13 @@ priv const CLEAR_BEAT: f32 = 1.8
 /// Slices of one beat in the record of where kicks land, and how many seconds it remembers.
 priv const SLICES: u64 = 32
 priv const MEMORY: f32 = 25.0
-/// Hops between a kick and its peak in the record, from the synthetic beat tests.
-priv const THUMP_DELAY: f32 = 1.85
+/// Below this tempo, kicks between the beats mean it is twice as fast, and how alike the half beats must
+/// be to the whole ones for that.
+priv const MAYBE_HALF_BPM: f32 = 112.0
+priv const HALF_BEATS: f32 = 0.5
+/// Hops between a kick and its peak in the record: between what sharp synthetic kicks and real ones take,
+/// so both are within about 10 ms.
+priv const THUMP_DELAY: f32 = 0.35
 /// Quieter than this (about -56 dBFS) counts as silence, never as music to amplify.
 priv const SILENCE: f32 = 0.0015
 
@@ -152,7 +157,7 @@ pub struct Listener {
     /// The recent average rise, so swells do not count as beats.
     priv usual: f32
     priv rises: Vec<f32>
-    /// The same for the kick range alone, which says where the beat falls.
+    /// How much each hop sounded like a kick, which says where the beat falls.
     priv thumps: Vec<f32>
     priv lags: Vec<f32>
     priv hops: u64
@@ -291,8 +296,9 @@ priv fn hear_bars(mut l: Listener, seconds: f32) {
 /// Whether a steady tempo has been found.
 pub fn Listener.is_locked(l: Listener) -> bool { l.locked }
 
-/// Whether this hop sounds like a kick, by everything in `KICK_PARTS` and below it together.
-priv fn hear_kick(mut l: Listener, seconds: f32) -> bool {
+/// How much this hop sounds like a kick, by everything in `KICK_PARTS` and below it together. It is one
+/// above 0.
+priv fn hear_kick(mut l: Listener, seconds: f32) -> f32 {
     let sum: f32 = 0.0
     for i in 0..KICK_PARTS.len() {
         let (level, rise) = scan(l, KICK_PARTS[i].0, KICK_PARTS[i].1)
@@ -303,7 +309,7 @@ priv fn hear_kick(mut l: Listener, seconds: f32) -> bool {
     l.low_end.hear(l.recent[WINDOW - HOP..WINDOW], seconds)
     l.punch.hear(l.recent[WINDOW - HOP..WINDOW], seconds)
     for i in 0..KICK_BASS.len() { sum += l.low_end.levels[i] * KICK_BASS[i] + l.punch.levels[i] * KICK_PUNCH[i] }
-    sum > KICK_AT
+    sum - KICK_AT
 }
 
 /// The level and average rise of the bins between two frequencies, against the last spectrum.
@@ -344,6 +350,8 @@ priv fn hear_hop(mut l: Listener) {
     let (mid, mid_rise) = scan(l, 180.0, 4000.0)
     let (high, high_rise) = scan(l, 6000.0, 16000.0)
     let kicked = hear_kick(mut l, seconds)
+    // What nearly was a kick counts for the beat too.
+    let thump = std.f32.max(kicked + 2.0, 0.0)
     for k in 0..WINDOW / 2 { l.before[k] = l.re[k] }
 
     let level = std.f32.sqrt(bass * bass + mid * mid + high * high)
@@ -351,15 +359,14 @@ priv fn hear_hop(mut l: Listener) {
     l.bass.hear(bass, seconds)
     l.mid.hear(mid, seconds)
     l.high.hear(high, seconds)
-    l.kick.take(kicked, seconds, 0.16)
+    l.kick.take(kicked > 0.0, seconds, 0.16)
     l.snare.hear(mid_rise, l.mid, seconds, 0.16)
     l.hat.hear(high_rise, l.high, seconds, 0.06)
 
-    let rise = low_rise + 0.5 * mid_rise + 0.25 * high_rise
+    let rise = low_rise + 0.5 * mid_rise + 0.25 * high_rise + 0.25 * thump
     l.usual += (rise - l.usual) * std.f32.min(seconds / 0.5, 1.0)
     l.rises[l.hops % HISTORY] = std.f32.max(rise - l.usual, 0.0)
-    // Weighted by how loud the bass is, so a hi-hat's rumble does not pass for a kick.
-    l.thumps[l.hops % HISTORY] = low_rise * bass / l.bass.peak + 0.1 * mid_rise
+    l.thumps[l.hops % HISTORY] = thump
     let keep = std.f32.exp(0.0 - seconds / MEMORY)
     for i in 0..SLICES { l.landed[i] *= keep }
     if l.drift.abs() < 0.1 {
@@ -450,6 +457,17 @@ priv fn best_tempo(l: Listener, low: f32, high: f32, step: f32) -> (f32, f32) {
     (best, best_score)
 }
 
+/// How alike the last `count` hops of kicks are to those `lag` hops before them.
+priv fn kicks_match(l: Listener, lag: f32, count: u64) -> f32 {
+    let mean: f32 = 0.0
+    for i in 0..count { mean += l.thumps[i] }
+    mean /= count.to_f32()
+    let pairs = count - std.num.min<u64>(lag.to_u64() + 2, count)
+    let sum: f32 = 0.0
+    for ago in 0..pairs { sum += (thump_at(l, ago.to_f32()) - mean) * (thump_at(l, ago.to_f32() + lag) - mean) }
+    sum / std.num.max<u64>(pairs, 1).to_f32()
+}
+
 priv fn find_tempo(mut l: Listener) {
     let count = std.num.min<u64>(l.hops, HISTORY)
     let oldest = l.hops - count
@@ -472,6 +490,15 @@ priv fn find_tempo(mut l: Listener) {
     let per_minute = 60.0 * l.rate / HOP.to_f32()
     let (coarse, _) = best_tempo(l, SLOWEST_BPM, FASTEST_BPM, 0.5)
     let (best, best_score) = best_tempo(l, coarse - 0.5, coarse + 0.5, 0.05)
+    // Uptempo matches itself as well at half its tempo, but then there are kicks between the beats.
+    if best < MAYBE_HALF_BPM {
+        let lag = per_minute / best
+        let whole = kicks_match(l, lag, count)
+        if whole > 0.0 && kicks_match(l, lag / 2.0, count) > HALF_BEATS * whole {
+            best *= 2.0
+            best_score = std.f32.max(tempo_score(l, lag / 2.0), best_score * 0.9)
+        }
+    }
     // Weak evidence may start a tempo but not move one, or breakdowns would knock it off.
     if best_score < (if l.locked && l.hops >= HISTORY { 0.12 } else { 0.05 }) * l.lags[0] { return }
 

@@ -59,6 +59,13 @@ test "finds the tempo and the beat from house to drum and bass, loud or quiet" {
     }
 }
 
+test "hears uptempo at its own tempo and not at half, and slow music not at twice" {
+    for bpm in [95.0f32, 200.0, 205.0, 210.0] {
+        let (heard, _) = worst_beat_error_ms(bpm, 0.9)
+        assert (heard - bpm).abs() < 1.0
+    }
+}
+
 test "counts each kick and snare once" {
     let l = Listener.new(RATE)
     let (kicks, snares) = (0u32, 0u32)
