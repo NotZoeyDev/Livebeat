@@ -120,6 +120,7 @@ pub fn is_node_name(name: str) -> bool {
 
 priv fn check_name(name: str) fails { ToolError } {
     if !is_node_name(name) { fail ToolError { message: "\"$name\" cannot be a node's name; use small letters, digits and _, starting with a letter" } }
+    if name_trouble(name) is .Some(why) { fail ToolError { message: why.clone() } }
     let is_built_in = built_in_kinds().any { k => osc_name(k.name) == name }
     let is_ours = ["stage", "livebeat", "std", "node", "main", "scene"].any { n => n == name }
     if is_built_in || is_ours { fail ToolError { message: "\"$name\" is taken by the app itself; choose another name" } }

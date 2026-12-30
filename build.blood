@@ -119,6 +119,13 @@ priv fn is_old(library: str) -> bool {
     built > now || now - built > 60_000_000_000
 }
 
+/// Why Blood would not build a node of this name, if so: it takes the file for tests and finds nothing to draw with.
+pub fn name_trouble(name: str) -> Option<str> {
+    if name == "test" || name == "tests" || name.ends_with("_test") || name.ends_with("_tests") {
+        .Some("\"$name\" cannot be a node's name, because Blood takes files called test, or ending in _test or _tests, for tests; choose another name")
+    } else { .None }
+}
+
 /// Builds `nodes/<name>` and returns the library's path. Every build gets a new path, because
 /// the dynamic loader never rereads one it has loaded.
 pub fn build_node(compiler: str, name: str) -> str
@@ -128,6 +135,7 @@ pub fn build_node(compiler: str, name: str) -> str
     if !std.sys.Fs.exists("nodes/$name/package.blood")? {
         fail BuildError { message: "no node named $name in nodes/ (run this from the project folder)" }
     }
+    if name_trouble(name) is .Some(why) { fail BuildError { message: why.clone() } }
     let folder = "target/nodes"
     std.sys.Fs.make_dir_all(folder)?
     for entry in std.sys.Fs.list(folder)? {

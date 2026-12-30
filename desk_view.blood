@@ -160,6 +160,52 @@ priv fn violet_button(mut v: ui.View<Msg>, key: str, text: str, on: bool, move m
     v.button_box(key, text, .Hug, .Fixed { pt: 26.0 }, look, move msg)
 }
 
+/// One of several, picked from a list that opens over what is below it. `ui.kit.select` writes its arrow as a letter,
+/// which is an empty box on a Linux without the font DejaVu Sans; this one draws it.
+priv fn drop_down(mut v: ui.View<Msg>, key: str, otherwise: str, options: [str], selected: Option<u64>, open: bool, move toggle: Msg, pick: |u64| -> Msg) {
+    let t = ui.Theme.dark()
+    let edge = t.subtle.with_alpha(0.35)
+    v.col(key, ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
+        v.stack("trigger", ui.Box { h: .Fixed { pt: 34.0 } }) { mut v =>
+            let look = v.style(ui.Style {
+                pad: ui.Insets { left: 10.0, top: 8.0, right: 28.0, bottom: 8.0 }, radius: 6.0, border_w: 1.0, border: .Some(edge)
+                bg: .Some(t.bg), hover_bg: .Some(ui.Color.over_srgb(t.bg, t.text, 0.07)), color: .Some(if selected is .Some(_) { t.text } else { t.muted })
+            })
+            v.button_box("action", if selected is .Some(i) { options[i] } else { otherwise }, .Fill, .Fill, look, move toggle)
+            v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
+            v.row("ornament", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                v.decorative()
+                v.spacer("before", .Fill, .Fill)
+                v.canvas("arrow", ui.Size { w: 10.0, h: 7.0 }) { mut c, _ =>
+                    let ink = ui.canvas.StrokeStyle { width: 1.5, ink: t.muted }
+                    let (side, tip) = if open { (6.0f32, 1.5f32) } else { (1.0f32, 5.5f32) }
+                    c.line(ui.canvas.Pt.new(0.5, side), ui.canvas.Pt.new(5.0, tip), ink)
+                    c.line(ui.canvas.Pt.new(5.0, tip), ui.canvas.Pt.new(9.5, side), ink)
+                }
+                v.spacer("after", .Fixed { pt: 10.0 }, .Fill)
+            }
+        }
+        if !open || options.len() == 0 { return }
+        let floor = v.style(ui.Style {
+            pad: ui.Insets.all(4.0), radius: 6.0, border_w: 1.0, border: .Some(edge), bg: .Some(t.surface)
+            shadow_blur: 10.0, shadow_dy: 4.0, shadow_alpha: 0.22, overlay: true, blocks_input: false
+        })
+        v.col("menu", ui.Box { h: .Hug, gap: 2.0, style: floor }) { mut v =>
+            for i in 0..options.len() {
+                let on = selected is .Some(at) && at == i
+                v.row_ix(i, ui.Box { h: .Fixed { pt: 28.0 } }) { mut v =>
+                    let look = v.style(ui.Style {
+                        font: ui.Font.sized(13.0, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }), pad: ui.Insets.xy(8.0, 5.0), radius: 4.0
+                        bg: .Some(if on { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), color: .Some(t.text)
+                    })
+                    v.button_box("item", options[i], .Fill, .Fill, look, pick(i))
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                }
+            }
+        }
+    }
+}
+
 /// A level from 0 to 1.
 priv fn bar(mut v: ui.View<Msg>, key: str, level: f32, width: f32, height: f32, color: ui.Color) {
     let t = ui.Theme.dark()
@@ -407,7 +453,7 @@ priv fn draw_input(d: Desk, mut v: ui.View<Msg>) {
     let selected = d.inputs.find_index { n => n == d.settings.input }
     v.col("input", ui.Box { gap: 6.0 }) { mut v =>
         ui.kit.section_heading(mut v, "title", "Listening to", .Dark)
-        ui.kit.select(mut v, "device", d.settings.input, d.inputs, selected, d.inputs_open, .Dark, .ToggleInputs) { i => .PickInput { input: i } }
+        drop_down(mut v, "device", d.settings.input, d.inputs, selected, d.inputs_open, .ToggleInputs) { i => .PickInput { input: i } }
         if !d.input_problem.is_empty() { note(mut v, "problem", sentence(d.input_problem), red()) }
     }
 }
@@ -419,8 +465,8 @@ priv fn draw_format(d: Desk, mut v: ui.View<Msg>) {
     let (height, rate) = (HEIGHTS.find_index { h => h == d.settings.height }, RATES.find_index { r => r == d.settings.fps })
     v.col("format", ui.Box { gap: 6.0 }) { mut v =>
         ui.kit.section_heading(mut v, "title", "Output", .Dark)
-        ui.kit.select(mut v, "height", "", heights, height, d.heights_open, .Dark, .ToggleHeights) { i => .PickHeight { place: i } }
-        ui.kit.select(mut v, "rate", "", rates, rate, d.rates_open, .Dark, .ToggleRates) { i => .PickRate { place: i } }
+        drop_down(mut v, "height", "", heights, height, d.heights_open, .ToggleHeights) { i => .PickHeight { place: i } }
+        drop_down(mut v, "rate", "", rates, rate, d.rates_open, .ToggleRates) { i => .PickRate { place: i } }
         if d.too_large { note(mut v, "problem", "Not enough GPU memory for this size", red()) }
     }
 }

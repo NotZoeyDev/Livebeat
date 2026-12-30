@@ -67,6 +67,13 @@ test "a node's name can never lead out of nodes/" {
     assert is_node_name("neon_rings2")
 }
 
+test "a node cannot have a name that Blood takes for tests" {
+    provide { std.sys.MemFs } {
+        for name in ["test", "tests", "orbs_test", "orbs_tests"] { assert name_trouble(name) is .Some(_) && refused(name) && !std.sys.Fs.exists("nodes/$name")? }
+    }
+    for name in ["atest", "test_orbs", "orbs_test2", "contests"] { assert name_trouble(name) is .None }
+}
+
 priv fn refused(name: str) -> bool needs { std.sys.Fs } {
     try { let _ = write_node(name, "x", true)?; false } catch { ToolError { .. } => true, std.sys.IoError { .. } => false }
 }
