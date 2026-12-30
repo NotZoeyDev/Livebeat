@@ -125,34 +125,43 @@ test "hears kicks whose tails fill the whole beat, by the dip before each" {
 }
 
 /// Kicks for 60 beats, each a dip and a hit whose tail fills the beat, then the same bass without a gap.
-/// Returns the kicks in the first 8 beats of that wall and in the 16 after them.
-priv fn kicks_in_wall(bpm: f32) -> (u32, u32) {
+/// With `broken` every fourth kick is left out. Returns the kicks in the first 16 beats of that wall and
+/// in the 7 after them.
+priv fn kicks_in_wall(bpm: f32, broken: bool) -> (u32, u32) {
     let l = Listener.new(RATE)
     let beat = 60.0 / bpm
     let samples: Vec<f32> = Vec.with_capacity(2_400_000)
     for i in 0..(84.0 * beat * RATE).to_u64() {
         let beats = i.to_f64() / 48000.0 / beat.to_f64()
         let since = std.f64.fract(beats).to_f32() * beat
-        let wall = beats >= 60.0
+        let wall = beats >= 60.0 || (broken && beats.to_u64() % 4 == 3)
         let on = if wall { 1.0 } else { std.f32.clamp((since - 0.04) / 0.004, 0.0, 1.0) }
-        let sweep = if wall { 0.0 } else { 1.5 * (1.0 - std.f32.exp(0.0 - std.f32.max(since - 0.04, 0.0) / 0.015)) }
+        // Whole turns, so the bass runs on into a beat without a kick and does not jump there.
+        let sweep = if wall { 0.0 } else { 2.0 * (1.0 - std.f32.exp(0.0 - std.f32.max(since - 0.04, 0.0) / 0.015)) }
         let tone = std.f32.sin(stage.TAU * (std.f64.fract(i.to_f64() * 55.0 / 48000.0).to_f32() + sweep))
         samples.push(0.6 * on * std.f32.clamp(2.5 * tone, -1.0, 1.0))
     }
     let (before, early, all) = (0u32, 0u32, 0u32)
     play(mut l, samples) { m, t =>
         if t < 60.5 * beat { before = m.kicks }
-        if t < 69.0 * beat { early = m.kicks }
+        if t < 77.0 * beat { early = m.kicks }
         all = m.kicks
     }
     (early - before, all - early)
 }
 
-test "the beat fills in kicks hidden by a wall of bass in uptempo, for 8 beats and not in house" {
-    let (early, late) = kicks_in_wall(200.0)
-    assert early >= 6 && early <= 9 && late <= 1
-    let (house, after) = kicks_in_wall(128.0)
+test "the beat fills in kicks hidden by a wall of bass in fast music, for 16 beats and not in house" {
+    for bpm in [172.0f32, 200.0] {
+        let (early, late) = kicks_in_wall(bpm, false)
+        assert early >= 14 && early <= 17 && late <= 1
+    }
+    let (house, after) = kicks_in_wall(128.0, false)
     assert house <= 1 && after == 0
+}
+
+test "the beat fills nothing in at the tempo of drum and bass when beats are left out" {
+    let (early, late) = kicks_in_wall(172.0, true)
+    assert early <= 1 && late == 0
 }
 
 test "beat never runs backwards when the tempo changes" {
