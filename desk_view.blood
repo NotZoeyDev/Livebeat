@@ -1326,10 +1326,7 @@ priv fn draw_scene(d: Desk, mut v: ui.View<Msg>) {
     let i = d.graph.scene_at(d.graph.scene) ?? 0
     let s = d.graph.scenes[i]
     let last = d.graph.scenes.len() - 1
-    v.row("scene", ui.Box { align: .Center }) { mut v =>
-        let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-        v.text("name", "Scene", title)
-        v.space()
+    panel_head(mut v, "scene", "Scene") { mut v =>
         ui.kit.button(mut v, "left", "Left", ui.kit.ButtonStyle { disabled: i == 0, ..ghost }, .Dark, .ShiftScene { right: false })
         ui.kit.button(mut v, "right", "Right", ui.kit.ButtonStyle { disabled: i == last, ..ghost }, .Dark, .ShiftScene { right: true })
         ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { disabled: last == 0, ..ghost }, .Dark, .CloseScene)
@@ -1356,6 +1353,15 @@ priv fn draw_scene(d: Desk, mut v: ui.View<Msg>) {
     }
 }
 
+/// The heading of one of the panels with its buttons, as high in all of them.
+priv fn panel_head(mut v: ui.View<Msg>, key: str, name: str, buttons: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { h: .Fixed { pt: 28.0 }, align: .Center }) { mut v =>
+        v.text("name", name, v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(ui.Theme.dark().text) }))
+        v.space()
+        buttons(mut v)
+    }
+}
+
 /// What the project itself has to set, while no node is selected.
 priv const PANELS: [str; 6] = ["Scene", "Transition", "Auto", "Shared", "Snapshots", "Palette"]
 
@@ -1366,10 +1372,7 @@ priv fn draw_snapshots(d: Desk, mut v: ui.View<Msg>) {
     let inner = RIGHT - 24.0
     let s = d.graph.scenes[d.graph.scene_at(d.graph.scene) ?? 0]
     let all = d.graph.snapshots_of(s.id)
-    v.row("snapshots", ui.Box { align: .Center }) { mut v =>
-        let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-        v.text("name", "Snapshots", title)
-        v.space()
+    panel_head(mut v, "snapshots", "Snapshots") { mut v =>
         violet_button(mut v, "take", "+ Take one", false, .TakeSnapshot)
     }
     scrolled(mut v, "shots", 10.0) { mut v =>
@@ -1442,10 +1445,7 @@ priv fn draw_palette(d: Desk, mut v: ui.View<Msg>) {
     let inner = RIGHT - 24.0
     let p = d.graph.palette
     let inks = if p.inks.len() < INKS { preset(0) } else { p.inks.clone() }
-    v.row("palette", ui.Box { align: .Center }) { mut v =>
-        let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-        v.text("name", "Palette", title)
-        v.space()
+    panel_head(mut v, "palette", "Palette") { mut v =>
         violet_button(mut v, "on", if p.on { "On" } else { "Off" }, p.on, .PaletteOn)
     }
     scrolled(mut v, "colours", 10.0) { mut v =>
@@ -1519,8 +1519,7 @@ priv fn palette_row(mut v: ui.View<Msg>, key: str, name: str, inks: Vec<Ink>, on
 priv fn draw_transition(d: Desk, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let now = d.graph.transition
-    let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    v.text("transition", "Transition", title)
+    panel_head(mut v, "transition", "Transition") { _ => () }
     scrolled(mut v, "transitions", 10.0) { mut v =>
         note(mut v, "about", "Every scene of the project comes in this way", t.muted)
         v.col("styles", ui.Box { gap: 6.0 }) { mut v =>
@@ -1559,10 +1558,7 @@ priv fn draw_rules(d: Desk, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
     let scene = d.graph.scene
-    v.row("auto", ui.Box { align: .Center }) { mut v =>
-        let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-        v.text("name", "Auto scenes", title)
-        v.space()
+    panel_head(mut v, "auto", "Auto scenes") { mut v =>
         violet_button(mut v, "on", if d.graph.auto { "On" } else { "Off" }, d.graph.auto, .Auto)
     }
     scrolled(mut v, "rules", 10.0) { mut v =>
@@ -1609,10 +1605,7 @@ priv fn draw_shared(d: Desk, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
     let inner = RIGHT - 24.0
-    v.row("shared", ui.Box { align: .Center }) { mut v =>
-        let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-        v.text("name", "Shared values", title)
-        v.space()
+    panel_head(mut v, "shared", "Shared values") { mut v =>
         violet_button(mut v, "add", "+ Add", false, .AddShared)
     }
     scrolled(mut v, "values", 10.0) { mut v =>
