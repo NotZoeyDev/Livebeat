@@ -62,6 +62,8 @@ A variable is a value or a text with a name, which changes on conditions you set
 
 Click it and give it a name, such as "Mood". Any formula in the same scene can now read it as `mood`, without a cable: `mood * 2`. Of course you can also connect it, to as many nodes as you like. Every scene has its own variables; for one value in all scenes there are [shared values](guide.md#shared-values).
 
+![A colour variable that turns a shape and a text pink on the snare](images/guide/variable.png)
+
 Without a condition it has its **normal value**. Add as many as 15 conditions, with **On a drop**, **In a breakdown** or **On a kick** to start from:
 
 - **When** compares something with a number: a sound, the time in the scene, another variable, a shared value, or **X** and **Y**, which are its cables. **Every** is true at every so many beats. Click the first button to choose, and the second for **is over**, **is under** or **is**.

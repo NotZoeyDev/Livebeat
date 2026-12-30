@@ -139,10 +139,12 @@ A minimized node or group still takes cables: hold one over it, and it opens to 
 
 ## Nodes and cables
 
-There are two kinds of dots:
+The colour of a dot says what goes through it. Two kinds matter most:
 
 - **Purple dots are pictures.** They go from node to node until they reach the Output.
 - **Cyan dots are numbers.** They move the knobs: how large, which colour, how much.
+
+The others are for one thing each, such as the position of a node, a whole colour, a text or a 3D object. A cable only goes where it fits: while you drag one, those dots light up.
 
 Drawings go in on the left of a node and come out on the right. One output can feed as many nodes as you like, but an input takes one cable.
 
@@ -241,6 +243,8 @@ Turn on **Cue** under the live picture. Now a scene you click opens only for you
 ![One scene is live while another is prepared in the cue](images/guide/cue.png)
 
 ## Trying things out
+
+![The menu of a cable, with nodes to put into it](images/guide/insert.png)
 
 **Right-click a cable** to put a node into it. The menu has what goes well there: for a kick an **Envelope**, for words **Animate** or **Draw on**, for a finished picture **Trails** or **Colour**. **Insert Something Else** has everything that fits. The nodes after it move aside. You can also **drag a node from the list** onto a cable; the cable lights up when it fits. Let go anywhere else on the canvas, and it lands right there.
 
