@@ -71,7 +71,7 @@ test "counts each kick and snare once" {
     let (kicks, snares) = (0u32, 0u32)
     play(mut l, track(120.0, 20.0, 0.8, 99.0, 99.0)) { m, _t => kicks = m.kicks; snares = m.snares }
     assert kicks >= 38 && kicks <= 42
-    assert snares >= 18 && snares <= 42
+    assert snares >= 19 && snares <= 21
 }
 
 test "counts kicks whose jump comes before their bass, wherever they fall between two spectra" {

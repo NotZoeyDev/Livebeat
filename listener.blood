@@ -38,18 +38,23 @@ priv const BRIGHT_BEFORE: f32 = 11.0
 priv const BASS_GONE: f32 = 0.2
 priv const BASS_THERE: f32 = 0.35
 
-/// What tells a kick from a bass note, fitted to 92 tracks from house to frenchcore and 14 of uptempo: the
-/// parts of the spectrum in Hz, then what each one's rise and its level (powers of ten below its recent
-/// peak) count for. Above `KICK_AT` it is a kick.
-priv const KICK_PARTS: [(f32, f32); 5] = [(30.0, 100.0), (100.0, 250.0), (250.0, 1000.0), (1000.0, 4000.0), (4000.0, 16000.0)]
-priv const KICK_RISE: [f32; 5] = [1.7, 3.1, 2.3, 0.0, -2.2]
-priv const KICK_LEVEL: [f32; 5] = [-0.6, 2.0, -0.2, -0.1, 0.3]
-/// The same for the bass and the punch as [[Follower]] hears them, now and one to three hops ago. In
-/// uptempo the kicks' tails fill the beat, and only the short dip before the next one gives it away,
-/// which the long window of the spectrum blurs.
-priv const KICK_BASS: [f32; 4] = [3.5, -1.9, 0.6, -1.0]
-priv const KICK_PUNCH: [f32; 4] = [0.7, 2.0, 1.9, 0.4]
-priv const KICK_AT: f32 = 0.9
+/// The parts of the spectrum, in Hz, that kicks and snares are told by.
+priv const PARTS: [(f32, f32); 5] = [(30.0, 100.0), (100.0, 250.0), (250.0, 1000.0), (1000.0, 4000.0), (4000.0, 16000.0)]
+/// What a drum is told by: what the rise of each part and its level (powers of ten below its recent peak)
+/// count for, and the same for the bass and the punch as [[Follower]] hears them, now and one to three
+/// hops ago. In uptempo the kicks' tails fill the beat, and only the short dip before the next one gives it
+/// away, which the long window of the spectrum blurs. When all of it comes above `at`, it is that drum.
+priv struct Drum { rise: [f32; 5], level: [f32; 5], bass: [f32; 4], punch: [f32; 4], at: f32 }
+/// A kick and not a bass note, fitted to 92 tracks from house to frenchcore and 14 of uptempo.
+priv const KICK: Drum = Drum {
+    rise: [1.7, 3.1, 2.3, 0.0, -2.2], level: [-0.6, 2.0, -0.2, -0.1, 0.3]
+    bass: [3.5, -1.9, 0.6, -1.0], punch: [0.7, 2.0, 1.9, 0.4], at: 0.9
+}
+/// A snare or clap and not a hat or a kick, fitted to 116 tracks from house to drum & bass.
+priv const SNARE: Drum = Drum {
+    rise: [0.7, 0.8, -0.8, 7.1, 2.6], level: [-0.4, 0.9, 0.5, 4.1, 0.9]
+    bass: [-3.3, 0.1, -0.6, 2.5], punch: [5.1, -1.4, 3.2, -3.9], at: 2.5
+}
 
 /// Above this tempo the bass can be such a wall that some kicks cannot be told from it. The beat then
 /// fills them in, if it was found in the same place so many times in a row (about three a second), the
@@ -163,7 +168,7 @@ pub struct Listener {
     priv bass: Band
     priv mid: Band
     priv high: Band
-    /// What a kick is told by.
+    /// What kicks and snares are told by.
     priv parts: [Band; 5]
     priv low_end: Follower
     priv punch: Follower
@@ -352,20 +357,24 @@ priv fn hear_bars(mut l: Listener, seconds: f32) {
 /// Whether a steady tempo has been found.
 pub fn Listener.is_locked(l: Listener) -> bool { l.locked }
 
-/// How much this hop sounds like a kick, by everything in `KICK_PARTS` and below it together. It is one
-/// above 0.
-priv fn hear_kick(mut l: Listener, seconds: f32) -> f32 {
-    let sum: f32 = 0.0
-    for i in 0..KICK_PARTS.len() {
-        let (level, rise) = scan(l, KICK_PARTS[i].0, KICK_PARTS[i].1)
+/// How much this hop sounds like a kick and like a snare. Above 0 it is one.
+priv fn hear_drums(mut l: Listener, seconds: f32) -> (f32, f32) {
+    let (kick, snare) = (0.0 - KICK.at, 0.0 - SNARE.at)
+    for i in 0..PARTS.len() {
+        let (level, rise) = scan(l, PARTS[i].0, PARTS[i].1)
         l.parts[i].hear(level, seconds)
         let below = std.f32.log10(std.f32.max(level / l.parts[i].peak, 0.01))
-        sum += rise * KICK_RISE[i] + below * KICK_LEVEL[i]
+        kick += rise * KICK.rise[i] + below * KICK.level[i]
+        snare += rise * SNARE.rise[i] + below * SNARE.level[i]
     }
     l.low_end.hear(l.recent[WINDOW - HOP..WINDOW], seconds)
     l.punch.hear(l.recent[WINDOW - HOP..WINDOW], seconds)
-    for i in 0..KICK_BASS.len() { sum += l.low_end.levels[i] * KICK_BASS[i] + l.punch.levels[i] * KICK_PUNCH[i] }
-    sum - KICK_AT
+    for i in 0..4 {
+        let (bass, punch) = (l.low_end.levels[i], l.punch.levels[i])
+        kick += bass * KICK.bass[i] + punch * KICK.punch[i]
+        snare += bass * SNARE.bass[i] + punch * SNARE.punch[i]
+    }
+    (kick, snare)
 }
 
 /// The level and average rise of the bins between two frequencies, against the last spectrum.
@@ -405,7 +414,7 @@ priv fn hear_hop(mut l: Listener) {
     let (bass, low_rise) = scan(l, 30.0, 150.0)
     let (mid, mid_rise) = scan(l, 180.0, 4000.0)
     let (high, high_rise) = scan(l, 6000.0, 16000.0)
-    let kicked = hear_kick(mut l, seconds)
+    let (kicked, snared) = hear_drums(mut l, seconds)
     // What nearly was a kick counts for the beat too.
     let thump = std.f32.max(kicked + 2.0, 0.0)
     for k in 0..WINDOW / 2 { l.before[k] = l.re[k] }
@@ -418,7 +427,7 @@ priv fn hear_hop(mut l: Listener) {
     let kicks = l.kick.count
     l.kick.take(kicked > 0.0, seconds, 0.16)
     if l.kick.count != kicks { tally_kick(mut l) }
-    l.snare.hear(mid_rise, l.mid, seconds, 0.16)
+    l.snare.take(snared > 0.0, seconds, 0.16)
     l.hat.hear(high_rise, l.high, seconds, 0.06)
 
     let rise = low_rise + 0.5 * mid_rise + 0.25 * high_rise + 0.25 * thump
