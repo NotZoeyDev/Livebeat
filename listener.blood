@@ -71,6 +71,9 @@ priv const FILL_BPM: f32 = 178.0
 /// fast, but leaves beats out.
 priv const FILL_EVEN_BPM: f32 = 165.0
 priv const FILL_EVEN_BEATS: f64 = 16.5
+/// Above `FILL_BPM`, in music with a kick on every beat, a hit this soon after a kick on the beat, in beats,
+/// is its tail: in frenchcore that comes half a beat later and as loud.
+priv const TAIL_BEATS: f64 = 0.7
 /// What of the tally of where kicks land is left after each kick, and for how many beats it is believed.
 priv const TALLY_KEEPS: f32 = 0.95
 priv const EVEN_LASTS: f64 = 64.0
@@ -215,9 +218,10 @@ pub struct Listener {
     /// The beat at the last kick, and at the last one heard on a beat.
     priv kick_beat: f64
     priv heard_beat: f64
-    /// How many kicks landed on each beat of four lately, then how many beside the beat, and the beat at
-    /// which they last were as good as even over the four.
+    /// How many kicks landed on each beat of four lately, then how many beside the beat. Then the beat at
+    /// which they last were as good as even over the four, and the one at which hardly any were beside too.
     priv tally: [f32; 5]
+    priv every_beat: f64
     priv even_beat: f64
     priv energy: f32
     priv bass_now: f32
@@ -248,7 +252,7 @@ pub fn Listener.new(sample_rate: f32) -> Listener {
         bpm: 120.0, rival: 0.0, rival_votes: 0, locked: false
         landed: Vec.filled(SLICES, 0.0f32), trust_from: HISTORY
         bars_now: Vec.filled(BARS, 0.0f32), bars: Vec.filled(BARS, 0.0f32), bars_peak: SILENCE, wave_peak: SILENCE
-        time: 0.0, beat: 0.0, drift: 0.0, steady: 0.0, kick_beat: 0.0, heard_beat: 0.0 - FILL_BEATS, tally: [0.0f32; 5], even_beat: 0.0 - EVEN_LASTS
+        time: 0.0, beat: 0.0, drift: 0.0, steady: 0.0, kick_beat: 0.0, heard_beat: 0.0 - FILL_BEATS, tally: [0.0f32; 5], every_beat: 0.0 - EVEN_LASTS, even_beat: 0.0 - EVEN_LASTS
         energy: 0.0, bass_now: 0.0, quiet_for: 0.0, drop: 0.0, bass_slow: BASS_THERE, bright: 0.0, bright_before: 0.0, build: 0.0, built: 0.0, breakdown: 0.0, since_full: 0.0
     }
 }
@@ -316,7 +320,15 @@ priv fn tally_kick(mut l: Listener) {
         least = std.f32.min(least, l.tally[i])
     }
     let all = on + l.tally[4]
-    if all > 8.0 && on > 0.8 * all && 4.0 * least > 0.5 * on { l.even_beat = l.beat }
+    if all > 8.0 && 4.0 * least > 0.5 * on {
+        l.every_beat = l.beat
+        if on > 0.8 * all { l.even_beat = l.beat }
+    }
+}
+
+/// Whether a hit now is most likely the tail of the kick before it.
+priv fn is_tail(l: Listener) -> bool {
+    l.bpm > FILL_BPM && l.beat - l.every_beat < EVEN_LASTS && l.beat - l.heard_beat < TAIL_BEATS
 }
 
 /// Writes [[SOUND]] numbers: every pitch from 0 to 1, then a stretch of the wave from -1 to 1 that
@@ -432,7 +444,7 @@ priv fn hear_hop(mut l: Listener) {
     l.mid.hear(mid, seconds)
     l.high.hear(high, seconds)
     let kicks = l.kick.count
-    l.kick.take(kicked > 0.0, seconds, KICK_GAP)
+    l.kick.take(kicked > 0.0 && !is_tail(l), seconds, KICK_GAP)
     if l.kick.count != kicks { tally_kick(mut l) }
     l.snare.take(snared > 0.0, seconds, 0.16)
     l.hat.hear(high_rise, l.high, seconds, 0.06)
@@ -594,18 +606,38 @@ priv fn find_tempo(mut l: Listener) {
         l.rival = best
         // Early on, before there is a full history, one second is enough.
         if l.rival_votes < (if l.hops < HISTORY { 3 } else { 9 }) { return }
+        let ratio = best / l.bpm
         l.bpm = best
         l.rival_votes = 0
-        l.trust_from = l.hops + HISTORY / 2
+        if (ratio - 2.0).abs() < 0.04 || (ratio - 0.5).abs() < 0.01 {
+            keep_beat(mut l, ratio > 1.0)
+        } else {
+            l.trust_from = l.hops + HISTORY / 2
+        }
     }
     find_beat(mut l, per_minute / l.bpm, count)
+}
+
+/// Carries the beat and the record of where kicks land over to `twice` the tempo, or to half of it. Both
+/// share their beats, and finding them anew could end up on the kicks' tails.
+priv fn keep_beat(mut l: Listener, twice: bool) {
+    let old = [0.0f32; 32]
+    for i in 0..SLICES { old[i] = l.landed[i] }
+    for i in 0..SLICES {
+        l.landed[i] = if twice { 0.5 * (old[i / 2] + old[i / 2 + SLICES / 2]) } else { old[i * 2 % SLICES] + old[(i * 2 + 1) % SLICES] }
+    }
+    let place = std.f64.fract(l.beat + l.drift)
+    let away = (if twice { place * 2.0 } else { place * 0.5 }) - std.f64.fract(l.beat)
+    l.drift = away - std.f64.round(away)
 }
 
 /// Slides a comb of past beats over the history; where it catches the most rise is the beat.
 priv fn find_beat(mut l: Listener, lag: f32, count: u64) {
     let (best, best_sum) = (0.0f32, 0.0f32)
-    // How far back the running beat says the last one was, to favour staying put.
-    let expected = std.f64.fract(l.beat).to_f32() * lag
+    // Where the running beat will be once it has caught up; it starts at 0 and drifts by less than a beat.
+    let running = std.f64.fract(l.beat + l.drift + 1.0)
+    // How far back it says the last one was, to favour staying put.
+    let expected = running.to_f32() * lag
     let (total, tried) = (0.0f32, 0.0f32)
     let offset: f32 = 0.0
     while offset < lag {
@@ -630,17 +662,18 @@ priv fn find_beat(mut l: Listener, lag: f32, count: u64) {
     }
     let since_beat = best + THUMP_DELAY + l.pending.to_f32() / HOP.to_f32()
     let measured = (since_beat / lag).to_f64()
-    let raw = measured - std.f64.fract(l.beat)
+    let raw = measured - running
     let error = raw - std.f64.round(raw)
     // A wall of bass seems to have its beat anywhere, so finding it elsewhere says little until it moves.
     l.steady = if error.abs() < 0.08 { std.f32.min(l.steady + 1.0, 12.0) } else { std.f32.max(l.steady - 0.5, 0.0) }
     if error.abs() < 0.15 {
-        l.drift = error
+        l.drift += error
         return
     }
     // Until there is a full history to go by, follow the comb and start the record over.
     if l.hops < l.trust_from {
-        l.drift = error
+        let away = l.drift + error
+        l.drift = away - std.f64.round(away)
         for i in 0..SLICES { l.landed[i] = 0.0 }
         return
     }

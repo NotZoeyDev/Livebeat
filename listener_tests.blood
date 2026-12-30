@@ -147,6 +147,40 @@ test "hears kicks half a beat apart in uptempo" {
     assert kicks >= 78 && kicks <= 81
 }
 
+/// Short kicks at 200 BPM on every `nth` beat, each with a second hit of loudness `tail` half a beat later.
+priv fn pounding(beats: u64, nth: u64, tail: f32) -> Vec<f32> {
+    let n = beats * 14_400
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let half = i / 7_200
+        let since = (i % 7_200).to_f32() / RATE
+        let loud = if half % 2 == 1 { tail } else if half / 2 % nth == 0 { 1.0 } else { 0.0 }
+        let turns = 50.0 * since + 3.0 * (1.0 - std.f32.exp(0.0 - since / 0.01))
+        out.push(0.7 * loud * std.f32.exp(0.0 - since / 0.03) * std.f32.sin(stage.TAU * turns))
+    }
+    out
+}
+
+test "a kick's tail half a beat later is no second kick in uptempo" {
+    let l = Listener.new(RATE)
+    let (before, after) = (0u32, 0u32)
+    play(mut l, pounding(60, 1, 0.0)) { m, _t => before = m.kicks }
+    play(mut l, pounding(80, 1, 0.95)) { m, _t => after = m.kicks }
+    assert after - before >= 78 && after - before <= 88
+}
+
+test "the beat stays where it was when the tempo is heard at half and back" {
+    let l = Listener.new(RATE)
+    let (bpm, beat) = (0.0f32, 0.0f32)
+    play(mut l, pounding(60, 1, 0.0)) { m, _t => bpm = m.bpm }
+    assert (bpm - 200.0).abs() < 1.5
+    play(mut l, pounding(70, 2, 0.0)) { m, _t => bpm = m.bpm }
+    assert (bpm - 100.0).abs() < 1.0
+    play(mut l, pounding(80, 1, 0.95)) { m, _t => bpm = m.bpm; beat = m.beat }
+    assert (bpm - 200.0).abs() < 1.5
+    assert (beat - beat.round()).abs() < 0.2
+}
+
 /// Kicks for 60 beats, each a dip and a hit whose tail fills the beat, then the same bass without a gap.
 /// With `broken` every fourth kick is left out. Returns the kicks in the first 16 beats of that wall and
 /// in the 7 after them.
