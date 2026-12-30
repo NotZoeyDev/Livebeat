@@ -66,6 +66,15 @@ test "hears uptempo at its own tempo and not at half, and slow music not at twic
     }
 }
 
+test "finds uptempo again after a part with every other kick left out" {
+    let l = Listener.new(RATE)
+    let bpm: f32 = 0.0
+    play(mut l, track(100.0, 18.0, 0.8, 99.0, 99.0)) { m, _t => bpm = m.bpm }
+    assert (bpm - 100.0).abs() < 1.0
+    play(mut l, track(200.0, 21.0, 0.8, 99.0, 99.0)) { m, _t => bpm = m.bpm }
+    assert (bpm - 200.0).abs() < 1.5
+}
+
 test "counts each kick and snare once" {
     let l = Listener.new(RATE)
     let (kicks, snares) = (0u32, 0u32)

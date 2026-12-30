@@ -23,6 +23,10 @@ priv const MEMORY: f32 = 25.0
 /// be to the whole ones for that.
 priv const MAYBE_HALF_BPM: f32 = 112.0
 priv const HALF_BEATS: f32 = 0.5
+/// How much better another tempo must match than the running one to take over, and one at two thirds of it,
+/// which fits as well whenever there are hits on the half beats.
+priv const CLEAR_TEMPO: f32 = 1.15
+priv const CLEAR_TWO_THIRDS: f32 = 1.35
 /// Hops between a kick and its peak in the record: between what sharp synthetic kicks and real ones take,
 /// so both are within about 10 ms.
 priv const THUMP_DELAY: f32 = 0.35
@@ -538,6 +542,12 @@ priv fn kicks_match(l: Listener, lag: f32, count: u64) -> f32 {
     sum / std.num.max<u64>(pairs, 1).to_f32()
 }
 
+/// Whether there are kicks halfway between beats of `lag` hops as well.
+priv fn kicks_between(l: Listener, lag: f32, count: u64) -> bool {
+    let whole = kicks_match(l, lag, count)
+    whole > 0.0 && kicks_match(l, lag / 2.0, count) > HALF_BEATS * whole
+}
+
 priv fn find_tempo(mut l: Listener) {
     let count = std.num.min<u64>(l.hops, HISTORY)
     let oldest = l.hops - count
@@ -561,13 +571,9 @@ priv fn find_tempo(mut l: Listener) {
     let (coarse, _) = best_tempo(l, SLOWEST_BPM, FASTEST_BPM, 0.5)
     let (best, best_score) = best_tempo(l, coarse - 0.5, coarse + 0.5, 0.05)
     // Uptempo matches itself as well at half its tempo, but then there are kicks between the beats.
-    if best < MAYBE_HALF_BPM {
-        let lag = per_minute / best
-        let whole = kicks_match(l, lag, count)
-        if whole > 0.0 && kicks_match(l, lag / 2.0, count) > HALF_BEATS * whole {
-            best *= 2.0
-            best_score = std.f32.max(tempo_score(l, lag / 2.0), best_score * 0.9)
-        }
+    if best < MAYBE_HALF_BPM && kicks_between(l, per_minute / best, count) {
+        best *= 2.0
+        best_score = std.f32.max(tempo_score(l, per_minute / best), best_score * 0.9)
     }
     // Weak evidence may start a tempo but not move one, or breakdowns would knock it off.
     if best_score < (if l.locked && l.hops >= HISTORY { 0.12 } else { 0.05 }) * l.lags[0] { return }
@@ -579,8 +585,11 @@ priv fn find_tempo(mut l: Listener) {
         l.bpm += (best - l.bpm) * 0.3
         l.rival_votes = 0
     } else {
-        // A different tempo has to win clearly, and keep winning for about three seconds.
-        if best_score < 1.15 * tempo_score(l, per_minute / l.bpm) { return find_beat(mut l, per_minute / l.bpm, count) }
+        // A different tempo has to win clearly, and keep winning for about three seconds. Twice the running
+        // one never matches clearly better, so there the kicks between the beats are enough.
+        let halved = l.bpm < MAYBE_HALF_BPM && (best / l.bpm / 2.0 - 1.0).abs() < 0.02 && kicks_between(l, per_minute / l.bpm, count)
+        let clear = if (best / l.bpm * 1.5 - 1.0).abs() < 0.02 { CLEAR_TWO_THIRDS } else { CLEAR_TEMPO }
+        if !halved && best_score < clear * tempo_score(l, per_minute / l.bpm) { return find_beat(mut l, per_minute / l.bpm, count) }
         l.rival_votes = if (best / std.f32.max(l.rival, 1.0) - 1.0).abs() < 0.02 { l.rival_votes + 1 } else { 1 }
         l.rival = best
         // Early on, before there is a full history, one second is enough.
