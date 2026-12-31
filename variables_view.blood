@@ -50,7 +50,7 @@ priv fn draw_value(d: Desk, n: Node, at: u64, what: str, hint: str, saved: str, 
             }
         }
     } else { problem = case_field(d, n.id, at, what, hint, saved, mut v) }
-    if n.kind == IMAGE_VARIABLE {
+    if n.kind == IMAGE_VARIABLE || n.kind == TEXT_VARIABLE && d.graph.holds_path(n.id) {
         v.row("pick", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             ui.kit.button(mut v, "choose", "Choose...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickFile { word: if what == "otherwise" { "value" } else { "case $at" }, node: n.id })
             if saved.trim().is_empty() { note(mut v, "none", "Without one it shows nothing", t.muted) }

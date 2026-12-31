@@ -90,24 +90,24 @@ test "what cannot be heard says why, and the app's own input stands in only for 
         let wanted: Option<Hearing> = .Some(Hearing { node: ear, plays: true, level: 0.0, repeats: true })
         let t = Tuned {}
         defer Renderer.song_stop()
-        t.follow(g, wanted, .None, "no input is called this")
+        t.follow(g, wanted, .None, .None, "no input is called this")
         assert !t.plays() && t.trouble == "no audio file chosen" && !t.problem.is_empty() && t.node == ear
         g.set_word(ear, "file", "/nowhere/at all.mp3")
         for _ in 0u64..400 {
-            t.follow(g, wanted, .None, "no input is called this")
+            t.follow(g, wanted, .None, .None, "no input is called this")
             if !t.trouble.is_empty() { break }
             Host.pump(5)
         }
         assert t.plays() && t.trouble.contains("no audio file at /nowhere/at all.mp3") && t.length == 0.0
         // A scene that wants nothing changes nothing.
-        t.follow(g, .None, .None, "no input is called this")
+        t.follow(g, .None, .None, .None, "no input is called this")
         assert t.plays()
         g.set_word(ear, "from", "device")
         g.set_word(ear, "device", "nor this")
-        t.follow(g, wanted, .None, "no input is called this")
+        t.follow(g, wanted, .None, .None, "no input is called this")
         assert !t.plays() && t.trouble.contains("nor this") && t.problem.contains("no input is called this")
         g.set_word(ear, "from", "app input")
-        t.follow(g, wanted, .None, "no input is called this")
+        t.follow(g, wanted, .None, .None, "no input is called this")
         assert t.trouble.is_empty()
     }
 }
@@ -156,7 +156,7 @@ test "an Audio in shows only the settings that count, and all of its panels fit"
             assert findings.is_empty()
         }
     }
-    assert [o.name.clone() for o in d.face(0).inputs] == ["sound"] && [o.name.clone() for o in d.face(1).inputs] == ["play", "level"]
+    assert [o.name.clone() for o in d.face(0).inputs] == ["sound"] && [o.name.clone() for o in d.face(1).inputs] == [PICTURE_IN.clone(), "play", "level"]
 }
 
 test "filters stand between a source and its Audio in, and only those of the scene on screen count" {

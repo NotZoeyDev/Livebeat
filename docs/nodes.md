@@ -142,7 +142,7 @@ Without a condition it has its **normal value**. Add as many as 15 conditions, w
 
 If several count at once, the first one from the top wins, before those with **From then on**. The value of a number variable is a formula too, and **Glide** says how many seconds it takes to get to a new one. The second output, **Condition**, is the number of the condition that counts now, or 0. For all but number variables, that is also what its name says in formulas.
 
-To let a text change, click a **Text** or **3D text** and then **Change them on conditions**, or drag a cable from its **Words** onto the empty canvas. The effect of the Text plays with every change. All the texts are made ready before the show needs them. In 3D every different text counts as one model.
+A text can also be the path of a [file](#files-that-change). To let a text change, click a **Text** or **3D text** and then **Change them on conditions**, or drag a cable from its **Words** onto the empty canvas. The effect of the Text plays with every change. All the texts are made ready before the show needs them. In 3D every different text counts as one model.
 
 For a **colour**, type one as on the web, such as `#ff2d95`, or drag **Hue**, **Colour** and **Light**. Click any node with a colour and then **Change its colour on conditions**, or connect the variable to the **Full colour** of as many nodes as you like. It takes the place of their own **Hue**, **Colour** and **Light**, which come back when you unplug it. **Glide** is how many seconds it takes from one colour to the next, and **Shift** turns it around the colour wheel, such as `beat / 32`. With a [palette](guide.md) on, its hue picks one of those five colours, as for every other node.
 
@@ -211,6 +211,7 @@ PowerShell reaches all of .NET, and C functions with `Add-Type`.
 
 | Node | What it does |
 |---|---|
+| **File**, **File switch** | A file or folder in a node of its own, and a way to go from one to the next. See [Files that change](#files-that-change) |
 | **Image** | A picture from a file. See-through PNGs stay see-through |
 | **Image folder** | The pictures of a folder one after another, by beats, seconds or hits |
 | **Video** | A video to play, pause, seek and repeat, and its sound for the visuals. See [Playing videos](#playing-videos) |
@@ -221,6 +222,27 @@ PowerShell reaches all of .NET, and C functions with `Add-Type`.
 Shaders can hear the music: `iChannel0` holds the spectrum and the waveform, as on Shadertoy. Cable a drawing in, and it holds that instead. With a drawing and a [Sound](#for-one-node-only) connected, the sound is in `iChannel1`.
 
 Videos play in the formats your system knows. On a Mac that includes ProRes, on Windows it does not. On Linux, Livebeat brings its own decoders: H.264, HEVC, VP9, AV1, ProRes, DNxHD, HAP and most others. They run on the processor, so prefer 1080p over 4K there.
+
+### Files that change
+
+Everything that takes a file has a **File** input: **Image**, **Image folder**, **Video**, **Shader**, **3D model**, **3D material** for its shader, and **Audio in** and **Audio source** when they play a file. Click **Give the file its own node** to get a **File** with the same path. One File can go to as many nodes as you like, and **Merge it back** undoes it.
+
+There are three ways to change it while the show runs:
+
+- **On conditions:** click **Change it on conditions** on the File. That adds a [Text variable](#variables) to its **Path**, where every condition has a path of its own, with a **Choose...** button.
+- **One after another:** connect several Files to a **File switch**. It goes on by beats, seconds or hits, in order or shuffled, just as a Switch does with drawings. File switches can go into each other. A Switch nothing is connected to yet becomes one when you connect a File.
+- **From a script:** connect the **Text** of a [Script](#script) to the **Path**. Then the script says which file it is, such as the cover of the song that plays.
+
+What happens on a change:
+
+- All files of variables and File switches are loaded before they are needed, so an image, shader, model or video changes at once, also on a kick. The file of a script is loaded when the script names it, which takes a moment. Until then the one before stays.
+- A video starts from its beginning, or from its **Start**. So does an audio file, after a very short gap.
+- **Fade** on the File switch blends pictures, image folders and videos over. Shaders, models and sound change at once.
+- A file that is not there leaves the one before, and the node says what is wrong. An empty path shows nothing.
+
+Every file that could come counts as loaded: a project can have 32 pictures, 32 shaders, and 16 videos, folders and live pictures together. The panel of the File shows which one it is now.
+
+A path can be a whole one, or start with `~` for your own folder. Any other one starts from the folder Livebeat works in.
 
 ### Playing videos
 

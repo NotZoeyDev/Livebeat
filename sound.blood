@@ -58,8 +58,11 @@ pub fn Graph.hears_other(g: Graph, id: u64) -> bool {
     let .Some(ours) = g.at(heard) else { return false }
     // Any number of videos can be heard at once.
     if g.nodes[theirs].kind == VIDEO { return false }
-    from != id && heard != from && SOUND_WORDS.any({ w => word_of(g.nodes[theirs], w) != word_of(g.nodes[ours], w) })
+    from != id && heard != from && SOUND_WORDS.any({ w => g.sound_word(g.nodes[theirs], w) != g.sound_word(g.nodes[ours], w) })
 }
+
+/// What such a node says, with the file it gets through a cable.
+priv fn Graph.sound_word(g: Graph, n: Node, word: str) -> str { if word == "file" { g.file_of(n.id) } else { word_of(n, word) } }
 
 /// Whether a sound starts at a node of this kind.
 pub fn starts_sound(kind: str) -> bool { kind == SOURCE_NODE || kind == VIDEO }
@@ -132,7 +135,7 @@ pub fn Graph.hear_like(mut g: Graph, scene: u64, like: u64) {
     // What a Video says cannot be set.
     if g.at(to) is .Some(t) && !has_sound(g.nodes[t].kind) { return }
     let n = g.nodes[from].clone()
-    for word in SOUND_WORDS { g.set_word(to, word, word_of(n, word)) }
+    for word in SOUND_WORDS { g.set_word(to, word, g.sound_word(n, word)) }
     // Its formula may read what only its own scene has.
     for k in SOUND_KNOBS {
         let value = setting_in(n.knobs, k)
@@ -143,13 +146,7 @@ pub fn Graph.hear_like(mut g: Graph, scene: u64, like: u64) {
 /// Whether every scene with an Audio in hears what the node `like` says.
 pub fn Graph.all_hear(g: Graph, like: u64) -> bool {
     let .Some(i) = g.at(like) else { return true }
-    g.scenes.all { s => if g.sound_of(s.id) is .Some(id) && g.at(id) is .Some(j) { SOUND_WORDS.all { w => word_of(g.nodes[i], w) == word_of(g.nodes[j], w) } } else { true } }
-}
-
-/// What someone hears now, in words.
-pub fn heard_name(n: Node) -> str {
-    let parts = word_of(n, "file").replace("\\", "/").split("/")
-    if n.kind == VIDEO || sound_from(n) == FROM_FILE { parts[parts.len() - 1].clone() } else { word_of(n, "device") }
+    g.scenes.all { s => if g.sound_of(s.id) is .Some(id) && g.at(id) is .Some(j) { SOUND_WORDS.all { w => g.sound_word(g.nodes[i], w) == g.sound_word(g.nodes[j], w) } } else { true } }
 }
 
 // ── In the player ──
@@ -393,9 +390,12 @@ pub fn Tuned.again(mut t: Tuned) { t.set = false }
 /// Whether it plays an audio file.
 pub fn Tuned.plays(t: Tuned) -> bool { t.set && t.file }
 
-/// Hears what the scene on screen wants, and plays it where that says. To be called all the time; it only does something when
+/// What is heard now, in words.
+pub fn Tuned.heard_name(t: Tuned, g: Graph) -> str { if t.film { file_name_of(g.file_of(t.node)) } else if t.file { file_name_of(t.what) } else { t.what.clone() } }
+
+/// Hears what the scene on screen wants, and plays it where that says. `file_told` is the file, where a cable brings that. To be called all the time; it only does something when
 /// that changes.
-pub fn Tuned.follow(mut t: Tuned, g: Graph, wanted: Option<Hearing>, outlet: Option<Outlet>, input: str) needs { Host, Renderer } {
+pub fn Tuned.follow(mut t: Tuned, g: Graph, wanted: Option<Hearing>, file_told: Option<str>, outlet: Option<Outlet>, input: str) needs { Host, Renderer } {
     let place: Option<u64> = if wanted is .Some(h) { g.at(h.node) } else { .None }
     // Its Video is gone, and nobody said what to hear instead.
     if t.film && g.at(t.node) is .None { t.set = false }
@@ -404,7 +404,7 @@ pub fn Tuned.follow(mut t: Tuned, g: Graph, wanted: Option<Hearing>, outlet: Opt
         t.node = 0
         if place is .Some(i) {
             t.node = g.nodes[i].id
-            let own = word_of(g.nodes[i], if sound_from(g.nodes[i]) == FROM_FILE { "file" } else { "device" }).trim()
+            let own = if sound_from(g.nodes[i]) != FROM_FILE { word_of(g.nodes[i], "device").trim() } else if file_told is .Some(file) { file.trim() } else { word_of(g.nodes[i], "file").trim() }
             if g.nodes[i].kind == VIDEO { film = true; what = "" }
             else if sound_from(g.nodes[i]) != 0 {
                 if own.is_empty() { wrong = if sound_from(g.nodes[i]) == FROM_FILE { "no audio file chosen" } else { "no device chosen" } }

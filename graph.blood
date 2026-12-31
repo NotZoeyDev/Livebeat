@@ -429,10 +429,11 @@ pub fn Graph.hand_over(mut g: Graph, kinds: [Kind], id: u64, kind: str, input: s
     }
     // Those behind it go along to a 3D transform.
     if input == TRANSFORM { for c in 0..g.cables.len() { if g.cables[c].to == id && TRIOS.any({ t => t == g.cables[c].input && helper.takes(t) }) { g.cables[c].to = made } } }
-    if input == SOUND_CABLE { for word in SOUND_WORDS { if setting_in(n.words, word) is .Some(value) { g.set_word(made, word, value); g.nodes[i].words.retain { w => w.name != word } } } }
+    if input == SOUND_CABLE { for c in 0..g.cables.len() { if g.cables[c].to == id && g.cables[c].input == PICTURE_IN { g.cables[c].to = made } }; for word in SOUND_WORDS { if setting_in(n.words, word) is .Some(value) { g.set_word(made, word, value); g.nodes[i].words.retain { w => w.name != word } } } }
     // It says what the text says now.
-    if input == WORDING { let lines = lines_of(word_of(n, "words")); g.set_word(made, "value", if lines.is_empty() { "" } else { lines[0].clone() }) }
-    if input == PICTURE_IN { g.set_word(made, "value", word_of(n, "file")) }
+    if input == WORDING && n.kind == FILE_NODE { g.set_word(made, "value", word_of(n, PATH_WORD)) }
+    else if input == WORDING { let lines = lines_of(word_of(n, "words")); g.set_word(made, "value", if lines.is_empty() { "" } else { lines[0].clone() }) }
+    if input == PICTURE_IN && file_word(n.kind) is .Some(word) { g.set_word(made, if kind == FILE_NODE { PATH_WORD.clone() } else { "value" }, word_of(n, word)) }
     if input == INK_IN { let (tint, turns) = tint_now(n, body); g.set_word(made, "value", tint); if turns != "0" { g.set_knob(made, "shift", .Some(turns)) } }
     // 0 would be the one that just left.
     if input == MAIN_CAMERA { g.nodes[i].knobs.retain { k => k.name != "camera" || k.value != "0" } }
@@ -465,6 +466,14 @@ pub fn Graph.take_back(mut g: Graph, kinds: [Kind], id: u64, input: str) {
         if body.job != .AudioIn || helper.job != .Source { return }
         for name in SOUND_KNOBS { pairs.push((name.clone(), name.clone())) }
         for word in SOUND_WORDS { g.set_word(id, word, word_of(h, word)) }
+        // Its own cable for a file comes along.
+        if g.cable_into(h.id, PICTURE_IN) is .Some(c) { g.cables.retain { o => o.to != id || o.input != PICTURE_IN }; g.cables.push(Cable { from: c.from, output: c.output.clone(), to: id, input: c.input.clone() }) }
+    } else if input == PICTURE_IN {
+        if !g.can_merge_file(h.id) { return }
+        if file_word(body.name) is .Some(word) { g.set_word(id, word, word_of(h, PATH_WORD)) }
+    } else if input == WORDING {
+        if body.job != .File || !g.can_merge_path(id) { return }
+        g.set_word(id, PATH_WORD, word_of(h, "value"))
     } else { return }
     let shared = g.cables.any { c => c.from == h.id && !(c.to == id && c.input == input) }
     let coming = [c.clone() for c in g.cables if c.to == h.id]
@@ -542,6 +551,7 @@ priv fn full_range(k: KnobKind) -> str {
 
 /// Connects an output to an input, replacing the cable that was there.
 pub fn Graph.connect(mut g: Graph, kinds: [Kind], cable: Cable) fails { GraphError } {
+    if g.turns_to_files(kinds, cable.from, cable.output, cable.to) && place_of_input(cable.input) is .Some(_) && g.at(cable.to) is .Some(i) { g.nodes[i].kind = FILE_SWITCH.clone() }
     let (.Some(a), .Some(b)) = (g.at(cable.from), g.at(cable.to)) else { fail GraphError { message: "that node is gone" } }
     let (.Some(giver), .Some(taker)) = (kind_named(kinds, g.nodes[a].kind), kind_named(kinds, g.nodes[b].kind)) else {
         fail GraphError { message: "that node is not built" }
@@ -557,6 +567,8 @@ pub fn Graph.connect(mut g: Graph, kinds: [Kind], cable: Cable) fails { GraphErr
 
     g.cables.retain { c => c.to != cable.to || c.input != cable.input }
     g.free_control(b, cable.input)
+    // One that is told a file is meant to play it.
+    if cable.input == PICTURE_IN && has_sound(g.nodes[b].kind) { g.set_word(cable.to, "from", SOUNDS_FROM[FROM_FILE]) }
     if knob is .Some(i) && !g.reads_x(formula_of(g.nodes[b], taker.knobs[i])) {
         let formula = full_range(taker.knobs[i])
         g.set_knob(cable.to, cable.input, .Some(formula))

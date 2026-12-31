@@ -666,9 +666,11 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
     if d.errands.pick is .Some((node, asked)) {
         let word = asked.clone()
         d.errands.pick = .None
-        let kind = if d.graph.at(node) is .Some(i) { d.graph.nodes[i].kind.clone() } else { "" }
-        let what: Pick = if word == MOVES_WORD { .Moves } else { match kind { "audio in" | "audio source" => .Sound, "video" => .Video, "image folder" => .Folder, "shader" | "3d material" => .Shader, "3d model" => .Model, "text" | "3d text" => .Font, _ => .Image } }
-        if ask_file(what, if kind == IMAGE_VARIABLE { "Choose a picture" } else if has_sound(kind) { "Choose an audio file" } else { "Choose the $word for ${label(kind)}" }, "") is .Some(path) {
+        let holder = if d.graph.at(node) is .Some(i) { d.graph.nodes[i].kind.clone() } else { "" }
+        // What holds a path looks for what it is for.
+        let kind = if holder == FILE_NODE || holder == TEXT_VARIABLE { d.graph.file_use(node) ?? FILE_NODE.clone() } else { holder.clone() }
+        let what: Pick = if word == MOVES_WORD { .Moves } else { match kind { "audio in" | "audio source" => .Sound, "video" => .Video, "image folder" => .Folder, "shader" | "3d material" | "file" => .Shader, "3d model" => .Model, "text" | "3d text" => .Font, _ => .Image } }
+        if ask_file(what, if kind == IMAGE_VARIABLE { "Choose a picture" } else if has_sound(kind) { "Choose an audio file" } else if kind == FILE_NODE { "Choose a file" } else { "Choose the ${if holder == kind { word.clone() } else if kind == "image folder" { "folder" } else { "file" }} for ${label(kind)}" }, "") is .Some(path) {
             let before = if word == MOVES_WORD && d.graph.at(node) is .Some(i) { word_of(d.graph.nodes[i], word) } else { "" }
             // More movements go below those there are.
             // The picture of a condition.
@@ -801,7 +803,9 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
     } }
     let hearing = e.player.with { mut p => p.hearing() }
     let outlet = e.player.with { mut p => p.outlet() }
-    d.tuned.follow(d.graph, hearing, outlet, d.settings.input)
+    let file = e.player.with { mut p => p.file_heard(hearing) }
+    d.tuned.follow(d.graph, hearing, file, outlet, d.settings.input)
+    if d.selected_node() is .Some(i) && (d.graph.nodes[i].kind == FILE_NODE || d.graph.nodes[i].kind == FILE_SWITCH) { d.reading.said = e.player.with { mut p => p.file_now(wanted) } }
     if d.tuned.node == wanted && !d.tuned.film { d.reading.second = d.tuned.second; d.reading.length = d.tuned.length }
     let scripts = e.player.with { mut p => p.scripts() }
     if scripts_have_news(d.graph, scripts) { d.errands.prepare = true }

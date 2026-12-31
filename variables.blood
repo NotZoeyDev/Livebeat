@@ -342,7 +342,7 @@ priv fn show_told(mut s: Player, i: u64, now: u64, seconds: f32) {
     let .Some(j) = s.steps[i].told else { return }
     let count = s.steps[i].spoken.len()
     if now >= count { return }
-    s.steps[i].fading = s.steps[j].values[2]
+    s.steps[i].fading = fade_of(s, j)
     if s.steps[i].memory.turn.before >= count { s.steps[i].memory.turn.before = now }
     say_line(mut s.steps[i], now, count, seconds)
     let (slot, aspect) = s.steps[i].spoken[now]

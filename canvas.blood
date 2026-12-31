@@ -70,7 +70,7 @@ pub fn Desk.face(d: Desk, i: u64) -> Face {
     if kind_named(d.kinds, n.kind) is .Some(k) {
         // What goes into its 3D transform counts, not what goes into itself.
         let placed = d.graph.cable_into(n.id, TRANSFORM) is .Some(_)
-        inputs = [i.clone() for i in d.graph.inputs_of(k, n.id) if !(placed && i != DIMENSIONS && TRIOS.any({ t => t == i }) && d.graph.cable_into(n.id, i) is .None)]
+        inputs = [i.clone() for i in d.graph.inputs_of(k, n.id) if !(i == PICTURE_IN && d.graph.is_mute(n, "file") && d.graph.cable_into(n.id, i) is .None) && !(placed && i != DIMENSIONS && TRIOS.any({ t => t == i }) && d.graph.cable_into(n.id, i) is .None)]
         for q in k.knob_order() { if k.knobs[q].name != SKIP && !d.hides(n, k.knobs[q].name) && !d.in_trio(n, k, k.knobs[q].name) { inputs.push(k.knobs[q].name.clone()) } }
         if k.job != .Output { outputs = k.output_names() }
     } else {
@@ -244,7 +244,7 @@ pub fn Desk.peek_into(mut d: Desk, x: f32, y: f32) {
 
 /// The end of the cable in hand: the node it hangs on, whether that gives or takes, what the other end can be,
 /// and the dot it would go to now.
-pub struct HeldEnd { pub node: u64, pub gives: bool, pub sorts: Vec<Sort>, pub is_camera: bool, pub over: Option<(u64, str)> }
+pub struct HeldEnd { pub node: u64, pub output: str = "", pub gives: bool, pub sorts: Vec<Sort>, pub is_camera: bool, pub over: Option<(u64, str)> }
 
 pub fn Desk.held_end(d: Desk) -> Option<HeldEnd> {
     match d.grab {
@@ -254,7 +254,7 @@ pub fn Desk.held_end(d: Desk) -> Option<HeldEnd> {
             // Its other outputs count too, as the one that fits is taken when it is let go.
             let sorts: Vec<Sort> = [k.gives(output)]
             for o in k.output_names() { if k.gives(o) != .Number && !sorts.any({ s => s == k.gives(o) }) { sorts.push(k.gives(o)) } }
-            let held = HeldEnd { node: from, gives: true, sorts: move sorts, is_camera: k.job == .Eye, over: .None }
+            let held = HeldEnd { node: from, output: output.clone(), gives: true, sorts: move sorts, is_camera: k.job == .Eye, over: .None }
             if d.cable_to(d.grab, x, y) is .Some(c) && d.graph.at(c.to) is .Some(j) && d.fits_held(held, Dot { node: c.to, name: c.input.clone(), text: "", sort: d.takes_sort(j, c.input) }, true) { held.over = .Some((c.to, c.input.clone())) }
             .Some(held)
         }
@@ -270,7 +270,8 @@ pub fn Desk.held_end(d: Desk) -> Option<HeldEnd> {
 
 /// Whether the cable in hand can go to a dot.
 pub fn Desk.fits_held(d: Desk, h: HeldEnd, o: Dot, is_input: bool) -> bool {
-    if is_input != h.gives || !h.sorts.any({ s => s == o.sort }) || o.node == h.node { return false }
+    let turns = h.gives && is_input && h.sorts.any({ s => s == .Picture }) && place_of_input(o.name) is .Some(_) && d.graph.turns_to_files(d.kinds, h.node, h.output, o.node)
+    if is_input != h.gives || !turns && !h.sorts.any({ s => s == o.sort }) || o.node == h.node { return false }
     let is_eye = d.graph.at(o.node) is .Some(i) && d.graph.nodes[i].kind == "3d camera"
     if h.gives && o.name == MAIN_CAMERA && !h.is_camera || !h.gives && h.is_camera && !is_eye { return false }
     if h.gives { !d.graph.leads(o.node, h.node) } else { !d.graph.leads(h.node, o.node) }

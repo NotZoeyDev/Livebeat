@@ -1,0 +1,186 @@
+/// Files in nodes of their own. A File holds a path or takes it from a text, a File switch goes from one to the next, and
+/// everything that shows, plays or runs a file can take it from there. All that may come is loaded before it is needed, so a
+/// change is there in the next frame.
+namespace livebeat
+
+pub const FILE_NODE: str = "file"
+pub const FILE_SWITCH: str = "file switch"
+/// What a File holds itself, and what it and a File switch give.
+pub const PATH_WORD: str = "path"
+pub const FILE_OUT: str = "file"
+
+/// The setting of a node that is one file or folder, if it has one.
+pub fn file_word(kind: str) -> Option<str> {
+    match kind {
+        "image" | "video" | "shader" | "3d model" | "audio in" | "audio source" => .Some("file")
+        "image folder" => .Some("folder")
+        "3d material" => .Some("shader")
+        "file" => .Some(PATH_WORD.clone())
+        _ => .None
+    }
+}
+
+/// The input that says which file, for a node that has one: a text for a File, a file for the rest.
+pub fn file_input(kind: str) -> str { if kind == FILE_NODE { WORDING.clone() } else { PICTURE_IN.clone() } }
+
+/// The file of a node as long as no condition counts and no switch has moved on. Of a script nobody knows it.
+pub fn Graph.file_of(g: Graph, id: u64) -> str {
+    let at = id
+    // Cables never go in circles, but a project can be written by hand.
+    for _ in 0..g.nodes.len() {
+        let .Some(i) = g.at(at) else { return "" }
+        let n = g.nodes[i]
+        if n.kind == TEXT_VARIABLE || n.kind == IMAGE_VARIABLE { return word_of(n, "value") }
+        if n.kind == FILE_SWITCH {
+            let first: Option<(u64, u64)> = .None
+            for c in g.cables { if c.to == at && place_of_input(c.input) is .Some(p) && (if first is .Some(f) { p < f.0 } else { true }) { first = .Some((p, c.from)) } }
+            let .Some((_, from)) = first else { return "" }
+            at = from
+            continue
+        }
+        if g.cable_into(at, file_input(n.kind)) is .Some(c) { at = c.from; continue }
+        return if file_word(n.kind) is .Some(word) { word_of(n, word) } else { "" }
+    }
+    ""
+}
+
+/// The kind of node a File, File switch or variable gives its file to in the end. None where it is no file for anything yet.
+pub fn Graph.file_use(g: Graph, id: u64) -> Option<str> {
+    let (all, next): (Vec<u64>, u64) = ([id], 0)
+    while next < all.len() {
+        for c in g.cables {
+            if c.from != all[next] { continue }
+            let .Some(i) = g.at(c.to) else { continue }
+            let kind = g.nodes[i].kind.clone()
+            if kind == FILE_NODE && c.input == WORDING || kind == FILE_SWITCH && place_of_input(c.input) is .Some(_) { if !all.contains(c.to) { all.push(c.to) } }
+            else if c.input == PICTURE_IN { return .Some(kind) }
+        }
+        next += 1
+    }
+    .None
+}
+
+/// Whether a variable holds a path, as a File takes its text.
+pub fn Graph.holds_path(g: Graph, id: u64) -> bool { g.cables.any { c => c.from == id && c.input == WORDING && g.at(c.to) is .Some(i) && g.nodes[i].kind == FILE_NODE } }
+
+/// Whether a File can go back into the nodes it is connected to: it holds its path itself, and all of them have a place for it.
+pub fn Graph.can_merge_file(g: Graph, id: u64) -> bool {
+    if g.at(id) is .Some(i) && g.nodes[i].kind != FILE_NODE || g.cable_into(id, WORDING) is .Some(_) { return false }
+    g.cables.any({ c => c.from == id }) && g.cables.all({ c => c.from != id || c.input == PICTURE_IN })
+}
+
+/// Whether a text variable can go back into the File it says the path of: it has no conditions, and nobody reads its name.
+pub fn Graph.can_merge_path(g: Graph, file: u64) -> bool {
+    let .Some(c) = g.cable_into(file, WORDING) else { return false }
+    let .Some(i) = g.at(c.from) else { return false }
+    let n = g.nodes[i]
+    let name = word_of(n, "name")
+    n.kind == TEXT_VARIABLE && cases_of(word_of(n, "cases")).is_empty() && (name.is_empty() || !g.nodes.any({ o => o.id != n.id && o.scene == n.scene && formulas_in(o).any({ f => mentions(f, name) }) }))
+}
+
+/// Whether a cable with a file goes to a Switch nothing is connected to yet. That becomes a File switch then.
+pub fn Graph.turns_to_files(g: Graph, kinds: [Kind], from: u64, output: str, to: u64) -> bool {
+    let (.Some(a), .Some(b)) = (g.at(from), g.at(to)) else { return false }
+    g.nodes[b].kind == "switch" && g.nodes[a].scene == g.nodes[b].scene && kind_named(kinds, g.nodes[a].kind) is .Some(k) && k.gives(output) == .Picture
+        && !g.cables.any({ c => c.from == to || c.to == to && place_of_input(c.input) is .Some(_) })
+}
+
+/// Only the name of a file, without its folders.
+pub fn file_name_of(path: str) -> str {
+    let parts = path.trim().replace("\\", "/").split("/")
+    let last = parts[parts.len() - 1].clone()
+    // A folder may end in one.
+    if last.is_empty() && parts.len() > 1 { parts[parts.len() - 2].clone() } else { last }
+}
+
+// ── While it runs ──
+
+/// What a 3D model needs to know about its file.
+priv struct Dressed { clips: Vec<f32>, starts_with: f32, masks: [u64; 5] }
+
+/// The file a File or File switch gives now.
+pub fn Player.file_now(s: Player, id: u64) -> str {
+    let .Some(i) = s.step_of(id) else { return "" }
+    if !(s.steps[i].job is .File | .FileSwitch) || s.steps[i].numbers.is_empty() { return "" }
+    let at = s.steps[i].numbers[0].to_u64()
+    if at < s.steps[i].offers.len() { s.steps[i].offers[at].clone() } else { "" }
+}
+
+/// The audio file the scene hears, where that comes through a cable.
+pub fn Player.file_heard(s: Player, h: Option<Hearing>) -> Option<str> {
+    let .Some(heard) = h else { return .None }
+    let .Some(i) = s.step_of(heard.node) else { return .None }
+    let (.Some(j), .Some(now)) = (s.steps[i].told, told_now(s, i)) else { return .None }
+    if !(s.steps[i].job is .AudioIn | .Source) { return .None }
+    .Some(if now < s.steps[j].offers.len() { s.steps[j].offers[now].clone() } else { "" })
+}
+
+/// Works out which of its files a File switch gives, counted through all its inputs.
+priv fn switch_files(mut s: Player, i: u64, music: stage.Music) {
+    take_turn(mut s.steps[i], music)
+    let now = s.steps[i].memory.turn.now
+    if now >= s.steps[i].starts.len() { return }
+    let inner = if s.steps[i].drawings[now] is .Some(j) { s.steps[j].numbers[s.steps[j].numbers.len() - 1] } else { 0.0 }
+    s.steps[i].numbers[0] = s.steps[i].starts[now].to_f32() + inner
+}
+
+/// The seconds it takes to fade over to another file, as the one in front says.
+priv fn fade_of(s: Player, from: u64) -> f32 {
+    let at = from
+    loop {
+        match s.steps[at].job {
+            .ImageVariable => return s.steps[at].values[2]
+            .FileSwitch => {
+                if s.steps[at].values[1] > 0.0 { return s.steps[at].values[1] }
+                let now = s.steps[at].memory.turn.now
+                if now < s.steps[at].drawings.len() && s.steps[at].drawings[now] is .Some(j) { at = j } else { return 0.0 }
+            }
+            _ => return 0.0
+        }
+    }
+}
+
+/// Has a node go over to the file that is wanted now. One that cannot be loaded leaves the one before.
+priv fn take_file(mut s: Player, i: u64, now: u64, seconds: f32) {
+    let count = s.steps[i].spoken.len()
+    if now >= count { return }
+    if s.steps[i].told is .Some(j) { s.steps[i].fading = fade_of(s, j) }
+    let (slot, loaded) = s.steps[i].spoken[now]
+    let job = s.steps[i].job
+    s.steps[i].memory.film_since += seconds
+    if slot == NONE && loaded < 0.0 { return }
+    if job == .Model && slot != s.steps[i].slot && now < s.steps[i].dressed.len() {
+        s.steps[i].clips = s.steps[i].dressed[now].clips.clone()
+        s.steps[i].starts_with = s.steps[i].dressed[now].starts_with
+        s.steps[i].masks = s.steps[i].dressed[now].masks
+    }
+    s.steps[i].slot = slot
+    if now < s.steps[i].voices.len() { s.steps[i].voice = s.steps[i].voices[now] }
+    if !(job is .Video | .Folder) || s.steps[i].memory.film == .Some(slot) { return }
+    let before = s.steps[i].memory.film
+    s.steps[i].memory.film_before = if before is .Some(b) && s.steps[i].spoken.any({ p => p.0 == b && b != NONE }) { before } else { .None }
+    s.steps[i].memory.film = .Some(slot)
+    s.steps[i].memory.film_since = 0.0
+    if before is .None { return }
+    if job == .Video { s.steps[i].memory.reel = Reel {} } else { s.steps[i].memory.now = 0; s.steps[i].memory.next = 1; s.steps[i].memory.walked = s.steps[i].memory.number }
+}
+
+/// The video or folder from before, while the new one is not there or fades in, and how solid the new one is. It stands
+/// still, and goes back to its start once it is gone, so it is ready for the next time.
+priv fn put_former(mut s: Player, i: u64, is_ready: bool) -> f32 needs { Renderer } {
+    let .Some(old) = s.steps[i].memory.film_before else { return 1.0 }
+    // Someone changed the files meanwhile.
+    if s.steps[i].told is .None || !s.steps[i].spoken.any({ p => p.0 == old }) { s.steps[i].memory.film_before = .None; return 1.0 }
+    if !is_ready { s.steps[i].memory.film_since = 0.0 }
+    let over = s.steps[i].fading
+    let t = if !is_ready { 0.0 } else if over > 0.0 { std.f32.clamp(s.steps[i].memory.film_since / over, 0.0, 1.0) } else { 1.0 }
+    let info = [0.0f32; 4]
+    Renderer.media_info(old, mut info)
+    if t >= 1.0 {
+        s.steps[i].memory.film_before = .None
+        if s.steps[i].job == .Video { Renderer.video_want(old, (s.steps[i].values[10] * info[2]).to_f64()) }
+        return 1.0
+    }
+    if info[0] > 0.0 { let shape = picture_shape(old, s.steps[i].values.view_of()[2..7], s.steps[i].fit, info[0], info[1]).fade(std.f32.min(2.0 - 2.0 * t, 1.0)); put(mut s, shape) }
+    std.f32.min(2.0 * t, 1.0)
+}

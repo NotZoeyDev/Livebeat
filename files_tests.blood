@@ -1,0 +1,220 @@
+/// Files in nodes of their own: taking them out, changing them, and what is on screen then.
+namespace livebeat
+
+priv const FILE_TAKERS: [str; 8] = ["image", "image folder", "video", "shader", "3d model", "3d material", "audio in", "audio source"]
+
+priv fn led(mut g: Graph, kinds: [Kind], from: u64, output: str, to: u64, input: str) {
+    let done = try g.connect(kinds, Cable { from, output: output.clone(), to, input: input.clone() })
+    assert done is .Ok(_)
+}
+
+/// The slots of the pictures a node shows.
+priv fn shown_by(s: Player, id: u64) -> str {
+    let all = ""
+    for shape in s.shapes_view(s.steps[s.step_of(id) ?? 99].drawn) { if shape.color.a > 0.0 { all = "$all${shape.detail.to_u64()} " } }
+    all
+}
+
+test "the file of every node that has one goes into a File, its path into a text variable, and all of it back" {
+    let kinds = built_in_kinds()
+    for name in FILE_TAKERS {
+        let .Some(kind) = kind_named(kinds, name) else { assert false; return }
+        let word = file_word(name) ?? ""
+        assert kind.words.contains(word) && kind.takes(PICTURE_IN) && kind.wants(PICTURE_IN) == .Picture
+        let g = Graph {}
+        let id = g.add(name, 300.0, 0.0)
+        g.set_word(id, word, "a folder/one.x")
+        let before = g.clone()
+        let file = g.hand_over(kinds, id, FILE_NODE, PICTURE_IN) ?? 0
+        assert word_of(g.nodes[1], PATH_WORD) == "a folder/one.x" && g.file_of(id) == "a folder/one.x" && g.file_use(file) == .Some(name.clone()) && g.can_merge_file(file)
+        let text = g.hand_over(kinds, file, TEXT_VARIABLE, WORDING) ?? 0
+        g.mend()
+        assert word_of(g.nodes[2], "value") == "a folder/one.x" && g.holds_path(text) && g.file_use(text) == .Some(name.clone()) && !g.can_merge_file(file) && g.can_merge_path(file)
+        g.set_word(text, "value", "two.x")
+        assert g.file_of(id) == "two.x"
+        // With conditions it has more to say than one path.
+        g.set_word(text, "cases", "while: kick > 0.5 => b.x")
+        g.take_back(kinds, file, WORDING)
+        assert g.nodes.len() == 3 && !g.can_merge_path(file)
+        g.set_word(text, "cases", "")
+        g.take_back(kinds, file, WORDING)
+        assert g.nodes.len() == 2 && word_of(g.nodes[1], PATH_WORD) == "two.x"
+        g.take_back(kinds, id, PICTURE_IN)
+        assert g.nodes.len() == 1 && g.cables.is_empty() && word_of(g.nodes[0], word) == "two.x"
+        g.set_word(id, word, "a folder/one.x")
+        assert g.nodes[0].words == before.nodes[0].words
+    }
+}
+
+test "a File switch counts the files of all its inputs, and an empty Switch turns into one" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let g = Graph {}
+        let (one, two, three, some, turns, image, output) = (g.add(FILE_NODE, 0.0, 0.0), g.add(FILE_NODE, 0.0, 0.0), g.add(FILE_NODE, 0.0, 0.0), g.add(TEXT_VARIABLE, 0.0, 0.0), g.add("switch", 0.0, 0.0), g.add("image", 0.0, 0.0), g.add("output", 0.0, 0.0))
+        g.set_word(one, PATH_WORD, "a.png")
+        g.set_word(three, PATH_WORD, " c.png ")
+        g.set_word(some, "value", "b.png")
+        g.set_word(some, "cases", "while: kick > 0.5 => k.png\nwhile: snare > 0.5 => ")
+        led(mut g, kinds, some, TEXT_OUT, two, WORDING)
+        g.set_knob(turns, "every", .Some("4"))
+        g.set_knob(turns, "fade", .Some("1"))
+        led(mut g, kinds, one, FILE_OUT, turns, "1")
+        assert g.nodes[g.at(turns) ?? 99].kind == FILE_SWITCH && setting_in(g.nodes[g.at(turns) ?? 99].knobs, "every") == .Some("4")
+        led(mut g, kinds, two, FILE_OUT, turns, "2")
+        led(mut g, kinds, three, FILE_OUT, turns, "3")
+        led(mut g, kinds, turns, FILE_OUT, image, PICTURE_IN)
+        led(mut g, kinds, image, DRAWING, output, DRAWING)
+        g.mend()
+        assert g.file_of(image) == "a.png" && g.file_use(some) == .Some("image")
+        // A drawing is no file, and a Switch with drawings stays one.
+        let (other, shape) = (g.add("switch", 0.0, 0.0), g.add("shape", 0.0, 0.0))
+        led(mut g, kinds, shape, DRAWING, other, "1")
+        assert (try g.connect(kinds, Cable { from: one, output: FILE_OUT, to: other, input: "2" })) is .Err(_) && (try g.connect(kinds, Cable { from: shape, output: DRAWING, to: turns, input: "4" })) is .Err(_)
+        let (steps, _) = prepare(g, kinds)
+        for i in 0..steps.len() {
+            if steps[i].id == turns { assert steps[i].offers == ["a.png", "b.png", "k.png", "", "c.png"] && steps[i].starts[0..3] == [0u64, 1, 4] }
+            if steps[i].job == .Image { assert steps[i].spoken.len() == 5; steps[i].spoken = [(1u64, 1.0f32), (2, 1.0), (3, 1.0), (NONE, 1.0), (4, 1.0)] }
+        }
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        s.cut_to(g.scene)
+        s.adopt(move steps)
+        for (beat, kick, snare, passed, seen, name) in [(0.5f32, 0.0f32, 0.0f32, 0.1f32, "1 ", "a.png"), (4.1, 0.0, 0.0, 0.25, "1 ", "b.png"), (4.2, 0.0, 0.0, 0.25, "1 2 ", "b.png"), (5.0, 0.0, 0.0, 2.0, "2 ", "b.png"), (5.1, 1.0, 0.0, 2.0, "2 ", "k.png"), (5.2, 1.0, 0.0, 2.0, "3 ", "k.png"), (6.0, 0.0, 1.0, 2.0, "3 ", ""), (6.1, 0.0, 1.0, 2.0, "", ""), (8.1, 0.0, 0.0, 2.0, "", "c.png"), (8.2, 0.0, 0.0, 2.0, "4 ", "c.png")] {
+            work_out(mut s, stage.Music { beat, kick, snare, bpm: 120.0 }, passed)
+            assert s.file_now(turns) == name
+            assert shown_by(s, image) == seen
+        }
+        for i in 0u64..12 { strict_frame(mut s, stage.Music { beat: i.to_f32(), kick: (i % 2).to_f32() }) }
+    }
+}
+
+test "a file that cannot be loaded leaves the one before, and an empty one shows nothing" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let g = Graph {}
+        let (look, solid) = (g.add("3d material", 0.0, 0.0), g.add("shader", 0.0, 0.0))
+        for id in [look, solid] {
+            let file = g.hand_over(kinds, id, FILE_NODE, PICTURE_IN) ?? 0
+            let text = g.hand_over(kinds, file, TEXT_VARIABLE, WORDING) ?? 0
+            g.set_word(text, "value", "a.glsl")
+            g.set_word(text, "cases", "while: kick > 0.5 => broken.glsl\nwhile: snare > 0.5 => \nwhile: hat > 0.5 => d.glsl")
+        }
+        g.mend()
+        let (steps, troubles) = prepare(g, kinds)
+        // None of them is there. The empty one is no mistake.
+        assert troubles.len() == 6
+        for i in 0..steps.len() { if steps[i].id == look || steps[i].id == solid { assert steps[i].spoken.len() == 4 && steps[i].spoken[2].1 > 0.0 && steps[i].spoken[1].1 < 0.0; steps[i].spoken = [(5u64, 1.0f32), (NONE, 0.0 - 1.0), (NONE, 1.0), (6, 1.0)] } }
+        let s = Player.new()
+        s.adopt(move steps)
+        for (kick, snare, hat, slot) in [(0.0f32, 0.0f32, 0.0f32, 5u64), (0.0, 0.0, 1.0, 6), (1.0, 0.0, 0.0, 6), (0.0, 1.0, 0.0, NONE), (0.0, 0.0, 0.0, 5)] {
+            work_out(mut s, stage.Music { kick, snare, hat }, 0.1)
+            for id in [look, solid] { assert s.steps[s.step_of(id) ?? 99].slot == slot }
+        }
+        assert s.shaders() & (1u64 << 5 | 1u64 << 6) == (1u64 << 5 | 1u64 << 6)
+    }
+}
+
+test "another video starts from its beginning, and the one before stays known until it has faded" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let g = Graph {}
+        let (one, two, turns, film, output) = (g.add(FILE_NODE, 0.0, 0.0), g.add(FILE_NODE, 0.0, 0.0), g.add(FILE_SWITCH, 0.0, 0.0), g.add(VIDEO, 0.0, 0.0), g.add("output", 0.0, 0.0))
+        g.set_word(one, PATH_WORD, "a.mp4")
+        g.set_word(two, PATH_WORD, "b.mp4")
+        led(mut g, kinds, one, FILE_OUT, turns, "1")
+        led(mut g, kinds, two, FILE_OUT, turns, "2")
+        led(mut g, kinds, turns, FILE_OUT, film, PICTURE_IN)
+        led(mut g, kinds, film, DRAWING, output, DRAWING)
+        g.set_knob(turns, "every", .Some("4"))
+        let (steps, troubles) = prepare(g, kinds)
+        assert troubles.len() == 2
+        for i in 0..steps.len() { if steps[i].id == film { steps[i].spoken = [(40u64, 1.0f32), (41, 1.0)]; steps[i].voices = [2u64, 3] } }
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        s.cut_to(g.scene)
+        s.adopt(move steps)
+        assert s.files() & (3u64 << 40) == 3u64 << 40 && s.voices() == 12
+        let at = s.step_of(film) ?? 99
+        work_out(mut s, stage.Music { beat: 1.0 }, 0.1)
+        assert s.steps[at].slot == 40 && s.steps[at].voice == 2
+        s.steps[at].memory.reel.at = 7.5
+        work_out(mut s, stage.Music { beat: 3.0 }, 0.1)
+        assert s.steps[at].memory.reel.at == 7.5
+        work_out(mut s, stage.Music { beat: 4.5 }, 0.1)
+        // No picture came yet, so the one before is still wanted.
+        assert s.steps[at].slot == 41 && s.steps[at].voice == 3 && s.steps[at].memory.reel.at == 0.0 && s.steps[at].memory.film_before == .Some(40)
+        // Someone takes the files away meanwhile.
+        s.steps[at].spoken = [(41u64, 1.0f32), (41, 1.0)]
+        work_out(mut s, stage.Music { beat: 5.0 }, 0.1)
+        assert s.steps[at].memory.film_before is .None
+    }
+}
+
+test "the scene plays the audio file its cable says" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let g = Graph {}
+        let ear = g.add(AUDIO_IN, 0.0, 0.0)
+        let (one, turns) = (g.add(FILE_NODE, 0.0, 0.0), g.add(FILE_SWITCH, 0.0, 0.0))
+        let two = g.add(FILE_NODE, 0.0, 0.0)
+        g.set_word(one, PATH_WORD, "songs/a.mp3")
+        g.set_word(two, PATH_WORD, "songs/b.mp3")
+        led(mut g, kinds, one, FILE_OUT, turns, "1")
+        led(mut g, kinds, two, FILE_OUT, turns, "2")
+        g.set_knob(turns, "every", .Some("4"))
+        led(mut g, kinds, turns, FILE_OUT, ear, PICTURE_IN)
+        assert word_of(g.nodes[0], "from") == "file"
+        // Its cable goes along to a source of its own and back.
+        let source = g.hand_over(kinds, ear, SOURCE_NODE, SOUND_CABLE) ?? 0
+        assert g.cable_into(source, PICTURE_IN) is .Some(c) && c.from == turns && g.cable_into(ear, PICTURE_IN) is .None && g.file_of(source) == "songs/a.mp3"
+        let (steps, _) = prepare(g, kinds)
+        let s = Player.new()
+        s.set_cues(cues_of(g))
+        s.cut_to(g.scene)
+        s.adopt(move steps)
+        for (beat, file) in [(1.0f32, "songs/a.mp3"), (4.5, "songs/b.mp3")] {
+            work_out(mut s, stage.Music { beat }, 0.1)
+            assert s.file_heard(s.hearing()) == .Some(file.clone())
+        }
+        g.take_back(kinds, ear, SOUND_CABLE)
+        assert g.cable_into(ear, PICTURE_IN) is .Some(back) && back.from == turns && g.at(source) is .None
+        g.unplug(ear, PICTURE_IN)
+        let (plain, _) = prepare(g, kinds)
+        s.adopt(move plain)
+        assert s.file_heard(s.hearing()) is .None
+    }
+}
+
+test "files are taken out and connected by a click, and the panels fit" {
+    let g = Graph {}
+    for name in FILE_TAKERS { let _ = g.add(name, 400.0, 0.0) }
+    let d = Desk.new(Settings {}, move g, "graph.json")
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let takers = [n.id for n in d.graph.nodes]
+    // An Audio in only shows it while it plays a file.
+    assert !(d.face(6).inputs.any { o => o.name == PICTURE_IN }) && d.face(2).inputs[0].name == PICTURE_IN && d.face(2).inputs[0].text == "File"
+    for id in takers {
+        d.act(.GiveHelper { node: id, kind: FILE_NODE.clone(), input: PICTURE_IN.clone() })
+        let .Some(c) = d.graph.cable_into(id, PICTURE_IN) else { assert false; return }
+        d.act(.GiveHelper { node: c.from, kind: TEXT_VARIABLE.clone(), input: WORDING.clone() })
+        let .Some(path) = d.graph.cable_into(c.from, WORDING) else { assert false; return }
+        d.graph.set_word(path.from, "value", "a folder with a long name/and a file that has a very long name as well.mp4")
+        d.graph.set_word(path.from, "cases", "while: kick > 0.5 => b.mp4")
+        for node in [id, c.from, path.from] {
+            d.selected = [node]
+            d.reading = Reading { values: Vec.filled(40, 0.3f32), numbers: Vec.filled(20, 0.0f32), said: "a folder with a long name/and a file that has a very long name as well.mp4" }
+            scene.invalidate()
+            let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+            let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+            for f in findings { provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln("$node: ${f.detail}") } }
+            assert findings.is_empty()
+        }
+        assert d.popup_items(.Dot { node: takers[0], input: PICTURE_IN }, 1480.0, 860.0).len() > 0
+    }
+    let file = d.graph.cable_into(takers[2], PICTURE_IN) ?? Cable { from: 0, output: "", to: 0, input: "" }
+    assert d.graph.fits_after(d.kinds, file.from, FILE_OUT).contains(FILE_SWITCH) && !d.graph.fits_after(d.kinds, takers[2], DRAWING).contains(FILE_SWITCH)
+    let turns = d.graph.add("switch", 0.0, 0.0)
+    let held = HeldEnd { node: file.from, output: FILE_OUT.clone(), gives: true, sorts: [.Picture], is_camera: false, over: .None }
+    assert d.fits_held(held, Dot { node: turns, name: "1", text: "", sort: .Drawing }, true)
+}

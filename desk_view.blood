@@ -454,7 +454,7 @@ priv fn draw_input(d: Desk, mut v: ui.View<Msg>) {
     v.col("input", ui.Box { gap: 6.0 }) { mut v =>
         ui.kit.section_heading(mut v, "title", "Listening to", .Dark)
         drop_down(mut v, "device", d.settings.input, d.inputs, selected, d.inputs_open, .ToggleInputs) { i => .PickInput { input: i } }
-        if d.graph.at(d.tuned.node) is .Some(i) && says_sound(d.graph.nodes[i]) && d.tuned.trouble.is_empty() { note(mut v, "instead", "${d.graph.scene_name(d.graph.nodes[i].scene)} hears ${heard_name(d.graph.nodes[i])} instead", cyan()) }
+        if d.graph.at(d.tuned.node) is .Some(i) && says_sound(d.graph.nodes[i]) && d.tuned.trouble.is_empty() { note(mut v, "instead", "${d.graph.scene_name(d.graph.nodes[i].scene)} hears ${d.tuned.heard_name(d.graph)} instead", cyan()) }
         if !d.tuned.problem.is_empty() { note(mut v, "problem", sentence(d.tuned.problem), red()) }
     }
 }
@@ -700,12 +700,13 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             if leaves { note(mut v, "leaves", "The group's drawing leaves from here", t.muted) }
             else { ui.kit.button(mut v, "leave", "Make it the group's output", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .GiveOut { node: n.id }) }
         }
-        if kind.job == .Switch || kind.job == .Text && d.graph.cable_into(n.id, WORDING) is .None && lines_of(word_of(n, "words")).len() > 1 { ui.kit.button(mut v, "next", "Show the next one now", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Next) }
+        if kind.job is .File | .FileSwitch { draw_file_now(d, n, mut v) }
+        if kind.job is .Switch | .FileSwitch || kind.job == .Text && d.graph.cable_into(n.id, WORDING) is .None && lines_of(word_of(n, "words")).len() > 1 { ui.kit.button(mut v, "next", "Show the next one now", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Next) }
         if kind.job == .Hero {
             let there = d.graph.hero_scenes(n)
             note(mut v, "there", if there.is_empty() { "No other scene has a hero of this name yet" } else { "Flies to and from ${std.text.join(there, ", ")}" }, if there.is_empty() { t.muted } else { cyan() })
         }
-        if kind.job.is_place() && d.graph.cables.any({ c => c.from == n.id }) || d.graph.can_merge_sound(n.id) || kind.job == .Eye && word_of(n, "moves") == "around a point" && d.graph.cables.any({ c => c.from == n.id && c.input == MAIN_CAMERA }) {
+        if kind.job.is_place() && d.graph.cables.any({ c => c.from == n.id }) || d.graph.can_merge_sound(n.id) || d.graph.can_merge_file(n.id) || kind.job == .Eye && word_of(n, "moves") == "around a point" && d.graph.cables.any({ c => c.from == n.id && c.input == MAIN_CAMERA }) {
             ui.kit.button(mut v, "merge", "Merge it back", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .MergeHelper { node: n.id })
         }
         if kind.job == .Movement { draw_clips(d, n, mut v) }
@@ -945,13 +946,30 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
         if word == "font" { return draw_font(d, n, mut v) }
         if n.kind == "curve" { return draw_curve(d, n, mut v) }
         if word == "strokes" { return draw_strokes(d, n, mut v) }
-        let shown = word == "file" && n.kind == "image"
-        if shown && d.graph.cable_into(n.id, PICTURE_IN) is .Some(c) { return teller_button(d, c.from, "says which", mut v) }
-        if word == "file" || word == "folder" || word == "shader" { ui.kit.button(mut v, "choose", "Choose...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickFile { word: word.clone(), node: n.id }) }
+        // Which file it is can come from a node of its own.
+        let is_file = file_word(n.kind) == .Some(word.clone())
+        let input = file_input(n.kind)
+        if is_file && d.graph.cable_into(n.id, input) is .Some(c) {
+            let merges = if n.kind == FILE_NODE { d.graph.can_merge_path(n.id) } else { d.graph.can_merge_file(c.from) }
+            teller_button(d, c.from, "says which", mut v)
+            if merges { ui.kit.button(mut v, "back", "Merge it back", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .TakeBack { node: n.id, input: input.clone() }) }
+            return
+        }
+        if is_file || word == "folder" || word == "shader" { ui.kit.button(mut v, "choose", "Choose...", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickFile { word: word.clone(), node: n.id }) }
         let look = field_style(mut v, false)
         v.field("${n.id} $word", label(word), word_of(n, word), .{ style: look }) { move text => .Word { word: word.clone(), text: move text, node: n.id } }
-        if shown { helper_button(mut v, "tell", "Change it on conditions", n.id, IMAGE_VARIABLE, PICTURE_IN) }
+        if !is_file { return }
+        if n.kind == FILE_NODE { return helper_button(mut v, "tell", "Change it on conditions", n.id, TEXT_VARIABLE, WORDING) }
+        helper_button(mut v, "own", "Give the file its own node", n.id, FILE_NODE, PICTURE_IN)
+        if n.kind == "image" { helper_button(mut v, "tell", "Change it on conditions", n.id, IMAGE_VARIABLE, PICTURE_IN) }
     }
+}
+
+/// The file a File or File switch gives now, and where to connect it.
+priv fn draw_file_now(d: Desk, n: Node, mut v: ui.View<Msg>) {
+    let changes = n.kind == FILE_SWITCH || d.graph.cable_into(n.id, WORDING) is .Some(_)
+    if changes { note(mut v, "now", if d.reading.said.is_empty() { "No file right now" } else { "Now: ${file_name_of(d.reading.said)}" }, cyan()) }
+    if d.graph.file_use(n.id) is .None { note(mut v, "loose", "Connect it to the File of an image, video, shader, 3D model or audio, or to a File switch", ui.Theme.dark().muted) }
 }
 
 /// Says which variable does it, and leads there.
@@ -969,8 +987,8 @@ priv fn draw_inputs(d: Desk, n: Node, kind: Kind, mut v: ui.View<Msg>) {
         if d.graph.cable_into(n.id, name) is .Some(c) { used.push((name.clone(), if d.graph.at(c.from) is .Some(i) { if kind.gathers { called_in_room(d.graph.nodes[i]) } else { d.graph.nodes[i].called() } } else { "" })) }
     }
     v.col("inputs", ui.Box { gap: 4.0 }) { mut v =>
-        note(mut v, "title", if kind.job == .Layers { "Layers, from the bottom to the top" } else if kind.job == .Blend { "From the bottom to the top, each mixed with what is below" } else if kind.gathers { "Objects, cameras and lights, by their numbers" } else { "Drawings, in their order" }, t.muted)
-        if used.is_empty() { note(mut v, "none", if kind.gathers { "Connect the Object output of a 3D shape or 3D model" } else { "Connect a drawing. There is always room for one more" }, t.muted) }
+        note(mut v, "title", if kind.job == .Layers { "Layers, from the bottom to the top" } else if kind.job == .Blend { "From the bottom to the top, each mixed with what is below" } else if kind.job == .FileSwitch { "Files, in their order" } else if kind.gathers { "Objects, cameras and lights, by their numbers" } else { "Drawings, in their order" }, t.muted)
+        if used.is_empty() { note(mut v, "none", if kind.gathers { "Connect the Object output of a 3D shape or 3D model" } else if kind.job == .FileSwitch { "Connect a File. There is always room for one more" } else { "Connect a drawing. There is always room for one more" }, t.muted) }
         for i in 0..used.len() {
             v.row_ix(i, ui.Box { align: .Center }) { mut v =>
                 note(mut v, "name", "${used[i].0}  ${used[i].1}", t.text)
