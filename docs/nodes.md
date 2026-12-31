@@ -162,6 +162,22 @@ Draw a line, and its number follows it. Click to add a point and drag points aro
 
 **Low** and **High** are what the bottom and the top stand for. **Duck** with **Once** and `kick` as the trigger pumps like a sidechain.
 
+### Taking texts apart
+
+A **Text edit** makes something useful out of a text: a list of files, one column of a table, the lines of a song. Choose a text **File**, or connect the text of a Text variable, a [Script](#script) or another Text edit. It then goes through these steps, and you can leave any of them out:
+
+1. **Split at** each line, commas, semicolons or tabs, or keep the **whole text**.
+2. **Only lines with** takes the same filter as a [Folder](#folders). `!#*` leaves out lines that start with a #, as in playlists.
+3. **Columns between** cuts every line at commas, semicolons, tabs or spaces, and **Column number** says which part you want. Signs between quotation marks do not count.
+4. **Find** and **Replace with** change something in it. Between slashes it is a regular expression, and `$1` stands for what its first brackets found: `/(\w+)\.wav/` with `$1.mp3`.
+5. **Put before it** and **Put behind it** add something, such as the folder the files are in: `videos/`.
+
+It gives the pieces one after another, with the same **Order**, **Goes on by** and **At the end** as a Folder. The panel shows what comes out. Connect its **Text** to the **Path** of a File, or to the **Words** of a Text or 3D text.
+
+**Example:** a text file has a line for each part of the show, such as `Intro; intro.mp4; 8`. Split at **Each line**, **Columns between** semicolons, **Column number** 2, and `videos/` before it. Connect it to a File, and that to a Video.
+
+When another program writes into the text file, Livebeat notices within a few seconds. So a file with only the path of the present song is enough to show its cover: choose it, set **Split at** to **Whole text**, and connect the rest.
+
 ### Script
 
 Runs a small script and gives you what it returns: the song that is playing, a sensor, the weather, anything a script can find out. It also works the other way: a kick or a drop can run one that switches your lights.
@@ -212,6 +228,7 @@ PowerShell reaches all of .NET, and C functions with `Add-Type`.
 | Node | What it does |
 |---|---|
 | **File**, **File switch** | A file or folder in a node of its own, and a way to go from one to the next. See [Files that change](#files-that-change) |
+| **Folder** | Gives the files of a folder one after another. See [Folders](#folders) |
 | **Image** | A picture from a file. See-through PNGs stay see-through |
 | **Image folder** | The pictures of a folder one after another, by beats, seconds or hits |
 | **Video** | A video to play, pause, seek and repeat, and its sound for the visuals. See [Playing videos](#playing-videos) |
@@ -227,10 +244,11 @@ Videos play in the formats your system knows. On a Mac that includes ProRes, on 
 
 Everything that takes a file has a **File** input: **Image**, **Image folder**, **Video**, **Shader**, **3D model**, **3D material** for its shader, and **Audio in** and **Audio source** when they play a file. Click **Give the file its own node** to get a **File** with the same path. One File can go to as many nodes as you like, and **Merge it back** undoes it.
 
-There are three ways to change it while the show runs:
+There are four ways to change it while the show runs:
 
 - **On conditions:** click **Change it on conditions** on the File. That adds a [Text variable](#variables) to its **Path**, where every condition has a path of its own, with a **Choose...** button.
 - **One after another:** connect several Files to a **File switch**. It goes on by beats, seconds or hits, in order or shuffled, just as a Switch does with drawings. File switches can go into each other. A Switch nothing is connected to yet becomes one when you connect a File.
+- **A whole folder:** connect a [Folder](#folders) instead of a File.
 - **From a script:** connect the **Text** of a [Script](#script) to the **Path**. Then the script says which file it is, such as the cover of the song that plays.
 
 What happens on a change:
@@ -243,6 +261,35 @@ What happens on a change:
 Every file that could come counts as loaded: a project can have 32 pictures, 32 shaders, and 16 videos, folders and live pictures together. The panel of the File shows which one it is now.
 
 A path can be a whole one, or start with `~` for your own folder. Any other one starts from the folder Livebeat works in.
+
+### Folders
+
+A **Folder** gives the files of a folder one after another. Choose the folder, and connect its **File** to an Image, Video, Shader, 3D model, Audio in or anything else that takes a file.
+
+| Setting | What it does |
+|---|---|
+| **Which files** | **What fits** takes the kind of file that suits what it is connected to: videos for a Video, pictures for an Image. Or say it yourself |
+| **Only names with** | Your own filter, see below. Empty takes all |
+| **Order** | **In order** goes by name, with 2 before 10. **Shuffled** plays every file once before any comes again. **By number** gives the one the **Number** knob says, from 1 |
+| **Goes on by** | Beats, seconds, kicks, snares, drops or triggers, and how many. **When it ends** waits until a video or audio file has played |
+| **At the end** | **Start over** loops. **Stay there** stops at the last file, and begins again when its scene comes |
+| **Fade** | Seconds to blend over, for pictures, image folders and videos |
+
+**Next** goes on by hand. **Number** can take a cable, a MIDI knob or a formula, such as `1 + scene_beats / 8`. Past the last one it starts over from the first, or stays there. The outputs **Number** and **Files** say which one it is now and how many there are.
+
+**Your own filter** goes by the name of the file, and capitals do not matter:
+
+| Filter | What it takes |
+|---|---|
+| `night` | Every name with "night" in it |
+| `loop*` | Names that start with "loop". `*` stands for anything and `?` for one letter |
+| `*.mp4, *.mov` | One or the other |
+| `*.mp4, !*old*` | MP4 files without "old" in the name |
+| `/^clip_\d+/` | A regular expression, between slashes |
+
+- Up to 8 files are all loaded ahead, so any of them is there at once. From a larger folder only the present and the next one are, which leaves room for folders of any size up to 1000 files. A jump to another one takes a moment, and the one before stays until then.
+- New files in the folder show up within a few seconds. Folders inside the folder are left out.
+- The folder can change too: click **Give the file its own node** and let a [Text variable](#variables) say which one it is.
 
 ### Playing videos
 

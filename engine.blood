@@ -105,12 +105,34 @@ pub fn render_loop(e: Engine) needs { Renderer } {
     }
 }
 
+/// Lets go of every file nothing uses any more.
+priv fn keep_used(e: Engine) needs { Renderer } {
+    let (files, shaders, bodies, voices) = e.player.with { mut p => (p.files(), p.shaders(), p.bodies(), p.voices()) }
+    Renderer.image_keep(files)
+    Renderer.media_keep(files)
+    Renderer.voice_keep(voices)
+    Renderer.shader_keep(shaders)
+    Renderer.model_keep(bodies)
+}
+
+/// Loads the files of long lists that come next, on the window's thread and while the show goes on. To be called all the time.
+pub fn load_ahead(e: Engine) needs { Renderer, std.sys.Fs } {
+    let wanted = e.player.with { mut p => p.files_to_load() }
+    if wanted.is_empty() { return }
+    // First, as there is only so much room.
+    keep_used(e)
+    for (id, at, file, loader) in wanted {
+        let made = loader.load(file)
+        e.player.with { mut p => p.take_loaded(id, at, file, made) }
+    }
+}
+
 /// Puts the prepared steps of `g` on screen and lets go of the files only the old ones used. `fresh` forgets
 /// what the old ones remember, for another project.
 pub fn swap_in(e: Engine, g: Graph, move steps: Vec<Step>, fresh: bool) needs { Renderer } {
     let (cues, commons, movers) = (cues_of(g), commons_of(g), movers_of(g))
     let (pads, morphs, inks) = (pads_of(g), morphs_of(g), g.palette.ready())
-    let (files, shaders, bodies, scripts, voices) = e.player.with { mut p =>
+    let scripts = e.player.with { mut p =>
         p.set_cues(move cues)
         p.set_transition(g.transition)
         p.set_shared(move commons)
@@ -121,13 +143,9 @@ pub fn swap_in(e: Engine, g: Graph, move steps: Vec<Step>, fresh: bool) needs { 
             p.cut_to(g.scene)
         }
         p.adopt(move steps)
-        (p.files(), p.shaders(), p.bodies(), p.scripts(), p.voices())
+        p.scripts()
     }
-    Renderer.image_keep(files)
-    Renderer.media_keep(files)
-    Renderer.voice_keep(voices)
-    Renderer.shader_keep(shaders)
-    Renderer.model_keep(bodies)
+    keep_used(e)
     let places: u64 = 0
     for (_, place) in scripts { places |= 1u64 << place }
     Renderer.script_keep(places)

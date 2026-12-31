@@ -1,0 +1,248 @@
+/// Folders and texts whose entries take turns.
+namespace livebeat
+
+priv fn put_files(folder: str, names: [str]) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(folder) ?? ()
+    for name in names { std.sys.write_text("$folder/$name", name) ?? () }
+}
+
+/// A Folder that gives its files to a node, and the ids of both.
+priv fn folder_for(kinds: [Kind], path: str, taker: str) -> (Graph, u64, u64) {
+    let g = Graph {}
+    let (list, node, output) = (g.add(FOLDER_NODE, 0.0, 0.0), g.add(taker, 0.0, 0.0), g.add("output", 0.0, 0.0))
+    g.set_word(list, PATH_WORD, path)
+    led(mut g, kinds, list, FILE_OUT, node, PICTURE_IN)
+    if kind_named(kinds, taker) is .Some(k) && k.draws() { led(mut g, kinds, node, DRAWING, output, DRAWING) }
+    (move g, list, node)
+}
+
+priv fn showing(g: Graph, kinds: [Kind]) -> Player needs { Renderer, std.sys.Fs } {
+    let (steps, _) = prepare(g, kinds)
+    let s = Player.new()
+    s.set_cues(cues_of(g))
+    s.cut_to(g.scene)
+    s.adopt(move steps)
+    s
+}
+
+/// The names a list gives at these beats.
+priv fn names_at(mut s: Player, list: u64, beats: [f32]) -> str needs { Renderer } {
+    let all: Vec<str> = []
+    for beat in beats { work_out(mut s, stage.Music { beat, bpm: 120.0 }, 0.1); all.push(file_name_of(s.file_now(list))) }
+    std.text.join(all, " ")
+}
+
+test "a Folder has the files that fit, as people sort them, and only those its filter lets through" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        put_files("f", ["clip 10.mp4", "clip 2.MP4", "a.png", "old clip.mov", ".hidden.mp4", "notes.txt", "song.wav", "noend"])
+        put_files("f/inside.mp4", [])
+        for (taker, files, filter, wanted) in [
+            ("video", "what fits", "", "clip 2.MP4|clip 10.mp4|old clip.mov"), ("image", "what fits", "", "a.png"), ("audio source", "what fits", "", "song.wav"), ("text edit", "what fits", "", "notes.txt")
+            ("video", "images", "", "a.png"), ("video", "all files", "", "a.png|clip 2.MP4|clip 10.mp4|noend|notes.txt|old clip.mov|song.wav"), ("video", "videos", "clip*", "clip 2.MP4|clip 10.mp4"), ("video", "what fits", "!old", "clip 2.MP4|clip 10.mp4"), ("video", "what fits", "/\\d\\d/", "clip 10.mp4")
+        ] {
+            let (g, list, _) = folder_for(kinds, "f", taker)
+            g.set_word(list, "files", files)
+            g.set_word(list, "filter", filter)
+            let s = showing(g, kinds)
+            assert std.text.join([file_name_of(a) for a in s.entries_of(list, 100)], "|") == wanted
+        }
+        let (g, list, _) = folder_for(kinds, "nowhere", "video")
+        let (_, troubles) = prepare(g, kinds)
+        assert troubles.any({ t => t.node == list && t.message.contains("nowhere") })
+        g.set_word(list, "filter", "/(/")
+        assert !pattern_problem(g.nodes[0], "filter").is_empty()
+    }
+}
+
+test "a Folder goes in order, shuffled or by number, over and over or once" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        put_files("f", ["1.png", "2.png", "3.png"])
+        let (g, list, _) = folder_for(kinds, "f", "image")
+        g.set_knob(list, "every", .Some("4"))
+        let s = showing(g, kinds)
+        assert names_at(mut s, list, [0.0, 3.9, 4.0, 8.0, 12.0, 16.0]) == "1.png 1.png 2.png 3.png 1.png 2.png"
+        assert s.steps[s.step_of(list) ?? 9].numbers[0..2] == [2.0f32, 3.0]
+        s.ask_next(list)
+        assert names_at(mut s, list, [16.1, 16.2]) == "3.png 3.png"
+        g.set_word(list, "end", "stay there")
+        let once = showing(g, kinds)
+        assert names_at(mut once, list, [0.0, 4.0, 8.0, 12.0, 16.0]) == "1.png 2.png 3.png 3.png 3.png"
+        g.set_word(list, "order", "by number")
+        g.set_knob(list, "number", .Some("beat"))
+        let led_by = showing(g, kinds)
+        assert names_at(mut led_by, list, [-4.0, 1.0, 2.9, 3.0, 40.0]) == "1.png 1.png 2.png 3.png 3.png"
+        g.set_word(list, "end", "start over")
+        let round = showing(g, kinds)
+        assert names_at(mut round, list, [0.0, 1.0, 3.0, 4.0, 8.0]) == "3.png 1.png 3.png 1.png 2.png"
+        // Every one of a shuffled round once, in another order each time.
+        for count in [3u64, 4, 12, 30] {
+            let orders: Vec<str> = []
+            for turn in 0u32..6 {
+                let all = [place_in_round(k, count, turn, true) for k in 0..count]
+                orders.push(std.text.join(["$a" for a in all], " "))
+                all.sort()
+                assert all == [k for k in 0..count]
+            }
+            assert !orders.all({ o => o == orders[0] })
+        }
+        for i in 0u64..12 { strict_frame(mut round, stage.Music { beat: i.to_f32() }) }
+    }
+}
+
+test "a file that comes into the folder is noticed, and the present one stays" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        put_files("f", ["b.png", "c.png"])
+        let (g, list, _) = folder_for(kinds, "f", "image")
+        g.set_knob(list, "every", .Some("4"))
+        let s = showing(g, kinds)
+        assert names_at(mut s, list, [0.0, 4.0]) == "b.png c.png" && !origins_have_news(s.origins())
+        put_files("f", ["a.png"])
+        assert origins_have_news(s.origins())
+        let (steps, _) = prepare(g, kinds)
+        s.adopt(move steps)
+        assert names_at(mut s, list, [5.0, 8.0]) == "c.png a.png" && !origins_have_news(s.origins())
+        // An empty folder gives nothing and breaks nothing.
+        g.set_word(list, "filter", "none like this")
+        let empty = showing(g, kinds)
+        assert names_at(mut empty, list, [0.0, 4.0]) == " " && empty.files_to_load().is_empty()
+    }
+}
+
+test "of a large folder only the present file and the next are loaded, and the ones behind go" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        put_files("f", ["$n.mp4" for n in 1u64..21])
+        let (g, list, film) = folder_for(kinds, "f", "video")
+        g.set_knob(list, "every", .Some("4"))
+        let s = showing(g, kinds)
+        let at = s.step_of(film) ?? 99
+        assert s.steps[at].spoken.len() == 20 && s.steps[at].spoken.all({ p => p.1 == WAITING })
+        for (beat, asked, slot) in [(0.0f32, "f/1.mp4 f/2.mp4", 40u64), (4.0, "f/3.mp4", 41), (8.0, "f/4.mp4", 42), (12.0, "f/5.mp4", 43)] {
+            work_out(mut s, stage.Music { beat, bpm: 120.0 }, 0.1)
+            let need = s.files_to_load()
+            assert std.text.join([n.2.clone() for n in need], " ") == asked
+            // As the window's thread does; the third cannot be loaded.
+            for (id, n, file, _) in need { s.take_loaded(id, n, file, if n == 2 { Loaded { measure: BROKEN, problem: "it is broken" } } else { Loaded { slot: 40 + n } }) }
+            work_out(mut s, stage.Music { beat, bpm: 120.0 }, 0.1)
+            assert s.steps[at].slot == (if slot == 42 { 41 } else { slot })
+            assert s.file_troubles().len() == (if slot == 42 { 1 } else { 0 })
+            assert s.steps[at].spoken.filter({ p => p.0 != NONE }).len() <= 4
+        }
+        let _ = s.files_to_load()
+        // The first ones are gone, and what is there stays when someone changes something else.
+        assert s.files() & (1u64 << 40) == 0 && s.files() & (1u64 << 43) != 0
+        g.set_knob(film, "width", .Some("100"))
+        let (steps, _) = prepare(g, kinds)
+        s.adopt(move steps)
+        assert s.steps[at].spoken[3].0 == 43
+        work_out(mut s, stage.Music { beat: 12.5, bpm: 120.0 }, 0.1)
+        assert s.steps[at].slot == 43 && s.files_to_load().is_empty()
+        // One that comes too late is not taken for another.
+        s.take_loaded(film, 7, "f/1.mp4", Loaded { slot: 45 })
+        assert s.steps[at].spoken[7].1 == WAITING
+    }
+}
+
+test "a Folder that waits for the end goes on when a video or a song is over, and passes by what is broken" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        put_files("f", ["1.mp4", "2.mp4", "3.mp4"])
+        let (g, list, film) = folder_for(kinds, "f", "video")
+        g.set_word(list, "count", WHEN_ENDED)
+        let s = showing(g, kinds)
+        let at = s.step_of(film) ?? 99
+        s.steps[at].spoken = [(40u64, 1.0f32), (NONE, BROKEN), (42, 1.0)]
+        let music = stage.Music { beat: 1000.0, bpm: 120.0 }
+        work_out(mut s, music, 0.02)
+        s.steps[at].film = 10.0
+        s.steps[at].memory.reel.at = 5.0
+        mind_end(mut s, at, music, 0.02)
+        assert names_at(mut s, list, [2000.0]) == "1.mp4"
+        s.steps[at].film = 10.0
+        s.steps[at].memory.reel.at = 9.99
+        mind_end(mut s, at, music, 0.02)
+        assert names_at(mut s, list, [2000.0]) == "2.mp4"
+        mind_end(mut s, at, music, 0.02)
+        assert names_at(mut s, list, [2000.0]) == "3.mp4" && s.steps[at].slot == 42 && s.steps[at].memory.reel.at == 0.0
+        let (h, songs, source) = folder_for(kinds, "f", "audio source")
+        h.set_word(songs, "count", WHEN_ENDED)
+        h.set_word(songs, "files", "all files")
+        let ear = h.add(AUDIO_IN, 0.0, 0.0)
+        led(mut h, kinds, source, SOUND_CABLE, ear, SOUND_CABLE)
+        let p = showing(h, kinds)
+        work_out(mut p, music, 0.02)
+        assert p.hearing() is .Some(one) && !one.repeats && p.file_heard(p.hearing()) == .Some("f/1.mp4")
+        p.file_over(source)
+        work_out(mut p, music, 0.02)
+        assert p.file_heard(p.hearing()) == .Some("f/2.mp4")
+        // Alone in its folder it repeats by itself.
+        h.set_word(songs, "filter", "1*")
+        let single = showing(h, kinds)
+        work_out(mut single, music, 0.02)
+        assert single.hearing() is .Some(two) && two.repeats
+    }
+}
+
+test "a Text edit gives the paths in a text file to a File, and the folder of a Folder comes from a text" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        std.sys.write_text("show.csv", "# part, file\nintro, a.png\ndrop, b.png\n")?
+        let g = Graph {}
+        let (edit, file, image) = (g.add(TEXT_EDIT, 0.0, 0.0), g.add(FILE_NODE, 0.0, 0.0), g.add("image", 0.0, 0.0))
+        for (word, text) in [("file", "show.csv"), ("keep", "!#*"), ("columns", "commas"), ("column", "2"), ("before", "pics/")] { g.set_word(edit, word, text) }
+        g.set_knob(edit, "every", .Some("4"))
+        led(mut g, kinds, edit, TEXT_OUT, file, WORDING)
+        led(mut g, kinds, file, FILE_OUT, image, PICTURE_IN)
+        let s = showing(g, kinds)
+        assert names_at(mut s, edit, [0.0, 4.0, 8.0]) == "a.png b.png a.png" && s.file_now(file) == "pics/a.png" && s.steps[s.step_of(image) ?? 9].wants == ["pics/a.png", "pics/b.png"]
+        std.sys.write_text("show.csv", "x, c.png")?
+        assert origins_have_news(s.origins())
+        // A text through a cable comes before a file of its own.
+        let words = g.add(TEXT_VARIABLE, 0.0, 0.0)
+        g.set_word(words, "value", "one, d.png")
+        led(mut g, kinds, words, TEXT_OUT, edit, WORDING)
+        g.mend()
+        let told = showing(g, kinds)
+        assert names_at(mut told, edit, [0.0]) == "d.png"
+        put_files("day", ["1.png", "2.png"])
+        put_files("night", ["3.png", "4.png", "5.png"])
+        let (h, list, _) = folder_for(kinds, "", "image")
+        let place = h.hand_over(kinds, list, FILE_NODE, PICTURE_IN) ?? 0
+        let when = h.hand_over(kinds, place, TEXT_VARIABLE, WORDING) ?? 0
+        assert h.file_use(when) == .Some(FOLDER_NODE.clone())
+        h.set_word(when, "value", "day")
+        h.set_word(when, "cases", "while: beat > 9 => night/")
+        h.set_knob(list, "every", .Some("4"))
+        h.mend()
+        let both = showing(h, kinds)
+        assert names_at(mut both, list, [0.0, 4.0, 9.5, 12.0, 16.0]) == "1.png 2.png 3.png 4.png 5.png" && both.file_now(list) == "night/5.png"
+    }
+}
+
+test "a folder is offered where a file goes in, and the panels of both lists fit" {
+    let g = Graph {}
+    let (film, words) = (g.add(VIDEO, 500.0, 0.0), g.add("text", 500.0, 400.0))
+    let d = Desk.new(Settings {}, move g, "graph.json")
+    assert d.popup_items(.Dot { node: film, input: PICTURE_IN }, 1480.0, 860.0).any({ p => p.name == "Add a Folder" }) && d.popup_items(.Dot { node: words, input: WORDING }, 1480.0, 860.0).any({ p => p.name == "Add a Text edit" })
+    d.act(.AddBefore { node: film, kind: FOLDER_NODE.clone(), input: PICTURE_IN.clone(), place: .None })
+    d.act(.AddBefore { node: words, kind: TEXT_EDIT.clone(), input: WORDING.clone(), place: .None })
+    let (list, edit) = (d.graph.cable_into(film, PICTURE_IN) ?? Cable { from: 0, output: "", to: 0, input: "" }, d.graph.cable_into(words, WORDING) ?? Cable { from: 0, output: "", to: 0, input: "" })
+    assert d.graph.nodes[d.graph.at(list.from) ?? 9].kind == FOLDER_NODE && d.graph.nodes[d.graph.at(edit.from) ?? 9].kind == TEXT_EDIT
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    for (id, word, text) in [(list.from, "count", "beats"), (list.from, "count", WHEN_ENDED), (list.from, "filter", "/(/"), (list.from, "order", "by number"), (edit.from, "find", "/a+(b)/"), (edit.from, "keep", "/[/"), (edit.from, "columns", "commas"), (edit.from, "order", "by number")] {
+        d.graph.set_word(id, word, text)
+        for some in [true, false] {
+            d.selected = [id]
+            d.reading = Reading { values: Vec.filled(8, 0.3f32), numbers: if some { [3.0f32, 200.0, 2.0] } else { [0.0f32, 0.0, 0.0] }, said: "a folder with a long name/and a file that has a very long name as well.mp4", entries: ["a folder/and a file number $n that has a very long name as well.mp4" for n in 0u64..6] }
+            scene.invalidate()
+            let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+            let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+            for f in findings { provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln("$id $word: ${f.detail}") } }
+            assert findings.is_empty()
+        }
+    }
+}

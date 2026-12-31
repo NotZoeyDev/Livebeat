@@ -670,6 +670,8 @@ uint64_t viz_song_about(float *out, size_t count, uint8_t *problem, size_t cap) 
     if (state == READY) {
         out[0] = (float)fmin(atomic_load(&t->place), t->shape.seconds);
         out[1] = (float)t->shape.seconds;
+        // How long a file says it is can be a little off.
+        if (count > 2) out[2] = atomic_load(&t->ended) && !atomic_load(&loops) && atomic_load(&t->taken) >= atomic_load(&t->put);
     }
     if (state != BROKEN) return 0;
     const size_t len = strlen(t->problem);

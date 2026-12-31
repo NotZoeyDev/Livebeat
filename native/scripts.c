@@ -713,3 +713,18 @@ uint64_t viz_script_text(uint64_t place, uint32_t which, uint8_t *out, size_t ca
     lock_leave(&lock);
     return len;
 }
+
+uint64_t viz_home(uint8_t *out, size_t cap) {
+#ifdef _WIN32
+    wchar_t wide[1024];
+    const DWORD got = GetEnvironmentVariableW(L"USERPROFILE", wide, 1024);
+    const int len = got > 0 && got < 1024 ? WideCharToMultiByte(CP_UTF8, 0, wide, (int)got, (char *)out, (int)cap, NULL, NULL) : 0;
+    return len > 0 ? (uint64_t)len : 0;
+#else
+    const char *home = getenv("HOME");
+    const size_t len = home ? strlen(home) : 0;
+    if (len > cap) return 0;
+    memcpy(out, home ? home : "", len);
+    return len;
+#endif
+}

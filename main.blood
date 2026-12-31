@@ -2,6 +2,8 @@ namespace livebeat
 
 priv const VERSION: str = "0.5.0"
 priv const REPORT_NS: u64 = 5_000_000_000
+/// How often folders and texts are looked at for something new.
+pub const LOOK_NS: u64 = 2_000_000_000
 
 /// Live music visuals into Syphon, Spout or PipeWire. Opens the window; with --headless it runs
 /// the project in the terminal instead. `livebeat mcp` lets agents work on the open show, and
@@ -29,7 +31,7 @@ priv fn supervise(e: Engine, mut graph: Graph, kinds: [Kind], mut tuned: Tuned, 
     let start = std.perf.now_ns()
     let samples: Vec<f32> = Vec.filled(4096, 0.0f32)
     let load = [0.0f32; 3]
-    let tended = start
+    let (tended, looked) = (start, start)
     let failures: Vec<Trouble> = []
     let (unheard, unplayed) = ("", "")
     loop (reported: u64 = start, rendered: u64 = 0) {
@@ -41,6 +43,8 @@ priv fn supervise(e: Engine, mut graph: Graph, kinds: [Kind], mut tuned: Tuned, 
         let outlet = e.player.with { mut p => p.outlet() }
         let file = e.player.with { mut p => p.file_heard(hearing) }
         tuned.follow(graph, hearing, file, outlet, input)
+        if tuned.is_over() { let node = tuned.node; e.player.with { mut p => p.file_over(node) } }
+        load_ahead(e)
         if tuned.trouble != unheard {
             unheard = tuned.trouble.clone()
             if !unheard.is_empty() { std.sys.Stdio.eprintln("node ${tuned.node}: $unheard") }
@@ -49,9 +53,11 @@ priv fn supervise(e: Engine, mut graph: Graph, kinds: [Kind], mut tuned: Tuned, 
             unplayed = tuned.mute.clone()
             if !unplayed.is_empty() && tuned.outlet != 0 { std.sys.Stdio.eprintln("node ${tuned.outlet}: $unplayed") }
         }
+        let changed = false
+        if std.perf.now_ns() - looked > LOOK_NS { looked = std.perf.now_ns(); changed = origins_have_news(e.player.with { mut p => p.origins() }) }
         let scripts = e.player.with { mut p => p.scripts() }
         let news = scripts_have_news(graph, scripts)
-        if receive_osc(mut graph, kinds) || news {
+        if receive_osc(mut graph, kinds) || news || changed {
             let (steps, _) = prepare(graph, kinds)
             swap_in(e, graph, move steps, false)
             if graph.scene != on_screen { let to = graph.scene; e.player.with { mut p => p.show(to) } }
@@ -61,6 +67,7 @@ priv fn supervise(e: Engine, mut graph: Graph, kinds: [Kind], mut tuned: Tuned, 
             tended = now
             let inputs = e.player.with { mut p => p.live_inputs() }
             let _ = tend_live(inputs)
+            for t in e.player.with({ mut p => p.file_troubles() }) { std.sys.Stdio.eprintln("node ${t.node}: ${t.message}") }
             for t in failed_scripts(scripts) { if !failures.any({ f => f.node == t.node && f.message == t.message }) { std.sys.Stdio.eprintln("node ${t.node}: ${t.message}") } }
             failures = failed_scripts(scripts)
         }

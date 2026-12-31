@@ -1,0 +1,424 @@
+/// Finding things in text: the simple patterns of a filter, such as `loop*, !*old*`, and regular expressions. Those run
+/// through a text once, however they are written, so none can hold anything up.
+namespace livebeat
+
+/// The most steps an expression may come to, and the most often something in it can be asked to repeat.
+priv const MOST_OPS: u64 = 4000
+priv const MOST_REPEATS: u64 = 200
+
+/// What is wrong with an expression, in words.
+pub struct PatternError { pub message: str }
+
+/// One step of an expression. Splits and jumps say how far to go from where they are; a split tries `first` first.
+@derive(Copy)
+priv enum Rx {
+    One { c: u32 }, Any, Among { first: u64, count: u64, not: bool }, Split { first: i64, second: i64 }, Jump { by: i64 }, Save { at: u64 }, Begin, End, Edge { not: bool }, Done
+}
+
+pub struct Regex {
+    priv ops: Vec<Rx> = []
+    /// The ranges of all sets of letters.
+    priv ranges: Vec<(u32, u32)> = []
+    priv folds: bool = false
+    /// How many groups there are, the whole of it included.
+    priv groups: u64 = 1
+}
+
+priv struct RegexReader { text: Vec<u32>, at: u64 = 0, regex: Regex }
+
+priv fn signs_of(text: str) -> Vec<u32> { let all: Vec<u32> = []; for c in text.chars() { all.push(c + 0) }; all }
+priv fn spelled(all: [u32]) -> str { let out = ""; for c in all { push_letter(mut out, c) }; out }
+priv fn small_sign(c: u32) -> u32 { if c >= 65 && c <= 90 { c + 32 } else { c } }
+priv fn in_word(c: u32) -> bool { c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95 }
+
+priv fn push_letter(mut out: str, c: u32) {
+    let bytes: Vec<u8> = []
+    if c < 0x80 { bytes.push(c.to_u8()) }
+    else if c < 0x800 { bytes.push((0xc0 | c >> 6).to_u8()); bytes.push((0x80 | c & 0x3f).to_u8()) }
+    else if c < 0x10000 { bytes.push((0xe0 | c >> 12).to_u8()); bytes.push((0x80 | c >> 6 & 0x3f).to_u8()); bytes.push((0x80 | c & 0x3f).to_u8()) }
+    else { bytes.push((0xf0 | c >> 18).to_u8()); bytes.push((0x80 | c >> 12 & 0x3f).to_u8()); bytes.push((0x80 | c >> 6 & 0x3f).to_u8()); bytes.push((0x80 | c & 0x3f).to_u8()) }
+    out.push(std.text.from_utf8(bytes) ?? "")
+}
+
+/// Reads an expression. `folds` is for one that does not mind capitals.
+pub fn Regex.read(text: str, folds: bool) -> Regex fails { PatternError } {
+    let r = RegexReader { text: signs_of(text), regex: Regex { folds } }
+    let body = r.either()?
+    if r.at < r.text.len() { fail PatternError { message: "there is a ) without a (" } }
+    r.regex.ops.push(.Save { at: 0 })
+    for op in body { r.regex.ops.push(op) }
+    r.regex.ops.push(.Save { at: 1 })
+    r.regex.ops.push(.Done)
+    r.regex.clone()
+}
+
+priv fn RegexReader.peek(r: RegexReader) -> u32 { if r.at < r.text.len() { r.text[r.at] } else { 0 } }
+
+priv fn RegexReader.either(mut r: RegexReader) -> Vec<Rx> fails { PatternError } {
+    let one = r.row()?
+    if r.peek() != 124 { return move one }
+    r.at += 1
+    let two = r.either()?
+    let all: Vec<Rx> = [.Split { first: 1, second: one.len().to_i64() + 2 }]
+    for op in one { all.push(op) }
+    all.push(.Jump { by: two.len().to_i64() + 1 })
+    for op in two { all.push(op) }
+    move all
+}
+
+priv fn RegexReader.row(mut r: RegexReader) -> Vec<Rx> fails { PatternError } {
+    let all: Vec<Rx> = []
+    while r.at < r.text.len() && r.peek() != 124 && r.peek() != 41 {
+        for op in r.repeated()? { all.push(op) }
+        if all.len() > MOST_OPS { fail PatternError { message: "it is too long" } }
+    }
+    move all
+}
+
+priv fn RegexReader.number(mut r: RegexReader) -> Option<u64> {
+    let (from, n) = (r.at, 0u64)
+    while r.peek() >= 48 && r.peek() <= 57 { n = std.num.min<u64>(n * 10 + (r.peek() - 48).to_u64(), 100_000); r.at += 1 }
+    if r.at == from { .None } else { .Some(n) }
+}
+
+priv fn RegexReader.repeated(mut r: RegexReader) -> Vec<Rx> fails { PatternError } {
+    let one = r.atom()?
+    let (least, most): (u64, Option<u64>) = (1, .Some(1))
+    let c = r.peek()
+    if c == 42 { least = 0; most = .None; r.at += 1 }
+    else if c == 43 { most = .None; r.at += 1 }
+    else if c == 63 { least = 0; r.at += 1 }
+    else if c == 123 {
+        let before = r.at
+        r.at += 1
+        let low = r.number()
+        let comma = r.peek() == 44
+        if comma { r.at += 1 }
+        let high = if comma { r.number() } else { low }
+        // Any other brace is a plain one.
+        if low is .None || r.peek() != 125 { r.at = before; return move one }
+        r.at += 1
+        least = low ?? 0
+        most = high
+        if least > MOST_REPEATS || (most ?? 0) > MOST_REPEATS { fail PatternError { message: "it repeats something more than $MOST_REPEATS times" } }
+        if most is .Some(m) && m < least { fail PatternError { message: "the numbers in { } are the wrong way round" } }
+    } else { return move one }
+    let lazy = r.peek() == 63
+    if lazy { r.at += 1 }
+    if r.peek() == 42 || r.peek() == 43 { fail PatternError { message: "there are two signs to repeat something in a row" } }
+    let long = one.len().to_i64()
+    let all: Vec<Rx> = []
+    for _ in 0..least { for op in one { all.push(op) } }
+    if most is .Some(m) {
+        for left in 0..m - least {
+            let past = (long + 1) * (m - least - left).to_i64()
+            all.push(if lazy { Rx.Split { first: past, second: 1 } } else { Rx.Split { first: 1, second: past } })
+            for op in one { all.push(op) }
+        }
+    } else {
+        all.push(if lazy { Rx.Split { first: long + 2, second: 1 } } else { Rx.Split { first: 1, second: long + 2 } })
+        for op in one { all.push(op) }
+        all.push(.Jump { by: 0 - long - 1 })
+    }
+    if all.len() > MOST_OPS { fail PatternError { message: "it is too long" } }
+    move all
+}
+
+/// The ranges a letter after a backslash stands for, and whether it means all others.
+priv fn kind_of_letter(c: u32) -> Option<(Vec<(u32, u32)>, bool)> {
+    match c {
+        100 | 68 => .Some(([(48u32, 57u32)], c == 68))
+        119 | 87 => .Some(([(48u32, 57u32), (65, 90), (95, 95), (97, 122), (0xc0, 0x24f)], c == 87))
+        115 | 83 => .Some(([(9u32, 13u32), (32, 32), (0xa0, 0xa0)], c == 83))
+        _ => .None
+    }
+}
+
+priv fn plain_escape(c: u32) -> u32 { match c { 110 => 10, 116 => 9, 114 => 13, _ => c } }
+
+priv fn RegexReader.among(mut r: RegexReader, ranges: Vec<(u32, u32)>, not: bool) -> Vec<Rx> {
+    let first = r.regex.ranges.len()
+    for x in ranges { r.regex.ranges.push(x) }
+    [.Among { first, count: ranges.len(), not }]
+}
+
+priv fn RegexReader.atom(mut r: RegexReader) -> Vec<Rx> fails { PatternError } {
+    let c = r.peek()
+    r.at += 1
+    if c == 46 { return [.Any] }
+    if c == 94 { return [.Begin] }
+    if c == 36 { return [.End] }
+    if c == 91 { return r.set()? }
+    if c == 42 || c == 43 || c == 63 { fail PatternError { message: "there is nothing before ${spelled([c])} that could repeat" } }
+    if c == 40 {
+        let group = r.regex.groups
+        let counts = !(r.peek() == 63 && r.at + 1 < r.text.len() && r.text[r.at + 1] == 58)
+        if counts { r.regex.groups += 1 } else { r.at += 2 }
+        if counts && r.peek() == 63 { fail PatternError { message: "(? only works as (?: here" } }
+        let inside = r.either()?
+        if r.peek() != 41 || r.at >= r.text.len() { fail PatternError { message: "a ( is never closed" } }
+        r.at += 1
+        if !counts { return move inside }
+        let all: Vec<Rx> = [.Save { at: group * 2 }]
+        for op in inside { all.push(op) }
+        all.push(.Save { at: group * 2 + 1 })
+        return move all
+    }
+    if c == 92 {
+        if r.at >= r.text.len() { fail PatternError { message: "it ends with a \\" } }
+        let e = r.peek()
+        r.at += 1
+        if e == 98 || e == 66 { return [.Edge { not: e == 66 }] }
+        if kind_of_letter(e) is .Some(k) { return r.among(k.0, k.1) }
+        return [.One { c: plain_escape(e) }]
+    }
+    [.One { c }]
+}
+
+/// What stands between square brackets.
+priv fn RegexReader.set(mut r: RegexReader) -> Vec<Rx> fails { PatternError } {
+    let not = r.peek() == 94
+    if not { r.at += 1 }
+    let all: Vec<(u32, u32)> = []
+    let start = r.at
+    loop {
+        if r.at >= r.text.len() { fail PatternError { message: "a [ is never closed" } }
+        let c = r.peek()
+        r.at += 1
+        if c == 93 && r.at > start + 1 { break }
+        if c == 92 && r.at < r.text.len() {
+            c = r.peek()
+            r.at += 1
+            if kind_of_letter(c) is .Some(k) {
+                if k.1 { fail PatternError { message: "\\D, \\W and \\S do not work in [ ]" } }
+                for x in k.0 { all.push(x) }
+                continue
+            }
+            c = plain_escape(c)
+        }
+        if r.peek() == 45 && r.at + 1 < r.text.len() && r.text[r.at + 1] != 93 {
+            let last = r.text[r.at + 1]
+            r.at += 2
+            if last == 92 && r.at < r.text.len() { last = plain_escape(r.peek()); r.at += 1 }
+            if last < c { fail PatternError { message: "a range in [ ] is the wrong way round" } }
+            all.push((c, last))
+        } else { all.push((c, c)) }
+    }
+    r.among(all, not)
+}
+
+priv fn Regex.holds(x: Regex, first: u64, count: u64, c: u32) -> bool {
+    for i in first..first + count { let (low, high) = x.ranges[i]; if c >= low && c <= high { return true } }
+    false
+}
+
+/// Goes on from a step to all that wait for a letter, in the order they are to be tried.
+priv fn Regex.enter(x: Regex, text: [u32], at: u64, op: u64, saves: Vec<u64>, mut seen: Vec<u64>, mut all: Vec<(u64, Vec<u64>)>) {
+    let left: Vec<(u64, Vec<u64>)> = [(op, saves.clone())]
+    while !left.is_empty() {
+        let last = left.len() - 1
+        let (i, kept) = left[last].clone()
+        left.truncate(last)
+        if seen[i] == at + 1 { continue }
+        seen[i] = at + 1
+        match x.ops[i] {
+            .Jump { by } => left.push(((i.to_i64() + by).to_u64(), kept.clone()))
+            .Split { first, second } => { left.push(((i.to_i64() + second).to_u64(), kept.clone())); left.push(((i.to_i64() + first).to_u64(), kept.clone())) }
+            .Save { at: slot } => { let now = kept.clone(); now[slot] = at; left.push((i + 1, move now)) }
+            .Begin => { if at == 0 { left.push((i + 1, kept.clone())) } }
+            .End => { if at == text.len { left.push((i + 1, kept.clone())) } }
+            .Edge { not } => { let edge = (at > 0 && in_word(text[at - 1])) != (at < text.len && in_word(text[at])); if edge != not { left.push((i + 1, kept.clone())) } }
+            _ => all.push((i, kept.clone()))
+        }
+    }
+}
+
+/// Where the first match from a place on is: its start and end, then those of every group, [[NONE]] for one left out.
+priv fn Regex.find_in(x: Regex, text: [u32], from: u64) -> Option<Vec<u64>> {
+    let seen: Vec<u64> = Vec.filled(x.ops.len(), 0u64)
+    let now: Vec<(u64, Vec<u64>)> = []
+    let found: Option<Vec<u64>> = .None
+    for at in from..text.len + 1 {
+        if found is .None { x.enter(text, at, 0, Vec.filled(x.groups * 2, NONE), mut seen, mut now) }
+        if now.is_empty() { break }
+        let next: Vec<(u64, Vec<u64>)> = []
+        // Those that go on are at the next letter, where they have a record of their own.
+        let after: Vec<u64> = Vec.filled(x.ops.len(), 0u64)
+        for (i, saves) in now {
+            let goes = match x.ops[i] {
+                .Done => { found = .Some(saves.clone()); break }
+                .Any => at < text.len && text[at] != 10
+                .One { c } => at < text.len && (text[at] == c || x.folds && small_sign(text[at]) == small_sign(c))
+                .Among { first, count, not } => at < text.len && (x.holds(first, count, text[at]) || x.folds && (x.holds(first, count, small_sign(text[at])) || text[at] >= 97 && text[at] <= 122 && x.holds(first, count, text[at] - 32))) != not
+                _ => false
+            }
+            if goes { x.enter(text, at + 1, i + 1, saves, mut after, mut next) }
+        }
+        now = move next
+        seen = move after
+    }
+    found
+}
+
+pub fn Regex.fits(x: Regex, text: str) -> bool { x.find_in(signs_of(text), 0) is .Some(_) }
+
+/// Puts `with` in place of every match, where `$1` is what the first group found, `$0` all of it and `$$` a plain one.
+pub fn Regex.replaced(x: Regex, text: str, with: str) -> str {
+    let (all, new, out) = (signs_of(text), signs_of(with), "")
+    let at: u64 = 0
+    while at <= all.len() {
+        let .Some(m) = x.find_in(all, at) else { break }
+        for c in all.view_of()[at..m[0]] { push_letter(mut out, c) }
+        let i: u64 = 0
+        while i < new.len() {
+            let c = new[i]
+            i += 1
+            if c != 36 || i >= new.len() { push_letter(mut out, c); continue }
+            if new[i] == 36 { out.push("$"); i += 1; continue }
+            if new[i] < 48 || new[i] > 57 { out.push("$"); continue }
+            let group = (new[i] - 48).to_u64()
+            i += 1
+            if group < x.groups && m[group * 2] != NONE && m[group * 2 + 1] != NONE { for c in all.view_of()[m[group * 2]..m[group * 2 + 1]] { push_letter(mut out, c) } }
+        }
+        at = m[1]
+        // One of nothing is there once, and the text goes on after it.
+        if m[1] == m[0] { if at < all.len() { push_letter(mut out, all[at]) }; at += 1 }
+    }
+    if at < all.len() { for c in all.view_of()[at..all.len()] { push_letter(mut out, c) } }
+    out
+}
+
+/// The expression between two slashes, and whether an `i` behind them says that capitals do not matter.
+priv fn between_slashes(text: str) -> Option<(str, bool)> {
+    let t = text.trim()
+    let folds = t.len() > 2 && t.ends_with("/i")
+    let end = if folds { t.len() - 1 } else { t.len() }
+    if end > 2 && t.starts_with("/") && t[0..end].ends_with("/") { .Some((t[1..end - 1].clone(), folds)) } else { .None }
+}
+
+// ── A filter ──
+
+/// What someone wants of many names or lines: patterns with commas between them, of which any will do and those with a !
+/// must not fit. Capitals never matter.
+pub struct Sieve { priv wanted: Vec<Regex> = [], priv unwanted: Vec<Regex> = [] }
+
+/// Reads such a filter. Between slashes it is one regular expression.
+pub fn Sieve.read(text: str) -> Sieve fails { PatternError } {
+    let s = Sieve {}
+    if between_slashes(text) is .Some((inside, _)) { s.wanted.push(Regex.read(inside, true)?); return move s }
+    for part in text.split(",") {
+        let p = part.trim()
+        let not = p.starts_with("!")
+        if not { p = p[1..p.len()].trim() }
+        if p.is_empty() { continue }
+        let regex = Regex.read(as_expression(p), true)?
+        if not { s.unwanted.push(move regex) } else { s.wanted.push(move regex) }
+    }
+    move s
+}
+
+/// A word fits anywhere. With a * for anything or a ? for one letter it says the whole of it.
+priv fn as_expression(p: str) -> str {
+    let whole = p.contains("*") || p.contains("?")
+    let out = if whole { "^" } else { "" }
+    for c in p.chars() {
+        if c == 42 { out.push("[^\\n]*") } else if c == 63 { out.push("[^\\n]") }
+        else { if !in_word(c) && c < 128 { out.push("\\") }; push_letter(mut out, c) }
+    }
+    if whole { out.push("$") }
+    out
+}
+
+pub fn Sieve.passes(s: Sieve, text: str) -> bool { (s.wanted.is_empty() || s.wanted.any({ x => x.fits(text) })) && !s.unwanted.any({ x => x.fits(text) }) }
+
+/// What is wrong with a filter, or nothing.
+pub fn sieve_problem(text: str) -> str { let _ = Sieve.read(text) catch { PatternError { message } => return message }; "" }
+
+// ── Taking a text apart ──
+
+pub const SPLITS: [str; 5] = ["each line", "commas", "semicolons", "tabs", "whole text"]
+pub const COLUMNS: [str; 5] = ["whole line", "commas", "semicolons", "tabs", "spaces"]
+
+/// What a Text edit does to its text, in this order.
+pub struct Cutting {
+    pub split: str = "each line"
+    pub keep: str = ""
+    pub columns: str = "whole line"
+    /// Which of them, from 1.
+    pub column: str = "1"
+    pub find: str = ""
+    pub replace: str = ""
+    pub before: str = ""
+    pub after: str = ""
+}
+
+/// Cuts a text at a sign, but not between quotation marks, which go.
+pub fn cut_at(text: str, sign: u32) -> Vec<str> {
+    let (all, now, quoted): (Vec<str>, str, bool) = ([], "", false)
+    let last: u32 = 0
+    for c in text.chars() {
+        if c == 34 {
+            // Two in a row between marks are one that is meant.
+            if !quoted && last == 34 { push_letter(mut now, 34) }
+            quoted = !quoted
+        }
+        else if c == sign && !quoted { all.push(now.trim()); now = "" }
+        else { push_letter(mut now, c) }
+        last = c + 0
+    }
+    all.push(now.trim())
+    all
+}
+
+priv fn sign_of(name: str) -> u32 { match name { "commas" => 44, "semicolons" => 59, "tabs" => 9, _ => 32 } }
+
+/// Everything a text gives, at most `most` of them, without empty ones.
+pub fn Cutting.pieces(k: Cutting, text: str, most: u64) -> Vec<str> fails { PatternError } {
+    let sieve = Sieve.read(k.keep)?
+    let find: Option<Regex> = if between_slashes(k.find) is .Some((inside, folds)) { .Some(Regex.read(inside, folds)?) } else { .None }
+    let column = std.num.parse_u64(k.column.trim()) ?? 0
+    if k.columns != "whole line" && column == 0 { fail PatternError { message: "the column is a number from 1" } }
+    // Some programs start a text with a sign nobody sees.
+    let clean = text.replace("\u{feff}", "").replace("\r\n", "\n").replace("\r", "\n")
+    let parts: Vec<str> = if k.split == "whole text" { [clean.trim()] } else if k.split == "each line" { clean.split("\n") } else { cut_at(clean.replace("\n", spelled([sign_of(k.split)])), sign_of(k.split)) }
+    let all: Vec<str> = []
+    for part in parts {
+        if all.len() >= most { break }
+        let p = part.trim()
+        if p.is_empty() || !sieve.passes(p) { continue }
+        if k.columns != "whole line" {
+            let cells = cut_at(p, sign_of(k.columns))
+            // Any number of spaces is one gap.
+            if k.columns == "spaces" { cells.retain { c => !c.is_empty() } }
+            if column > cells.len() { continue }
+            p = cells[column - 1].clone()
+        }
+        if find is .Some(x) { p = x.replaced(p, k.replace) } else if !k.find.is_empty() { p = p.replace(k.find, k.replace) }
+        if !p.trim().is_empty() { all.push("${k.before}$p${k.after}") }
+    }
+    all
+}
+
+/// Whether `a` comes before `b` as people sort names: by the numbers in them, so that 2 comes before 10.
+pub fn comes_before(a: str, b: str) -> bool {
+    let (x, y) = (signs_of(a), signs_of(b))
+    let (i, j): (u64, u64) = (0, 0)
+    while i < x.len() && j < y.len() {
+        let (p, q) = (small_sign(x[i]), small_sign(y[j]))
+        if p >= 48 && p <= 57 && q >= 48 && q <= 57 {
+            while i < x.len() && x[i] == 48 { i += 1 }
+            while j < y.len() && y[j] == 48 { j += 1 }
+            let (s, t) = (i, j)
+            while i < x.len() && x[i] >= 48 && x[i] <= 57 { i += 1 }
+            while j < y.len() && y[j] >= 48 && y[j] <= 57 { j += 1 }
+            if i - s != j - t { return i - s < j - t }
+            for n in 0..i - s { if x[s + n] != y[t + n] { return x[s + n] < y[t + n] } }
+            continue
+        }
+        if p != q { return p < q }
+        i += 1
+        j += 1
+    }
+    if x.len() - i != y.len() - j { return x.len() - i < y.len() - j }
+    a < b
+}

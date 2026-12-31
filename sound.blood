@@ -79,6 +79,7 @@ pub fn Graph.has_speaker(g: Graph) -> bool { g.nodes.any { n => n.kind == SPEAKE
 /// Whether a setting or knob of such a node says nothing as it is set now: one that is for files while it hears a device.
 pub fn Graph.is_mute(g: Graph, n: Node, name: str) -> bool {
     if n.kind == FILTER_NODE { return name == "changes" && g.has_speaker() }
+    if is_list(n.kind) { return says_nothing(n, name) }
     if !has_sound(n.kind) { return false }
     if n.kind == AUDIO_IN && g.teller_of(n.id) != n.id { return name != SKIP }
     let from = sound_from(n)
@@ -162,7 +163,7 @@ priv fn Player.heard_by(s: Player, i: u64) -> Hearing {
     let from = s.steps[j].picks[0]
     // Only a file has these.
     let is_file = s.steps[j].job != .Speaker && from == FROM_FILE
-    Hearing { ear: i, node: s.steps[j].id, picks: from != 0, plays: s.steps[j].values[0] > 0.5, level: if is_file { s.steps[j].values[1] } else { 1.0 }, repeats: s.steps[j].picks[3] == 0 }
+    Hearing { ear: i, node: s.steps[j].id, picks: from != 0, plays: s.steps[j].values[0] > 0.5, level: if is_file { s.steps[j].values[1] } else { 1.0 }, repeats: s.steps[j].picks[3] == 0 && !has_more(s, j) }
 }
 
 /// The Audio source a step gets its sound from, through any filters, or the step itself without one.
@@ -371,6 +372,9 @@ pub struct Tuned {
     pub film: bool = false
     priv voice: u64 = NONE
     priv what: str = ""
+    /// Whether the file has played, and whether that was told already.
+    priv done: bool = false
+    priv told_done: bool = false
     /// The node it is for, and what is wrong with what that wants. The app's own input is heard then.
     pub node: u64 = 0
     pub trouble: str = ""
@@ -390,8 +394,15 @@ pub fn Tuned.again(mut t: Tuned) { t.set = false }
 /// Whether it plays an audio file.
 pub fn Tuned.plays(t: Tuned) -> bool { t.set && t.file }
 
+/// True once when a file is over, or cannot be played.
+pub fn Tuned.is_over(mut t: Tuned) -> bool {
+    if !t.plays() || !t.done || t.told_done { return false }
+    t.told_done = true
+    true
+}
+
 /// What is heard now, in words.
-pub fn Tuned.heard_name(t: Tuned, g: Graph) -> str { if t.film { file_name_of(g.file_of(t.node)) } else if t.file { file_name_of(t.what) } else { t.what.clone() } }
+pub fn Tuned.heard_name(t: Tuned, g: Graph) -> str { if t.film { let name = file_name_of(g.file_of(t.node)); if name.is_empty() { "a video" } else { name } } else if t.file { file_name_of(t.what) } else { t.what.clone() } }
 
 /// Hears what the scene on screen wants, and plays it where that says. `file_told` is the file, where a cable brings that. To be called all the time; it only does something when
 /// that changes.
@@ -428,11 +439,13 @@ pub fn Tuned.follow(mut t: Tuned, g: Graph, wanted: Option<Hearing>, file_told: 
     t.mute = native_text(quiet, Renderer.speaker_tend(if t.outlet != 0 { 1 } else { 0 }, place, mut quiet))
     if t.mute.is_empty() && outlet is .Some(o) && !o.fits { t.mute = "it plays what the scene hears, which is another audio source than the one connected here" }
     if !t.file { return }
-    let about = [0.0f32; 2]
+    let about = [0.0f32; 3]
     let why: Vec<u8> = Vec.filled(512, 0u8)
     let len = Renderer.song_about(mut about, mut why)
     t.second = about[0]
     t.length = about[1]
+    t.done = about[2] > 0.5 || !native_text(why, len).is_empty()
+    if !t.done { t.told_done = false }
     t.trouble = native_text(why, len)
     if t.trouble.is_empty() && t.outlet == 0 { t.trouble = t.mute.clone() }
 }

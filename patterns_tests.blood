@@ -1,0 +1,53 @@
+/// Filters, regular expressions and texts taken apart.
+namespace livebeat
+
+priv fn fits(pattern: str, text: str) -> bool { let r = try Regex.read(pattern, false); if r is .Ok(x) { x.fits(text) } else { assert false; false } }
+priv fn swapped(pattern: str, text: str, with: str) -> str { let r = try Regex.read(pattern, false); if r is .Ok(x) { x.replaced(text, with) } else { assert false; "" } }
+priv fn passes(filter: str, name: str) -> bool { let r = try Sieve.read(filter); if r is .Ok(s) { s.passes(name) } else { assert false; false } }
+
+test "a regular expression finds what it says" {
+    for (pattern, text, wanted) in [
+        ("abc", "xabcx", true), ("^abc$", "xabcx", false), ("a.c", "abc", true), ("a.c", "a\nc", false), ("ab*c", "ac", true), ("ab+c", "ac", false), ("ab?c", "abc", true)
+        ("^a{2,3}$", "a", false), ("^a{2,3}$", "aaa", true), ("^a{2,3}$", "aaaa", false), ("^a{2}$", "aa", true), ("^a{2,}$", "aaaaa", true), ("^(cat|dog)s?$", "dogs", true), ("^(cat|dog)s?$", "cow", false)
+        ("^\\d+_[a-f]+$", "12_cafe", true), ("^[^0-9]+$", "ab1", false), ("^[\\w-]+$", "a-b_c", true), ("\\bcat\\b", "a cat!", true), ("\\bcat\\b", "concat", false), ("^\\S+$", "a b", false), ("a\\.b", "axb", false)
+        ("^[]a]+$", "]a", true), ("^(a*)*$", "aaaa", true), ("^(|a)+$", "aa", true), ("é+", "caféé", true), ("x{", "x{", true), ("", "anything", true)
+    ] { assert fits(pattern, text) == wanted }
+    // This one would take others longer than the show lasts.
+    let long = ""
+    for _ in 0u64..400 { long.push("a") }
+    assert !fits("^(a+)+$", "${long}b") && !fits("^(a|aa)*c$", long)
+    for wrong in ["(ab", "ab)", "[ab", "*a", "a**", "a{3,2}", "a{999}", "[z-a]", "ab\\", "(?=a)"] { assert (try Regex.read(wrong, false)) is .Err(_) }
+}
+
+test "it replaces every match, with what its groups found" {
+    assert swapped("(\\d+)-(\\d+)", "1-2, 30-40", "$2/$1") == "2/1, 40/30"
+    assert swapped("a*", "baac", "x") == "xbxxcx" && swapped("a+?", "aaa", "b") == "bbb" && swapped("<.*?>", "<a>b<c>", "") == "b" && swapped("<.*>", "<a>b<c>", "") == ""
+    assert swapped("(a)|(b)", "ab", "[$1$2]") == "[a][b]" && swapped("b", "abc", "$$$$1 $$") == "a$$1 $$c" && swapped("ü", "müde", "ue") == "muede" && swapped("(?:a)(b)", "ab", "$1$0") == "bab"
+}
+
+test "a filter is words, wildcards, what to leave out, or an expression" {
+    for (filter, name, wanted) in [
+        ("", "a.png", true), ("night", "Late Night 3.mp4", true), ("*.mp4", "a.MP4", true), ("*.mp4", "a.mp4.txt", false), ("loop*, *.mov", "loop 1.mp4", true), ("loop*, *.mov", "b.mov", true), ("loop*, *.mov", "b.mp4", false)
+        ("!*old*", "new.mp4", true), ("!*old*", "older.mp4", false), ("*.mp4, !draft", "my draft.mp4", false), ("clip ?.png", "clip 1.png", true), ("clip ?.png", "clip 10.png", false), ("a.b", "axb", false), ("(1)", "copy (1).png", true)
+        ("/^\\d+\\.png$/", "12.png", true), ("/^\\d+\\.PNG$/", "x12.png", false), (" , ", "a", true), ("a+b", "a+b.png", true)
+    ] { assert passes(filter, name) == wanted }
+    assert !sieve_problem("/(/").is_empty() && sieve_problem("*(*").is_empty()
+}
+
+test "names are sorted as people do" {
+    let names = ["clip 10", "Clip 2", "clip 1", "b", "a10b", "a9b", "a09a"]
+    names.sort_by({ a, b => if comes_before(a, b) { .Less } else if comes_before(b, a) { .Greater } else { .Equal } })
+    assert names == ["a09a", "a9b", "a10b", "b", "clip 1", "Clip 2", "clip 10"]
+}
+
+test "a text is split, filtered, cut into columns and changed" {
+    let list = "\u{feff}# my show\r\n1; \"intro; long.mp4\"; 4\r\n\r\n2;drop.mp4;8\n3\n"
+    assert Cutting {}.pieces(list, 100)? == ["# my show", "1; \"intro; long.mp4\"; 4", "2;drop.mp4;8", "3"]
+    let cut = Cutting { keep: "!#*", columns: "semicolons", column: "2", before: "videos/" }
+    assert cut.pieces(list, 100)? == ["videos/intro; long.mp4", "videos/drop.mp4"] && cut.pieces(list, 1)?.len() == 1
+    assert Cutting { split: "commas" }.pieces("a.png, \"b, c.png\",\nd.png", 100)? == ["a.png", "b, c.png", "d.png"]
+    assert Cutting { split: "whole text", find: "\n", replace: " " }.pieces("one\ntwo\n", 100)? == ["one two"]
+    assert Cutting { columns: "spaces", column: "3", find: "/(\\w+)\\.WAV/i", replace: "$1.mp3" }.pieces("09:00   play   Kick.wav", 100)? == ["Kick.mp3"]
+    assert cut_at("\"say \"\"hi\"\"\",b", 44) == ["say \"hi\"", "b"]
+    for wrong in [Cutting { keep: "/(/" }, Cutting { find: "/[/" }, Cutting { columns: "commas", column: "x" }] { assert (try wrong.pieces("a", 9)) is .Err(_) }
+}

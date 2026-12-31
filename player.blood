@@ -162,6 +162,13 @@ pub struct Step {
     priv dressed: Vec<Dressed> = []
     pub offers: Vec<str> = []
     priv starts: Vec<u64> = []
+    /// Which of those are only loaded when they are close, and what a list was read from.
+    priv later: Vec<bool> = []
+    priv origins: Vec<Origin> = []
+    /// The files a node could get, how it loads them, and what was wrong with the last one that did not work.
+    priv wants: Vec<str> = []
+    priv loader: Loader = Loader { job: .Output, id: 0 }
+    priv wrong: Option<(u64, str)> = .None
     priv voiced: bool = false
     priv place: f64 = 0.0
     /// The words of a Text, which take turns, and their font.
@@ -379,13 +386,15 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
         }
         // Everything it could say is made ready now, so a change costs nothing.
         let texts: Vec<str> = []
-        let said = if kind.takes(PICTURE_IN) { PICTURE_IN.clone() } else { WORDING.clone() }
+        // A Text edit takes either.
+        let said = if kind.takes(PICTURE_IN) && !(kind.takes(WORDING) && g.cable_into(id, PICTURE_IN) is .None) { PICTURE_IN.clone() } else { WORDING.clone() }
         if kind.takes(said) && !kind.grows && g.cable_into(id, said) is .Some(c) {
             s.told = steps.find_index { t => t.id == c.from }
-            if s.told is .Some(j) { texts = if steps[j].job == .Script { told_by_script(steps[j].slot, kind.job == .Text) } else { steps[j].offers.clone() } }
+            if s.told is .Some(j) { s.later = steps[j].later.clone(); texts = if steps[j].job == .Script { told_by_script(steps[j].slot, kind.job == .Text) } else { steps[j].offers.clone() } }
         }
         if n.kind == TEXT_VARIABLE || n.kind == IMAGE_VARIABLE { s.offers = texts_of(n) }
         if kind.job == .File { s.offers = if s.told is .Some(_) { [text.trim() for text in texts] } else { [word_of(n, PATH_WORD).trim()] } }
+        if kind.job is .Listing | .TextEdit { read_lists(mut s, g, n, texts, said == WORDING && s.told is .Some(_), mut troubles) }
         if kind.job == .Script {
             s.slot = Renderer.script_place(id)
             s.side = Renderer.script_side(s.slot)
@@ -411,7 +420,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
             if name == SOUND_CABLE { s.sound_in = s.drawings.len() }
             s.drawings.push(match g.cable_into(id, name) { .Some(c) => steps.find_index { t => t.id == c.from }, .None => .None })
         }
-        if kind.job == .FileSwitch { for d in s.drawings { s.starts.push(s.offers.len()); if d is .Some(j) { for file in steps[j].offers { s.offers.push(file.clone()) } } } }
+        if kind.job == .FileSwitch { for d in s.drawings { s.starts.push(s.offers.len()); if d is .Some(j) { for o in 0..steps[j].offers.len() { s.offers.push(steps[j].offers[o].clone()); s.later.push(o < steps[j].later.len() && steps[j].later[o]) } } } }
         // The floor someone sees who looks around in it.
         if kind.job == .Space { let _ = Renderer.body_make(GRID.to_u32()) }
         for w in 0..kind.words.len() {
@@ -419,7 +428,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
             let choices = word_choices(n.kind, word)
             let picked = word_of(n, word)
             let place = choices.find_index { c => c == picked } ?? 0
-            if w < 4 { s.picks[w] = place }
+            if w < 4 && !s.is_list() { s.picks[w] = place }
             match word {
                 "count" => s.count = count_named(picked)
                 "wave" => s.wave = wave_named(picked)
@@ -432,28 +441,14 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
             // What bends needs triangles small enough for it.
             let bends = g.cable_into(id, DEFORM) is .Some(_)
             s.slot = match kind.job {
-                .Image => {
-                    for file in texts {
-                        let place = if file.trim().is_empty() { NONE } else { Renderer.image_load(file) }
-                        if place == NONE && !file.trim().is_empty() { troubles.push(Trouble { node: id, message: last_native_error() }) }
-                        s.spoken.push((place, if place == NONE { 1.0 } else { Renderer.image_aspect(place) }))
-                    }
-                    if s.told is .Some(_) { (s.spoken.map { p => p.0 }).find({ p => p != NONE }) ?? NONE } else { Renderer.image_load(word_of(n, "file")) }
-                }
                 .Solid => Renderer.body_make(s.picks[0].to_u32() + (if bends { FINE } else { 0 }))
                 .Board => Renderer.body_make(if bends { CARD + FINE } else { CARD })
-                .Letters => {
-                    for text in texts { let place = if text.trim().is_empty() { NONE } else { standing(text, word_of(n, "font"), word_of(n, "style"), bends) }; s.spoken.push((place, if place == NONE { 1.35 } else { model_info(place).reach })) }
-                    if s.told is .Some(_) { (s.spoken.map { p => p.0 }).find({ p => p != NONE }) ?? NONE } else { standing(word_of(n, "words"), word_of(n, "font"), word_of(n, "style"), bends) }
-                }
                 .Camera => Renderer.live_open(1, word_of(n, CAMERA))
                 .Receive => Renderer.live_open(0, word_of(n, "source"))
                 _ => NONE
             }
-            if kind.job is .Folder | .Video | .Shader | .Material | .Model { load_files(mut s, g, n, texts, mut troubles) }
-            else if s.slot == NONE && !(s.told is .Some(_) && texts.all({ x => x.trim().is_empty() })) { troubles.push(Trouble { node: id, message: last_native_error() }) }
-            if kind.job == .Letters && s.slot != NONE { s.reach = model_info(s.slot).reach }
-            if kind.job == .Image && s.slot != NONE { s.aspect = Renderer.image_aspect(s.slot) }
+            if kind.job is .Image | .Folder | .Video | .Shader | .Material | .Model | .Letters { load_files(mut s, g, n, texts, mut troubles) }
+            else if s.slot == NONE { troubles.push(Trouble { node: id, message: last_native_error() }) }
         }
         match kind.job {
             .Text => {
@@ -543,56 +538,20 @@ pub fn movers_of(g: Graph) -> Vec<Mover> {
     all
 }
 
-/// Reads, completes and compiles a shader; returns what went wrong, or nothing.
-/// Loads every file a node could get, and has it begin with the first there is. An empty one through a cable is none for now.
-priv fn load_files(mut s: Step, g: Graph, n: Node, texts: Vec<str>, mut troubles: Vec<Trouble>) needs { Renderer, std.sys.Fs } {
-    let word = file_word(n.kind) ?? "file"
-    let told = s.told is .Some(_)
-    let files: Vec<str> = if told { [text.trim() for text in texts] } else { [word_of(n, word)] }
-    let first: Option<u64> = .None
-    for file in files {
-        s.slot = NONE
-        let problem = ""
-        if file.is_empty() && (told || s.job == .Material) { () }
-        else if s.job is .Shader | .Material { problem = load_shader(mut s, file, s.job == .Material) }
-        else {
-            s.slot = match s.job {
-                .Folder => Renderer.folder_open(n.id, file)
-                .Video => Renderer.video_open(n.id, file)
-                _ => Renderer.model_load(file, if g.cable_into(n.id, ANIMATION) is .Some(c) && g.at(c.from) is .Some(a) { word_of(g.nodes[a], MOVES_WORD) } else { "" })
-            }
-            if s.slot == NONE { problem = last_native_error() }
-        }
-        let loaded = problem.is_empty()
-        if !loaded { troubles.push(Trouble { node: n.id, message: move problem }) }
-        if s.job == .Video { s.voices.push(if s.slot != NONE && g.cables.any({ c => c.from == n.id && c.output == SOUND_CABLE }) { Renderer.voice_open(n.id, file) } else { NONE }) }
-        if s.job == .Model {
-            let info = if s.slot == NONE { ModelInfo {} } else { model_info(s.slot) }
-            s.dressed.push(Dressed { clips: [c.seconds for c in info.clips], starts_with: first_movement(info.clips), masks: masks_of(info.materials, word_of(n, PARTS_WORD)) })
-        }
-        if first is .None && s.slot != NONE { first = .Some(s.spoken.len()) }
-        s.spoken.push((s.slot, if loaded { 1.0 } else { 0.0 - 1.0 }))
-    }
-    s.slot = NONE
-    let .Some(at) = first else { return }
-    s.slot = s.spoken[at].0
-    if s.job == .Video { s.voice = s.voices[at] }
-    if s.job == .Model { s.clips = s.dressed[at].clips.clone(); s.starts_with = s.dressed[at].starts_with; s.masks = s.dressed[at].masks }
-}
-
-priv fn load_shader(mut s: Step, file: str, on_body: bool) -> str needs { Renderer, std.sys.Fs } {
-    if file.is_empty() { return "no shader chosen" }
-    let source = std.sys.Fs.read_text(file) catch {
-        std.sys.IoError { path, kind } => return "could not read $path: $kind",
-        std.Malformed { .. } => return "$file is not text",
+/// Reads, completes and compiles a shader; returns its place, and what went wrong if it has none.
+priv fn load_shader(file: str, on_body: bool) -> (u64, str) needs { Renderer, std.sys.Fs } {
+    if file.is_empty() { return (NONE, "no shader chosen") }
+    let source = std.sys.Fs.read_text(whole_path(file)) catch {
+        std.sys.IoError { path, kind } => return (NONE, "could not read $path: $kind"),
+        std.Malformed { .. } => return (NONE, "$file is not text"),
     }
     let glsl = if on_body {
-        wrap_surface(source) catch { NotSurface {} => return "$file has no surface or mainImage, so it paints nothing" }
+        wrap_surface(source) catch { NotSurface {} => return (NONE, "$file has no surface or mainImage, so it paints nothing") }
     } else {
-        wrap_shadertoy(source) catch { NotShadertoy {} => return "$file has no main or mainImage, so it draws nothing" }
+        wrap_shadertoy(source) catch { NotShadertoy {} => return (NONE, "$file has no main or mainImage, so it draws nothing") }
     }
-    s.slot = Renderer.shader_load(glsl, if on_body { 1 } else { 0 })
-    if s.slot == NONE { last_native_error() } else { "" }
+    let slot = Renderer.shader_load(glsl, if on_body { 1 } else { 0 })
+    (slot, if slot == NONE { last_native_error() } else { "" })
 }
 
 priv fn wire_into(g: Graph, kinds: [Kind], steps: [Step], to: u64, input: str) -> Option<Wire> {
@@ -671,6 +630,7 @@ priv fn begin_with_scene(mut s: Step, live: bool) {
     if live && !s.memory.on_screen {
         if s.job is .Text | .Image { s.memory.turn = Turn {}; s.memory.since = 0.0 }
         if !s.rungs.is_empty() { restart_variable(mut s) }
+        if s.is_list() { restart_list(mut s) }
         if s.job == .Video { s.memory.reel.fresh = true }
         // A trigger that is still held does not count again.
         if s.job is .Animate | .Paint | .Arrange | .Moving | .Trace | .Curve | .Push { s.memory.stand.at = 0.0; s.memory.stand.way = 0.0 }
@@ -791,6 +751,8 @@ pub fn Player.adopt(mut s: Player, move steps: Vec<Step>) {
                 }
                 steps[i].maths.resume(old.maths)
                 if !steps[i].rungs.is_empty() { resume_variable(mut steps[i], old) }
+                if steps[i].is_list() { resume_list(mut steps[i], old) }
+                keep_loaded(mut steps[i], old)
             }
             if old.id == steps[i].id && old.job == steps[i].job && old.job is .Image | .Folder | .Video | .Shader | .Model | .Letters | .Material && steps[i].slot == NONE {
                 steps[i].slot = old.slot
@@ -1108,7 +1070,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
     // After the show, so it only takes the room and the pictures that are left.
     draw_steps(mut s, false, music, seconds)
     // A Video nobody sees runs on while its sound is heard.
-    for i in 0..s.steps.len() { if s.steps[i].voiced && (!s.steps[i].seen || s.steps[i].skipped) && s.steps[i].slot != NONE { run_film(mut s.steps[i], music, seconds) } }
+    for i in 0..s.steps.len() { if s.steps[i].voiced && (!s.steps[i].seen || s.steps[i].skipped) && s.steps[i].slot != NONE { run_film(mut s.steps[i], music, seconds); mind_end(mut s, i, music, seconds) } }
     if s.cue_drawn && s.cue is .Some(id) {
         let (shapes, brightness) = outgoing(s, id)
         let source = as_picture(mut s, shapes, GATHER)
@@ -1122,7 +1084,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
 }
 
 /// Whether a step only shows in the room of a 3D scene.
-priv fn Step.is_apart(t: Step) -> bool { t.job is .AudioIn | .Source | .Filter | .Speaker | .Eye | .Lamp | .Material | .Deform | .Movement | .Script | .NumberVariable | .TextVariable | .ColourVariable | .ImageVariable | .File | .FileSwitch || t.job.is_place() || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
+priv fn Step.is_apart(t: Step) -> bool { t.job is .AudioIn | .Source | .Filter | .Speaker | .Eye | .Lamp | .Material | .Deform | .Movement | .Script | .NumberVariable | .TextVariable | .ColourVariable | .ImageVariable | .File | .FileSwitch | .Listing | .TextEdit || t.job.is_place() || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
 
 /// Draws the steps of the show, or all the others.
 priv fn draw_steps(mut s: Player, live: bool, music: stage.Music, seconds: f32) needs { Renderer } {
@@ -1225,6 +1187,7 @@ priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 70
     match job {
         .File => s.steps[i].numbers[0] = (told_now(s, i) ?? 0).to_f32()
         .FileSwitch => switch_files(mut s, i, music)
+        .Listing | .TextEdit => run_list(mut s, i, music)
         .AudioIn => {
             for n in 0..SOUNDS { s.steps[i].numbers[n] = signals[n] }
             if s.steps[i].ear > 0 {
@@ -1245,7 +1208,7 @@ priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 70
         .Switch => take_turn(mut s.steps[i], music)
         .Script => run_script(mut s.steps[i], live, arrived, music, seconds)
         .Text => { if told_now(s, i) is .Some(now) { let count = s.steps[i].lines.len(); say_line(mut s.steps[i], now, count, seconds * music.bpm / 60.0) } else { next_words(mut s.steps[i], music, seconds) } }
-        .Letters => { if told_now(s, i) is .Some(now) && now < s.steps[i].spoken.len() { let (slot, reach) = s.steps[i].spoken[now]; s.steps[i].slot = slot; s.steps[i].reach = reach } }
+        .Letters => { if told_now(s, i) is .Some(now) && now < s.steps[i].spoken.len() { if s.steps[i].spoken[now].1 >= 0.0 { let (slot, reach) = s.steps[i].spoken[now]; s.steps[i].slot = slot; s.steps[i].reach = reach } } }
         .Image => { if told_now(s, i) is .Some(now) { show_told(mut s, i, now, seconds) } }
         .NumberVariable | .TextVariable | .ColourVariable | .ImageVariable => run_variable(mut s.steps[i], heard, music, seconds)
         .Animate => {
@@ -1693,6 +1656,7 @@ priv fn draw_media(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
     let is_live = job is .Camera | .Receive
     if is_live { () } else if job == .Video {
         run_film(mut s.steps[i], music, seconds)
+        mind_end(mut s, i, music, seconds)
         Renderer.video_want(slot, s.steps[i].place)
     } else {
         let count = std.num.max<u64>(info[3].to_u64(), 1)

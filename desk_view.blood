@@ -701,7 +701,8 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             else { ui.kit.button(mut v, "leave", "Make it the group's output", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .GiveOut { node: n.id }) }
         }
         if kind.job is .File | .FileSwitch { draw_file_now(d, n, mut v) }
-        if kind.job is .Switch | .FileSwitch || kind.job == .Text && d.graph.cable_into(n.id, WORDING) is .None && lines_of(word_of(n, "words")).len() > 1 { ui.kit.button(mut v, "next", "Show the next one now", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Next) }
+        if is_list(n.kind) { draw_list_now(d, n, mut v) }
+        if kind.job is .Switch | .FileSwitch || is_list(n.kind) && word_of(n, "order") != LIST_ORDERS[2] || kind.job == .Text && d.graph.cable_into(n.id, WORDING) is .None && lines_of(word_of(n, "words")).len() > 1 { ui.kit.button(mut v, "next", "Show the next one now", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Next) }
         if kind.job == .Hero {
             let there = d.graph.hero_scenes(n)
             note(mut v, "there", if there.is_empty() { "No other scene has a hero of this name yet" } else { "Flies to and from ${std.text.join(there, ", ")}" }, if there.is_empty() { t.muted } else { cyan() })
@@ -721,7 +722,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         if kind.grows { draw_inputs(d, n, kind, mut v) }
         if is_variable(n.kind) { draw_variable(d, n, mut v) }
         // The modes of a Blend are beside its drawings.
-        for word in kind.words { if !d.graph.is_mute(n, word) && !is_variable(n.kind) && word != "modes" && word != MOVES_WORD && word != PARTS_WORD { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else { label(word) }, mut v) } }
+        for word in kind.words { if !d.graph.is_mute(n, word) && !is_variable(n.kind) && word != "modes" && word != MOVES_WORD && word != PARTS_WORD { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else if is_list(n.kind) { list_title(word) } else { label(word) }, mut v) } }
         if has_sound(n.kind) { draw_hearing(d, n, mut v) }
         if draws_sound(kind) && (kind.job != .Strings || word_of(n, "pluck") == PLUCKS[3]) {
             ui.kit.button(mut v, "filter", "Filter what it hears", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .FilterSound { node: n.id })
@@ -947,6 +948,8 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
         if n.kind == "curve" { return draw_curve(d, n, mut v) }
         if word == "strokes" { return draw_strokes(d, n, mut v) }
         // Which file it is can come from a node of its own.
+        if is_list(n.kind) && word != PATH_WORD && word != "file" { return draw_pattern(n, word, mut v) }
+        if n.kind == TEXT_EDIT && d.graph.cable_into(n.id, WORDING) is .Some(c) && d.graph.cable_into(n.id, PICTURE_IN) is .None { return teller_button(d, c.from, "gives the text", mut v) }
         let is_file = file_word(n.kind) == .Some(word.clone())
         let input = file_input(n.kind)
         if is_file && d.graph.cable_into(n.id, input) is .Some(c) {
@@ -963,6 +966,38 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
         helper_button(mut v, "own", "Give the file its own node", n.id, FILE_NODE, PICTURE_IN)
         if n.kind == "image" { helper_button(mut v, "tell", "Change it on conditions", n.id, IMAGE_VARIABLE, PICTURE_IN) }
     }
+}
+
+/// What the settings of a list are called.
+priv fn list_title(word: str) -> str {
+    match word { "files" => "Which files", "filter" => "Only names with", "count" => "Goes on by", "end" => "At the end", "split" => "Split at", "keep" => "Only lines with", "columns" => "Columns between", "column" => "Column number", "find" => "Find", "replace" => "Replace with", "before" => "Put before it", "after" => "Put behind it", _ => label(word) }
+}
+
+/// A field for a pattern or a piece of text, with what is wrong with it and how it is written.
+priv fn draw_pattern(n: Node, word: str, mut v: ui.View<Msg>) {
+    let problem = pattern_problem(n, word)
+    let look = field_style(mut v, !problem.is_empty())
+    v.field("${n.id} $word", list_title(word), word_of(n, word), .{ style: look }) { move text => .Word { word: word.clone(), text: move text, node: n.id } }
+    if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
+    else if word == "filter" || word == "keep" { note(mut v, "how", "Such as loop*, !*old*  or  /^\\d+/", ui.Theme.dark().muted) }
+    else if word == "find" { note(mut v, "how", "A text, or an expression as /(\\w+)/", ui.Theme.dark().muted) }
+}
+
+priv fn entry_shown(n: Node, text: str) -> str { if n.kind == FOLDER_NODE { file_name_of(text) } else { text.trim() } }
+
+/// What a Folder or Text edit gives now, and the first of all it has.
+priv fn draw_list_now(d: Desk, n: Node, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let r = d.reading.numbers.view_of()
+    if r.len < 2 || r[1] <= 0.0 { note(mut v, "none", if n.kind == FOLDER_NODE { "No file here that fits" } else { "Nothing comes out of it" }, amber()) }
+    else {
+        note(mut v, "now", "Now ${r[0].to_u64()} of ${r[1].to_u64()}: ${entry_shown(n, d.reading.said)}", cyan())
+        v.col("entries", ui.Box { gap: 2.0 }) { mut v =>
+            for i in 0..d.reading.entries.len() { note(mut v, "entry $i", "${i + 1}  ${entry_shown(n, d.reading.entries[i])}", if (i + 1).to_f32() == r[0] { t.text } else { t.muted }) }
+            if r[1].to_u64() > d.reading.entries.len() { note(mut v, "more", "and ${r[1].to_u64() - d.reading.entries.len()} more", t.muted) }
+        }
+    }
+    if n.kind == FOLDER_NODE && word_of(n, "count") == WHEN_ENDED && !(d.graph.file_use(n.id) is .Some(use) && use is "video" | "audio in" | "audio source") { note(mut v, "endless", "Only videos and audio files have an end to wait for", amber()) }
 }
 
 /// The file a File or File switch gives now, and where to connect it.

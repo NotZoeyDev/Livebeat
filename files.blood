@@ -15,7 +15,8 @@ pub fn file_word(kind: str) -> Option<str> {
         "image" | "video" | "shader" | "3d model" | "audio in" | "audio source" => .Some("file")
         "image folder" => .Some("folder")
         "3d material" => .Some("shader")
-        "file" => .Some(PATH_WORD.clone())
+        "file" | "folder" => .Some(PATH_WORD.clone())
+        "text edit" => .Some("file")
         _ => .None
     }
 }
@@ -23,7 +24,7 @@ pub fn file_word(kind: str) -> Option<str> {
 /// The input that says which file, for a node that has one: a text for a File, a file for the rest.
 pub fn file_input(kind: str) -> str { if kind == FILE_NODE { WORDING.clone() } else { PICTURE_IN.clone() } }
 
-/// The file of a node as long as no condition counts and no switch has moved on. Of a script nobody knows it.
+/// The file of a node as long as no condition counts and no switch has moved on. Of a script or a list nobody knows it.
 pub fn Graph.file_of(g: Graph, id: u64) -> str {
     let at = id
     // Cables never go in circles, but a project can be written by hand.
@@ -31,6 +32,7 @@ pub fn Graph.file_of(g: Graph, id: u64) -> str {
         let .Some(i) = g.at(at) else { return "" }
         let n = g.nodes[i]
         if n.kind == TEXT_VARIABLE || n.kind == IMAGE_VARIABLE { return word_of(n, "value") }
+        if is_list(n.kind) && at != id { return "" }
         if n.kind == FILE_SWITCH {
             let first: Option<(u64, u64)> = .None
             for c in g.cables { if c.to == at && place_of_input(c.input) is .Some(p) && (if first is .Some(f) { p < f.0 } else { true }) { first = .Some((p, c.from)) } }
@@ -96,13 +98,139 @@ pub fn file_name_of(path: str) -> str {
 // ── While it runs ──
 
 /// What a 3D model needs to know about its file.
-priv struct Dressed { clips: Vec<f32>, starts_with: f32, masks: [u64; 5] }
+priv struct Dressed { clips: Vec<f32> = [], starts_with: f32 = 1.0, masks: [u64; 5] = ALL_THE_FIRST }
+
+/// What stands in place of a measure for a file that cannot be loaded, and for one that is not loaded yet.
+priv const BROKEN: f32 = 0.0 - 1.0
+priv const WAITING: f32 = 0.0 - 2.0
+
+/// What it takes to load a file for a node.
+@derive(Eq)
+pub struct Loader { priv job: Job, priv id: u64, priv speaks: bool = false, priv moves: str = "", priv parts: str = "", priv font: str = "", priv style: str = "", priv fine: bool = false }
+
+/// A file once it is loaded: where it is, how high or large it is, and what else belongs to it.
+pub struct Loaded { priv slot: u64 = NONE, priv measure: f32 = 1.0, priv voice: u64 = NONE, priv dressed: Dressed = Dressed {}, priv problem: str = "" }
+
+priv fn loader_of(g: Graph, n: Node, job: Job) -> Loader {
+    Loader {
+        job, id: n.id, speaks: job == .Video && g.cables.any({ c => c.from == n.id && c.output == SOUND_CABLE }), fine: job == .Letters && g.cable_into(n.id, DEFORM) is .Some(_)
+        moves: if job == .Model && g.cable_into(n.id, ANIMATION) is .Some(c) && g.at(c.from) is .Some(a) { word_of(g.nodes[a], MOVES_WORD) } else { "" }, parts: if job == .Model { word_of(n, PARTS_WORD) } else { "" }
+        font: if job == .Letters { word_of(n, "font") } else { "" }, style: if job == .Letters { word_of(n, "style") } else { "" }
+    }
+}
+
+/// Loads a file, or makes the body of a text. It can take a while, so never while the player waits.
+pub fn Loader.load(l: Loader, file: str) -> Loaded needs { Renderer, std.sys.Fs } {
+    if l.job is .Shader | .Material {
+        let (slot, problem) = load_shader(file, l.job == .Material)
+        return Loaded { slot, measure: if slot == NONE { BROKEN } else { 1.0 }, problem }
+    }
+    let slot = match l.job {
+        .Image => Renderer.image_load(file)
+        .Folder => Renderer.folder_open(l.id, file)
+        .Video => Renderer.video_open(l.id, file)
+        .Letters => standing(file, l.font, l.style, l.fine)
+        _ => Renderer.model_load(file, l.moves)
+    }
+    if slot == NONE { return Loaded { measure: BROKEN, problem: last_native_error() } }
+    let all = Loaded { slot }
+    if l.job == .Image { all.measure = Renderer.image_aspect(slot) }
+    if l.speaks { all.voice = Renderer.voice_open(l.id, file) }
+    if l.job is .Letters | .Model {
+        let info = model_info(slot)
+        if l.job == .Letters { all.measure = info.reach } else { all.dressed = Dressed { clips: [c.seconds for c in info.clips], starts_with: first_movement(info.clips), masks: masks_of(info.materials, l.parts) } }
+    }
+    all
+}
+
+/// Loads the files a node could get, and has it begin with the first there is. An empty one through a cable is none for now.
+/// Those of a long list wait until they are close.
+priv fn load_files(mut s: Step, g: Graph, n: Node, texts: Vec<str>, mut troubles: Vec<Trouble>) needs { Renderer, std.sys.Fs } {
+    let told = s.told is .Some(_)
+    s.loader = loader_of(g, n, s.job)
+    s.wants = if told { if s.job == .Letters { texts.clone() } else { [text.trim() for text in texts] } } else { [word_of(n, if s.job == .Letters { "words" } else { file_word(n.kind) ?? "file" })] }
+    let first: Option<u64> = .None
+    for i in 0..s.wants.len() {
+        let made = if told && i < s.later.len() && s.later[i] { Loaded { measure: WAITING } } else if s.wants[i].trim().is_empty() && (told || s.job == .Material) { Loaded {} } else { s.loader.load(s.wants[i]) }
+        if !made.problem.is_empty() { troubles.push(Trouble { node: n.id, message: made.problem.clone() }) }
+        if first is .None && made.slot != NONE { first = .Some(i) }
+        s.spoken.push((made.slot, made.measure))
+        s.voices.push(made.voice)
+        s.dressed.push(made.dressed.clone())
+    }
+    if first is .Some(at) { wear(mut s, at) }
+}
+
+/// Has a node use the file at a place among its own.
+priv fn wear(mut t: Step, at: u64) {
+    let (slot, measure) = t.spoken[at]
+    t.slot = slot
+    if t.job == .Image { t.aspect = measure }
+    if t.job == .Letters { t.reach = measure }
+    if t.job == .Video { t.voice = t.voices[at] }
+    if t.job == .Model { t.clips = t.dressed[at].clips.clone(); t.starts_with = t.dressed[at].starts_with; t.masks = t.dressed[at].masks }
+}
+
+/// Takes over what the same node had loaded already.
+priv fn keep_loaded(mut t: Step, old: Step) {
+    if t.loader != old.loader || old.wants.len() != old.spoken.len() { return }
+    for i in 0..t.wants.len() {
+        if t.spoken[i].1 != WAITING { continue }
+        for o in 0..old.wants.len() {
+            if old.spoken[o].0 == NONE || old.wants[o] != t.wants[i] { continue }
+            t.spoken[i] = old.spoken[o]
+            t.voices[i] = old.voices[o]
+            t.dressed[i] = old.dressed[o].clone()
+            break
+        }
+    }
+}
+
+/// Lets go of the files of long lists that are not close any more, and says which are to be loaded now: for a node, at a
+/// place among its own.
+pub fn Player.files_to_load(mut s: Player) -> Vec<(u64, u64, str, Loader)> {
+    let all: Vec<(u64, u64, str, Loader)> = []
+    for i in 0..s.steps.len() {
+        let .Some(j) = s.steps[i].told else { continue }
+        if s.steps[i].spoken.is_empty() || !s.steps[i].later.contains(true) { continue }
+        let near: Vec<u64> = []
+        near_entries(s, j, 0, mut near)
+        for n in 0..s.steps[i].spoken.len() {
+            if n >= s.steps[i].later.len() || !s.steps[i].later[n] { continue }
+            let (slot, measure) = s.steps[i].spoken[n]
+            if near.contains(n) { continue }
+            let m = s.steps[i].memory.clone()
+            if measure == WAITING || slot != NONE && (slot == s.steps[i].slot || m.film == .Some(slot) || m.film_before == .Some(slot)) || s.steps[i].job == .Image && (n == m.turn.now || n == m.turn.before) { continue }
+            s.steps[i].spoken[n] = (NONE, WAITING)
+            s.steps[i].voices[n] = NONE
+        }
+        for n in near { if n < s.steps[i].spoken.len() && s.steps[i].spoken[n].1 == WAITING && !s.steps[i].wants[n].trim().is_empty() { all.push((s.steps[i].id, n, s.steps[i].wants[n].clone(), s.steps[i].loader.clone())) } }
+    }
+    all
+}
+
+/// Gives a node a file that was loaded for it, unless it wants another one there by now.
+pub fn Player.take_loaded(mut s: Player, id: u64, at: u64, file: str, made: Loaded) {
+    let .Some(i) = s.step_of(id) else { return }
+    if at >= s.steps[i].wants.len() || s.steps[i].wants[at] != file { return }
+    s.steps[i].spoken[at] = (made.slot, made.measure)
+    s.steps[i].voices[at] = made.voice
+    s.steps[i].dressed[at] = made.dressed.clone()
+    if !made.problem.is_empty() { s.steps[i].wrong = .Some((at, made.problem.clone())) }
+}
+
+/// What is wrong with the files of long lists that are wanted right now.
+pub fn Player.file_troubles(s: Player) -> Vec<Trouble> {
+    let all: Vec<Trouble> = []
+    for i in 0..s.steps.len() { if s.steps[i].wrong is .Some((at, message)) && told_now(s, i) == .Some(at) && s.steps[i].spoken[at].1 == BROKEN { all.push(Trouble { node: s.steps[i].id, message: message.clone() }) } }
+    all
+}
 
 /// The file a File or File switch gives now.
 pub fn Player.file_now(s: Player, id: u64) -> str {
     let .Some(i) = s.step_of(id) else { return "" }
-    if !(s.steps[i].job is .File | .FileSwitch) || s.steps[i].numbers.is_empty() { return "" }
-    let at = s.steps[i].numbers[0].to_u64()
+    if !(s.steps[i].job is .File | .FileSwitch | .Listing | .TextEdit) { return "" }
+    let at = s.steps[i].numbers[s.steps[i].numbers.len() - 1].to_u64()
     if at < s.steps[i].offers.len() { s.steps[i].offers[at].clone() } else { "" }
 }
 
@@ -130,6 +258,7 @@ priv fn fade_of(s: Player, from: u64) -> f32 {
     loop {
         match s.steps[at].job {
             .ImageVariable => return s.steps[at].values[2]
+            .Listing => return s.steps[at].values[3]
             .FileSwitch => {
                 if s.steps[at].values[1] > 0.0 { return s.steps[at].values[1] }
                 let now = s.steps[at].memory.turn.now
@@ -149,13 +278,7 @@ priv fn take_file(mut s: Player, i: u64, now: u64, seconds: f32) {
     let job = s.steps[i].job
     s.steps[i].memory.film_since += seconds
     if slot == NONE && loaded < 0.0 { return }
-    if job == .Model && slot != s.steps[i].slot && now < s.steps[i].dressed.len() {
-        s.steps[i].clips = s.steps[i].dressed[now].clips.clone()
-        s.steps[i].starts_with = s.steps[i].dressed[now].starts_with
-        s.steps[i].masks = s.steps[i].dressed[now].masks
-    }
-    s.steps[i].slot = slot
-    if now < s.steps[i].voices.len() { s.steps[i].voice = s.steps[i].voices[now] }
+    if slot != s.steps[i].slot || job != .Model { wear(mut s.steps[i], now) }
     if !(job is .Video | .Folder) || s.steps[i].memory.film == .Some(slot) { return }
     let before = s.steps[i].memory.film
     s.steps[i].memory.film_before = if before is .Some(b) && s.steps[i].spoken.any({ p => p.0 == b && b != NONE }) { before } else { .None }

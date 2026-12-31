@@ -44,6 +44,8 @@ pub fn docs_of(k: Kind) -> str {
         "drawn line" | "3d text" | "draw on" | "follow path" | "morph shapes" => k.name.replace(" ", "-")
         "video" => "playing-videos"
         "file" | "file switch" => "files-that-change"
+        "folder" => "folders"
+        "text edit" => "taking-texts-apart"
         "audio source" => "playing-a-song"
         "audio filter" => "filtering-the-sound"
         "audio output" => "playing-it-on"
@@ -255,8 +257,17 @@ priv fn Desk.items_into(d: Desk, node: u64, input: str, place: Option<(f32, f32)
         for n in d.graph.nodes { if n.scene == d.graph.nodes[i].scene && n.kind is "audio source" | "audio filter" | "video" && !d.graph.leads(node, n.id) { all.push(PopupItem { name: "Take ${n.called()}", keys: "", msg: .Some(.Plug { cable: Cable { from: n.id, output: SOUND_CABLE.clone(), to: node, input: input.clone() } }) }) } }
         if draws_sound(kind) { return all }
     }
-    if input == PICTURE_IN || kind.job == .FileSwitch && place_of_input(input) is .Some(_) {
-        for n in d.graph.nodes { if n.scene == d.graph.nodes[i].scene && (n.kind == FILE_NODE || n.kind == FILE_SWITCH || n.kind == IMAGE_VARIABLE) && !d.graph.leads(node, n.id) { all.push(PopupItem { name: "Take ${n.called()}", keys: "", msg: .Some(.Plug { cable: Cable { from: n.id, output: if n.kind == IMAGE_VARIABLE { PICTURE_OUT.clone() } else { FILE_OUT.clone() }, to: node, input: input.clone() } }) }) } }
+    if input == WORDING || input == PICTURE_IN || kind.job == .FileSwitch && place_of_input(input) is .Some(_) {
+        // Those that are there already, then the lists.
+        let sort = kind.wants(input)
+        for n in d.graph.nodes {
+            if n.scene != d.graph.nodes[i].scene || d.graph.leads(node, n.id) { continue }
+            let .Some(giver) = kind_named(d.kinds, n.kind) else { continue }
+            let .Some(o) = giver.output_names().find_index({ o => giver.gives(o) == sort }) else { continue }
+            all.push(PopupItem { name: "Take ${n.called()}", keys: "", msg: .Some(.Plug { cable: Cable { from: n.id, output: giver.output_names()[o].clone(), to: node, input: input.clone() } }) })
+        }
+        if input != WORDING && kind.job != .FileSwitch && !(kind.job is .Listing | .Folder) { all.push(PopupItem { name: "Add a Folder", keys: "", msg: .Some(.AddBefore { node, kind: FOLDER_NODE.clone(), input: input.clone(), place }) }) }
+        if input == WORDING && kind.job != .TextEdit { all.push(PopupItem { name: "Add a Text edit", keys: "", msg: .Some(.AddBefore { node, kind: TEXT_EDIT.clone(), input: input.clone(), place }) }) }
         if kind.job == .Image { all.push(PopupItem { name: "Add an Image variable", keys: "", msg: .Some(if place is .Some(at) { .GiveAt { node, kind: IMAGE_VARIABLE.clone(), input: input.clone(), place: at } } else { .GiveHelper { node, kind: IMAGE_VARIABLE.clone(), input: input.clone() } }) }) }
     }
     if helper is .Some(name) {

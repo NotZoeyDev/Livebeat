@@ -121,6 +121,7 @@ priv fn render(what: str, folder: str, small: bool, settings: [str])
             // Trying again after a busy GPU is still the same moment.
             let step = 1.0f32 / 60.0
             while !player.run(music, step) { Host.pump(1); step = 0.0 }
+            for (id, at, file, loader) in player.files_to_load() { let made = loader.load(file); player.take_loaded(id, at, file, made) }
         }
         for k in kinds {
             if k.job is .Custom { handle } && node_failure(handle) is .Some(why) { fail NativeError { message: "${k.name} failed: $why" } }

@@ -366,7 +366,7 @@ pub struct Draft { pub node: u64, pub knob: str, pub text: str, pub problem: str
 
 /// The one selected node's numbers in the last frame. Of a group, `values` are those of the inputs it shows.
 /// `second` is where a Video is and `length` how long it is, in seconds.
-pub struct Reading { pub values: Vec<f32> = [], pub numbers: Vec<f32> = [], pub shapes: u64 = 0, pub screens: f32 = 0.0, pub second: f32 = 0.0, pub length: f32 = 0.0, pub said: str = "", pub model: ModelInfo = ModelInfo {} }
+pub struct Reading { pub values: Vec<f32> = [], pub numbers: Vec<f32> = [], pub shapes: u64 = 0, pub screens: f32 = 0.0, pub second: f32 = 0.0, pub length: f32 = 0.0, pub said: str = "", pub entries: Vec<str> = [], pub model: ModelInfo = ModelInfo {} }
 
 pub struct Desk {
     pub settings: Settings
@@ -482,6 +482,9 @@ pub struct Desk {
     pub deaf: bool = false
     /// Videos whose sound goes somewhere, but that turned out to have none.
     pub silent: Vec<u64> = []
+    /// What is wrong with files that were loaded while the show ran, and when folders and texts were last looked at.
+    priv file_troubles: Vec<Trouble> = []
+    priv looked_at: u64 = 0
     pub learning: Option<Learner> = .None
     /// Which of [[PANELS]] shows while no node is selected.
     pub panel: u64 = 0
@@ -567,6 +570,7 @@ pub fn Desk.trouble_with(d: Desk, id: u64) -> str {
     if setting_in(d.failures, d.graph.nodes[i].kind) is .Some(why) { return why }
     if d.building.contains(d.graph.nodes[i].kind) { return "" }
     for t in d.troubles { if t.node == id { return t.message.clone() } }
+    for t in d.file_troubles { if t.node == id { return t.message.clone() } }
     for t in d.live_troubles { if t.node == id { return t.message.clone() } }
     for t in d.script_troubles { if t.node == id { return t.message.clone() } }
     for t in d.script_failures { if t.node == id { return t.message.clone() } }
@@ -669,8 +673,8 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         let holder = if d.graph.at(node) is .Some(i) { d.graph.nodes[i].kind.clone() } else { "" }
         // What holds a path looks for what it is for.
         let kind = if holder == FILE_NODE || holder == TEXT_VARIABLE { d.graph.file_use(node) ?? FILE_NODE.clone() } else { holder.clone() }
-        let what: Pick = if word == MOVES_WORD { .Moves } else { match kind { "audio in" | "audio source" => .Sound, "video" => .Video, "image folder" => .Folder, "shader" | "3d material" | "file" => .Shader, "3d model" => .Model, "text" | "3d text" => .Font, _ => .Image } }
-        if ask_file(what, if kind == IMAGE_VARIABLE { "Choose a picture" } else if has_sound(kind) { "Choose an audio file" } else if kind == FILE_NODE { "Choose a file" } else { "Choose the ${if holder == kind { word.clone() } else if kind == "image folder" { "folder" } else { "file" }} for ${label(kind)}" }, "") is .Some(path) {
+        let what: Pick = if word == MOVES_WORD { .Moves } else { match kind { "audio in" | "audio source" => .Sound, "video" => .Video, "image folder" | "folder" => .Folder, "shader" | "3d material" | "file" | "text edit" => .Shader, "3d model" => .Model, "text" | "3d text" => .Font, _ => .Image } }
+        if ask_file(what, if kind == IMAGE_VARIABLE { "Choose a picture" } else if has_sound(kind) { "Choose an audio file" } else if kind == FILE_NODE { "Choose a file" } else if kind == TEXT_EDIT { "Choose a text file" } else if kind == FOLDER_NODE { "Choose a folder" } else { "Choose the ${if holder == kind { word.clone() } else if kind == "image folder" { "folder" } else { "file" }} for ${label(kind)}" }, "") is .Some(path) {
             let before = if word == MOVES_WORD && d.graph.at(node) is .Some(i) { word_of(d.graph.nodes[i], word) } else { "" }
             // More movements go below those there are.
             // The picture of a condition.
@@ -752,7 +756,7 @@ pub fn Desk.model_behind(d: Desk, i: u64) -> Option<u64> {
     .None
 }
 
-priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
+priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } {
     while e.outcomes.try_recv() is .Ok(outcome) { d.take_outcome(move outcome) }
     // A second without a change ends a step, unless something is still held.
     if d.stirred {
@@ -805,10 +809,20 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
     let outlet = e.player.with { mut p => p.outlet() }
     let file = e.player.with { mut p => p.file_heard(hearing) }
     d.tuned.follow(d.graph, hearing, file, outlet, d.settings.input)
-    if d.selected_node() is .Some(i) && (d.graph.nodes[i].kind == FILE_NODE || d.graph.nodes[i].kind == FILE_SWITCH) { d.reading.said = e.player.with { mut p => p.file_now(wanted) } }
+    if d.selected_node() is .Some(i) && (d.graph.nodes[i].kind == FILE_NODE || d.graph.nodes[i].kind == FILE_SWITCH || is_list(d.graph.nodes[i].kind)) {
+        d.reading.said = e.player.with { mut p => p.file_now(wanted) }
+        d.reading.entries = e.player.with { mut p => p.entries_of(wanted, SHOWN_ENTRIES) }
+    }
+    if d.tuned.is_over() { let node = d.tuned.node; e.player.with { mut p => p.file_over(node) } }
+    load_ahead(e)
     if d.tuned.node == wanted && !d.tuned.film { d.reading.second = d.tuned.second; d.reading.length = d.tuned.length }
     let scripts = e.player.with { mut p => p.scripts() }
     if scripts_have_news(d.graph, scripts) { d.errands.prepare = true }
+    d.file_troubles = e.player.with { mut p => p.file_troubles() }
+    if std.perf.now_ns() - d.looked_at > LOOK_NS {
+        d.looked_at = std.perf.now_ns()
+        if origins_have_news(e.player.with { mut p => p.origins() }) { d.errands.prepare = true }
+    }
     if d.selected_node() is .Some(i) && d.graph.nodes[i].kind == SCRIPT { for (id, place) in scripts { if id == wanted { d.reading.said = script_text(place, TEXT_NOW) } } }
     if d.selected_node() is .Some(i) && d.model_behind(i) is .Some(model) {
         let place = e.player.with { mut p => p.place_of(model) }

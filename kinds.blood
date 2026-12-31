@@ -5,7 +5,7 @@ namespace livebeat
 /// GPU passes over a whole picture.
 @derive(Copy, Eq)
 pub enum Job {
-    AudioIn, Source, Filter, Speaker, Maths, Smooth, Lfo, Envelope, Counter, Random, Sequencer, Curve, Control, Script, NumberVariable, TextVariable, ColourVariable, ImageVariable, File, FileSwitch
+    AudioIn, Source, Filter, Speaker, Maths, Smooth, Lfo, Envelope, Counter, Random, Sequencer, Curve, Control, Script, NumberVariable, TextVariable, ColourVariable, ImageVariable, File, FileSwitch, Listing, TextEdit
     Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Sketch, Strings, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Trace, Push, Follow, Flow, Physics, Hero, Repeat, Layers, Switch
     /// From here to Shader a whole picture on the GPU.
     Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Feedback, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Letters, Board, Space, Tunnel, Shader
@@ -98,9 +98,9 @@ pub fn Kind.draws(k: Kind) -> bool { k.numbers.is_empty() && !(k.job is .Output 
 pub fn Kind.wants(k: Kind, input: str) -> Sort { if !k.takes(input) { .Number } else if k.gathers || k.job == .Deform { .Object } else if input == WORDING { .Words } else if input == INK_IN { .Ink } else if input == PICTURE_IN || k.job == .FileSwitch { .Picture } else if input == SOUND_CABLE { .Sound } else if input == DEFORM { .Deform } else if input == ANIMATION { .Animation } else if input == TRANSFORM { if k.is_flat() { .Placement } else { .Transform } } else if input == POSITION || input == TARGET { .Position } else if input == FLAT_SPOT { .Spot } else if input == DIMENSIONS { .Dimensions } else if input == STRETCH { .Stretch } else if input == ROTATION { .Rotation } else if k.job is .Solid | .Model | .Letters | .Board && input.starts_with(MATERIAL) { .Material } else { .Drawing } }
 
 /// What an output gives.
-pub fn Kind.gives(k: Kind, output: str) -> Sort { if k.job is .Source | .Filter || k.job == .Video && output == SOUND_CABLE { .Sound } else if k.job is .TextVariable | .Script && output == TEXT_OUT { .Words } else if k.job == .ColourVariable && output == INK_OUT { .Ink } else if k.job is .File | .FileSwitch || k.job == .ImageVariable && output == PICTURE_OUT { .Picture } else if k.job is .Eye | .Lamp || k.job is .Solid | .Model | .Letters | .Board && output == OBJECT { .Object } else if k.job == .Material { .Material } else if k.job == .Deform { .Deform } else if k.job == .Movement { .Animation } else if k.job == .Placed { .Transform } else if k.job == .Position { .Position } else if k.job == .Stretch { .Stretch } else if k.job == .Rotation { .Rotation } else if k.job == .Placement { .Placement } else if k.job == .Spot { .Spot } else if k.job == .Dimensions { .Dimensions } else if k.draws() { .Drawing } else { .Number } }
+pub fn Kind.gives(k: Kind, output: str) -> Sort { if k.job is .Source | .Filter || k.job == .Video && output == SOUND_CABLE { .Sound } else if k.job is .TextVariable | .Script | .TextEdit && output == TEXT_OUT { .Words } else if k.job == .ColourVariable && output == INK_OUT { .Ink } else if k.job is .File | .FileSwitch || k.job == .Listing && output == FILE_OUT || k.job == .ImageVariable && output == PICTURE_OUT { .Picture } else if k.job is .Eye | .Lamp || k.job is .Solid | .Model | .Letters | .Board && output == OBJECT { .Object } else if k.job == .Material { .Material } else if k.job == .Deform { .Deform } else if k.job == .Movement { .Animation } else if k.job == .Placed { .Transform } else if k.job == .Position { .Position } else if k.job == .Stretch { .Stretch } else if k.job == .Rotation { .Rotation } else if k.job == .Placement { .Placement } else if k.job == .Spot { .Spot } else if k.job == .Dimensions { .Dimensions } else if k.draws() { .Drawing } else { .Number } }
 
-pub fn Kind.output_names(k: Kind) -> Vec<str> { if k.job == .Speaker { [] } else if k.job is .Source | .Filter { [SOUND_CABLE.clone()] } else if k.job == .Script { let all: Vec<str> = [TEXT_OUT.clone()]; for n in k.numbers { all.push(n.clone()) }; all } else if k.job == .TextVariable { [TEXT_OUT.clone(), "condition"] } else if k.job is .File | .FileSwitch { [FILE_OUT.clone()] } else if k.job == .ImageVariable { [PICTURE_OUT.clone(), "condition"] } else if k.job == .ColourVariable { [INK_OUT.clone(), "hue", "vividness", "light", "condition"] } else if k.job == .Eye { [CAMERA_OUT.clone()] } else if k.job == .Lamp { [LIGHT_OUT.clone()] } else if k.job == .Material { [MATERIAL.clone()] } else if k.job == .Deform { [DEFORM.clone()] } else if k.job == .Movement { [ANIMATION.clone()] } else if k.job == .Placed { [TRANSFORM.clone()] } else if k.job == .Position { [POSITION.clone()] } else if k.job == .Stretch { [STRETCH.clone()] } else if k.job == .Rotation { [ROTATION.clone()] } else if k.job == .Placement { [TRANSFORM.clone()] } else if k.job == .Spot { [FLAT_SPOT.clone()] } else if k.job == .Dimensions { [DIMENSIONS.clone()] } else if k.job is .Solid | .Model | .Letters | .Board { [DRAWING.clone(), OBJECT.clone()] } else if k.job == .Video { [DRAWING.clone(), SOUND_CABLE.clone()] } else if k.draws() { [DRAWING.clone()] } else { k.numbers.clone() } }
+pub fn Kind.output_names(k: Kind) -> Vec<str> { if k.job == .Speaker { [] } else if k.job is .Source | .Filter { [SOUND_CABLE.clone()] } else if k.job == .Script { let all: Vec<str> = [TEXT_OUT.clone()]; for n in k.numbers { all.push(n.clone()) }; all } else if k.job == .TextVariable { [TEXT_OUT.clone(), "condition"] } else if k.job is .File | .FileSwitch { [FILE_OUT.clone()] } else if k.job == .Listing { [FILE_OUT.clone(), "number", "files"] } else if k.job == .TextEdit { [TEXT_OUT.clone(), "number", "lines"] } else if k.job == .ImageVariable { [PICTURE_OUT.clone(), "condition"] } else if k.job == .ColourVariable { [INK_OUT.clone(), "hue", "vividness", "light", "condition"] } else if k.job == .Eye { [CAMERA_OUT.clone()] } else if k.job == .Lamp { [LIGHT_OUT.clone()] } else if k.job == .Material { [MATERIAL.clone()] } else if k.job == .Deform { [DEFORM.clone()] } else if k.job == .Movement { [ANIMATION.clone()] } else if k.job == .Placed { [TRANSFORM.clone()] } else if k.job == .Position { [POSITION.clone()] } else if k.job == .Stretch { [STRETCH.clone()] } else if k.job == .Rotation { [ROTATION.clone()] } else if k.job == .Placement { [TRANSFORM.clone()] } else if k.job == .Spot { [FLAT_SPOT.clone()] } else if k.job == .Dimensions { [DIMENSIONS.clone()] } else if k.job is .Solid | .Model | .Letters | .Board { [DRAWING.clone(), OBJECT.clone()] } else if k.job == .Video { [DRAWING.clone(), SOUND_CABLE.clone()] } else if k.draws() { [DRAWING.clone()] } else { k.numbers.clone() } }
 
 /// What someone sets first on a 3D thing: where it is, how large, and how it is turned.
 priv const FIRST_KNOBS: [str; 10] = ["x", "y", "z", "size", "width", "height", "depth", "spin", "tumble", "lean"]
@@ -119,7 +119,7 @@ pub fn Kind.is_flat(k: Kind) -> bool { k.group != "3D" }
 pub fn Kind.place_node(k: Kind) -> str { if k.is_flat() { FLAT_PLACE_NODE.clone() } else { PLACE_NODE.clone() } }
 
 /// What an input is called on the node and in its panel.
-pub fn Kind.input_label(k: Kind, input: str) -> str { if input == WORDING { if k.job == .File { "Path" } else { "Words" } } else if input == INK_IN { "Full colour" } else if input == PICTURE_IN { if k.job == .Image { "Picture" } else if k.job == .Folder { "Folder" } else if k.job == .Material { "Shader" } else { "File" } } else if input != FLAT_SPOT { label(input) } else if k.job == .Feedback { "Drift" } else if k.job == .Video { "Place" } else { "Position" } }
+pub fn Kind.input_label(k: Kind, input: str) -> str { if input == WORDING { if k.job == .File { "Path" } else if k.job == .TextEdit { "Text" } else { "Words" } } else if input == INK_IN { "Full colour" } else if input == PICTURE_IN { if k.job == .Image { "Picture" } else if k.job is .Folder | .Listing { "Folder" } else if k.job == .Material { "Shader" } else { "File" } } else if input != FLAT_SPOT { label(input) } else if k.job == .Feedback { "Drift" } else if k.job == .Video { "Place" } else { "Position" } }
 
 /// Gives a flat node that has a place, or a width and a height, the inputs that take them over.
 priv fn with_places(move k: Kind) -> Kind {
@@ -238,6 +238,13 @@ priv fn counting(every: str) -> Vec<KnobKind> {
     [counted("every", every, 1.0, 128.0, "how many until the next"), knob("trigger", "x", 0.0, 1.0, "counts when it passes half")]
 }
 
+/// The knobs of what goes through a list.
+priv fn going_through() -> Vec<KnobKind> {
+    let all: Vec<KnobKind> = [counted("number", "1", -1000.0, 1000.0, "which one it is, from 1")]
+    for k in counting("16") { all.push(k.clone()) }
+    all
+}
+
 /// What a 3D body has besides its shape: how it turns, how many there are, and where the camera is.
 priv fn in_space(tumble: str) -> Vec<KnobKind> {
     [
@@ -352,6 +359,10 @@ priv fn plain_kinds() -> Vec<Kind> {
             knobs: [anything("x", "x", "what a cable brings, for its conditions"), anything("y", "x", "the same from a second cable")]
         }
         Kind {
+            name: TEXT_EDIT.clone(), group: "Numbers", about: "Takes a text or text file apart and gives its pieces one after another: a list of files, a table, a line of a song", job: .TextEdit, numbers: ["number", "lines", "place"]
+            drawings: [WORDING.clone(), PICTURE_IN.clone()], words: ["file", "split", "keep", "columns", "column", "find", "replace", "before", "after", "order", "count", "end"], knobs: going_through()
+        }
+        Kind {
             name: COLOUR_VARIABLE.clone(), group: "Numbers", about: "A colour that changes on conditions. Connect it to the Full colour of as many nodes as you like", job: .ColourVariable, numbers: ["hue", "vividness", "light", "condition"], words: ["name", "value", "cases"]
             knobs: [anything("x", "x", "what a cable brings, for its conditions"), anything("y", "x", "the same from a second cable"), knob("glide", "0.3", 0.0, 16.0, "seconds it takes to get to a new colour"), anything("shift", "0", "turns it around the colour wheel; 1 is once around")]
         }
@@ -407,6 +418,10 @@ priv fn plain_kinds() -> Vec<Kind> {
             ]))
         }
         Kind { name: FILE_NODE.clone(), group: "Media", about: "The path of a file or folder, for everything that takes one. A text can say it", job: .File, drawings: [WORDING.clone()], words: [PATH_WORD.clone()], numbers: ["place"] }
+        Kind {
+            name: FOLDER_NODE.clone(), group: "Media", about: "Gives the files of a folder one after another, or the one a number says", job: .Listing, numbers: ["number", "files", "place"]
+            drawings: [PICTURE_IN.clone()], words: [PATH_WORD.clone(), "files", "filter", "order", "count", "end"], knobs: { let all = going_through(); all.push(knob("fade", "0", 0.0, 8.0, "seconds to blend over, for pictures and videos")); all }
+        }
         Kind {
             name: FILE_SWITCH.clone(), group: "Media", about: "Gives one file at a time and moves on by itself, or on a hit", job: .FileSwitch, numbers: ["place"]
             drawings: ["1", "2"], grows: true, words: ["count", "order"]
@@ -872,7 +887,7 @@ pub fn starting_words(kind: str, word: str) -> str {
         ("arrange", "then") => "ring"
         ("arrange", "feel") => "overshoot"
         ("arrange", "place") => "copies"
-        ("switch" | "file switch" | "random" | "text", "count") => "beats"
+        ("switch" | "file switch" | "folder" | "text edit" | "random" | "text", "count") => "beats"
         ("counter", "count") => "kicks"
         ("audio in" | "audio source", "from") => SOUNDS_FROM[0].clone()
         ("audio filter", "filter") => FILTER_KINDS[0].clone()
@@ -882,7 +897,12 @@ pub fn starting_words(kind: str, word: str) -> str {
         ("script", "start") => STARTS[0].clone()
         ("script", "count") => "seconds"
         ("lfo", "wave") => "sine"
-        ("switch" | "file switch" | "image folder" | "text", "order") => "in order"
+        ("switch" | "file switch" | "folder" | "text edit" | "image folder" | "text", "order") => "in order"
+        ("folder" | "text edit", "end") => "start over"
+        ("folder", "files") => "what fits"
+        ("text edit", "split") => "each line"
+        ("text edit", "columns") => "whole line"
+        ("text edit", "column") => "1"
         ("image folder", "count") => "beats"
         ("image", "fit") => "by width"
         (_, "fit") => "fill"
@@ -916,7 +936,13 @@ pub fn starting_words(kind: str, word: str) -> str {
 /// What a setting can be, when it is a choice rather than free text.
 pub fn word_choices(kind: str, word: str) -> Vec<str> {
     match (kind, word) {
+        ("folder", "count") => { let all: Vec<str> = [COUNTS[i].clone() for i in 0..COUNTS.len]; all.push(WHEN_ENDED.clone()); all }
         (_, "count") => [COUNTS[i].clone() for i in 0..COUNTS.len]
+        ("folder" | "text edit", "order") => [LIST_ORDERS[i].clone() for i in 0..LIST_ORDERS.len]
+        ("folder" | "text edit", "end") => [LIST_ENDS[i].clone() for i in 0..LIST_ENDS.len]
+        ("folder", "files") => [FILE_SORTS[i].clone() for i in 0..FILE_SORTS.len]
+        ("text edit", "split") => [SPLITS[i].clone() for i in 0..SPLITS.len]
+        ("text edit", "columns") => [COLUMNS[i].clone() for i in 0..COLUMNS.len]
         ("audio filter", "filter") => [FILTER_KINDS[i].clone() for i in 0..FILTER_KINDS.len]
         ("audio filter", "changes") => [FILTER_CHANGES[i].clone() for i in 0..FILTER_CHANGES.len]
         ("audio in" | "audio source", "from") => [SOUNDS_FROM[i].clone() for i in 0..SOUNDS_FROM.len]

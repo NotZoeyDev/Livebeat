@@ -1,0 +1,272 @@
+/// Lists of files and of texts that give one entry at a time: a Folder has the files of a folder, a Text edit what it makes
+/// of a text. Both go on by themselves, or a number says which one it is.
+namespace livebeat
+
+pub const FOLDER_NODE: str = "folder"
+pub const TEXT_EDIT: str = "text edit"
+
+/// Which files of a folder count. The first goes by what the Folder is connected to.
+pub const FILE_SORTS: [str; 8] = ["what fits", "images", "videos", "audio", "shaders", "3d models", "texts", "all files"]
+priv const ENDINGS: [str; 8] = [
+    "", "png jpg jpeg jfif webp gif bmp tif tiff heic heif avif", "mp4 mov m4v mkv webm avi wmv mpg mpeg ts m2ts 3gp", "mp3 m4a wav flac aac aif aiff ogg opus wma"
+    "glsl frag fs txt", "fbx gltf glb obj stl ply usdz abc", "txt csv tsv m3u m3u8 md json log", ""
+]
+pub const LIST_ORDERS: [str; 3] = ["in order", "shuffled", "by number"]
+pub const LIST_ENDS: [str; 2] = ["start over", "stay there"]
+/// What a Folder can wait for besides the [[COUNTS]].
+pub const WHEN_ENDED: str = "when it ends"
+priv const SHUFFLED: u64 = 1
+priv const BY_NUMBER: u64 = 2
+
+/// As many entries as a list has, and as many lists as one node reads, one for each folder or text it could get.
+pub const MOST_ENTRIES: u64 = 1000
+priv const MOST_LISTS: u64 = 16
+/// Up to so many are all loaded ahead. Of more only the present one and the next are.
+pub const FEW_ENTRIES: u64 = 8
+/// The place in a list that is empty.
+priv const NOWHERE: f32 = 16_000_000.0
+
+pub fn is_list(kind: str) -> bool { kind == FOLDER_NODE || kind == TEXT_EDIT }
+pub fn Step.is_list(t: Step) -> bool { t.job is .Listing | .TextEdit }
+
+/// A folder or text file a list was read from, with a sign that changes when that does.
+priv struct Origin { path: str, is_text: bool, mark: u64 }
+
+priv fn mark_of(text: str, from: u64) -> u64 {
+    let h = from
+    for b in std.bytes.of_str(text) { h = (h ^ b.to_u64()).wrapping_mul(0x100_0000_01b3) }
+    h
+}
+priv const MARK: u64 = 0xcbf2_9ce4_8422_2325
+
+/// A path with the user's own folder in place of a ~.
+pub fn whole_path(path: str) -> str needs { Renderer } {
+    let p = slashed(path.trim())
+    if p != "~" && !p.starts_with("~/") { return p }
+    let room: Vec<u8> = Vec.filled(1024, 0u8)
+    let home = slashed(native_text(room, Renderer.home(mut room)))
+    "$home${p[1..p.len()]}"
+}
+
+/// The names of the files in a folder, as people sort them. Hidden ones do not count.
+priv fn names_in(folder: str) -> Vec<str> needs { Renderer, std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(whole_path(folder))? { if !entry.hidden && !entry.name.starts_with(".") && entry.kind != .Dir { names.push(entry.name.clone()) } }
+    names.sort_by({ a, b => if comes_before(a, b) { .Less } else if comes_before(b, a) { .Greater } else { .Equal } })
+    names
+}
+
+/// Whether a file is of the sort at a place in [[FILE_SORTS]].
+pub fn is_of_sort(name: str, sort: u64) -> bool {
+    if sort >= ENDINGS.len || ENDINGS[sort].is_empty() { return true }
+    let parts = name.lower().split(".")
+    parts.len() > 1 && ENDINGS[sort].split(" ").contains(parts[parts.len() - 1])
+}
+
+/// The sort of files that suits what a Folder is connected to.
+pub fn Graph.sort_that_fits(g: Graph, id: u64) -> u64 {
+    match g.file_use(id) ?? "" { "image" => 1, "video" => 2, "audio in" | "audio source" => 3, "shader" | "3d material" => 4, "3d model" => 5, "text edit" => 6, _ => 7 }
+}
+
+pub fn cutting_of(n: Node) -> Cutting {
+    Cutting { split: word_of(n, "split"), keep: word_of(n, "keep"), columns: word_of(n, "columns"), column: word_of(n, "column"), find: word_of(n, "find"), replace: word_of(n, "replace"), before: word_of(n, "before"), after: word_of(n, "after") }
+}
+
+/// What is wrong with a pattern someone typed into such a node, or nothing.
+pub fn pattern_problem(n: Node, word: str) -> str {
+    if word == "filter" || word == "keep" { return sieve_problem(word_of(n, word)) }
+    if word == "find" || word == "column" { let _ = Cutting { find: word_of(n, "find"), columns: word_of(n, "columns"), column: word_of(n, "column") }.pieces("", 1) catch { PatternError { message } => return message } }
+    ""
+}
+
+/// Reads the lists of a Folder or Text edit: one for each path or text it could get, which are `texts` if they come through
+/// a cable.
+priv fn read_lists(mut s: Step, g: Graph, n: Node, texts: Vec<str>, by_text: bool, mut troubles: Vec<Trouble>) needs { Renderer, std.sys.Fs } {
+    s.picks[1] = LIST_ORDERS.find_index({ o => o == word_of(n, "order") }) ?? 0
+    s.picks[2] = if word_of(n, "count") == WHEN_ENDED { 1 } else { 0 }
+    s.picks[3] = LIST_ENDS.find_index({ o => o == word_of(n, "end") }) ?? 0
+    let told = s.told is .Some(_)
+    let from: Vec<str> = if told { texts.clone() } else { [word_of(n, file_word(n.kind) ?? "file")] }
+    let is_folder = n.kind == FOLDER_NODE
+    let picked = FILE_SORTS.find_index({ f => f == word_of(n, "files") }) ?? 0
+    let sort = if picked == 0 { g.sort_that_fits(n.id) } else { picked }
+    let sieve = Sieve.read(if is_folder { word_of(n, "filter") } else { "" }) catch { PatternError { message } => { troubles.push(Trouble { node: n.id, message: "filter: $message" }); Sieve {} } }
+    let cutting = cutting_of(n)
+    for i in 0..from.len() {
+        s.starts.push(s.offers.len())
+        let path = from[i].trim()
+        if i >= MOST_LISTS || path.is_empty() {
+            if path.is_empty() && !told { troubles.push(Trouble { node: n.id, message: if is_folder { "no folder chosen" } else { "no text file chosen, and no text is connected" } }) }
+            continue
+        }
+        if is_folder {
+            let names = names_in(path) catch { std.sys.IoError { kind, .. } => { troubles.push(Trouble { node: n.id, message: "could not read the folder $path: $kind" }); continue } }
+            s.origins.push(Origin { path: path.clone(), is_text: false, mark: mark_of(std.text.join(names, "\n"), MARK) })
+            let folder = if path.ends_with("/") { path.clone() } else { "$path/" }
+            let count: u64 = 0
+            for name in names { if count < MOST_ENTRIES && is_of_sort(name, sort) && sieve.passes(name) { s.offers.push("$folder$name"); count += 1 } }
+            continue
+        }
+        let text = if by_text { from[i].clone() } else { std.sys.Fs.read_text(whole_path(path)) catch {
+            std.sys.IoError { kind, .. } => { troubles.push(Trouble { node: n.id, message: "could not read $path: $kind" }); continue }
+            std.Malformed { .. } => { troubles.push(Trouble { node: n.id, message: "$path is not a text file" }); continue }
+        } }
+        if !by_text { s.origins.push(Origin { path: path.clone(), is_text: true, mark: mark_of(text, MARK) }) }
+        let pieces = cutting.pieces(text, MOST_ENTRIES) catch { PatternError { message } => { troubles.push(Trouble { node: n.id, message }); continue } }
+        for p in pieces { s.offers.push(p.clone()) }
+    }
+    s.starts.push(s.offers.len())
+    s.later = Vec.filled(s.offers.len(), s.offers.len() > FEW_ENTRIES)
+}
+
+/// The folders and text files that lists were read from.
+pub fn Player.origins(s: Player) -> Vec<Origin> { let all: Vec<Origin> = []; for t in s.steps { for o in t.origins { all.push(o.clone()) } }; all }
+
+/// Whether any of them is not as it was: a file came or went, or someone wrote into a text.
+pub fn origins_have_news(all: Vec<Origin>) -> bool needs { Renderer, std.sys.Fs } {
+    for o in all {
+        // One that is gone or being written keeps what it had.
+        let now = if o.is_text { std.sys.Fs.read_text(whole_path(o.path)) ?? continue } else { std.text.join(names_in(o.path) ?? continue, "\n") }
+        if mark_of(now, MARK) != o.mark { return true }
+    }
+    false
+}
+
+// ── While it runs ──
+
+/// Which entry is the `k`th of a round. Shuffled, every one comes once in each.
+pub fn place_in_round(k: u64, count: u64, round: u32, shuffled: bool) -> u64 {
+    if !shuffled || count < 3 { return k }
+    // Steps of a length that has nothing in common with the count come by all of them.
+    let step = 1 + (stage.random(round, 91) * (count - 1).to_f32()).to_u64() % (count - 1)
+    while shares_a_factor(step, count) { step = step % (count - 1) + 1 }
+    ((stage.random(round, 92) * count.to_f32()).to_u64() + k * step) % count
+}
+
+priv fn shares_a_factor(a: u64, b: u64) -> bool {
+    let (x, y) = (a, b)
+    while y != 0 { let rest = x % y; x = y; y = rest }
+    x != 1
+}
+
+/// Moves a Folder or Text edit on, and says which entry it gives.
+priv fn run_list(mut s: Player, i: u64, music: stage.Music) {
+    let which = told_now(s, i) ?? 0
+    let last = s.steps[i].numbers.len() - 1
+    let m = s.steps[i].memory.clone()
+    let order = s.steps[i].picks[1]
+    let asked = m.turn.asked
+    m.turn.asked = false
+    let due = m.tally.due(s.steps[i].count, if s.steps[i].picks[2] == 1 { 1e12 } else { s.steps[i].values[1] }, s.steps[i].values[2], music, asked)
+    // Another folder or text begins at its start.
+    if which != m.held { m.held = which; m.turn.now = 0; m.walked = 0.0; due = false }
+    let (base, end) = if which + 1 < s.steps[i].starts.len() { (s.steps[i].starts[which], s.steps[i].starts[which + 1]) } else { (0u64, 0u64) }
+    let count = end - base
+    if count == 0 {
+        for n in 0..last { s.steps[i].numbers[n] = 0.0 }
+        s.steps[i].numbers[last] = NOWHERE
+        m.now = NONE
+        m.next = NONE
+        s.steps[i].memory = move m
+        return
+    }
+    let stays = s.steps[i].picks[3] == 1
+    if order == BY_NUMBER {
+        let n = std.f32.floor(s.steps[i].values[0] + 0.0001) - 1.0
+        let all = count.to_f32()
+        m.turn.now = (if stays { std.f32.clamp(n, 0.0, all - 1.0) } else { n - std.f32.floor(n / all) * all }).to_u64()
+    } else if due {
+        if m.turn.now + 1 < count { m.turn.now += 1 } else if !stays { m.turn.now = 0; m.walked += 1.0 }
+    }
+    if m.turn.now >= count { m.turn.now = 0 }
+    let round = m.walked.to_u32()
+    let at = place_in_round(m.turn.now, count, round, order == SHUFFLED)
+    m.now = base + at
+    m.next = if order == BY_NUMBER { m.now } else if m.turn.now + 1 < count { base + place_in_round(m.turn.now + 1, count, round, order == SHUFFLED) } else if stays { m.now } else { base + place_in_round(0, count, round + 1, order == SHUFFLED) }
+    s.steps[i].numbers[0] = (at + 1).to_f32()
+    s.steps[i].numbers[1] = count.to_f32()
+    s.steps[i].numbers[last] = m.now.to_f32()
+    s.steps[i].memory = move m
+}
+
+/// One that stays at its end begins anew with its scene.
+priv fn restart_list(mut t: Step) { if t.picks[3] == 1 { t.memory.turn = Turn {}; t.memory.walked = 0.0; t.memory.tally = Tally {} } }
+
+/// Goes on with the file it was at, also when others came before it.
+priv fn resume_list(mut t: Step, old: Step) {
+    if t.picks[1] != 0 || old.memory.now >= old.offers.len() || t.memory.held + 1 >= t.starts.len() { return }
+    let (from, end) = (t.starts[t.memory.held], t.starts[t.memory.held + 1])
+    for i in from..end { if t.offers[i] == old.offers[old.memory.now] { t.memory.turn.now = i - from; return } }
+}
+
+/// What a list has in it now, up to `most`, and how many that are in all.
+pub fn Player.entries_of(s: Player, id: u64, most: u64) -> Vec<str> {
+    let .Some(i) = s.step_of(id) else { return [] }
+    if !s.steps[i].is_list() || s.steps[i].memory.held + 1 >= s.steps[i].starts.len() { return [] }
+    let (from, end) = (s.steps[i].starts[s.steps[i].memory.held], s.steps[i].starts[s.steps[i].memory.held + 1])
+    s.steps[i].offers.slice(from, std.num.min<u64>(end, from + most))
+}
+
+/// The entries that whatever `j` gives something to needs next, counted from `base`.
+priv fn near_entries(s: Player, j: u64, base: u64, mut out: Vec<u64>) {
+    match s.steps[j].job {
+        .Listing | .TextEdit => { for n in [s.steps[j].memory.now, s.steps[j].memory.next] { if n < s.steps[j].offers.len() && !out.contains(base + n) { out.push(base + n) } } }
+        .File => { if s.steps[j].told is .Some(from) { near_entries(s, from, base, mut out) } }
+        .FileSwitch => { for d in 0..s.steps[j].drawings.len() { if s.steps[j].drawings[d] is .Some(from) { near_entries(s, from, base + s.steps[j].starts[d], mut out) } } }
+        _ => ()
+    }
+}
+
+/// The Folder that waits for the end of what a node plays, if one does.
+priv fn waits_for(s: Player, i: u64) -> Option<u64> {
+    let at = s.steps[i].told
+    while at is .Some(j) {
+        at = match s.steps[j].job {
+            .Listing => return if s.steps[j].picks[2] == 1 && s.steps[j].picks[1] != BY_NUMBER { .Some(j) } else { .None }
+            .File => s.steps[j].told
+            .FileSwitch => { let now = s.steps[j].memory.turn.now; if now < s.steps[j].drawings.len() { s.steps[j].drawings[now] } else { .None } }
+            _ => .None
+        }
+    }
+    .None
+}
+
+/// Whether something else comes after a song that ends.
+priv fn has_more(s: Player, i: u64) -> bool { waits_for(s, i) is .Some(j) && s.steps[j].numbers[1] > 1.0 }
+
+/// Has the Folder behind a node go on, as its song is over or cannot be played.
+pub fn Player.file_over(mut s: Player, id: u64) { if s.step_of(id) is .Some(i) && waits_for(s, i) is .Some(j) { s.steps[j].memory.turn.asked = true } }
+
+/// The same for a Video that is about to end, a moment before it would start over.
+priv fn mind_end(mut s: Player, i: u64, music: stage.Music, seconds: f32) {
+    let .Some(j) = waits_for(s, i) else { return }
+    let .Some(now) = told_now(s, i) else { return }
+    if now >= s.steps[i].spoken.len() { return }
+    let (slot, loaded) = s.steps[i].spoken[now]
+    if loaded == BROKEN { s.steps[j].memory.turn.asked = true; return }
+    if slot == NONE || s.steps[i].memory.film != .Some(slot) { return }
+    let (k, length) = (s.steps[i].values.view_of(), s.steps[i].film)
+    let (low, high) = (k[10] * length, std.f32.max(k[11], k[10]) * length)
+    // By position it is led, and has no end.
+    if !(length > 0.0) || k[7] <= 0.5 || s.steps[i].picks[2] == 2 { return }
+    let speed = if s.steps[i].picks[2] == 1 { (high - low) * music.bpm / 60.0 / std.f32.max(k[1], 0.01) } else { k[0] }
+    let (at, step) = (s.steps[i].memory.reel.at.to_f32(), std.f32.max(speed.abs() * seconds * 1.5, 0.004))
+    if speed > 0.0 && at + step >= std.f32.min(high, length) || speed < 0.0 && at - step <= low { s.steps[j].memory.turn.asked = true }
+}
+
+/// How many entries the panel shows.
+pub const SHOWN_ENTRIES: u64 = 6
+
+/// Whether a setting or knob of a list has no use as it is set now.
+pub fn says_nothing(n: Node, name: str) -> bool {
+    let (by_number, count) = (word_of(n, "order") == LIST_ORDERS[2], word_of(n, "count"))
+    match name {
+        "number" => !by_number
+        "count" => by_number
+        "every" => by_number || count == WHEN_ENDED
+        "trigger" => by_number || count != COUNTS[5]
+        "column" => word_of(n, "columns") == COLUMNS[0]
+        "replace" => word_of(n, "find").is_empty()
+        _ => false
+    }
+}
