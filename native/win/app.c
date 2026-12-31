@@ -380,6 +380,7 @@ uint64_t viz_ask_file(uint32_t what, const uint8_t *title, size_t title_len, con
         [VIZ_PICK_MODEL] = {L"3D models", L"*.fbx;*.gltf;*.glb;*.obj;*.stl;*.ply"},
         [VIZ_PICK_FONT] = {L"Fonts", L"*.ttf;*.otf;*.ttc"},
         [VIZ_PICK_MOVES] = {L"Movements", L"*.anim;*.fbx;*.glb;*.gltf"},
+        [VIZ_PICK_SOUND] = {L"Audio files", L"*.mp3;*.m4a;*.aac;*.wav;*.flac;*.wma;*.mp4"},
     };
     const bool saving = what == VIZ_SAVE_PROJECT;
     IFileDialog *dialog = NULL;

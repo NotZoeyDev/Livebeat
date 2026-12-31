@@ -454,7 +454,8 @@ priv fn draw_input(d: Desk, mut v: ui.View<Msg>) {
     v.col("input", ui.Box { gap: 6.0 }) { mut v =>
         ui.kit.section_heading(mut v, "title", "Listening to", .Dark)
         drop_down(mut v, "device", d.settings.input, d.inputs, selected, d.inputs_open, .ToggleInputs) { i => .PickInput { input: i } }
-        if !d.input_problem.is_empty() { note(mut v, "problem", sentence(d.input_problem), red()) }
+        if d.graph.at(d.tuned.node) is .Some(i) && sound_from(d.graph.nodes[i]) != 0 && d.tuned.trouble.is_empty() { note(mut v, "instead", "${d.graph.scene_name(d.graph.nodes[i].scene)} hears ${heard_name(d.graph.nodes[i])} instead", cyan()) }
+        if !d.tuned.problem.is_empty() { note(mut v, "problem", sentence(d.tuned.problem), red()) }
     }
 }
 
@@ -704,12 +705,12 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             let there = d.graph.hero_scenes(n)
             note(mut v, "there", if there.is_empty() { "No other scene has a hero of this name yet" } else { "Flies to and from ${std.text.join(there, ", ")}" }, if there.is_empty() { t.muted } else { cyan() })
         }
-        if kind.job.is_place() && d.graph.cables.any({ c => c.from == n.id }) || kind.job == .Eye && word_of(n, "moves") == "around a point" && d.graph.cables.any({ c => c.from == n.id && c.input == MAIN_CAMERA }) {
+        if (kind.job.is_place() || kind.job == .Source) && d.graph.cables.any({ c => c.from == n.id }) || kind.job == .Eye && word_of(n, "moves") == "around a point" && d.graph.cables.any({ c => c.from == n.id && c.input == MAIN_CAMERA }) {
             ui.kit.button(mut v, "merge", "Merge it back", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .MergeHelper { node: n.id })
         }
         if kind.job == .Movement { draw_clips(d, n, mut v) }
         if kind.job == .Model { draw_model_notes(d, n, mut v); draw_coats(d, n, mut v) }
-        if kind.job == .Video && d.reading.length > 0.0 { draw_film(d, n, mut v) }
+        if kind.job is .Video | .AudioIn | .Source && d.reading.length > 0.0 { draw_film(d, n, mut v) }
         if kind.job == .Space {
             let open = d.open_room() is .Some(_)
             violet_button(mut v, "arrange", if open { "Done" } else { "Arrange in 3D" }, open, .OpenRoom { node: n.id })
@@ -719,7 +720,8 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         if kind.grows { draw_inputs(d, n, kind, mut v) }
         if is_variable(n.kind) { draw_variable(d, n, mut v) }
         // The modes of a Blend are beside its drawings.
-        for word in kind.words { if !is_variable(n.kind) && word != "modes" && word != MOVES_WORD && word != PARTS_WORD { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else { label(word) }, mut v) } }
+        for word in kind.words { if !d.graph.is_mute(n, word) && !is_variable(n.kind) && word != "modes" && word != MOVES_WORD && word != PARTS_WORD { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else { label(word) }, mut v) } }
+        if has_sound(n.kind) { draw_hearing(d, n, mut v) }
         if !kind.placed_knobs().is_empty() {
             if d.graph.cable_into(n.id, TRANSFORM) is .Some(_) { back_row(mut v, "placed", if kind.is_flat() { "Its transform places it" } else { "Its 3D transform places it" }, n.id, TRANSFORM) }
             else { helper_button(mut v, "place", if kind.is_flat() { "Place it with a transform" } else { "Place it with a 3D transform" }, n.id, kind.place_node(), TRANSFORM) }
@@ -734,7 +736,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             if kind.trio_of(name) is .Some(trio) && !shown[trio] && (trio == 4 || d.graph.cable_into(n.id, TRANSFORM) is .None) { shown[trio] = true; draw_trio(d, n, kind, trio, mut v) }
             if !d.hides(n, name) && !d.in_trio(n, kind, name) { draw_knob(d, n, kind.knobs[k], label(kind.knobs[k].name), if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v) }
         }
-        if !kind.knobs.is_empty() { note(mut v, "osc", "OSC: /livebeat/${osc_name(n.kind)}-${n.id}/${kind.knobs[0].name}, 0 to 1", t.muted) }
+        if !kind.knobs.is_empty() && !d.graph.is_mute(n, kind.knobs[0].name) { note(mut v, "osc", "OSC: /livebeat/${osc_name(n.kind)}-${n.id}/${kind.knobs[0].name}, 0 to 1", t.muted) }
         for k in 0..std.num.min<u64>(kind.numbers.len(), d.reading.numbers.len()) {
             v.row("number $k", ui.Box { align: .Center }) { mut v =>
                 note(mut v, "name", label(kind.numbers[k]), t.muted)
@@ -743,6 +745,17 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             }
         }
     }
+}
+
+/// Who says what an Audio in hears, and the ways to have it elsewhere.
+priv fn draw_hearing(d: Desk, n: Node, mut v: ui.View<Msg>) {
+    if n.kind == AUDIO_IN && d.graph.cable_into(n.id, SOUND_CABLE) is .Some(_) { return back_row(mut v, "source", "Its audio source says what it hears", n.id, SOUND_CABLE) }
+    if n.kind == AUDIO_IN { helper_button(mut v, "own", "Give the sound its own node", n.id, SOURCE_NODE, SOUND_CABLE) }
+    if sound_from(n) == 0 { return }
+    let used = n.kind == AUDIO_IN || d.graph.cables.any({ c => c.from == n.id })
+    if !used { note(mut v, "loose", "Connect it to the Sound of an Audio in", ui.Theme.dark().muted) }
+    else if n.scene == d.live && d.tuned.node != n.id { note(mut v, "other", "Another Audio in says what this scene hears", amber()) }
+    else if !d.graph.all_hear(n.id) { ui.kit.button(mut v, "all", "Hear it in every scene", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .HearEverywhere { node: n.id }) }
 }
 
 /// Which node says something of a 3D thing, and the way to take it back.
@@ -887,7 +900,7 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
             v.space()
             if d.inside != 0 { port_button(d, n.id, word, true, mut v) }
         }
-        if word == CAMERA || word == "source" { return draw_live_choices(d, n, word, mut v) }
+        if word == CAMERA || word == "source" || word == "device" { return draw_live_choices(d, n, word, mut v) }
         let choices = word_choices(n.kind, word)
         if !choices.is_empty() { return draw_choices(mut v, n.id, word, choices, word_of(n, word)) }
         if n.kind == SCRIPT { return draw_script(d, n, mut v) }
@@ -1017,7 +1030,8 @@ priv fn draw_film(d: Desk, n: Node, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let (at, length) = (d.reading.second, d.reading.length)
     let play = formula_of_named(d.kinds, n, "play")
-    let playing = d.reading.values.len() > 7 && d.reading.values[7] > 0.5
+    let place = if kind_named(d.kinds, n.kind) is .Some(kind) { kind.knob_at("play") ?? 0 } else { 0 }
+    let playing = d.reading.values.len() > place && d.reading.values[place] > 0.5
     let led = word_of(n, "timing") == TIMINGS[2]
     let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
     v.col("film", ui.Box { gap: 7.0, style: card }) { mut v =>
@@ -1031,7 +1045,7 @@ priv fn draw_film(d: Desk, n: Node, mut v: ui.View<Msg>) {
         }
         let inner = RIGHT - 24.0
         if led { v.col("place", ui.Box { h: .Fixed { pt: 18.0 }, justify: .Center }) { mut v => bar(mut v, "bar", at / length, inner, 6.0, cyan()) } }
-        else { drag_bar(mut v, "place", "Place in the video", at / length, inner) { r => .Seek { share: std.f32.clamp(r, 0.0, 1.0) } } }
+        else { drag_bar(mut v, "place", if has_sound(n.kind) { "Place in the song" } else { "Place in the video" }, at / length, inner) { r => .Seek { share: std.f32.clamp(r, 0.0, 1.0) } } }
     }
 }
 
@@ -1287,10 +1301,10 @@ pub fn with_line(lines: Vec<str>, at: u64, text: Option<str>) -> str {
 /// The cameras or Syphon sources there are now, and the one picked even when it is away.
 priv fn draw_live_choices(d: Desk, n: Node, word: str, mut v: ui.View<Msg>) {
     let picked = word_of(n, word)
-    let all = if word == CAMERA { d.cameras.clone() } else { d.sources.clone() }
+    let all = if word == CAMERA { d.cameras.clone() } else if word == "device" { d.inputs.clone() } else { d.sources.clone() }
     if !picked.is_empty() && !all.contains(picked) { all.push(picked.clone()) }
     for name in all { chip(mut v, name, name, name == picked, RIGHT, .Word { word: word.clone(), text: name.clone(), node: n.id }) }
-    if all.is_empty() { note(mut v, "none", if word == CAMERA { "No camera found yet" } else { "No other app is sending $SHARING" }, ui.Theme.dark().muted) }
+    if all.is_empty() { note(mut v, "none", if word == CAMERA { "No camera found yet" } else if word == "device" { "No input found yet" } else { "No other app is sending $SHARING" }, ui.Theme.dark().muted) }
 }
 
 /// Puts a knob or setting of a node on the face of its group, or takes it off.

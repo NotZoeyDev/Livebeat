@@ -26,7 +26,7 @@ pub fn Graph.snapshot_at(g: Graph, id: u64) -> Option<u64> { g.snapshots.find_in
 /// Those of a scene, in their order.
 pub fn Graph.snapshots_of(g: Graph, scene: u64) -> Vec<Snapshot> { [s.clone() for s in g.snapshots if s.scene == scene] }
 
-priv fn Graph.held(g: Graph, scene: u64) -> Vec<Held> { [Held { node: n.id, knobs: n.knobs.clone() } for n in g.nodes if n.scene == scene && n.kind != AUDIO_IN] }
+priv fn Graph.held(g: Graph, scene: u64) -> Vec<Held> { [Held { node: n.id, knobs: n.knobs.clone() } for n in g.nodes if n.scene == scene && !has_sound(n.kind)] }
 
 /// Keeps the knobs of a scene as they are now, and returns the id.
 pub fn Graph.take_snapshot(mut g: Graph, scene: u64, name: str) -> u64 {

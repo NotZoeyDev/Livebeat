@@ -1,0 +1,160 @@
+/// What a scene hears: the app's input, a device or a file, on an Audio in or in a node of its own.
+namespace livebeat
+
+/// A scene with an Audio in that plays `file`, and its id.
+priv fn with_file(file: str) -> (Graph, u64) {
+    let g = Graph {}
+    let ear = g.add(AUDIO_IN, 0.0, 0.0)
+    g.set_word(ear, "from", "file")
+    g.set_word(ear, "file", file)
+    (move g, ear)
+}
+
+priv fn ready(g: Graph) -> Player needs { Renderer, std.sys.Fs } {
+    let (steps, troubles) = prepare(g, built_in_kinds())
+    assert troubles.is_empty()
+    let s = Player.new()
+    s.set_cues(cues_of(g))
+    s.cut_to(g.scene)
+    s.adopt(move steps)
+    s
+}
+
+test "the sound goes into a node of its own with all its settings, and back" {
+    let kinds = built_in_kinds()
+    let (g, ear) = with_file("songs/night.mp3")
+    g.set_word(ear, "repeat", "once")
+    g.set_knob(ear, "level", .Some("0.5"))
+    let lfo = g.add("lfo", 0.0, 0.0)
+    g.connect(kinds, Cable { from: lfo, output: "result", to: ear, input: "play" })?
+    let before = g.clone()
+    let .Some(source) = g.hand_over(kinds, ear, SOURCE_NODE, SOUND_CABLE) else { assert false; return }
+    let (a, b) = (g.nodes[g.at(ear) ?? 9].clone(), g.nodes[g.at(source) ?? 9].clone())
+    assert sound_from(a) == 0 && word_of(a, "file").is_empty() && a.knobs.is_empty()
+    assert sound_from(b) == FROM_FILE && word_of(b, "file") == "songs/night.mp3" && word_of(b, "repeat") == "once" && setting_in(b.knobs, "level") == .Some("0.5")
+    assert g.cable_into(source, "play") is .Some(_) && g.cable_into(ear, "play") is .None && g.sound_of(g.scene) == .Some(source)
+    assert g.hand_over(kinds, ear, SOURCE_NODE, SOUND_CABLE) is .None
+    g.take_back(kinds, ear, SOUND_CABLE)
+    let c = g.nodes[g.at(ear) ?? 9].clone()
+    assert g.at(source) is .None && sound_from(c) == FROM_FILE && word_of(c, "file") == "songs/night.mp3" && word_of(c, "repeat") == "once"
+    assert setting_in(c.knobs, "level") == .Some("0.5") && g.cable_into(ear, "play") == before.cable_into(ear, "play")
+    // Nothing but a sound goes in there, and a sound nowhere else.
+    let shape = g.add("shape", 0.0, 0.0)
+    let other = g.add(SOURCE_NODE, 0.0, 0.0)
+    assert (try g.connect(kinds, Cable { from: shape, output: "drawing", to: ear, input: SOUND_CABLE })) is .Err(_)
+    assert (try g.connect(kinds, Cable { from: other, output: SOUND_CABLE, to: shape, input: "size" })) is .Err(_)
+}
+
+test "the first Audio in of the scene on screen that picks something says what is heard" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let g = Graph {}
+        let plain = g.add(AUDIO_IN, 0.0, 0.0)
+        let ear = g.add(AUDIO_IN, 0.0, 0.0)
+        g.set_word(ear, "from", "file")
+        g.set_word(ear, "file", "a.wav")
+        let quiet = g.add_scene("Quiet")
+        let other = g.add_scene("Other")
+        g.nodes.push(Node { id: 70, kind: AUDIO_IN.clone(), x: 0.0, y: 0.0, scene: other })
+        g.next_id = 80
+        let s = ready(g)
+        moment(mut s, 1.0, 0.0, 0.0)
+        assert s.hearing() == .Some(Hearing { node: ear, plays: true, level: 1.0, repeats: true })
+        // One without an Audio in goes on with what is heard.
+        s.cut_to(quiet)
+        moment(mut s, 2.0, 0.0, 0.0)
+        assert s.hearing() is .None
+        s.cut_to(other)
+        moment(mut s, 3.0, 0.0, 0.0)
+        assert s.hearing() is .Some(h) && h.node == 70
+        // A source stands still by its formula, and one left out says nothing.
+        let .Some(source) = g.hand_over(kinds, ear, SOURCE_NODE, SOUND_CABLE) else { assert false; return }
+        g.set_word(source, "repeat", "once")
+        g.set_knob(source, "play", .Some("1 - drop"))
+        g.set_knob(source, "level", .Some("0.25"))
+        let t = ready(g)
+        moment(mut t, 1.0, 0.0, 0.0)
+        assert t.hearing() == .Some(Hearing { node: source, plays: true, level: 0.25, repeats: false })
+        moment(mut t, 2.0, 1.0, 0.0)
+        assert t.hearing() is .Some(still) && !still.plays
+        g.set_knob(source, SKIP, .Some("1"))
+        let u = ready(g)
+        moment(mut u, 1.0, 0.0, 0.0)
+        assert u.hearing() is .Some(first) && first.node == plain
+    }
+}
+
+test "what cannot be heard says why, and the app's own input stands in only for a setting that is missing" {
+    provide { Host, Renderer } {
+        let (g, ear) = with_file("")
+        let wanted: Option<Hearing> = .Some(Hearing { node: ear, plays: true, level: 0.0, repeats: true })
+        let t = Tuned {}
+        defer Renderer.song_stop()
+        t.follow(g, wanted, "no input is called this")
+        assert !t.plays() && t.trouble == "no audio file chosen" && !t.problem.is_empty() && t.node == ear
+        g.set_word(ear, "file", "/nowhere/at all.mp3")
+        for _ in 0u64..400 {
+            t.follow(g, wanted, "no input is called this")
+            if !t.trouble.is_empty() { break }
+            Host.pump(5)
+        }
+        assert t.plays() && t.trouble.contains("no audio file at /nowhere/at all.mp3") && t.length == 0.0
+        // A scene that wants nothing changes nothing.
+        t.follow(g, .None, "no input is called this")
+        assert t.plays()
+        g.set_word(ear, "from", "device")
+        g.set_word(ear, "device", "nor this")
+        t.follow(g, wanted, "no input is called this")
+        assert !t.plays() && t.trouble.contains("nor this") && t.problem.contains("no input is called this")
+        g.set_word(ear, "from", "app input")
+        t.follow(g, wanted, "no input is called this")
+        assert t.trouble.is_empty()
+    }
+}
+
+test "a song goes on in a new scene, and in all of them when asked" {
+    let d = desk_with([AUDIO_IN.clone(), "output"])
+    let ear = d.graph.nodes[0].id
+    d.act(.AddScene { copy: false })
+    let plain = d.graph.sound_of(d.graph.scene) ?? 0
+    assert plain != ear && d.graph.nodes[d.graph.at(plain) ?? 0].words.is_empty()
+    d.graph.set_word(ear, "from", "file")
+    d.graph.set_word(ear, "file", "a.wav")
+    d.graph.set_knob(ear, "level", .Some("0.5"))
+    d.graph.set_knob(ear, "play", .Some("mood"))
+    assert !d.graph.all_hear(ear)
+    d.act(.HearEverywhere { node: ear })
+    let n = d.graph.nodes[d.graph.at(plain) ?? 0].clone()
+    // Not the formula, which reads something of its own scene.
+    assert d.graph.all_hear(ear) && word_of(n, "file") == "a.wav" && setting_in(n.knobs, "level") == .Some("0.5") && setting_in(n.knobs, "play") is .None
+    d.act(.AddScene { copy: false })
+    assert d.graph.all_hear(ear) && d.graph.scenes.len() == 3
+}
+
+test "an Audio in shows only the settings that count, and all of its panels fit" {
+    let d = desk_with([AUDIO_IN.clone(), SOURCE_NODE.clone(), "output"])
+    let (ear, source) = (d.graph.nodes[0].id, d.graph.nodes[1].id)
+    d.inputs = ["BlackHole 2ch", "MacBook Pro Microphone"]
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    assert [o.name.clone() for o in d.face(0).inputs] == ["sound"]
+    for (from, length, wired) in [("app input", 0.0f32, false), ("device", 0.0, false), ("file", 0.0, false), ("file", 200.0, false), ("file", 200.0, true)] {
+        for id in [ear, source] {
+            d.graph.set_word(id, "from", from)
+            d.graph.set_word(id, "file", "a folder/with a song that has a very long name indeed.mp3")
+            d.graph.set_word(id, "device", "BlackHole 2ch")
+        }
+        if wired { d.graph.connect(d.kinds, Cable { from: source, output: SOUND_CABLE, to: ear, input: SOUND_CABLE })? }
+        for id in [ear, source] {
+            d.selected = [id]
+            d.reading = Reading { values: [1.0, 0.5, 0.0], length, second: 61.0 }
+            d.tuned = Tuned { node: id }
+            scene.invalidate()
+            let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+            let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+            if findings.len() > 0 { provide { std.sys.SystemStdio } { for f in findings { std.sys.Stdio.eprintln("$from $id: ${f.detail} ${f.rect.x} ${f.rect.y} ${f.rect.w} ${f.rect.h} ${f.measured}") } } }
+            assert findings.is_empty()
+        }
+    }
+    assert [o.name.clone() for o in d.face(0).inputs] == ["sound"] && [o.name.clone() for o in d.face(1).inputs] == ["play", "level"]
+}

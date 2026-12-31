@@ -1377,6 +1377,7 @@ uint64_t viz_ask_file(uint32_t what, const uint8_t *title, size_t title_len, con
                 panel.allowedContentTypes = types;
                 break;
             }
+            case VIZ_PICK_SOUND: panel.allowedContentTypes = @[ UTTypeAudio ]; break;
             case VIZ_PICK_FONT: panel.allowedContentTypes = @[ UTTypeFont ]; break;
             case VIZ_PICK_MOVES: break; // macOS does not know what an .anim is
             case VIZ_PICK_SHADER: break; // people save them under any extension

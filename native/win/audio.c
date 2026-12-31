@@ -1,5 +1,6 @@
-// Live input: one device mixed down to mono into a lock-free ring. Besides microphones and line inputs, Windows
+// Live input: one device mixed down to mono for ../sound.c. Besides microphones and line inputs, Windows
 // can listen to what an output plays, so no virtual cable is needed. The twin of ../mac/audio.m.
+#include "../sound.h"
 #include "win.h"
 
 #include <audioclient.h>
@@ -17,16 +18,12 @@ static const GUID I_CAPTURE = {0xC8ADBD64, 0xE71E, 0x48A0, {0xA4, 0xDE, 0x18, 0x
 static const PROPERTYKEY FRIENDLY_NAME = {{0xA45C254E, 0xDF1C, 0x4EFD, {0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0}}, 14};
 static const GUID FLOAT_SAMPLES = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}};
 
-enum { RING = 1 << 16, MAX_DEVICES = 64, NAME = 256 };
+enum { MAX_DEVICES = 64, NAME = 256 };
 // Whatever the PC plays right now, also when the user changes over to headphones. The first one in the list, and
 // the start of `Settings.input` in settings.blood.
 static const char ALL_IT_PLAYS[] = "What this PC plays";
 static const char AN_OUTPUT[] = " (what it plays)";
 
-static float ring[RING];
-static atomic_ullong written; // by the audio thread
-static uint64_t consumed;     // by the one reader
-static _Atomic float sample_rate = 48000.0f; // until an input starts, which may never happen
 
 typedef struct { char name[NAME]; wchar_t *id; bool is_output; } Input; // no id: the output in use now
 
@@ -148,14 +145,7 @@ static HRESULT hear(Listening *l) {
         DWORD flags = 0;
         hr = IAudioCaptureClient_GetBuffer(l->capture, &data, &frames, &flags, NULL, NULL);
         if (FAILED(hr)) return hr;
-        const float *samples = (const float *)data;
-        const uint64_t at = atomic_load_explicit(&written, memory_order_relaxed);
-        for (UINT32 f = 0; f < frames; f++) {
-            float sum = 0.0f;
-            if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT)) for (uint32_t c = 0; c < l->channels; c++) sum += samples[f * l->channels + c];
-            ring[(at + f) % RING] = sum / (float)l->channels;
-        }
-        atomic_store_explicit(&written, at + frames, memory_order_release);
+        heard_put(flags & AUDCLNT_BUFFERFLAGS_SILENT ? NULL : (const float *)data, l->channels, frames);
         IAudioCaptureClient_ReleaseBuffer(l->capture, frames);
     }
     return hr;
@@ -191,7 +181,7 @@ static void listen_on(void *context) {
         // Unplugged, or its settings were changed: it may come back, or another output plays now.
         if (FAILED(hr) || plays_elsewhere(l)) {
             close_device(l);
-            if (SUCCEEDED(open_device(l))) atomic_store(&sample_rate, l->rate);
+            if (SUCCEEDED(open_device(l))) heard_rate(l->rate);
             else close_device(l);
         }
     }
@@ -258,7 +248,7 @@ uint64_t viz_audio_start(const uint8_t *name, size_t name_len) {
     let_inputs_go(inputs, count);
     if (l) {
         viz_audio_stop(); // two devices must never write the ring at once
-        atomic_store(&sample_rate, l->rate);
+        heard_rate(l->rate);
         l->thread = (HANDLE)_beginthreadex(NULL, 0, (unsigned (*)(void *))(void *)listen_on, l, 0, NULL);
         if (!l->thread) {
             viz_fail("could not start listening");
@@ -279,16 +269,4 @@ void viz_audio_stop(void) {
     CloseHandle(listening->thread);
     free_listening(listening);
     listening = NULL;
-}
-
-float viz_audio_rate(void) { return atomic_load(&sample_rate); }
-
-uint64_t viz_audio_read(float *out, size_t cap) {
-    uint64_t end = atomic_load_explicit(&written, memory_order_acquire);
-    // After a stall keep only the newest half, well clear of the samples being overwritten.
-    if (end - consumed > RING / 2) consumed = end - RING / 2;
-    uint64_t count = MIN(end - consumed, cap);
-    for (uint64_t i = 0; i < count; i++) out[i] = ring[(consumed + i) % RING];
-    consumed += count;
-    return count;
 }

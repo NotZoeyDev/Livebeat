@@ -83,6 +83,11 @@ pub shareable extern service Renderer {
     fn script_news(place: u64) -> u64 = "viz_script_news"
     fn script_side(place: u64) -> u64 = "viz_script_side"
     fn script_text(place: u64, which: u32, mut out: [u8]) -> u64 = "viz_script_text"
+    fn song_play(path: [u8]) -> u64 = "viz_song_play"
+    fn song_stop() = "viz_song_stop"
+    fn song_set(playing: u32, level: f32, repeats: u32) = "viz_song_set"
+    fn song_seek(share: f32) = "viz_song_seek"
+    fn song_about(mut out: [f32], mut problem: [u8]) -> u64 = "viz_song_about"
     fn audio_rate() -> f32 = "viz_audio_rate"
     fn audio_read(mut out: [f32]) -> u64 = "viz_audio_read"
     fn resize(width: u32, height: u32) -> u64 = "viz_resize"
@@ -141,9 +146,9 @@ pub fn input_names() -> Vec<str> needs { Host } {
 
 /// What the system's own window should let the user pick, as numbered in `native/viz.h`.
 @derive(Copy, Eq)
-pub enum Pick { OpenProject, SaveProject, Image, Video, Folder, Shader, Model, Font, Moves }
+pub enum Pick { OpenProject, SaveProject, Image, Video, Folder, Shader, Model, Font, Moves, Sound }
 
-priv fn what_number(p: Pick) -> u32 { match p { .OpenProject => 0, .SaveProject => 1, .Image => 2, .Video => 3, .Folder => 4, .Shader => 5, .Model => 6, .Font => 7, .Moves => 8 } }
+priv fn what_number(p: Pick) -> u32 { match p { .OpenProject => 0, .SaveProject => 1, .Image => 2, .Video => 3, .Folder => 4, .Shader => 5, .Model => 6, .Font => 7, .Moves => 8, .Sound => 9 } }
 
 /// The file picked, or none when it was cancelled. An empty `folder` starts where the last one was.
 pub fn ask_file(what: Pick, title: str, folder: str) -> Option<str> needs { Host } {

@@ -1,18 +1,13 @@
-// Live input: one CoreAudio device mixed down to mono into a lock-free ring.
-#import "../viz.h"
+// Live input: one CoreAudio device mixed down to mono for ../sound.c.
+#import "../sound.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <CoreAudio/CoreAudio.h>
-#import <stdatomic.h>
 
-enum { RING = 1 << 16, MAX_DEVICES = 64 };
+enum { MAX_DEVICES = 64 };
 
-static float ring[RING];
-static atomic_ullong written; // by the audio thread
-static uint64_t consumed;     // by the one reader
 static AudioObjectID device = kAudioObjectUnknown;
 static AudioDeviceIOProcID io_proc;
-static _Atomic float sample_rate = 48000.0f; // until an input starts, which can wait for permission or never happen
 
 static AudioObjectPropertyAddress address(AudioObjectPropertySelector selector, AudioObjectPropertyScope scope) {
     return (AudioObjectPropertyAddress){selector, scope, kAudioObjectPropertyElementMain};
@@ -25,17 +20,21 @@ static OSStatus capture(AudioObjectID id, const AudioTimeStamp *now, const Audio
     UInt32 channels = 0;
     for (UInt32 b = 0; b < input->mNumberBuffers; b++) channels += input->mBuffers[b].mNumberChannels;
     UInt32 frames = input->mBuffers[0].mDataByteSize / (input->mBuffers[0].mNumberChannels * sizeof(float));
-    uint64_t at = atomic_load_explicit(&written, memory_order_relaxed);
-    for (UInt32 f = 0; f < frames; f++) {
+    if (input->mNumberBuffers == 1) {
+        heard_put(input->mBuffers[0].mData, channels, frames);
+        return noErr;
+    }
+    float mono[256];
+    for (UInt32 f = 0, held = 0; f < frames; f++) {
         float sum = 0.0f;
         for (UInt32 b = 0; b < input->mNumberBuffers; b++) {
             const float *samples = input->mBuffers[b].mData;
             UInt32 n = input->mBuffers[b].mNumberChannels;
             if (samples) for (UInt32 c = 0; c < n; c++) sum += samples[f * n + c];
         }
-        ring[(at + f) % RING] = sum / (float)channels;
+        mono[held++] = sum / (float)channels;
+        if (held == 256 || f + 1 == frames) heard_put(mono, 1, held), held = 0;
     }
-    atomic_store_explicit(&written, at + frames, memory_order_release);
     return noErr;
 }
 
@@ -122,7 +121,7 @@ uint64_t viz_audio_start(const uint8_t *name, size_t name_len) {
         }
         device = chosen;
         io_proc = proc;
-        atomic_store(&sample_rate, (float)rate);
+        heard_rate((float)rate);
         return 1;
     }
 }
@@ -134,17 +133,4 @@ void viz_audio_stop(void) {
     }
     io_proc = NULL;
     device = kAudioObjectUnknown;
-}
-
-float viz_audio_rate(void) { return atomic_load(&sample_rate); }
-
-uint64_t viz_audio_read(float *out, size_t cap) {
-    uint64_t end = atomic_load_explicit(&written, memory_order_acquire);
-    // After a stall keep only the newest half, well clear of the samples being overwritten.
-    if (end - consumed > RING / 2) consumed = end - RING / 2;
-    uint64_t count = end - consumed;
-    if (count > cap) count = cap;
-    for (uint64_t i = 0; i < count; i++) out[i] = ring[(consumed + i) % RING];
-    consumed += count;
-    return count;
 }

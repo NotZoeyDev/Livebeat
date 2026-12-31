@@ -173,6 +173,8 @@ pub enum Msg {
     /// Takes one back into a 3D thing, and one into everything it is connected to.
     TakeBack { node: u64, input: str }
     MergeHelper { node: u64 }
+    /// Has every scene hear what an Audio in or Audio source says.
+    HearEverywhere { node: u64 }
     /// The pointer is over a number that can be dragged; takes hold of it, drags it, and lets go. One that did not move
     /// was a click, which goes into the field.
     OverNumber { over: ui.Id }
@@ -365,7 +367,8 @@ pub struct Desk {
     pub inputs: Vec<str>
     /// The fonts of this computer, by name.
     pub fonts: Vec<str> = []
-    pub input_problem: str = ""
+    /// What it listens to now, for the scene on screen.
+    pub tuned: Tuned = Tuned {}
     pub inputs_open: bool = false
     pub heights_open: bool = false
     pub rates_open: bool = false
@@ -556,6 +559,7 @@ pub fn Desk.trouble_with(d: Desk, id: u64) -> str {
     for t in d.live_troubles { if t.node == id { return t.message.clone() } }
     for t in d.script_troubles { if t.node == id { return t.message.clone() } }
     for t in d.script_failures { if t.node == id { return t.message.clone() } }
+    if d.tuned.node == id { return d.tuned.trouble.clone() }
     ""
 }
 
@@ -622,7 +626,7 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
     }
     if d.errands.tune_in {
         d.errands.tune_in = false
-        d.input_problem = try { check_native(Host.audio_start(d.settings.input))?; "" } catch { NativeError { message } => message }
+        d.tuned.again()
     }
     if d.errands.screen is .Some(open) {
         d.errands.screen = .None
@@ -649,8 +653,8 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         let word = asked.clone()
         d.errands.pick = .None
         let kind = if d.graph.at(node) is .Some(i) { d.graph.nodes[i].kind.clone() } else { "" }
-        let what: Pick = if word == MOVES_WORD { .Moves } else { match kind { "video" => .Video, "image folder" => .Folder, "shader" | "3d material" => .Shader, "3d model" => .Model, "text" | "3d text" => .Font, _ => .Image } }
-        if ask_file(what, if kind == IMAGE_VARIABLE { "Choose a picture" } else { "Choose the $word for ${label(kind)}" }, "") is .Some(path) {
+        let what: Pick = if word == MOVES_WORD { .Moves } else { match kind { "audio in" | "audio source" => .Sound, "video" => .Video, "image folder" => .Folder, "shader" | "3d material" => .Shader, "3d model" => .Model, "text" | "3d text" => .Font, _ => .Image } }
+        if ask_file(what, if kind == IMAGE_VARIABLE { "Choose a picture" } else if has_sound(kind) { "Choose an audio file" } else { "Choose the $word for ${label(kind)}" }, "") is .Some(path) {
             let before = if word == MOVES_WORD && d.graph.at(node) is .Some(i) { word_of(d.graph.nodes[i], word) } else { "" }
             // More movements go below those there are.
             // The picture of a condition.
@@ -687,7 +691,7 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
     }
     if d.errands.seek is .Some((id, share)) {
         d.errands.seek = .None
-        e.player.with { mut p => p.seek(id, share) }
+        if d.graph.at(id) is .Some(i) && has_sound(d.graph.nodes[i].kind) { if d.tuned.node == id { Renderer.song_seek(share) } } else { e.player.with { mut p => p.seek(id, share) } }
     }
     if d.errands.prepare {
         d.errands.prepare = false
@@ -780,6 +784,9 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
         .Some(i) => Reading { values: p.steps[i].values.clone(), numbers: p.steps[i].numbers.clone(), shapes: p.steps[i].drawn.count, screens: p.screens(p.steps[i].drawn), second: p.steps[i].film_now().0, length: p.steps[i].film_now().1 }
         .None => Reading {}
     } }
+    let hearing = e.player.with { mut p => p.hearing() }
+    d.tuned.follow(d.graph, hearing, d.settings.input)
+    if d.tuned.node == wanted { d.reading.second = d.tuned.second; d.reading.length = d.tuned.length }
     let scripts = e.player.with { mut p => p.scripts() }
     if scripts_have_news(d.graph, scripts) { d.errands.prepare = true }
     if d.selected_node() is .Some(i) && d.graph.nodes[i].kind == SCRIPT { for (id, place) in scripts { if id == wanted { d.reading.said = script_text(place, TEXT_NOW) } } }
@@ -1413,6 +1420,10 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.draft = .None
             d.changed("")
         }
+        .HearEverywhere { node } => {
+            for s in [s.id for s in d.graph.scenes] { d.graph.hear_like(s, node) }
+            d.changed("")
+        }
         .MergeHelper { node } => {
             let into = [c.clone() for c in d.graph.cables if c.from == node]
             for c in into { d.graph.take_back(d.kinds, c.to, c.input) }
@@ -1511,6 +1522,8 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
                 d.zoom = 1.0
                 let _ = d.graph.add(AUDIO_IN, 12.0, 16.0)
                 let _ = d.graph.add("output", 712.0, 16.0)
+                // A song goes on in it.
+                if d.graph.sound_of(here) is .Some(like) { d.graph.hear_like(id, like) }
             }
         }
         .CloseScene => d.answer(.CloseTab { scene: d.graph.scene })

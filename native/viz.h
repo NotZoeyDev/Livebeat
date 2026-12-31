@@ -225,8 +225,20 @@ uint64_t viz_audio_inputs(uint8_t *out, size_t cap);
 uint64_t viz_audio_start(const uint8_t *name, size_t name_len);
 void viz_audio_stop(void);
 float viz_audio_rate(void);
-// Drains captured audio as mono, oldest first; returns how many samples were written.
+// Drains what is heard as mono, oldest first; returns how many samples were written.
 uint64_t viz_audio_read(float *out, size_t cap);
+
+// --- Audio files: sound.c, the same on every system, with the song.m or song.c of each ---
+// All but `viz_song_set` belong to the window's thread. Either a device or a file is heard: stop the one before the other.
+// Plays a file and hears that, from its start. The same one again just goes on. It is opened by another thread.
+uint64_t viz_song_play(const uint8_t *path, size_t len);
+void viz_song_stop(void);
+// Any thread, as often as it likes: whether it plays, how loud from 0 to 1, and whether it starts over at its end.
+void viz_song_set(uint32_t playing, float level, uint32_t repeats);
+void viz_song_seek(float share); // of its length
+// Writes [the second it is at, how many it has or 0 until that is known] and what is wrong, whose length it returns. Has to
+// be called now and then: the speakers are opened here, once the file says how fast they have to run.
+uint64_t viz_song_about(float *out, size_t count, uint8_t *problem, size_t cap);
 
 void viz_clock_start(uint32_t fps);
 // Sleeps until the next frame deadline and returns its tick. Late callers skip whole ticks, so
@@ -314,7 +326,7 @@ uint64_t viz_enter_folder(const uint8_t *path, size_t path_len);
 void viz_pump(uint32_t milliseconds);
 // Main thread: lets the user pick a file, starting in `folder` unless that is empty. Blocks this
 // thread only. Copies the path and returns its length, 0 when cancelled.
-enum { VIZ_OPEN_PROJECT, VIZ_SAVE_PROJECT, VIZ_PICK_IMAGE, VIZ_PICK_VIDEO, VIZ_PICK_FOLDER, VIZ_PICK_SHADER, VIZ_PICK_MODEL, VIZ_PICK_FONT, VIZ_PICK_MOVES };
+enum { VIZ_OPEN_PROJECT, VIZ_SAVE_PROJECT, VIZ_PICK_IMAGE, VIZ_PICK_VIDEO, VIZ_PICK_FOLDER, VIZ_PICK_SHADER, VIZ_PICK_MODEL, VIZ_PICK_FONT, VIZ_PICK_MOVES, VIZ_PICK_SOUND };
 uint64_t viz_ask_file(uint32_t what, const uint8_t *title, size_t title_len, const uint8_t *folder, size_t folder_len, uint8_t *out, size_t cap);
 // Main thread: a question over the app's window, with `more` in small below it. Returns 1 for yes, 2 for no and 0 for
 // neither. `yes` and `no` name the buttons beside Cancel. Without `no` it can only be done or cancelled.

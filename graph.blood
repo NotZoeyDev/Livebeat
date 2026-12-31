@@ -429,6 +429,7 @@ pub fn Graph.hand_over(mut g: Graph, kinds: [Kind], id: u64, kind: str, input: s
     }
     // Those behind it go along to a 3D transform.
     if input == TRANSFORM { for c in 0..g.cables.len() { if g.cables[c].to == id && TRIOS.any({ t => t == g.cables[c].input && helper.takes(t) }) { g.cables[c].to = made } } }
+    if input == SOUND_CABLE { for word in SOUND_WORDS { if setting_in(n.words, word) is .Some(value) { g.set_word(made, word, value); g.nodes[i].words.retain { w => w.name != word } } } }
     // It says what the text says now.
     if input == WORDING { let lines = lines_of(word_of(n, "words")); g.set_word(made, "value", if lines.is_empty() { "" } else { lines[0].clone() }) }
     if input == PICTURE_IN { g.set_word(made, "value", word_of(n, "file")) }
@@ -459,6 +460,9 @@ pub fn Graph.take_back(mut g: Graph, kinds: [Kind], id: u64, input: str) {
         // Its position first, so that comes along.
         if g.cable_into(h.id, POSITION) is .Some(_) { g.take_back(kinds, h.id, POSITION); g.take_back(kinds, id, input); return }
         for name in CAMERA_KNOBS { pairs.push((name.clone(), name.clone())) }
+    } else if input == SOUND_CABLE {
+        for name in SOUND_KNOBS { pairs.push((name.clone(), name.clone())) }
+        for word in SOUND_WORDS { g.set_word(id, word, word_of(h, word)) }
     } else { return }
     let shared = g.cables.any { c => c.from == h.id && !(c.to == id && c.input == input) }
     let coming = [c.clone() for c in g.cables if c.to == h.id]

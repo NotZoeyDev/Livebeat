@@ -43,6 +43,7 @@ pub fn docs_of(k: Kind) -> str {
         "sequencer" | "curve" | "strings" | "animate" | "shatter" | "push" | "physics" | "hero" | "feedback" | "script" => k.name.clone()
         "drawn line" | "3d text" | "draw on" | "follow path" | "morph shapes" => k.name.replace(" ", "-")
         "video" => "playing-videos"
+        "audio source" => "playing-a-song"
         "text" => "words-that-take-turns"
         "colour pieces" | "arrange" | "echo" => "colour-layout-and-echo"
         "3d scene" | "3d camera" | "3d transform" | "3d position" | "3d stretch" | "3d rotation" => "3d-scenes"
@@ -95,7 +96,7 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             if alone && !group { all.push(PopupItem { name: "Copy Values", keys: "Ctrl+Shift+C", msg: .Some(.CopyValues { trio: .None }) }) }
             all.push(PopupItem { name: "Paste Values", keys: "Ctrl+Shift+V", msg: if d.can_paste_values(.None) { .Some(.PasteValues { trio: .None }) } else { .None } })
             all.push(PopupItem { name: "Reset Values", keys: "", msg: if d.picked().any({ p => d.graph.at(p) is .Some(i) && d.graph.nodes[i].knobs.any { k => k.name != SKIP && !d.is_fed(p, k.name) } }) { .Some(.ResetValues) } else { .None } })
-            if alone && kind is .Some(k) && (d.kinds[k].job.is_place() && d.graph.cables.any({ c => c.from == id }) || d.kinds[k].job == .Eye && d.graph.cables.any({ c => c.from == id && c.input == MAIN_CAMERA }) && d.graph.at(id) is .Some(e) && word_of(d.graph.nodes[e], "moves") == "around a point") { all.push(PopupItem { name: "Merge It Back", keys: "", msg: .Some(.MergeHelper { node: id }) }) }
+            if alone && kind is .Some(k) && ((d.kinds[k].job.is_place() || d.kinds[k].job == .Source) && d.graph.cables.any({ c => c.from == id }) || d.kinds[k].job == .Eye && d.graph.cables.any({ c => c.from == id && c.input == MAIN_CAMERA }) && d.graph.at(id) is .Some(e) && word_of(d.graph.nodes[e], "moves") == "around a point") { all.push(PopupItem { name: "Merge It Back", keys: "", msg: .Some(.MergeHelper { node: id }) }) }
             all.push(line.clone())
             if d.picked().any({ p => d.graph.at(p) is .Some(i) && d.can_skip(i) }) { all.push(PopupItem { name: if d.picked().all({ p => d.is_set_skipped(p) }) { "Take In Again" } else { "Skip" }, keys: "Ctrl+B", msg: .Some(.Skip) }) }
             if d.can_shrink(true, false) { all.push(PopupItem { name: "Minimize", keys: "Ctrl+E", msg: .Some(.Shrink { on: true, all: false }) }) }
@@ -245,7 +246,7 @@ priv fn Desk.items_into(d: Desk, node: u64, input: str, place: Option<(f32, f32)
     let .Some(i) = d.graph.at(node) else { return all }
     let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return all }
     // These take over what the node has now.
-    let helper: Option<str> = if input == TRANSFORM { .Some(kind.place_node()) } else if input == WORDING { .Some(TEXT_VARIABLE.clone()) } else if input == INK_IN { .Some(COLOUR_VARIABLE.clone()) } else if input == PICTURE_IN { .Some(IMAGE_VARIABLE.clone()) } else if input == MAIN_CAMERA { .Some("3d camera") } else if TRIOS.find_index({ t => t == input }) is .Some(t) { .Some(TRIO_NODES[t].clone()) } else { .None }
+    let helper: Option<str> = if input == TRANSFORM { .Some(kind.place_node()) } else if input == WORDING { .Some(TEXT_VARIABLE.clone()) } else if input == INK_IN { .Some(COLOUR_VARIABLE.clone()) } else if input == PICTURE_IN { .Some(IMAGE_VARIABLE.clone()) } else if input == SOUND_CABLE { .Some(SOURCE_NODE.clone()) } else if input == MAIN_CAMERA { .Some("3d camera") } else if TRIOS.find_index({ t => t == input }) is .Some(t) { .Some(TRIO_NODES[t].clone()) } else { .None }
     if helper is .Some(name) {
         all.push(PopupItem { name: "Add a ${label(name)}", keys: "", msg: .Some(if place is .Some(at) { .GiveAt { node, kind: name.clone(), input: input.clone(), place: at } } else { .GiveHelper { node, kind: name.clone(), input: input.clone() } }) })
         return all

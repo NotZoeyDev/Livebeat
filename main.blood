@@ -25,17 +25,24 @@ priv struct Cli {
 }
 
 /// Runs the main thread's loop, reporting every few seconds, until a stop or the time limit.
-priv fn supervise(e: Engine, mut graph: Graph, kinds: [Kind], limit_ns: Option<u64>) needs { Host, Renderer, std.sys.Fs, std.sys.Stdio } {
+priv fn supervise(e: Engine, mut graph: Graph, kinds: [Kind], mut tuned: Tuned, input: str, limit_ns: Option<u64>) needs { Host, Renderer, std.sys.Fs, std.sys.Stdio } {
     let start = std.perf.now_ns()
     let samples: Vec<f32> = Vec.filled(4096, 0.0f32)
     let load = [0.0f32; 3]
     let tended = start
     let failures: Vec<Trouble> = []
+    let unheard = ""
     loop (reported: u64 = start, rendered: u64 = 0) {
         Host.pump(50)
         // A pad may have moved on to another scene.
         let on_screen = e.player.with { mut p => p.heading() }
         graph.scene = on_screen
+        let hearing = e.player.with { mut p => p.hearing() }
+        tuned.follow(graph, hearing, input)
+        if tuned.trouble != unheard {
+            unheard = tuned.trouble.clone()
+            if !unheard.is_empty() { std.sys.Stdio.eprintln("node ${tuned.node}: $unheard") }
+        }
         let scripts = e.player.with { mut p => p.scripts() }
         let news = scripts_have_news(graph, scripts)
         if receive_osc(mut graph, kinds) || news {
@@ -130,20 +137,24 @@ priv fn run(c: Cli)
     defer Host.close()
     defer Host.audio_stop()
     defer Renderer.script_stop()
+    defer Renderer.song_stop()
 
     let e = Engine.new(settings.height, settings.fps)
     defer Engine.release(move e)
     if !c.headless { return run_window(e, move settings, move graph, graph_file)? }
 
     let kinds = show_graph(e, graph, load_allowed())
-    check_native(Host.audio_start(settings.input))?
+    let tuned = Tuned {}
+    let hearing = e.player.with { mut p => p.hearing() }
+    tuned.follow(graph, hearing, settings.input)
+    if !tuned.problem.is_empty() { fail NativeError { message: tuned.problem.clone() } }
     check_native(Host.midi_start())?
     check_native(Host.osc_start(settings.osc_port))?
-    std.sys.Stdio.eprintln("${c.glsl ?? graph_file} on $SHARING as \"$name\", ${width_of(settings.height)}x${settings.height} at ${settings.fps} fps, listening to ${settings.input}. Ctrl-C stops.")
+    std.sys.Stdio.eprintln("${c.glsl ?? graph_file} on $SHARING as \"$name\", ${width_of(settings.height)}x${settings.height} at ${settings.fps} fps, listening to ${if tuned.plays() && graph.at(tuned.node) is .Some(i) { heard_name(graph.nodes[i]) } else { settings.input }}. Ctrl-C stops.")
     let limit_ns: Option<u64> = match c.seconds { .Some(s) => .Some(s * 1_000_000_000), .None => .None }
     scope {
         let renderer = fork { render_loop(e) }
-        supervise(e, mut graph, kinds, limit_ns)
+        supervise(e, mut graph, kinds, mut tuned, settings.input, limit_ns)
         std.tasks.Task.join_ok(move renderer)
     }
 }

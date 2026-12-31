@@ -279,7 +279,7 @@ pub fn Graph.renew(mut g: Graph, group: u64, part: Part) {
 }
 
 /// What an output gives, by its name alone.
-priv fn sort_by_name(output: str) -> Sort { if output == DRAWING { .Drawing } else if output == OBJECT || output == CAMERA_OUT || output == LIGHT_OUT { .Object } else if output == MATERIAL { .Material } else if output == DEFORM { .Deform } else if output == ANIMATION { .Animation } else if output == TRANSFORM { .Transform } else if output == POSITION { .Position } else if output == STRETCH { .Stretch } else if output == ROTATION { .Rotation } else if output == DIMENSIONS { .Dimensions } else if output == FLAT_SPOT { .Spot } else if output == TEXT_OUT { .Words } else if output == INK_OUT { .Ink } else if output == PICTURE_OUT { .Picture } else { .Number } }
+priv fn sort_by_name(output: str) -> Sort { if output == SOUND_CABLE { .Sound } else if output == DRAWING { .Drawing } else if output == OBJECT || output == CAMERA_OUT || output == LIGHT_OUT { .Object } else if output == MATERIAL { .Material } else if output == DEFORM { .Deform } else if output == ANIMATION { .Animation } else if output == TRANSFORM { .Transform } else if output == POSITION { .Position } else if output == STRETCH { .Stretch } else if output == ROTATION { .Rotation } else if output == DIMENSIONS { .Dimensions } else if output == FLAT_SPOT { .Spot } else if output == TEXT_OUT { .Words } else if output == INK_OUT { .Ink } else if output == PICTURE_OUT { .Picture } else { .Number } }
 
 /// Makes a node inside a group the one its drawing leaves from; cables that took the drawing before follow.
 pub fn Graph.give_out(mut g: Graph, node: u64) {

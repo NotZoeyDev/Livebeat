@@ -45,6 +45,8 @@ On a Mac, Livebeat cannot hear by itself what other apps play. The music has to 
 
 The volume keys do not work on a Multi-Output Device. Change the volume in your music app, or that of your speakers in Audio MIDI Setup.
 
+Is the music a file on your computer? Then you do not need BlackHole either: click **Audio in**, choose **File** and pick it. See [Playing a song](nodes.md#playing-a-song).
+
 Does the music come in through an audio interface, a mixer or a microphone? Then you do not need BlackHole. Pick that device under **Listening to**.
 
 ### Allow the microphone and the camera

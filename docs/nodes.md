@@ -23,6 +23,7 @@ Every node except Audio in and Output also has **Skip**, the dot on its header. 
 | Node | What it does |
 |---|---|
 | **Audio in** | What Livebeat hears, as numbers to cable to knobs. See the list below |
+| **Audio source** | An input or an audio file for an Audio in to hear. See [Playing a song](#playing-a-song) |
 | **Spectrum** | Bars from low to high notes, as a line or a ring |
 | **Waveform** | The sound itself as a line, straight or as a ring |
 
@@ -38,6 +39,20 @@ Every node except Audio in and Output also has **Skip**, the dot on its header. 
 | `energy` | How loud the last few seconds were: low in quiet parts, high in loud ones |
 | `beat` | Counts the beats, and also runs in between them |
 | `bpm`, `time` | The tempo, and the seconds since the start |
+
+### Playing a song
+
+An Audio in can hear something else than what is picked under **Listening to**. Click it and choose under **From**:
+
+- **App input** is what is picked under **Listening to**.
+- **Device** is another input, only for this scene.
+- **File** is an audio file. Livebeat plays it through your speakers and moves the visuals with it, so you need neither BlackHole nor another player. MP3, M4A, WAV and FLAC work everywhere, AIFF on macOS and Linux, and OGG and Opus on Linux.
+
+With a file you can pause it, go to any place in it and start over. **Repeat** plays it over and over or once. **Level** is how loud you hear it; the visuals see all of it, also at 0. **Play** can be a formula, and stands still under half.
+
+What is heard belongs to the scene on screen. **Hear it in every scene** gives all scenes the same song, which then goes on through every change of scene. It starts from the beginning when a scene brings it back after another sound. New scenes hear what the one before does, and a scene without an Audio in goes on with what plays already. With several in a scene, the first one that picks something counts.
+
+**Give the sound its own node** moves these settings into an **Audio source**, connected to the **Sound** of the Audio in. **Merge it back** undoes that.
 
 ## Numbers
 

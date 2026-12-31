@@ -1,22 +1,19 @@
-// Live input: one PipeWire node mixed down to mono into a lock-free ring. Besides microphones and line inputs, PipeWire
+// Live input: one PipeWire node mixed down to mono for ../sound.c. Besides microphones and line inputs, PipeWire
 // can listen to what an output plays, so no virtual cable is needed. The twin of ../mac/audio.m and ../win/audio.c.
+#include "../sound.h"
 #include "linux.h"
 
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 #include <stdio.h>
 
-enum { RING = 1 << 16, NAME = 512 };
+enum { NAME = 512 };
 // Whatever the PC plays right now, also when the user changes over to headphones. The first one in the list, and
 // the start of `Settings.input` in settings.blood.
 static const char ALL_IT_PLAYS[] = "What this PC plays";
 static const char AN_OUTPUT[] = " (what it plays)";
 enum { INPUTS = 1 << A_SOURCE | 1 << A_SINK };
 
-static float ring[RING];
-static atomic_ullong written; // by PipeWire's thread
-static uint64_t consumed;     // by the one reader
-static _Atomic float sample_rate = 48000.0f; // until an input starts, which may never happen
 
 typedef struct {
     End end; // first, as `connect` gets this
@@ -41,7 +38,7 @@ static void on_format(void *context, uint32_t id, const struct spa_pod *param) {
     struct spa_audio_info_raw is = {0};
     if (id != SPA_PARAM_Format || !param || spa_format_audio_raw_parse(param, &is) < 0) return;
     atomic_store(&l->channels, is.channels);
-    if (is.rate > 0) atomic_store(&sample_rate, (float)is.rate);
+    if (is.rate > 0) heard_rate((float)is.rate);
 }
 
 static void on_sound(void *context) {
@@ -52,14 +49,7 @@ static void on_sound(void *context) {
     const uint32_t channels = atomic_load(&l->channels);
     if (d->data && channels > 0) {
         const uint32_t from = MIN(d->chunk->offset, d->maxsize), frames = MIN(d->chunk->size, d->maxsize - from) / (channels * (uint32_t)sizeof(float));
-        const float *samples = (const float *)((const uint8_t *)d->data + from);
-        const uint64_t at = atomic_load_explicit(&written, memory_order_relaxed);
-        for (uint32_t f = 0; f < frames; f++) {
-            float sum = 0.0f;
-            for (uint32_t c = 0; c < channels; c++) sum += samples[f * channels + c];
-            ring[(at + f) % RING] = sum / (float)channels;
-        }
-        atomic_store_explicit(&written, at + frames, memory_order_release);
+        heard_put((const float *)((const uint8_t *)d->data + from), channels, frames);
     }
     pw_stream_queue_buffer(l->end.stream, b);
 }
@@ -123,16 +113,4 @@ void viz_audio_stop(void) {
     pipe_remove(&listening->end);
     free(listening);
     listening = NULL;
-}
-
-float viz_audio_rate(void) { return atomic_load(&sample_rate); }
-
-uint64_t viz_audio_read(float *out, size_t cap) {
-    const uint64_t end = atomic_load_explicit(&written, memory_order_acquire);
-    // After a stall keep only the newest half, well clear of the samples being overwritten.
-    if (end - consumed > RING / 2) consumed = end - RING / 2;
-    const uint64_t count = MIN(end - consumed, cap);
-    for (uint64_t i = 0; i < count; i++) out[i] = ring[(consumed + i) % RING];
-    consumed += count;
-    return count;
 }
