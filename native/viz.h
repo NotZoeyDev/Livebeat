@@ -233,14 +233,19 @@ uint64_t viz_audio_read(float *out, size_t cap);
 // Plays a file and hears that, from its start. The same one again just goes on. It is opened by another thread.
 uint64_t viz_song_play(const uint8_t *path, size_t len);
 void viz_song_stop(void);
-// Any thread, as often as it likes: whether it plays, how loud from 0 to 1, and whether it starts over at its end.
+// Any thread, as often as it likes: whether it plays, how loud the speakers are from 0 to 1, and whether it starts over at its
+// end.
 void viz_song_set(uint32_t playing, float level, uint32_t repeats);
 void viz_song_seek(float share); // of its length
-// Render thread, every frame: at most 8 filters for what is heard, 5 numbers each: which one by its place in FILTER_KINDS of
-// sound.blood, its cutoff in Hz, its resonance from 0 to 1, its gain in dB, and 1 if a file sounds like that as well.
+// Has a file, or with `passes` what the input brings, play through the output called `name`, or without a name through the one
+// the system uses. To be called all the time, as outputs come and go. Writes why it cannot, and returns the length of that.
+uint64_t viz_speaker_tend(uint32_t passes, const uint8_t *name, size_t name_len, uint8_t *problem, size_t cap);
+// The names of all outputs, one a line.
+uint64_t viz_audio_outputs(uint8_t *out, size_t cap);
+// Render thread, every frame: at most 16 filters, 6 numbers each: which one by its place in FILTER_KINDS of sound.blood, its
+// cutoff in Hz, its resonance from 0 to 1, its gain in dB, 1 if the visuals get to hear it and 1 if the speakers do.
 void viz_sound_filters(const float *all, size_t count);
-// Writes [the second it is at, how many it has or 0 until that is known] and what is wrong, whose length it returns. Has to
-// be called now and then: the speakers are opened here, once the file says how fast they have to run.
+// Writes [the second it is at, how many it has or 0 until that is known] and what is wrong with it, whose length it returns.
 uint64_t viz_song_about(float *out, size_t count, uint8_t *problem, size_t cap);
 
 void viz_clock_start(uint32_t fps);

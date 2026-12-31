@@ -31,17 +31,22 @@ priv fn supervise(e: Engine, mut graph: Graph, kinds: [Kind], mut tuned: Tuned, 
     let load = [0.0f32; 3]
     let tended = start
     let failures: Vec<Trouble> = []
-    let unheard = ""
+    let (unheard, unplayed) = ("", "")
     loop (reported: u64 = start, rendered: u64 = 0) {
         Host.pump(50)
         // A pad may have moved on to another scene.
         let on_screen = e.player.with { mut p => p.heading() }
         graph.scene = on_screen
         let hearing = e.player.with { mut p => p.hearing() }
-        tuned.follow(graph, hearing, input)
+        let outlet = e.player.with { mut p => p.outlet() }
+        tuned.follow(graph, hearing, outlet, input)
         if tuned.trouble != unheard {
             unheard = tuned.trouble.clone()
             if !unheard.is_empty() { std.sys.Stdio.eprintln("node ${tuned.node}: $unheard") }
+        }
+        if tuned.mute != unplayed {
+            unplayed = tuned.mute.clone()
+            if !unplayed.is_empty() && tuned.outlet != 0 { std.sys.Stdio.eprintln("node ${tuned.outlet}: $unplayed") }
         }
         let scripts = e.player.with { mut p => p.scripts() }
         let news = scripts_have_news(graph, scripts)
@@ -146,7 +151,7 @@ priv fn run(c: Cli)
     let kinds = show_graph(e, graph, load_allowed())
     let tuned = Tuned {}
     let hearing = e.player.with { mut p => p.hearing() }
-    tuned.follow(graph, hearing, settings.input)
+    tuned.follow(graph, hearing, .None, settings.input)
     if !tuned.problem.is_empty() { fail NativeError { message: tuned.problem.clone() } }
     check_native(Host.midi_start())?
     check_native(Host.osc_start(settings.osc_port))?

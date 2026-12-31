@@ -106,6 +106,8 @@ enum { A_SOURCE, A_SINK, A_CAMERA, AN_APP }; // what listens, what plays, and wh
 char *pipe_names(uint32_t kinds, const char *after_sink, const char *between);
 typedef struct { char target[24]; int kind; } Found;
 bool pipe_find(uint32_t kinds, const char *name, const char *after_sink, bool part, Found *found);
+// Whether the input in use hears what the output `target` plays, or without a target, what any may.
+bool heard_is(const char *target);
 void pipe_hide(uint32_t node); // our own output, which is no input
 
 // --- The output for other apps (share.c) ---

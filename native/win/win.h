@@ -79,5 +79,11 @@ ID3DBlob *shader_compile(const char *source, size_t len, const char *entry, cons
 extern const char scene_hlsl[];
 extern const size_t scene_hlsl_len;
 
+// --- Sound (audio.c) ---
+// Whether the input in use hears what an output plays, by its id.
+bool heard_is(const wchar_t *id);
+// The output called `name`, or the one Windows uses now without a name. The caller releases it, NULL when there is none.
+struct IMMDevice *output_called(const char *name);
+
 HWND app_window(void); // the app's own window, NULL without one
 double seconds_now(void);

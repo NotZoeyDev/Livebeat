@@ -24,6 +24,7 @@ Every node except Audio in and Output also has **Skip**, the dot on its header. 
 |---|---|
 | **Audio in** | What Livebeat hears, as numbers to cable to knobs. See the list below |
 | **Audio source** | An input or an audio file for an Audio in to hear. See [Playing a song](#playing-a-song) |
+| **Audio output** | Plays the sound through your speakers or another output. See [Playing it on](#playing-it-on) |
 | **Audio filter** | Takes a part out of the sound before an Audio in hears it. See [Filtering the sound](#filtering-the-sound) |
 | **Spectrum** | Bars from low to high notes, as a line or a ring |
 | **Waveform** | The sound itself as a line, straight or as a ring |
@@ -69,9 +70,25 @@ Click **Filter what it hears** on an Audio in to put an **Audio filter** between
 
 **Cutoff** goes from 0 to 1, so a MIDI knob or an LFO fits as it is: 0 is 20 Hz, a third 200 Hz, two thirds 2000 Hz and 1 is 20000 Hz. The node shows the Hz. **Resonance** brings out what is right at the cutoff, and makes a band pass or a notch narrower. **Gain** is in decibels. Livebeat evens out how loud music is, so the visuals mostly see it while it changes; with a formula such as `if(drop > 0.5, 0, -40)` it opens and closes.
 
-**Changes** says for whom it is. With **Visuals only** you hear the music as it is. With **Speakers too** a [file](#playing-a-song) also sounds like that, for a sweep before a drop. What another app plays comes out of that app, so there you never hear the filter.
+**Changes** says for whom it is. With **Visuals only** you hear the music as it is. With **Speakers too** a [file](#playing-a-song) also sounds like that, for a sweep before a drop. Once there is an [Audio output](#playing-it-on), the cables say this instead.
 
 All formulas and nodes of the scene hear what is left. Kicks and the tempo are found by the whole sound, so a filter that takes much away can lose them.
+
+### Playing it on
+
+Click **Play it through an output** on an Audio in to add an **Audio output**, and pick where it plays: the output your computer uses, or any other one, such as headphones or an audio interface. **Level** is how loud.
+
+It plays whatever the scene hears, also what comes in from outside. On a Mac, set the sound output of the whole Mac or of your player to BlackHole, let Livebeat listen to that, and pick your speakers in the Audio output. Then the filters work on any music, and the visuals wait for speakers that lag behind, such as AirPlay ones.
+
+The cables say who gets what:
+
+- A filter whose cable leads to the Audio output can be heard.
+- A filter whose cable leads to the Audio in changes what the visuals react to.
+- One that leads to both does both.
+
+Its sound has to come from the same **Audio source** as that of the Audio in. One Audio output counts for all scenes that have none of their own, so the music never stops with a change of scene. With several in a scene, the first one plays. What comes in from outside takes some hundredths of a second longer to reach your ears.
+
+**It says that Livebeat would hear itself:** what plays on that output comes back in through the input, round and round and louder each time, so it stays silent. Pick another output. That is also so when the output is several in one, made in Audio MIDI Setup, and the input is among them. On Windows and Linux, listen to a device of its own rather than to what the PC plays. A microphone near speakers howls too, which Livebeat can only tell for those built into a Mac. Use headphones there.
 
 ## Numbers
 

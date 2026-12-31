@@ -1,10 +1,7 @@
 // Live input: one CoreAudio device mixed down to mono for ../sound.c.
-#import "../sound.h"
+#import "devices.h"
 
 #import <AVFoundation/AVFoundation.h>
-#import <CoreAudio/CoreAudio.h>
-
-enum { MAX_DEVICES = 64 };
 
 static AudioObjectID device = kAudioObjectUnknown;
 static AudioDeviceIOProcID io_proc;
@@ -38,13 +35,13 @@ static OSStatus capture(AudioObjectID id, const AudioTimeStamp *now, const Audio
     return noErr;
 }
 
-static bool has_input(AudioObjectID id) {
-    AudioObjectPropertyAddress streams = address(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput);
+static bool goes(AudioObjectID id, AudioObjectPropertyScope scope) {
+    AudioObjectPropertyAddress streams = address(kAudioDevicePropertyStreams, scope);
     UInt32 size = 0;
     return AudioObjectGetPropertyDataSize(id, &streams, 0, NULL, &size) == noErr && size > 0;
 }
 
-static NSString *name_of(AudioObjectID id) {
+NSString *audio_name(AudioObjectID id) {
     AudioObjectPropertyAddress name = address(kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal);
     CFStringRef text = NULL;
     UInt32 size = sizeof text;
@@ -52,33 +49,47 @@ static NSString *name_of(AudioObjectID id) {
     return CFBridgingRelease(text);
 }
 
-static UInt32 list_inputs(AudioObjectID inputs[MAX_DEVICES]) {
+UInt32 audio_devices(AudioObjectPropertyScope scope, AudioObjectID found[MAX_DEVICES]) {
     AudioObjectID devices[MAX_DEVICES];
     UInt32 size = sizeof devices, count = 0;
     AudioObjectPropertyAddress all = address(kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal);
     if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &all, 0, NULL, &size, devices) != noErr) return 0;
     for (UInt32 i = 0; i < size / sizeof *devices; i++) {
-        if (has_input(devices[i])) inputs[count++] = devices[i];
+        if (goes(devices[i], scope)) found[count++] = devices[i];
     }
     return count;
 }
 
-static NSString *input_names(const AudioObjectID *inputs, UInt32 count, NSString *separator) {
+NSString *audio_names(const AudioObjectID *all, UInt32 count, NSString *separator) {
     NSMutableArray<NSString *> *names = [NSMutableArray array];
-    for (UInt32 i = 0; i < count; i++) [names addObject:name_of(inputs[i])];
+    for (UInt32 i = 0; i < count; i++) [names addObject:audio_name(all[i])];
     return [names componentsJoinedByString:separator];
 }
 
-uint64_t viz_audio_inputs(uint8_t *out, size_t cap) {
+AudioObjectID audio_called(const AudioObjectID *all, UInt32 count, NSString *wanted) {
+    AudioObjectID chosen = kAudioObjectUnknown;
+    for (UInt32 i = 0; i < count && wanted; i++) {
+        NSString *title = audio_name(all[i]);
+        if ([title isEqualToString:wanted]) return all[i];
+        if (chosen == kAudioObjectUnknown && [title localizedCaseInsensitiveContainsString:wanted]) chosen = all[i];
+    }
+    return chosen;
+}
+
+AudioObjectID heard_device(void) { return device; }
+
+static uint64_t write_names(AudioObjectPropertyScope scope, uint8_t *out, size_t cap) {
     @autoreleasepool {
-        AudioObjectID inputs[MAX_DEVICES];
-        UInt32 count = list_inputs(inputs);
-        const char *names = input_names(inputs, count, @"\n").UTF8String;
+        AudioObjectID all[MAX_DEVICES];
+        const char *names = audio_names(all, audio_devices(scope, all), @"\n").UTF8String;
         size_t len = strlen(names);
         memcpy(out, names, len < cap ? len : cap);
-        return len;
+        return len < cap ? len : cap;
     }
 }
+
+uint64_t viz_audio_inputs(uint8_t *out, size_t cap) { return write_names(kAudioObjectPropertyScopeInput, out, cap); }
+uint64_t viz_audio_outputs(uint8_t *out, size_t cap) { return write_names(kAudioObjectPropertyScopeOutput, out, cap); }
 
 uint64_t viz_audio_start(const uint8_t *name, size_t name_len) {
     @autoreleasepool {
@@ -89,18 +100,10 @@ uint64_t viz_audio_start(const uint8_t *name, size_t name_len) {
         }
         NSString *wanted = viz_string(name, name_len);
         AudioObjectID inputs[MAX_DEVICES];
-        UInt32 count = list_inputs(inputs);
-        AudioObjectID chosen = kAudioObjectUnknown;
-        for (UInt32 i = 0; i < count && wanted; i++) {
-            NSString *title = name_of(inputs[i]);
-            if ([title isEqualToString:wanted]) {
-                chosen = inputs[i];
-                break;
-            }
-            if (chosen == kAudioObjectUnknown && [title localizedCaseInsensitiveContainsString:wanted]) chosen = inputs[i];
-        }
+        UInt32 count = audio_devices(kAudioObjectPropertyScopeInput, inputs);
+        AudioObjectID chosen = audio_called(inputs, count, wanted);
         if (chosen == kAudioObjectUnknown) {
-            viz_fail("no input device matches \"%s\"; found: %s", wanted.UTF8String, input_names(inputs, count, @", ").UTF8String);
+            viz_fail("no input device matches \"%s\"; found: %s", wanted.UTF8String, audio_names(inputs, count, @", ").UTF8String);
             return 0;
         }
 
@@ -115,7 +118,7 @@ uint64_t viz_audio_start(const uint8_t *name, size_t name_len) {
             status = AudioDeviceStart(chosen, proc);
         }
         if (status != noErr) {
-            viz_fail("could not listen to \"%s\" (CoreAudio error %d)", name_of(chosen).UTF8String, (int)status);
+            viz_fail("could not listen to \"%s\" (CoreAudio error %d)", audio_name(chosen).UTF8String, (int)status);
             if (proc) AudioDeviceDestroyIOProcID(chosen, proc);
             return 0;
         }

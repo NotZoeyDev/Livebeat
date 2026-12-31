@@ -725,7 +725,13 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         if kind.job == .Filter {
             if !d.graph.cables.any({ c => c.from == n.id }) { note(mut v, "loose", "Connect it to the Sound of an Audio in", t.muted) }
             if d.reading.values.len() > 0 && word_of(n, "filter") != FILTER_KINDS[4] { note(mut v, "hertz", "Cuts at ${fixed(cutoff_of(d.reading.values[0]).to_f64(), 0)} Hz", cyan()) }
-            if word_of(n, "changes") == FILTER_CHANGES[1] && !d.tuned.plays() { note(mut v, "ears", "You only hear it on an audio file, which Livebeat plays itself", t.muted) }
+            if word_of(n, "changes") == FILTER_CHANGES[1] && !d.graph.has_speaker() && !d.tuned.plays() { note(mut v, "ears", "You only hear it on an audio file, or with an Audio output", t.muted) }
+            if d.graph.has_speaker() { note(mut v, "cables", "You hear it if its cable leads to an Audio output, and the visuals if it leads to an Audio in", t.muted) }
+        }
+        if kind.job == .Speaker {
+            if d.graph.cable_into(n.id, SOUND_CABLE) is .None { note(mut v, "loose", "Connect the Sound of an Audio source to it", t.muted) }
+            else if n.scene == d.live && d.tuned.outlet != 0 && d.tuned.outlet != n.id && !d.skipped.contains(n.id) { note(mut v, "other", "Another Audio output plays in this scene", amber()) }
+            else if !d.tuned.plays() { note(mut v, "howl", "With a microphone use headphones, or it hears itself and howls", t.muted) }
         }
         if !kind.placed_knobs().is_empty() {
             if d.graph.cable_into(n.id, TRANSFORM) is .Some(_) { back_row(mut v, "placed", if kind.is_flat() { "Its transform places it" } else { "Its 3D transform places it" }, n.id, TRANSFORM) }
@@ -755,6 +761,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
 /// Who says what an Audio in hears, and the ways to have it elsewhere.
 priv fn draw_hearing(d: Desk, n: Node, mut v: ui.View<Msg>) {
     if n.kind == AUDIO_IN { ui.kit.button(mut v, "filter", "Filter what it hears", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .FilterSound { node: n.id }) }
+    if n.kind == AUDIO_IN && !d.graph.nodes.any({ o => o.kind == SPEAKER_NODE && o.scene == n.scene }) { ui.kit.button(mut v, "speak", "Play it through an output", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PlaySound { node: n.id }) }
     let teller = if n.kind == AUDIO_IN { d.graph.teller_of(n.id) } else { n.id }
     if teller != n.id { return if d.graph.can_merge_sound(teller) && d.graph.cable_into(n.id, SOUND_CABLE) is .Some(c) && c.from == teller { back_row(mut v, "source", "Its audio source says what it hears", n.id, SOUND_CABLE) } else { teller_button(d, teller, "says what it hears", mut v) } }
     if n.kind == AUDIO_IN && d.graph.cable_into(n.id, SOUND_CABLE) is .None { helper_button(mut v, "own", "Give the sound its own node", n.id, SOURCE_NODE, SOUND_CABLE) }
@@ -907,6 +914,7 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
             v.space()
             if d.inside != 0 { port_button(d, n.id, word, true, mut v) }
         }
+        if word == OUTPUT_WORD && n.kind == SPEAKER_NODE { return draw_speakers(d, n, mut v) }
         if word == CAMERA || word == "source" || word == "device" { return draw_live_choices(d, n, word, mut v) }
         let choices = word_choices(n.kind, word)
         if !choices.is_empty() { return draw_choices(mut v, n.id, word, choices, word_of(n, word)) }
@@ -1303,6 +1311,15 @@ pub fn with_line(lines: Vec<str>, at: u64, text: Option<str>) -> str {
         if i != at { all.push(lines[i].clone()) } else if text is .Some(new) { all.push(new.clone()) }
     }
     std.text.join(all, "\n")
+}
+
+/// The outputs there are now, with the one the system uses first, and the one picked even when it is away.
+priv fn draw_speakers(d: Desk, n: Node, mut v: ui.View<Msg>) {
+    let picked = word_of(n, OUTPUT_WORD)
+    let all = d.outputs.clone()
+    if !picked.is_empty() && !all.contains(picked) { all.push(picked.clone()) }
+    chip(mut v, "system", "The one your $COMPUTER uses", picked.is_empty(), RIGHT, .Word { word: OUTPUT_WORD.clone(), text: "", node: n.id })
+    for name in all { chip(mut v, name, name, name == picked, RIGHT, .Word { word: OUTPUT_WORD.clone(), text: name.clone(), node: n.id }) }
 }
 
 /// The cameras or Syphon sources there are now, and the one picked even when it is away.

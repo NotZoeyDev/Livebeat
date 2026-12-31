@@ -13,8 +13,6 @@
 #include <stdatomic.h>
 
 // These are in no library.
-static const GUID DEVICES = {0xBCDE0395, 0xE52F, 0x467C, {0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}};
-static const GUID I_DEVICES = {0xA95664D2, 0x9614, 0x4F35, {0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}};
 static const GUID I_CLIENT = {0x1CB9AD4C, 0xDBFA, 0x4C32, {0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2}};
 static const GUID I_RENDER = {0xF294ACFC, 0x3146, 0x4483, {0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60, 0xE2}};
 
@@ -167,6 +165,7 @@ typedef struct {
     HANDLE wanted, stop, thread;
     UINT32 room;
     uint32_t rate;
+    char name[256]; // empty: whatever output is in use
 } Speaker;
 static Speaker *speaker; // the window's thread changes it
 static _Atomic double delay = -1.0;
@@ -179,10 +178,8 @@ static void close_output(Speaker *s) {
 }
 
 static HRESULT open_output(Speaker *s) {
-    IMMDeviceEnumerator *all = NULL;
-    HRESULT hr = CoCreateInstance(&DEVICES, NULL, CLSCTX_ALL, &I_DEVICES, (void **)&all);
-    if (SUCCEEDED(hr)) hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(all, eRender, eConsole, &s->device);
-    RELEASE(all);
+    s->device = output_called(s->name);
+    HRESULT hr = s->device ? S_OK : E_FAIL;
     if (SUCCEEDED(hr)) hr = IMMDevice_Activate(s->device, &I_CLIENT, CLSCTX_ALL, NULL, (void **)&s->client);
     const WAVEFORMATEX format = {WAVE_FORMAT_IEEE_FLOAT, 2, s->rate, s->rate * 8, 8, 32, 0};
     if (SUCCEEDED(hr)) hr = IAudioClient_Initialize(s->client, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 400000, 0, &format, NULL); // 40 ms
@@ -198,15 +195,13 @@ static HRESULT open_output(Speaker *s) {
 
 // Whether the user has changed over to another output since.
 static bool plays_elsewhere(Speaker *s) {
-    IMMDeviceEnumerator *all = NULL;
-    IMMDevice *now = NULL;
+    if (s->name[0]) return false;
+    IMMDevice *now = output_called("");
     wchar_t *was = NULL, *is = NULL;
-    CoCreateInstance(&DEVICES, NULL, CLSCTX_ALL, &I_DEVICES, (void **)&all);
-    const bool moved = all && s->device && SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(all, eRender, eConsole, &now)) && SUCCEEDED(IMMDevice_GetId(now, &is)) && SUCCEEDED(IMMDevice_GetId(s->device, &was)) && wcscmp(was, is) != 0;
+    const bool moved = now && s->device && SUCCEEDED(IMMDevice_GetId(now, &is)) && SUCCEEDED(IMMDevice_GetId(s->device, &was)) && wcscmp(was, is) != 0;
     CoTaskMemFree(was);
     CoTaskMemFree(is);
     RELEASE(now);
-    RELEASE(all);
     return moved;
 }
 
@@ -240,10 +235,35 @@ static unsigned __stdcall speak(void *context) {
     return 0;
 }
 
-bool speaker_open(double rate) {
+bool speaker_lost(void) { return false; } // its thread looks for it again by itself
+
+bool speaker_loops(const char *name) {
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    IMMDevice *out = output_called(name);
+    wchar_t *id = NULL;
+    const bool loops = out && SUCCEEDED(IMMDevice_GetId(out, &id)) && heard_is(id);
+    CoTaskMemFree(id);
+    RELEASE(out);
+    CoUninitialize();
+    if (loops) viz_fail("Livebeat would hear itself, as its input is what this PC plays; pick another input or output");
+    return loops;
+}
+
+bool speaker_open(double rate, const char *name) {
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    IMMDevice *there = output_called(name);
+    const bool found = there != NULL;
+    RELEASE(there);
+    CoUninitialize();
+    if (!found) {
+        if (*name) viz_fail("there is no output called \"%s\" now", name);
+        else viz_fail("this PC has no output to play through");
+        return false;
+    }
     Speaker *s = calloc(1, sizeof *s);
     if (s) {
         s->rate = (uint32_t)rate;
+        strncpy_s(s->name, sizeof s->name, name, _TRUNCATE);
         s->wanted = CreateEventW(NULL, FALSE, FALSE, NULL);
         s->stop = CreateEventW(NULL, TRUE, FALSE, NULL);
         s->thread = (HANDLE)_beginthreadex(NULL, 0, speak, s, 0, NULL);

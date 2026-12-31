@@ -45,6 +45,7 @@ pub fn docs_of(k: Kind) -> str {
         "video" => "playing-videos"
         "audio source" => "playing-a-song"
         "audio filter" => "filtering-the-sound"
+        "audio output" => "playing-it-on"
         "text" => "words-that-take-turns"
         "colour pieces" | "arrange" | "echo" => "colour-layout-and-echo"
         "3d scene" | "3d camera" | "3d transform" | "3d position" | "3d stretch" | "3d rotation" => "3d-scenes"

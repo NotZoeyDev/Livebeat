@@ -16,8 +16,12 @@ size_t song_read(Song *song, float *samples, size_t frames); // less than asked 
 bool song_seek(Song *song, double second);
 void song_close(Song *song);
 
-// What the computer plays through, in stereo at any rate. Its thread calls `speaker_fill`, which never waits.
-bool speaker_open(double rate); // false and a reason when there is none
+// What the computer plays through, in stereo at any rate: the output called `name`, or whichever the system uses now when
+// that is empty. Its thread calls `speaker_fill`, which never waits. The rest belongs to the window's thread.
+bool speaker_open(double rate, const char *name); // false and a reason when there is none
 void speaker_close(void); // no call comes after this
-double speaker_delay(void); // the seconds until what is filled in now can be heard
+double speaker_delay(void); // the seconds until what is filled in now can be heard, less than 0 while nobody knows
+bool speaker_lost(void); // whether the output it opened is gone, so it has to be opened anew
+// Whether the input would hear what is played there, and the reason. It would go round and round, and get loud.
+bool speaker_loops(const char *name);
 void speaker_fill(float *stereo, uint32_t frames);

@@ -63,7 +63,7 @@ pub fn Graph.good_between(g: Graph, kinds: [Kind], cable: Cable) -> Vec<str> {
 pub fn Graph.stand_ins(g: Graph, kinds: [Kind], id: u64) -> Vec<str> {
     let .Some(i) = g.at(id) else { return [] }
     let .Some(old) = kind_named(kinds, g.nodes[i].kind) else { return [] }
-    if old.job is .Output | .AudioIn | .Source | .Filter { return [] }
+    if old.job is .Output | .AudioIn | .Source | .Filter | .Speaker { return [] }
     let drawings: u64 = 0
     for c in g.cables { if c.to == id && old.wants(c.input) == .Drawing { drawings += 1 } }
     let used: Vec<Sort> = []

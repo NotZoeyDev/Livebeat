@@ -5,6 +5,9 @@ namespace livebeat
 
 pub const SOURCE_NODE: str = "audio source"
 pub const FILTER_NODE: str = "audio filter"
+pub const SPEAKER_NODE: str = "audio output"
+/// The setting of an Audio output that names its device. Empty is the one the system uses.
+pub const OUTPUT_WORD: str = "output"
 /// What goes from an Audio source into an Audio in, through as many filters as there are.
 pub const SOUND_CABLE: str = "sound"
 /// Where the sound comes from, and what happens at the end of a file.
@@ -19,7 +22,10 @@ pub const SOUND_KNOBS: [str; 2] = ["play", "level"]
 /// In the order `viz_sound_filters` numbers them, and whether a filter is for the ears too.
 pub const FILTER_KINDS: [str; 5] = ["low pass", "high pass", "band pass", "notch", "gain only"]
 pub const FILTER_CHANGES: [str; 2] = ["visuals only", "speakers too"]
+/// For the visuals, and as many again that only the speakers get.
 pub const MOST_FILTERS: u64 = 8
+/// The numbers of a filter for `viz_sound_filters`.
+pub const FILTER_SIZE: u64 = 6
 
 priv fn filter_knobs() -> Vec<KnobKind> {
     [
@@ -40,8 +46,12 @@ pub fn has_sound(kind: str) -> bool { kind == AUDIO_IN || kind == SOURCE_NODE }
 /// Where a node says the sound comes from, as a place in [[SOUNDS_FROM]].
 pub fn sound_from(n: Node) -> u64 { let from = word_of(n, "from"); SOUNDS_FROM.find_index({ f => f == from }) ?? 0 }
 
+/// Whether an Audio output is connected in any scene. What it is for then is up to the cables, and no longer to each filter.
+pub fn Graph.has_speaker(g: Graph) -> bool { g.nodes.any { n => n.kind == SPEAKER_NODE && g.cable_into(n.id, SOUND_CABLE) is .Some(_) } }
+
 /// Whether a setting or knob of such a node says nothing as it is set now: one that is for files while it hears a device.
 pub fn Graph.is_mute(g: Graph, n: Node, name: str) -> bool {
+    if n.kind == FILTER_NODE { return name == "changes" && g.has_speaker() }
     if !has_sound(n.kind) { return false }
     if n.kind == AUDIO_IN && g.teller_of(n.id) != n.id { return name != SKIP }
     let from = sound_from(n)
@@ -104,7 +114,49 @@ pub fn heard_name(n: Node) -> str {
 
 /// What the scene on screen hears: the node that says it, whether its file plays, how loud, and over and over or once.
 @derive(Copy, Show, Eq)
-pub struct Hearing { pub node: u64, priv ear: u64 = 0, pub plays: bool, pub level: f32, pub repeats: bool }
+pub struct Hearing { pub node: u64, priv ear: u64 = 0, priv picks: bool = true, pub plays: bool, pub level: f32, pub repeats: bool }
+
+priv fn Player.heard_by(s: Player, i: u64) -> Hearing {
+    let j = s.source_of(i)
+    let from = s.steps[j].picks[0]
+    // Only a file has these.
+    let is_file = s.steps[j].job != .Speaker && from == FROM_FILE
+    Hearing { ear: i, node: s.steps[j].id, picks: from != 0, plays: s.steps[j].values[0] > 0.5, level: if is_file { s.steps[j].values[1] } else { 1.0 }, repeats: s.steps[j].picks[3] == 0 }
+}
+
+/// The Audio source a step gets its sound from, through any filters, or the step itself without one.
+@budget(max_heap_allocs: 0)
+priv fn Player.source_of(s: Player, i: u64) -> u64 {
+    let j = i
+    let next = s.sound_into(i)
+    while next is .Some(k) {
+        if s.steps[k].job == .Source && !s.steps[k].skipped { j = k }
+        next = s.sound_into(k)
+    }
+    j
+}
+
+/// The first Audio output with a cable, in the scene on screen or in any other.
+@budget(max_heap_allocs: 0)
+priv fn Player.speaker_in(s: Player, here: bool) -> Option<u64> {
+    for i in 0..s.steps.len() { if s.steps[i].job == .Speaker && !s.steps[i].skipped && (s.steps[i].scene == s.scene) == here && s.sound_into(i) is .Some(_) { return .Some(i) } }
+    .None
+}
+
+/// Where what is heard plays.
+@derive(Copy, Show, Eq)
+pub struct Outlet { pub node: u64, priv step: u64 = 0, pub level: f32, pub fits: bool }
+
+/// The Audio output of the scene on screen, or without one that of another scene, so the sound never stops at a change of
+/// scene. `fits` is whether it is connected to what the scene hears.
+@budget(max_heap_allocs: 0)
+pub fn Player.outlet(s: Player) -> Option<Outlet> {
+    let own = s.speaker_in(true)
+    let i = if own is .Some(here) { here } else if s.speaker_in(false) is .Some(there) { there } else { return .None }
+    let from = s.source_of(i)
+    let fits = own is .None || s.steps[from].job != .Source || s.hearing() is .Some(h) && h.node == s.steps[from].id
+    .Some(Outlet { node: s.steps[i].id, step: i, level: s.steps[i].values[0], fits })
+}
 
 /// None in a scene without an Audio in, which goes on with what is heard already.
 @budget(max_heap_allocs: 0)
@@ -112,17 +164,13 @@ pub fn Player.hearing(s: Player) -> Option<Hearing> {
     let found: Option<Hearing> = .None
     for i in 0..s.steps.len() {
         if s.steps[i].job != .AudioIn || s.steps[i].scene != s.scene { continue }
-        let j = i
-        let next = s.sound_into(i)
-        while next is .Some(k) {
-            if s.steps[k].job == .Source && !s.steps[k].skipped { j = k }
-            next = s.sound_into(k)
-        }
-        let from = s.steps[j].picks[0]
-        if found is .Some(_) && from == 0 { continue }
-        found = .Some(Hearing { ear: i, node: s.steps[j].id, plays: s.steps[j].values[0] > 0.5, level: s.steps[j].values[1], repeats: s.steps[j].picks[3] == 0 })
-        if from != 0 { break }
+        let h = s.heard_by(i)
+        if found is .Some(_) && !h.picks { continue }
+        found = .Some(h)
+        if h.picks { break }
     }
+    // A song can go to the speakers alone.
+    if found is .None && s.speaker_in(true) is .Some(o) && s.steps[s.source_of(o)].job == .Source { return .Some(s.heard_by(o)) }
     found
 }
 
@@ -130,21 +178,41 @@ pub fn Player.hearing(s: Player) -> Option<Hearing> {
 priv fn Player.sound_into(s: Player, i: u64) -> Option<u64> { if s.steps[i].drawings.len() > 0 { s.steps[i].drawings[0] } else { .None } }
 
 /// Writes the filters before what the scene on screen hears, as `viz_sound_filters` takes them, and says how many. None
-/// where nothing says what is heard, so those there are stay.
+/// where nothing says what is heard, so those there are stay. With an Audio output those before it are for the speakers.
 @budget(max_heap_allocs: 0)
-pub fn Player.filters(s: Player, mut out: [f32; 40]) -> Option<u64> {
+pub fn Player.filters(s: Player, mut out: [f32; 96]) -> Option<u64> {
     let .Some(h) = s.hearing() else { return .None }
+    let outlet = s.outlet()
     let count: u64 = 0
     let next = s.sound_into(h.ear)
     while next is .Some(k) {
-        if s.steps[k].job == .Filter && !s.steps[k].skipped && count < MOST_FILTERS {
-            let all = [s.steps[k].picks[0].to_f32(), cutoff_of(s.steps[k].values[0]), s.steps[k].values[1], s.steps[k].values[2], s.steps[k].picks[1].to_f32()]
-            for q in 0u64..5 { out[count * 5 + q] = all[q] }
-            count += 1
-        }
+        let spoken = if outlet is .Some(o) { s.goes_through(o.step, k) } else { s.steps[k].picks[1] == 1 }
+        if count < MOST_FILTERS { s.put_filter(k, true, spoken, mut out, mut count) }
+        next = s.sound_into(k)
+    }
+    let .Some(o) = outlet else { return .Some(count) }
+    let most = count + MOST_FILTERS
+    next = s.sound_into(o.step)
+    while next is .Some(k) {
+        if count < most && !s.goes_through(h.ear, k) { s.put_filter(k, false, true, mut out, mut count) }
         next = s.sound_into(k)
     }
     .Some(count)
+}
+
+/// Whether what comes to step `i` went through step `wanted`.
+@budget(max_heap_allocs: 0)
+priv fn Player.goes_through(s: Player, i: u64, wanted: u64) -> bool {
+    let next = s.sound_into(i)
+    while next is .Some(k) { if k == wanted { return true }; next = s.sound_into(k) }
+    false
+}
+
+priv fn Player.put_filter(s: Player, k: u64, seen: bool, spoken: bool, mut out: [f32; 96], mut count: u64) {
+    if s.steps[k].job != .Filter || s.steps[k].skipped { return }
+    let all = [s.steps[k].picks[0].to_f32(), cutoff_of(s.steps[k].values[0]), s.steps[k].values[1], s.steps[k].values[2], if seen { 1.0 } else { 0.0 }, if spoken { 1.0 } else { 0.0 }]
+    for q in 0..FILTER_SIZE { out[count * FILTER_SIZE + q] = all[q] }
+    count += 1
 }
 
 // ── What the app listens to ──
@@ -162,6 +230,9 @@ pub struct Tuned {
     /// The second a file is at, and how many it has; 0 for both without one.
     pub second: f32 = 0.0
     pub length: f32 = 0.0
+    /// The Audio output it plays through, 0 without one, and why it cannot.
+    pub outlet: u64 = 0
+    pub mute: str = ""
 }
 
 /// Starts over with everything, as after the user picked an input again.
@@ -170,8 +241,9 @@ pub fn Tuned.again(mut t: Tuned) { t.set = false }
 /// Whether it plays a file.
 pub fn Tuned.plays(t: Tuned) -> bool { t.set && t.file }
 
-/// Hears what the scene on screen wants. To be called all the time; it only does something when that changes.
-pub fn Tuned.follow(mut t: Tuned, g: Graph, wanted: Option<Hearing>, input: str) needs { Host, Renderer } {
+/// Hears what the scene on screen wants, and plays it where that says. To be called all the time; it only does something when
+/// that changes.
+pub fn Tuned.follow(mut t: Tuned, g: Graph, wanted: Option<Hearing>, outlet: Option<Outlet>, input: str) needs { Host, Renderer } {
     let place: Option<u64> = if wanted is .Some(h) { g.at(h.node) } else { .None }
     if place.is_some() || !t.set {
         let (file, what, wrong) = (false, input.clone(), "")
@@ -192,6 +264,12 @@ pub fn Tuned.follow(mut t: Tuned, g: Graph, wanted: Option<Hearing>, input: str)
     }
     t.second = 0.0
     t.length = 0.0
+    t.outlet = 0
+    let place = ""
+    if outlet is .Some(o) && g.at(o.node) is .Some(i) { t.outlet = o.node; place = word_of(g.nodes[i], OUTPUT_WORD) }
+    let quiet: Vec<u8> = Vec.filled(512, 0u8)
+    t.mute = native_text(quiet, Renderer.speaker_tend(if t.outlet != 0 { 1 } else { 0 }, place, mut quiet))
+    if t.mute.is_empty() && outlet is .Some(o) && !o.fits { t.mute = "it plays what the scene hears, which is another audio source than the one connected here" }
     if !t.file { return }
     let about = [0.0f32; 2]
     let why: Vec<u8> = Vec.filled(512, 0u8)
@@ -199,6 +277,7 @@ pub fn Tuned.follow(mut t: Tuned, g: Graph, wanted: Option<Hearing>, input: str)
     t.second = about[0]
     t.length = about[1]
     t.trouble = native_text(why, len)
+    if t.trouble.is_empty() && t.outlet == 0 { t.trouble = t.mute.clone() }
 }
 
 priv fn Tuned.tune(mut t: Tuned, file: bool, what: str, input: str) needs { Host, Renderer } {

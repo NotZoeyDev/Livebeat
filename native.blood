@@ -29,6 +29,7 @@ pub extern service Host {
     fn screen_is_open() -> u32 = "viz_screen_is_open"
     fn take_pinch(mut out: [f32]) -> u64 = "viz_take_pinch"
     fn audio_inputs(mut out: [u8]) -> u64 = "viz_audio_inputs"
+    fn audio_outputs(mut out: [u8]) -> u64 = "viz_audio_outputs"
     fn audio_start(name: [u8]) -> u64 = "viz_audio_start"
     fn midi_start() -> u64 = "viz_midi_start"
     fn midi_hold() = "viz_midi_hold"
@@ -86,6 +87,7 @@ pub shareable extern service Renderer {
     fn song_play(path: [u8]) -> u64 = "viz_song_play"
     fn song_stop() = "viz_song_stop"
     fn song_set(playing: u32, level: f32, repeats: u32) = "viz_song_set"
+    fn speaker_tend(passes: u32, name: [u8], mut problem: [u8]) -> u64 = "viz_speaker_tend"
     fn sound_filters(all: [f32]) = "viz_sound_filters"
     fn song_seek(share: f32) = "viz_song_seek"
     fn song_about(mut out: [f32], mut problem: [u8]) -> u64 = "viz_song_about"
@@ -142,6 +144,12 @@ pub fn load_kind(name: str, library: str) -> Kind needs { Renderer } fails { Nat
 pub fn input_names() -> Vec<str> needs { Host } {
     let buffer: Vec<u8> = Vec.filled(4096, 0u8)
     let len = Host.audio_inputs(mut buffer)
+    native_text(buffer, len).lines()
+}
+
+pub fn output_names() -> Vec<str> needs { Host } {
+    let buffer: Vec<u8> = Vec.filled(4096, 0u8)
+    let len = Host.audio_outputs(mut buffer)
     native_text(buffer, len).lines()
 }
 

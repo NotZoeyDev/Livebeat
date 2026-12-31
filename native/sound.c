@@ -2,8 +2,8 @@
 // an audio file, which this plays as well.
 //
 // A file is decoded a second ahead by a thread of its own. The speakers' thread takes from there, so neither the show nor
-// the window ever waits for a disk. What Livebeat hears of it lags behind by as much as the speakers do, so that the visuals
-// come with the sound.
+// the window ever waits for a disk. What a device brings can go on to the speakers as well. What Livebeat hears of what it
+// plays lags behind by as much as the speakers do, so that the visuals come with the sound.
 #include "sound.h"
 
 #include <math.h>
@@ -21,7 +21,7 @@
 
 // --- Filters ------------------------------------------------------------------------------
 
-enum { FILTERS = 8, PASSES = 5 }; // the numbers of one: g and k of a state variable filter, and how much of what
+enum { FILTERS = 16, PASSES = 5 }; // the numbers of one: g and k of a state variable filter, and how much of what
                                   // goes in, of its band and of its low part comes out
 static const float THROUGH[PASSES] = {0.1f, 1.414f, 1.0f, 0.0f, 0.0f};
 typedef struct { float now[PASSES], band[2], low[2]; bool used; } Filter;
@@ -72,7 +72,13 @@ static uint64_t consumed;     // by the one reader
 static _Atomic float sample_rate = 48000.0f; // until an input starts, which can wait for permission or never happen
 typedef struct Track Track;
 static _Atomic(Track *) current; // the file that plays, if one does. The window's thread changes it
-static atomic_uint behind; // samples a file in the ring is ahead of what comes out of the speakers
+static atomic_uint behind; // samples what is in the ring is ahead of what comes out of the speakers
+
+enum { ROOM = 1 << 15 }; // over half a second of what a device brings, on its way to the speakers
+static float through[ROOM][2];
+static atomic_ullong through_put;
+static atomic_uint through_piece; // the most that came at once
+static atomic_bool passing; // whether it goes there
 
 void heard_put(const float *samples, uint32_t channels, uint32_t frames) {
     const uint64_t at = atomic_load_explicit(&written, memory_order_relaxed);
@@ -82,6 +88,14 @@ void heard_put(const float *samples, uint32_t channels, uint32_t frames) {
         ring[(at + f) % RING] = channels ? sum / (float)channels : 0.0f;
     }
     atomic_store_explicit(&written, at + frames, memory_order_release);
+    if (!atomic_load(&passing) || !channels) return;
+    const uint64_t put = atomic_load_explicit(&through_put, memory_order_relaxed);
+    for (uint32_t f = 0; f < frames; f++) {
+        float *to = through[(put + f) % ROOM];
+        to[0] = samples ? samples[f * channels] : 0.0f, to[1] = samples ? samples[f * channels + (channels > 1)] : 0.0f;
+    }
+    if (frames > atomic_load(&through_piece)) atomic_store(&through_piece, frames);
+    atomic_store_explicit(&through_put, put + frames, memory_order_release);
 }
 
 void heard_rate(float rate) { atomic_store(&sample_rate, rate); }
@@ -90,7 +104,7 @@ float viz_audio_rate(void) { return atomic_load(&sample_rate); }
 
 uint64_t viz_audio_read(float *out, size_t cap) {
     uint64_t end = atomic_load_explicit(&written, memory_order_acquire);
-    const uint64_t late = atomic_load(&current) ? atomic_load(&behind) : 0;
+    const uint64_t late = atomic_load(&behind);
     end = end > late ? end - late : 0;
     if (end <= consumed) return 0;
     // After a stall keep only the newest second or so, well clear of the samples being overwritten.
@@ -109,7 +123,7 @@ void viz_sound_filters(const float *all, size_t count) {
     for (size_t f = 0; f < FILTERS; f++) {
         float to[PASSES];
         memcpy(to, THROUGH, sizeof to);
-        const float *s = f * 5 + 5 <= count ? all + f * 5 : NULL;
+        const float *s = f * 6 + 6 <= count ? all + f * 6 : NULL;
         if (s) {
             const float loud = powf(10.0f, s[3] / 20.0f), k = 1.414f * exp2f(-4.5f * s[2]);
             to[0] = tanf(3.14159265f * fminf(fmaxf(s[1], 10.0f), rate * 0.45f) / rate);
@@ -117,8 +131,10 @@ void viz_sound_filters(const float *all, size_t count) {
             const float mix[][3] = {[LOW_PASS] = {0, 0, 1}, [HIGH_PASS] = {1, -k, -1}, [BAND_PASS] = {0, k, 0}, [NOTCH] = {1, -k, 0}, {1, 0, 0}};
             for (int i = 0; i < 3; i++) to[2 + i] = mix[(int)s[0]][i] * loud;
         }
-        memcpy(seen[f], to, sizeof to);
-        for (int i = 0; i < PASSES; i++) atomic_store(&spoken[f][i], s && s[4] > 0.5f ? to[i] : THROUGH[i]);
+        for (int i = 0; i < PASSES; i++) {
+            seen[f][i] = s && s[4] > 0.5f ? to[i] : THROUGH[i];
+            atomic_store(&spoken[f][i], s && s[5] > 0.5f ? to[i] : THROUGH[i]);
+        }
     }
     atomic_store(&filters_set, true);
 }
@@ -149,9 +165,11 @@ struct Track {
 static atomic_int filling; // whether the speakers' thread is in it
 static bool speaking;
 static double speaking_at;
+static char speaking_on[256]; // the name of the output, empty for the one the system uses
 static char reason[512]; // why there is nothing to play through
 static atomic_bool plays = true, loops = true;
 static _Atomic float loudness = 1.0f;
+static _Atomic float room_kept; // frames of a device that wait for the speakers
 static float opened, heard_loud; // where the fades of both are, for the speakers' thread
 
 static void nap(int ms) {
@@ -173,8 +191,7 @@ static bool mark(Track *t, double place, bool now) {
 static void decode(Track *t, Song *song, float *piece) {
     const uint32_t channels = t->shape.channels;
     bool wraps = false; // a jump back to its start still needs its mark
-    double lagged = -1.0;
-    for (int naps = 0; !atomic_load(&t->leave);) {
+    while (!atomic_load(&t->leave)) {
         const double wanted = atomic_load(&t->wanted);
         if (wanted >= 0.0) {
             const bool there = song_seek(song, wanted);
@@ -189,14 +206,6 @@ static void decode(Track *t, Song *song, float *piece) {
         const uint64_t put = atomic_load(&t->put), room = AHEAD - (put - atomic_load(&t->taken));
         const bool done = atomic_load(&t->ended);
         if (room < PIECE || (done && !atomic_load(&loops))) {
-            // The speakers may have changed, wireless ones lag behind by seconds.
-            if (naps++ % 100 == 0) {
-                const double lag = speaker_delay();
-                if (lag >= 0.0 && fabs(lag - lagged) > 0.005) {
-                    lagged = lag;
-                    atomic_store(&behind, (unsigned)fmin(lag * t->shape.rate, RING / 2));
-                }
-            }
             nap(10);
             continue;
         }
@@ -257,8 +266,72 @@ static bool thread_start(Track *t) {
 }
 #endif
 
-void speaker_fill(float *stereo, uint32_t frames) {
-    atomic_fetch_add(&filling, 1);
+// --- Passing a device on ------------------------------------------------------------------
+
+// Two devices never run at quite the same speed. So this reads a little faster or slower than it is written, by as much as
+// it takes to keep just enough waiting, and works out what is between the samples.
+enum { TAPS = 16, PHASES = 256 };
+static float between[PHASES + 1][TAPS]; // made by the window's thread before the speakers start
+static double through_at, through_off; // where it reads, and how far that is from where it should, evened out
+static bool through_on;
+static uint32_t asked_most;
+
+static void make_between(void) {
+    if (between[0][TAPS / 2 - 1] != 0.0f) return;
+    for (int p = 0; p <= PHASES; p++) {
+        double sum = 0.0, all[TAPS];
+        for (int i = 0; i < TAPS; i++) {
+            const double x = i - (TAPS / 2 - 1) - (double)p / PHASES, w = x / (TAPS / 2);
+            const double window = fabs(w) < 1.0 ? 0.42 + 0.5 * cos(3.14159265358979 * w) + 0.08 * cos(2.0 * 3.14159265358979 * w) : 0.0;
+            all[i] = (fabs(x) < 1e-9 ? 1.0 : sin(3.14159265358979 * x) / (3.14159265358979 * x)) * window;
+            sum += all[i];
+        }
+        for (int i = 0; i < TAPS; i++) between[p][i] = (float)(all[i] / sum);
+    }
+}
+
+static void pass_on(float *stereo, uint32_t frames) {
+    const uint64_t put = atomic_load_explicit(&through_put, memory_order_acquire);
+    const double rate = viz_audio_rate();
+    if (frames > asked_most) asked_most = frames;
+    // One piece of each side, and a few thousandths of a second for when one of them is late.
+    const double kept = fmin(atomic_load(&through_piece) + asked_most + TAPS + 0.004 * rate, ROOM / 2), waiting = (double)put - through_at;
+    atomic_store(&room_kept, (float)kept);
+    if (!through_on || waiting > kept + 0.2 * rate || waiting > ROOM - 2048) {
+        if (!through_on && (double)put - through_at < kept) {
+            memset(stereo, 0, frames * 2 * sizeof *stereo);
+            return;
+        }
+        through_on = true;
+        through_at = (double)put - kept;
+        through_off = 0.0;
+        opened = 0.0f;
+    }
+    through_off += ((double)put - through_at - kept - through_off) * fmin(frames / rate / 0.5, 1.0);
+    const double step = 1.0 + fmin(fmax(through_off / rate * 0.2, -0.004), 0.004);
+    for (uint32_t f = 0; f < frames; f++) {
+        float out[2] = {0.0f, 0.0f};
+        const uint64_t whole = (uint64_t)through_at;
+        if (through_on && whole + TAPS / 2 < put) {
+            const double phase = (through_at - (double)whole) * PHASES;
+            const int p = (int)phase;
+            const float part = (float)(phase - p), *a = between[p], *b = between[p + 1];
+            for (int i = 0; i < TAPS; i++) {
+                const float *from = through[(whole + (uint64_t)i - (TAPS / 2 - 1)) % ROOM], share = a[i] + (b[i] - a[i]) * part;
+                out[0] += from[0] * share, out[1] += from[1] * share;
+            }
+            through_at += step;
+            opened += (1.0f - opened) * (1.0f / 256.0f);
+        } else if (through_on) {
+            // The device stopped. It starts over once enough waits again.
+            through_on = false;
+            through_at = (double)put;
+        }
+        stereo[f * 2] = out[0] * opened, stereo[f * 2 + 1] = out[1] * opened;
+    }
+}
+
+static void play_file(float *stereo, uint32_t frames) {
     Track *t = atomic_load(&current);
     uint32_t n = 0;
     float mono[256];
@@ -272,11 +345,10 @@ void speaker_fill(float *stereo, uint32_t frames) {
         for (unsigned m = at; m != last; m++) if (t->marks[m % MARKS].now) taken = t->marks[m % MARKS].at, place = t->marks[m % MARKS].place, at = m + 1;
     }
     const bool on = t && atomic_load(&plays), repeats = atomic_load(&loops);
-    const float loud = atomic_load(&loudness), step = 1.0f / 256.0f;
+    const float step = 1.0f / 256.0f;
     for (uint32_t f = 0; f < frames; f++) {
         float left = 0.0f, right = 0.0f;
         opened += ((on ? 1.0f : 0.0f) - opened) * step; // fades, or a pause would click
-        heard_loud += (loud - heard_loud) * step;
         if (t && (on || opened > 0.001f)) {
             // Decoded ahead, the next round may be there already when it is to play once.
             const bool over = at != last && t->marks[at % MARKS].at <= taken && !repeats;
@@ -287,7 +359,7 @@ void speaker_fill(float *stereo, uint32_t frames) {
                 place += 1.0 / t->shape.rate;
             }
         }
-        stereo[f * 2] = left * heard_loud, stereo[f * 2 + 1] = right * heard_loud;
+        stereo[f * 2] = left, stereo[f * 2 + 1] = right;
         // The visuals see all of it, however softly it plays.
         mono[n++] = (left + right) * 0.5f;
         if (n == 256 || f + 1 == frames) heard_put(mono, 1, n), n = 0;
@@ -296,6 +368,17 @@ void speaker_fill(float *stereo, uint32_t frames) {
         atomic_store(&t->place, place);
         atomic_store(&t->marks_taken, at);
         atomic_store(&t->taken, taken);
+    }
+}
+
+void speaker_fill(float *stereo, uint32_t frames) {
+    atomic_fetch_add(&filling, 1);
+    if (atomic_load(&passing)) pass_on(stereo, frames);
+    else play_file(stereo, frames);
+    const float loud = atomic_load(&loudness);
+    for (uint32_t f = 0; f < frames; f++) {
+        heard_loud += (loud - heard_loud) * (1.0f / 256.0f);
+        stereo[f * 2] *= heard_loud, stereo[f * 2 + 1] *= heard_loud;
     }
     if (atomic_load(&filters_set)) {
         for (int f = 0; f < FILTERS; f++) {
@@ -320,6 +403,8 @@ static void let_go(void) {
 static void hush(void) {
     if (speaking) speaker_close();
     speaking = false;
+    atomic_store(&passing, false);
+    atomic_store(&behind, 0);
 }
 
 uint64_t viz_song_play(const uint8_t *path, size_t len) {
@@ -367,26 +452,63 @@ uint64_t viz_song_about(float *out, size_t count, uint8_t *problem, size_t cap) 
     Track *t = atomic_load(&current);
     if (!t || count < 2) return 0;
     const int state = atomic_load(&t->state);
-    if (state == OPENING) return 0;
-    const char *why = t->problem;
     if (state == READY) {
-        // Only now is its rate known, which may be another one than that of the last file.
-        if (speaking && speaking_at != t->shape.rate) hush();
-        static time_t tried; // without an output it looks for one every second
-        if (!speaking && tried != time(NULL)) {
-            tried = time(NULL);
-            if ((speaking = speaker_open(speaking_at = t->shape.rate))) heard_rate((float)speaking_at);
-            else {
-                const uint64_t len = viz_last_error((uint8_t *)reason, sizeof reason - 1);
-                reason[len < sizeof reason ? len : sizeof reason - 1] = 0;
-            }
-        }
         out[0] = (float)fmin(atomic_load(&t->place), t->shape.seconds);
         out[1] = (float)t->shape.seconds;
-        if (speaking) return 0;
-        why = reason;
     }
-    const size_t len = strlen(why);
-    memcpy(problem, why, len < cap ? len : cap);
+    if (state != BROKEN) return 0;
+    const size_t len = strlen(t->problem);
+    memcpy(problem, t->problem, len < cap ? len : cap);
+    return len < cap ? len : cap;
+}
+
+static void remember_reason(void) {
+    const uint64_t len = viz_last_error((uint8_t *)reason, sizeof reason - 1);
+    reason[len < sizeof reason ? len : sizeof reason - 1] = 0;
+}
+
+uint64_t viz_speaker_tend(uint32_t passes, const uint8_t *name, size_t name_len, uint8_t *problem, size_t cap) {
+    static time_t looked;
+    static double lagged;
+    static bool went_through;
+    char on[sizeof speaking_on];
+    snprintf(on, sizeof on, "%.*s", (int)(name_len < sizeof on ? name_len : sizeof on - 1), (const char *)name);
+    Track *t = atomic_load(&current);
+    // Only once a file is open its rate is known, which may be another one than that of the last file.
+    if (t && atomic_load(&t->state) == OPENING) return 0;
+    const bool goes_through = !t && passes;
+    const double rate = t ? atomic_load(&t->state) == READY ? t->shape.rate : 0.0 : goes_through ? viz_audio_rate() : 0.0;
+    const bool changed = strcmp(on, speaking_on) != 0 || rate != speaking_at || goes_through != went_through;
+    const bool look = looked != time(NULL);
+    if (speaking && (changed || (look && speaker_lost()))) hush();
+    // The system may have changed over to an output the input hears.
+    if (goes_through && (look || changed) && speaker_loops(on)) {
+        remember_reason();
+        hush();
+    } else if (rate > 0.0 && !speaking && (look || changed)) {
+        make_between();
+        through_on = false, through_at = (double)atomic_load(&through_put), asked_most = 0, lagged = -1.0;
+        atomic_store(&through_piece, 0);
+        atomic_store(&passing, goes_through);
+        reason[0] = 0;
+        if ((speaking = speaker_open(rate, on))) {
+            if (t) heard_rate((float)rate);
+        } else {
+            remember_reason();
+            hush();
+        }
+    }
+    memcpy(speaking_on, on, sizeof on);
+    speaking_at = rate;
+    went_through = goes_through;
+    if (speaking && (look || lagged < 0.0)) {
+        // Wireless speakers lag behind by seconds.
+        const double lag = speaker_delay(), all = lag + (goes_through ? atomic_load(&room_kept) / rate : 0.0);
+        if (lag >= 0.0 && fabs(all - lagged) > 0.005) atomic_store(&behind, (unsigned)fmin((lagged = all) * rate, RING / 2));
+    }
+    if (look) looked = time(NULL);
+    if (speaking || !(rate > 0.0)) return 0;
+    const size_t len = strlen(reason);
+    memcpy(problem, reason, len < cap ? len : cap);
     return len < cap ? len : cap;
 }

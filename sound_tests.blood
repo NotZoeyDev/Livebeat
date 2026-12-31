@@ -90,24 +90,24 @@ test "what cannot be heard says why, and the app's own input stands in only for 
         let wanted: Option<Hearing> = .Some(Hearing { node: ear, plays: true, level: 0.0, repeats: true })
         let t = Tuned {}
         defer Renderer.song_stop()
-        t.follow(g, wanted, "no input is called this")
+        t.follow(g, wanted, .None, "no input is called this")
         assert !t.plays() && t.trouble == "no audio file chosen" && !t.problem.is_empty() && t.node == ear
         g.set_word(ear, "file", "/nowhere/at all.mp3")
         for _ in 0u64..400 {
-            t.follow(g, wanted, "no input is called this")
+            t.follow(g, wanted, .None, "no input is called this")
             if !t.trouble.is_empty() { break }
             Host.pump(5)
         }
         assert t.plays() && t.trouble.contains("no audio file at /nowhere/at all.mp3") && t.length == 0.0
         // A scene that wants nothing changes nothing.
-        t.follow(g, .None, "no input is called this")
+        t.follow(g, .None, .None, "no input is called this")
         assert t.plays()
         g.set_word(ear, "from", "device")
         g.set_word(ear, "device", "nor this")
-        t.follow(g, wanted, "no input is called this")
+        t.follow(g, wanted, .None, "no input is called this")
         assert !t.plays() && t.trouble.contains("nor this") && t.problem.contains("no input is called this")
         g.set_word(ear, "from", "app input")
-        t.follow(g, wanted, "no input is called this")
+        t.follow(g, wanted, .None, "no input is called this")
         assert t.trouble.is_empty()
     }
 }
@@ -176,9 +176,9 @@ test "filters stand between a source and its Audio in, and only those of the sce
         assert g.teller_of(ear) == source && g.sound_of(g.scene) == .Some(source) && !g.can_merge_sound(source) && g.is_mute(g.nodes[g.at(ear) ?? 9], "file")
         let s = ready(g)
         moment(mut s, 1.0, 0.0, 0.0)
-        let out = [9.0f32; 40]
+        let out = [9.0f32; 96]
         assert s.hearing() is .Some(h) && h.node == source && s.filters(mut out) == .Some(2)
-        assert out[0] == 0.0 && (out[1] - 20.0).abs() < 0.01 && out[3] == -6.0 && out[4] == 0.0 && out[5] == 1.0 && (out[6] - 20000.0).abs() < 1.0 && out[9] == 1.0
+        assert out[0] == 0.0 && (out[1] - 20.0).abs() < 0.01 && out[3] == -6.0 && out[4] == 1.0 && out[5] == 0.0 && out[6] == 1.0 && (out[7] - 20000.0).abs() < 1.0 && out[11] == 1.0
         g.set_knob(first, SKIP, .Some("1"))
         let t = ready(g)
         moment(mut t, 1.0, 0.0, 0.0)
@@ -218,6 +218,103 @@ test "one click filters what an Audio in hears, and the panels of both fit" {
     for id in [n.id for n in d.graph.nodes] {
         d.selected = [id]
         d.reading = Reading { values: [0.33, 0.0, 0.0, 0.0] }
+        scene.invalidate()
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+        for f in findings { provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln("$id: ${f.detail}") } }
+        assert findings.is_empty()
+    }
+}
+
+/// Node ids of a scene with a source, a filter for the visuals and one for the speakers: source, Audio in, both filters, output.
+priv fn with_speaker(kinds: [Kind]) -> (Graph, [u64; 5]) {
+    let g = Graph {}
+    let ids = [0u64; 5]
+    let names = [SOURCE_NODE.clone(), AUDIO_IN.clone(), FILTER_NODE.clone(), FILTER_NODE.clone(), SPEAKER_NODE.clone()]
+    for i in 0..names.len() { ids[i] = g.add(names[i], 0.0, 0.0) }
+    for (from, to) in [(0u64, 2u64), (2, 1), (0, 3), (3, 4)] {
+        let ok = try g.connect(kinds, Cable { from: ids[from], output: SOUND_CABLE.clone(), to: ids[to], input: SOUND_CABLE.clone() })
+        assert ok is .Ok(_)
+    }
+    g.set_knob(ids[4], "level", .Some("0.5"))
+    (move g, ids)
+}
+
+test "with an Audio output the cables say which filters are seen and which are heard" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let (g, ids) = with_speaker(kinds)
+        // Then this says nothing any more.
+        g.set_word(ids[2], "changes", "speakers too")
+        assert g.has_speaker() && g.is_mute(g.nodes[2], "changes") && !g.is_mute(g.nodes[2], "filter")
+        let out = [9.0f32; 96]
+        let s = ready(g)
+        moment(mut s, 1.0, 0.0, 0.0)
+        assert s.outlet() is .Some(o) && o.node == ids[4] && o.level == 0.5 && o.fits
+        assert s.filters(mut out) == .Some(2) && [out[4], out[5], out[10], out[11]] == [1.0f32, 0.0, 0.0, 1.0]
+        // One on the way to both counts once, for both.
+        g.unplug(ids[3], SOUND_CABLE)
+        g.connect(kinds, Cable { from: ids[2], output: SOUND_CABLE.clone(), to: ids[3], input: SOUND_CABLE.clone() })?
+        let t = ready(g)
+        moment(mut t, 1.0, 0.0, 0.0)
+        assert t.filters(mut out) == .Some(2) && [out[4], out[5], out[10], out[11]] == [1.0f32, 1.0, 0.0, 1.0]
+        // It counts in a scene without one, and there nothing has to fit.
+        let other = g.add_scene("Other")
+        g.nodes.push(Node { id: 70, kind: AUDIO_IN.clone(), x: 0.0, y: 0.0, scene: other })
+        g.nodes.push(Node { id: 71, kind: SPEAKER_NODE.clone(), x: 0.0, y: 0.0, scene: other })
+        g.next_id = 80
+        let u = ready(g)
+        u.cut_to(other)
+        moment(mut u, 1.0, 0.0, 0.0)
+        // The one there has no cable.
+        assert u.hearing() is .Some(h) && h.node == 70 && u.outlet() is .Some(far) && far.node == ids[4] && far.fits
+        g.set_knob(ids[4], SKIP, .Some("1"))
+        let w = ready(g)
+        moment(mut w, 1.0, 0.0, 0.0)
+        assert w.outlet() is .None && w.filters(mut out) == .Some(1) && out[5] == 1.0
+    }
+}
+
+test "an Audio output plays without an Audio in, and says when it gets another source than the scene hears" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let (g, ids) = with_speaker(kinds)
+        g.set_word(ids[0], "from", "file")
+        let second = g.add(SOURCE_NODE, 0.0, 0.0)
+        g.unplug(ids[2], SOUND_CABLE)
+        g.connect(kinds, Cable { from: second, output: SOUND_CABLE.clone(), to: ids[2], input: SOUND_CABLE.clone() })?
+        let s = ready(g)
+        moment(mut s, 1.0, 0.0, 0.0)
+        assert s.hearing() is .Some(h) && h.node == second && s.outlet() is .Some(o) && !o.fits
+        g.remove(ids[1])
+        let t = ready(g)
+        moment(mut t, 1.0, 0.0, 0.0)
+        let out = [9.0f32; 96]
+        assert t.hearing() is .Some(alone) && alone.node == ids[0] && t.outlet() is .Some(fine) && fine.fits
+        assert t.filters(mut out) == .Some(1) && out[4] == 1.0 && out[5] == 1.0
+        // Nothing comes out of it, and only a sound goes in.
+        let shape = g.add("shape", 0.0, 0.0)
+        assert (try g.connect(kinds, Cable { from: shape, output: "drawing", to: ids[4], input: SOUND_CABLE })) is .Err(_)
+        assert g.fits_after(kinds, ids[0], SOUND_CABLE).contains(SPEAKER_NODE) && !g.fits_into(kinds, ids[2], SOUND_CABLE).contains(SPEAKER_NODE)
+    }
+}
+
+test "one click plays what an Audio in hears through an output, before its filters, and the panels fit" {
+    let d = desk_with([AUDIO_IN.clone(), "output"])
+    let ear = d.graph.nodes[0].id
+    d.act(.FilterSound { node: ear })
+    d.act(.PlaySound { node: ear })
+    let (source, speaker) = (d.graph.teller_of(ear), d.only() ?? 0)
+    assert source != ear && d.graph.nodes[d.graph.at(speaker) ?? 0].kind == SPEAKER_NODE && d.graph.cable_into(speaker, SOUND_CABLE) is .Some(c) && c.from == source
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    d.outputs = ["BlackHole 2ch", "Living room + BlackHole", "MacBook Air Speakers"]
+    for (id, picked) in [(speaker, ""), (speaker, "Headphones that are not there any more"), (ear, ""), (source, ""), (d.graph.nodes[3].id, "")] {
+        if id == speaker { d.graph.set_word(speaker, OUTPUT_WORD, picked) }
+        d.selected = [id]
+        d.reading = Reading { values: [0.33, 0.0, 0.0, 0.0] }
+        d.tuned = Tuned { node: source, outlet: speaker, mute: if picked.is_empty() { "" } else { "there is no output called \"Headphones that are not there any more\" now" } }
+        assert d.trouble_with(speaker) == d.tuned.mute
         scene.invalidate()
         let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
         let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})

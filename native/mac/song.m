@@ -1,9 +1,7 @@
 // Reads audio files with AudioToolbox, and plays through whatever output macOS uses now. For ../sound.c.
-#import "../sound.h"
+#import "devices.h"
 
 #import <AudioToolbox/AudioToolbox.h>
-#import <CoreAudio/CoreAudio.h>
-#import <Foundation/Foundation.h>
 
 struct Song {
     ExtAudioFileRef file;
@@ -67,15 +65,69 @@ void song_close(Song *s) {
 
 // --- The speakers -------------------------------------------------------------------------
 
-static AudioUnit speaker; // follows the user to another output by itself
+static AudioUnit speaker; // follows the user to another output by itself, unless one was named
+static AudioObjectID opened; // the one that was, or kAudioObjectUnknown
+static char opened_name[256];
 
 static OSStatus fill(void *context, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *when, UInt32 bus, UInt32 frames, AudioBufferList *out) {
     speaker_fill(out->mBuffers[0].mData, frames);
     return noErr;
 }
 
-bool speaker_open(double rate) {
-    const AudioComponentDescription wanted = {.componentType = kAudioUnitType_Output, .componentSubType = kAudioUnitSubType_DefaultOutput, .componentManufacturer = kAudioUnitManufacturer_Apple};
+static UInt32 number_of(AudioObjectID id, AudioObjectPropertySelector selector, AudioObjectPropertyScope scope) {
+    const AudioObjectPropertyAddress at = {selector, scope, kAudioObjectPropertyElementMain};
+    UInt32 value = 0, size = sizeof value;
+    return AudioObjectGetPropertyData(id, &at, 0, NULL, &size, &value) == noErr ? value : 0;
+}
+
+// The output with this name, or the one macOS uses now without a name.
+static AudioObjectID output_called(const char *name) {
+    if (!*name) return number_of(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal);
+    @autoreleasepool {
+        AudioObjectID all[MAX_DEVICES];
+        const UInt32 count = audio_devices(kAudioObjectPropertyScopeOutput, all);
+        for (UInt32 i = 0; i < count; i++) if ([audio_name(all[i]) isEqualToString:@(name)]) return all[i];
+    }
+    return kAudioObjectUnknown;
+}
+
+bool speaker_lost(void) { return opened != kAudioObjectUnknown && output_called(opened_name) != opened; }
+
+static NSString *uid_of(AudioObjectID id) {
+    const AudioObjectPropertyAddress at = {kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    CFStringRef uid = NULL;
+    UInt32 size = sizeof uid;
+    return AudioObjectGetPropertyData(id, &at, 0, NULL, &size, &uid) == noErr && uid ? CFBridgingRelease(uid) : @"";
+}
+
+bool speaker_loops(const char *name) {
+    const AudioObjectID in = heard_device(), out = output_called(name);
+    if (in == kAudioObjectUnknown || out == kAudioObjectUnknown) return false;
+    @autoreleasepool {
+        // Several outputs can be one, made in Audio MIDI Setup, and the input may be among them.
+        const AudioObjectPropertyAddress parts = {kAudioAggregateDevicePropertyFullSubDeviceList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+        CFArrayRef all = NULL;
+        UInt32 size = sizeof all;
+        NSArray<NSString *> *uids = AudioObjectHasProperty(out, &parts) && AudioObjectGetPropertyData(out, &parts, 0, NULL, &size, &all) == noErr && all ? CFBridgingRelease(all) : @[];
+        if (in == out || [uids containsObject:uid_of(in)]) {
+            viz_fail("Livebeat would hear itself, as its input %s gets what plays on %s; pick another output", audio_name(in).UTF8String, audio_name(out).UTF8String);
+            return true;
+        }
+        if (number_of(in, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal) == kAudioDeviceTransportTypeBuiltIn && number_of(out, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput) == 'ispk') {
+            viz_fail("%s would hear %s and howl; use headphones or another input", audio_name(in).UTF8String, audio_name(out).UTF8String);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool speaker_open(double rate, const char *name) {
+    const AudioObjectID device = *name ? output_called(name) : kAudioObjectUnknown;
+    if (*name && device == kAudioObjectUnknown) {
+        viz_fail("there is no output called \"%s\" now", name);
+        return false;
+    }
+    const AudioComponentDescription wanted = {.componentType = kAudioUnitType_Output, .componentSubType = *name ? kAudioUnitSubType_HALOutput : kAudioUnitSubType_DefaultOutput, .componentManufacturer = kAudioUnitManufacturer_Apple};
     const AudioStreamBasicDescription format = {
         .mSampleRate = rate, .mFormatID = kAudioFormatLinearPCM, .mFormatFlags = kAudioFormatFlagsNativeFloatPacked,
         .mBytesPerPacket = 8, .mFramesPerPacket = 1, .mBytesPerFrame = 8, .mChannelsPerFrame = 2, .mBitsPerChannel = 32,
@@ -84,16 +136,19 @@ bool speaker_open(double rate) {
     AudioComponent kind = AudioComponentFindNext(NULL, &wanted);
     AudioUnit unit = NULL;
     OSStatus status = kind ? AudioComponentInstanceNew(kind, &unit) : kAudioUnitErr_NoConnection;
+    if (status == noErr && *name) status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, sizeof device);
     if (status == noErr) status = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof format);
     if (status == noErr) status = AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &call, sizeof call);
     if (status == noErr) status = AudioUnitInitialize(unit);
     if (status == noErr) status = AudioOutputUnitStart(unit);
     if (status != noErr) {
-        viz_fail("macOS has no output to play through (CoreAudio error %d)", (int)status);
+        viz_fail("macOS could not play through %s (CoreAudio error %d)", *name ? name : "its output", (int)status);
         if (unit) AudioComponentInstanceDispose(unit);
         return false;
     }
     speaker = unit;
+    opened = device;
+    snprintf(opened_name, sizeof opened_name, "%s", name);
     return true;
 }
 
@@ -103,17 +158,11 @@ void speaker_close(void) {
     AudioUnitUninitialize(speaker);
     AudioComponentInstanceDispose(speaker);
     speaker = NULL;
-}
-
-static UInt32 number_of(AudioObjectID id, AudioObjectPropertySelector selector, AudioObjectPropertyScope scope) {
-    const AudioObjectPropertyAddress at = {selector, scope, kAudioObjectPropertyElementMain};
-    UInt32 value = 0, size = sizeof value;
-    return AudioObjectGetPropertyData(id, &at, 0, NULL, &size, &value) == noErr ? value : 0;
+    opened = kAudioObjectUnknown;
 }
 
 double speaker_delay(void) {
-    // Asked of the output itself, as this runs on another thread than the one that opens and closes `speaker`.
-    const AudioObjectID device = number_of(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal);
+    const AudioObjectID device = opened != kAudioObjectUnknown ? opened : output_called("");
     const AudioObjectPropertyAddress nominal = {kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
     const AudioObjectPropertyAddress streams = {kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain};
     double rate = 0.0;

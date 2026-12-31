@@ -83,6 +83,51 @@ static uint32_t list_inputs(Input inputs[MAX_DEVICES]) {
 
 static void let_inputs_go(Input *inputs, uint32_t count) { for (uint32_t i = 0; i < count; i++) CoTaskMemFree(inputs[i].id); }
 
+bool heard_is(const wchar_t *id) { return listening && listening->input.is_output && (!listening->input.id || wcscmp(listening->input.id, id) == 0); }
+
+IMMDevice *output_called(const char *name) {
+    IMMDeviceEnumerator *all = enumerator();
+    IMMDeviceCollection *some = NULL;
+    IMMDevice *found = NULL;
+    UINT there = 0;
+    if (all && !*name) IMMDeviceEnumerator_GetDefaultAudioEndpoint(all, eRender, eConsole, &found);
+    else if (all && SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(all, eRender, DEVICE_STATE_ACTIVE, &some))) IMMDeviceCollection_GetCount(some, &there);
+    for (UINT i = 0; i < there && !found; i++) {
+        char title[NAME];
+        if (FAILED(IMMDeviceCollection_Item(some, i, &found))) continue;
+        name_of(found, title);
+        if (strcmp(title, name) != 0) RELEASE(found);
+    }
+    RELEASE(some);
+    RELEASE(all);
+    return found;
+}
+
+uint64_t viz_audio_outputs(uint8_t *out, size_t cap) {
+    size_t used = 0;
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    IMMDeviceEnumerator *all = enumerator();
+    IMMDeviceCollection *some = NULL;
+    UINT there = 0;
+    if (all && SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(all, eRender, DEVICE_STATE_ACTIVE, &some))) IMMDeviceCollection_GetCount(some, &there);
+    for (UINT i = 0; i < there; i++) {
+        IMMDevice *device = NULL;
+        char title[NAME];
+        if (FAILED(IMMDeviceCollection_Item(some, i, &device))) continue;
+        name_of(device, title);
+        RELEASE(device);
+        const size_t len = strlen(title);
+        if (!len || used + len + 1 > cap) continue;
+        if (used) out[used++] = '\n';
+        memcpy(out + used, title, len);
+        used += len;
+    }
+    RELEASE(some);
+    RELEASE(all);
+    CoUninitialize();
+    return used;
+}
+
 static size_t join_names(const Input *inputs, uint32_t count, const char *between, char *out, size_t cap) {
     size_t used = 0;
     out[0] = 0;

@@ -33,6 +33,18 @@ uint64_t viz_audio_inputs(uint8_t *out, size_t cap) {
     return MIN(len, cap);
 }
 
+uint64_t viz_audio_outputs(uint8_t *out, size_t cap) {
+    if (!pipe_open()) return 0;
+    char *names = pipe_names(1 << A_SINK, "", "\n");
+    const size_t len = names ? give_text(names, out, cap) : 0;
+    free(names);
+    return MIN(len, cap);
+}
+
+bool heard_is(const char *target) {
+    return listening && listening->is_output && (!listening->target[0] || !target || strcmp(target, listening->target) == 0);
+}
+
 static void on_format(void *context, uint32_t id, const struct spa_pod *param) {
     Listening *l = context;
     struct spa_audio_info_raw is = {0};

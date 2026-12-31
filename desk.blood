@@ -175,6 +175,8 @@ pub enum Msg {
     MergeHelper { node: u64 }
     /// Puts a filter right before an Audio in.
     FilterSound { node: u64 }
+    /// Has what an Audio in hears play through an output.
+    PlaySound { node: u64 }
     /// Has every scene hear what an Audio in or Audio source says.
     HearEverywhere { node: u64 }
     /// The pointer is over a number that can be dragged; takes hold of it, drags it, and lets go. One that did not move
@@ -367,6 +369,7 @@ pub struct Reading { pub values: Vec<f32> = [], pub numbers: Vec<f32> = [], pub 
 pub struct Desk {
     pub settings: Settings
     pub inputs: Vec<str>
+    pub outputs: Vec<str> = []
     /// The fonts of this computer, by name.
     pub fonts: Vec<str> = []
     /// What it listens to now, for the scene on screen.
@@ -561,6 +564,7 @@ pub fn Desk.trouble_with(d: Desk, id: u64) -> str {
     for t in d.live_troubles { if t.node == id { return t.message.clone() } }
     for t in d.script_troubles { if t.node == id { return t.message.clone() } }
     for t in d.script_failures { if t.node == id { return t.message.clone() } }
+    if d.tuned.outlet == id { return d.tuned.mute.clone() }
     if d.tuned.node == id { return d.tuned.trouble.clone() }
     ""
 }
@@ -598,6 +602,7 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
     if d.errands.rescan {
         d.errands.rescan = false
         d.inputs = input_names()
+        d.outputs = output_names()
         d.folders = node_folders() ?? d.folders.clone()
         d.saved = saved_groups()
         d.examples = example_names()
@@ -787,7 +792,8 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
         .None => Reading {}
     } }
     let hearing = e.player.with { mut p => p.hearing() }
-    d.tuned.follow(d.graph, hearing, d.settings.input)
+    let outlet = e.player.with { mut p => p.outlet() }
+    d.tuned.follow(d.graph, hearing, outlet, d.settings.input)
     if d.tuned.node == wanted { d.reading.second = d.tuned.second; d.reading.length = d.tuned.length }
     let scripts = e.player.with { mut p => p.scripts() }
     if scripts_have_news(d.graph, scripts) { d.errands.prepare = true }
@@ -1427,6 +1433,25 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             if d.graph.cable_into(node, SOUND_CABLE) is .None { let _ = d.graph.hand_over(d.kinds, node, SOURCE_NODE, SOUND_CABLE) }
             let .Some(cable) = d.graph.cable_into(node, SOUND_CABLE) else { return }
             if d.inject(cable, FILTER_NODE) is .Some(id) { d.draft = .None; d.select([id]); d.changed("") }
+        }
+        .PlaySound { node } => {
+            if d.graph.cable_into(node, SOUND_CABLE) is .None { let _ = d.graph.hand_over(d.kinds, node, SOURCE_NODE, SOUND_CABLE) }
+            let (.Some(i), .Some(cable)) = (d.graph.at(node), d.graph.cable_into(node, SOUND_CABLE)) else { return }
+            // From the source itself, as the filters there are only for the visuals so far.
+            let source = d.graph.teller_of(node)
+            let from = if source == node { cable.from } else { source }
+            let id = d.graph.add(SPEAKER_NODE, d.graph.nodes[i].x, d.graph.nodes[i].y)
+            let last = d.graph.nodes.len() - 1
+            d.graph.nodes[last].scene = d.graph.nodes[i].scene
+            d.graph.nodes[last].group = d.graph.nodes[i].group
+            let (x, y) = d.free_place(d.face(last).height(), id)
+            d.graph.nodes[last].x = x
+            d.graph.nodes[last].y = y
+            d.graph.connect(d.kinds, Cable { from, output: SOUND_CABLE.clone(), to: id, input: SOUND_CABLE.clone() }) catch { GraphError { .. } => () }
+            d.draft = .None
+            d.errands.rescan = true
+            d.select([id])
+            d.changed("")
         }
         .HearEverywhere { node } => {
             for s in [s.id for s in d.graph.scenes] { d.graph.hear_like(s, node) }

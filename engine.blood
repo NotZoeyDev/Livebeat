@@ -88,9 +88,9 @@ pub fn render_loop(e: Engine) needs { Renderer } {
         let drawn = e.player.with { mut p =>
             listener.sound(mut p.sound)
             Renderer.local_time(mut p.clock)
-            if p.hearing() is .Some(h) { Renderer.song_set(if h.plays { 1 } else { 0 }, h.level, if h.repeats { 1 } else { 0 }) }
-            let filters = [0.0f32; 40]
-            if p.filters(mut filters) is .Some(count) { Renderer.sound_filters(filters[0..count * 5]) }
+            if p.hearing() is .Some(h) { Renderer.song_set(if h.plays { 1 } else { 0 }, h.level * (if p.outlet() is .Some(o) { o.level } else { 1.0 }), if h.repeats { 1 } else { 0 }) }
+            let filters = [0.0f32; 96]
+            if p.filters(mut filters) is .Some(count) { Renderer.sound_filters(filters[0..count * FILTER_SIZE]) }
             p.run(music, seconds)
         }
         e.music.with { mut m => m = music }

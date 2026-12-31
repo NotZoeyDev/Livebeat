@@ -7,6 +7,7 @@
 #include <libswresample/swresample.h>
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
+#include <stdio.h>
 #include <sys/stat.h>
 
 struct Song {
@@ -154,8 +155,10 @@ bool song_seek(Song *s, double second) {
 typedef struct {
     End end; // first, as `connect` gets this
     uint32_t rate;
+    char target[24]; // empty: whatever output is in use
 } Speaker;
 static Speaker *speaker; // the window's thread changes it
+static char speaker_name[256];
 static _Atomic double delay = -1.0;
 
 static void on_wanted(void *context) {
@@ -183,6 +186,12 @@ static void connect_speaker(End *end) {
     struct pw_properties *about = pw_properties_new(
         PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Playback", PW_KEY_MEDIA_ROLE, "Music",
         PW_KEY_APP_NAME, "Livebeat", PW_KEY_NODE_NAME, "Livebeat song", NULL);
+    if (s->target[0]) {
+        pw_properties_set(about, PW_KEY_TARGET_OBJECT, s->target);
+        // When it is unplugged, silence is better than an output nobody chose.
+        pw_properties_set(about, "node.dont-fallback", "true");
+        pw_properties_set(about, "node.linger", "true");
+    }
     if (!(end->stream = pw_stream_new(pipe_core(), "Livebeat song", about))) return;
     pw_stream_add_listener(end->stream, (struct spa_hook *)end->hook, &stream_events, s);
     uint8_t room[1024];
@@ -192,8 +201,27 @@ static void connect_speaker(End *end) {
     pw_stream_connect(end->stream, PW_DIRECTION_OUTPUT, PW_ID_ANY, PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS, &wanted, 1);
 }
 
-bool speaker_open(double rate) {
+bool speaker_loops(const char *name) {
+    Found found = {0};
+    if (*name && !pipe_find(1 << A_SINK, name, "", false, &found)) return false;
+    // Which one the system uses can change at any time, so that one is out of the question altogether.
+    if (!heard_is(*name ? found.target : NULL)) return false;
+    viz_fail("Livebeat would hear itself, as its input is what this PC plays; pick another input or output");
+    return true;
+}
+
+bool speaker_lost(void) {
+    Found found = {0};
+    return speaker && speaker->target[0] && (!pipe_find(1 << A_SINK, speaker_name, "", false, &found) || strcmp(found.target, speaker->target) != 0);
+}
+
+bool speaker_open(double rate, const char *name) {
     if (!pipe_open()) return false;
+    Found found = {0};
+    if (*name && !pipe_find(1 << A_SINK, name, "", false, &found)) {
+        viz_fail("there is no output called \"%s\" now", name);
+        return false;
+    }
     Speaker *s = calloc(1, sizeof *s);
     if (!s) {
         viz_fail("out of memory");
@@ -201,6 +229,8 @@ bool speaker_open(double rate) {
     }
     s->end.connect = connect_speaker;
     s->rate = (uint32_t)rate;
+    if (*name) memcpy(s->target, found.target, sizeof s->target);
+    snprintf(speaker_name, sizeof speaker_name, "%s", name);
     pipe_add(&s->end);
     speaker = s;
     return true;
