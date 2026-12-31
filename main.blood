@@ -1,6 +1,6 @@
 namespace livebeat
 
-priv const VERSION: str = "0.4.0"
+priv const VERSION: str = "0.5.0"
 priv const REPORT_NS: u64 = 5_000_000_000
 
 /// Live music visuals into Syphon, Spout or PipeWire. Opens the window; with --headless it runs
