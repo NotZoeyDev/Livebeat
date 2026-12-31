@@ -1,6 +1,6 @@
 namespace livebeat
 
-priv const VERSION: str = "0.5.0"
+priv const VERSION: str = "0.4.0"
 priv const REPORT_NS: u64 = 5_000_000_000
 /// How often folders and texts are looked at for something new.
 pub const LOOK_NS: u64 = 2_000_000_000
