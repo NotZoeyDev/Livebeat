@@ -124,6 +124,65 @@ test "rules follow the music, keep to their scene, and do nothing while off or j
     }
 }
 
+test "a rule changes the scene at an hour, once, and again the next day" {
+    let (g, b, _) = four_scenes()
+    g.rules = [Rule { id: 900, formula: "hour >= 22 and weekday < 6", to: "#$b" }]
+    provide { std.sys.MemFs, Renderer } {
+        let s = show_of(g)
+        let seen: Vec<u64> = []
+        for (hour, day) in [(21.0f32, 5.0f32), (21.99, 5.0), (22.0, 5.0), (22.1, 5.0), (0.0, 6.0), (22.0, 6.0), (0.0, 7.0), (0.0, 1.0), (22.5, 1.0)] {
+            let i = seen.len()
+            s.clock = [hour, 0.0, 0.0, day]
+            // Someone goes back by hand; the rule leaves that alone until the hour comes again.
+            if i == 3 || i == 4 { s.show(0) }
+            for q in 0u64..4 { moment(mut s, (i * 4 + q).to_f32() * 8.0, 0.0, 0.0) }
+            seen.push(s.scene)
+        }
+        assert seen == [0u64, 0, b, 0, 0, 0, 0, 0, b]
+    }
+}
+
+test "what a project already calls hour goes before the clock, and nothing new can be called that" {
+    let signals = signals_of(stage.Music {})
+    signals[CLOCK] = 9.0
+    signals[SHARED] = 2.0
+    signals[VARIABLES] = 3.0
+    for (formula, wanted) in [(Formula.parse("hour")?, 9.0f32), (Formula.parse_with("hour", ["hour"])?, 2.0), (Formula.parse_among("hour", [], ["hour"])?, 3.0), (Formula.parse("hour = 4; hour * 2")?, 8.0)] {
+        let f = formula.clone()
+        assert f.value(signals, 0.0) == wanted
+    }
+    let g = Graph {}
+    let old = g.add_shared("minute", "0.5")
+    let new = g.add_shared("push", "0.5")
+    let kept = g.add(NUMBER_VARIABLE, 0.0, 0.0)
+    g.set_word(kept, "name", "hour")
+    let other = g.add(NUMBER_VARIABLE, 0.0, 0.0)
+    g.mend()
+    assert g.name_problem(old, "minute").is_empty() && !g.name_problem(new, "second").is_empty()
+    assert word_of(g.nodes[g.at(kept) ?? 9], "name") == "hour" && g.variable_problem(kept, "hour").is_empty() && !g.variable_problem(other, "weekday").is_empty()
+}
+
+test "the clock is the one of this computer, and stands still where no show sets it" {
+    provide { std.sys.MemFs, Renderer } {
+        let now = [0.0f32 - 1.0; 4]
+        Renderer.local_time(mut now)
+        let (hour, minute, second, day) = (now[0], now[1], now[2], now[3])
+        assert hour >= 0.0 && hour < 24.0 && minute >= 0.0 && minute < 60.0 && second >= 0.0 && second < 60.0
+        assert day >= 1.0 && day <= 7.0 && day == std.f32.floor(day)
+        // Each has what is past of it, so they say the same time.
+        assert (std.f32.fract(hour) * 60.0 - minute).abs() < 0.001 && (std.f32.fract(minute) * 60.0 - second).abs() < 0.001
+        let g = Graph.starter()
+        let hours = g.add_shared("hours", "hour * 10 + weekday")
+        assert hours > 0
+        let s = show_of(g)
+        moment(mut s, 0.0, 0.0, 0.0)
+        assert s.shared[0] == 123.0
+        s.clock = [20.5, 30.0, 0.0, 7.0]
+        moment(mut s, 1.0, 0.0, 0.0)
+        assert s.shared[0] == 212.0
+    }
+}
+
 test "a rule never shows the scene being prepared, waits for one to go to, and any other comes by chance" {
     let (g, b, c) = four_scenes()
     g.rules = [Rule { id: 900, formula: "scene_beats >= 8", to: "#$b" }]

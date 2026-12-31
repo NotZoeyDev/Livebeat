@@ -1664,7 +1664,7 @@ priv fn draw_rules(d: Desk, mut v: ui.View<Msg>) {
             }
         }
         if elsewhere > 0 { note(mut v, "others", "$elsewhere more only for other scenes", t.muted) }
-        note(mut v, "words", "scene_beats and scene_time count since the scene came", t.muted)
+        note(mut v, "words", "scene_beats and scene_time count since the scene came. hour >= 22 waits for ten in the evening", t.muted)
     }
 }
 

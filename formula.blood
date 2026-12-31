@@ -3,8 +3,8 @@
 /// have names, separated by `;` or a new line: `a = lows * 2; min(a, 1)`.
 namespace livebeat
 
-/// Everything a formula can read, in the order [[signals_of]] fills: the music, then the cables.
-pub const SIGNALS: [str; 18] = ["volume", "lows", "mids", "highs", "kick", "snare", "hat", "drop", "build", "breakdown", "energy", "beat", "bpm", "time", "x", "y", "scene_beats", "scene_time"]
+/// Everything a formula can read, in the order [[signals_of]] fills: the music, then the cables, the scene and the clock.
+pub const SIGNALS: [str; 22] = ["volume", "lows", "mids", "highs", "kick", "snare", "hat", "drop", "build", "breakdown", "energy", "beat", "bpm", "time", "x", "y", "scene_beats", "scene_time", "hour", "minute", "second", "weekday"]
 /// How many of [[SIGNALS]] are the music.
 pub const SOUNDS: u64 = 14
 priv const BEAT: u64 = 11
@@ -14,18 +14,22 @@ pub const Y: u64 = 15
 /// How long the scene has been on screen.
 pub const SCENE_BEATS: u64 = 16
 pub const SCENE_TIME: u64 = 17
+/// Here starts the time of day, as `viz_local_time` gives it. These names came later than the others, so what a
+/// project already calls by one of them goes before the clock.
+pub const CLOCK: u64 = 18
+pub const CLOCK_PARTS: u64 = 4
 /// Here start the project's shared values, in the order of its list.
-pub const SHARED: u64 = 18
+pub const SHARED: u64 = 22
 pub const MOST_SHARED: u64 = 32
 /// Behind them the variables of its scene.
-pub const VARIABLES: u64 = 50
+pub const VARIABLES: u64 = 54
 pub const MOST_VARIABLES: u64 = 16
 /// Room for all a formula can read.
-pub const ROOM: u64 = 66
+pub const ROOM: u64 = 70
 
 /// The music part filled in, the rest at 0.
-pub fn signals_of(m: stage.Music) -> [f32; 66] {
-    let all = [0.0f32; 66]
+pub fn signals_of(m: stage.Music) -> [f32; 70] {
+    let all = [0.0f32; 70]
     let music = [m.volume, m.lows, m.mids, m.highs, m.kick, m.snare, m.hat, m.drop, m.build, m.breakdown, m.energy, m.beat, m.bpm, m.time]
     for i in 0..SOUNDS { all[i] = music[i] }
     all
@@ -254,6 +258,9 @@ priv fn signal_named(name: str) -> Option<u64> {
     .None
 }
 
+/// Whether `name` is a part of the time of day.
+pub fn is_clock(name: str) -> bool { if signal_named(name) is .Some(at) { at >= CLOCK } else { false } }
+
 /// Whether formulas know `name` without a project.
 pub fn means_something(name: str) -> bool { signal_named(name) is .Some(_) || call_named(name) is .Some(_) || name == "and" || name == "or" || name == "not" }
 
@@ -316,7 +323,7 @@ priv fn read_naming(mut r: Reader) -> bool fails { FormulaError } {
         r.at = from
         return false
     }
-    if means_something(name) {
+    if means_something(name) && !is_clock(name) {
         fail FormulaError { message: "\"$name\" already means something; pick another name" }
     }
     read_either(mut r)?
@@ -426,7 +433,7 @@ priv fn read_name(mut r: Reader) fails { FormulaError } {
     let common = r.shared.find_index { n => n == word }
     if common is .Some(place) && place < MOST_SHARED { return emit(mut r, .Read { signal: SHARED + place }, r.depth + 1)? }
     let variable = r.variables.find_index { n => n == word }
-    if signal_named(word) is .None && variable is .Some(place) && place < MOST_VARIABLES { return emit(mut r, .Read { signal: VARIABLES + place }, r.depth + 1)? }
+    if (signal_named(word) is .None || is_clock(word)) && variable is .Some(place) && place < MOST_VARIABLES { return emit(mut r, .Read { signal: VARIABLES + place }, r.depth + 1)? }
     let .Some(signal) = signal_named(word) else { fail FormulaError { message: "nothing is called \"$word\"; there is ${known_names(r.shared, r.variables)}" } }
     emit(mut r, .Read { signal }, r.depth + 1)?
 }

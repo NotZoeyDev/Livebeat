@@ -621,6 +621,7 @@ Every knob takes a formula instead of a number.
 - Everything [Audio in](#sound) gives, by name: `kick`, `lows`, `beat` and so on.
 - `x`, which is what comes in through the cable, or from a MIDI or OSC control.
 - `scene_beats` and `scene_time`: the beats and seconds since the scene came.
+- The time of day on your computer: `hour` from 0 to 24, `minute` and `second` from 0 to 60, and `weekday` from 1 for Monday to 7 for Sunday. All but `weekday` have decimals, so `hour` is 18.5 at half past six; `floor(minute)` gives the whole minute. In a preview it is always 12 o'clock on a Wednesday. If your project already has a shared value or variable with one of these names, that one counts.
 - The names of your shared values, and of the [variables](#variables) in the scene.
 
 **Maths:** `+ - * /` and brackets. To compare: `<`, `>`, `<=`, `>=`, `==` and `!=`, joined by `and`, `or` and `not`. A comparison gives 1 or 0.
@@ -653,3 +654,7 @@ hit = max(kick, snare); 0.2 + hit * 0.8
 | `if(breakdown > 0.5, 0, 1)` | Skip: an effect that only runs in breakdowns |
 | `smooth(lows, 0.2) * 0.6 + 0.4` | Light or Opacity: breathes with the bass |
 | `scene_beats / 16` | Opacity: fades in over the scene's first 16 beats |
+| `if(hour >= 20 or hour < 6, 0.4, 1)` | Brightness: darker at night |
+| `hour / 24` | Hue: goes around the colours once a day |
+| `clamp((hour - 18) / 3, 0, 1)` | Opacity: fades in between 18:00 and 21:00 |
+| `hour >= 22` | An Auto rule: changes the scene at ten in the evening |

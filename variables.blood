@@ -172,7 +172,8 @@ pub fn Graph.variable_problem(g: Graph, id: u64, name: str) -> str {
     let .Some(i) = g.at(id) else { return "it is gone" }
     if name.is_empty() || !is_word(name) { return "use letters, digits and _, with a letter first" }
     if name.len() > 24 { return "that name is too long" }
-    if means_something(name) { return "\"$name\" already means something in formulas" }
+    let keeps = is_clock(name) && word_of(g.nodes[i], "name") == name
+    if means_something(name) && !keeps { return "\"$name\" already means something in formulas" }
     if (g.shared.any { s => s.name == name }) { return "a shared value is called \"$name\"" }
     let scene = g.nodes[i].scene
     if (g.nodes.any { n => n.id != id && n.scene == scene && is_variable(n.kind) && word_of(n, "name") == name }) { return "another variable of this scene is called \"$name\"" }
@@ -272,7 +273,7 @@ priv fn rungs_of(g: Graph, n: Node) -> (Vec<Rung>, Vec<str>) {
 
 /// Which condition counts now, 0 for none. Those that last a while come first, from the top; without one it is as the
 /// last "from then on" left it.
-priv fn pick_rung(mut t: Step, heard: [f32; 66], beats: f32, seconds: f32) -> u64 {
+priv fn pick_rung(mut t: Step, heard: [f32; 70], beats: f32, seconds: f32) -> u64 {
     let first: u64 = 0
     let caught = false
     for r in 1..t.rungs.len() {
@@ -293,7 +294,7 @@ priv fn pick_rung(mut t: Step, heard: [f32; 66], beats: f32, seconds: f32) -> u6
 }
 
 /// Works out what a variable is now.
-priv fn run_variable(mut t: Step, signals: [f32; 66], music: stage.Music, seconds: f32) {
+priv fn run_variable(mut t: Step, signals: [f32; 70], music: stage.Music, seconds: f32) {
     let heard = signals
     heard[X] = t.values[0]
     heard[Y] = t.values[1]
@@ -385,7 +386,7 @@ priv fn resume_variable(mut t: Step, old: Step) {
 }
 
 /// Puts what the variables of a scene are where its formulas read them.
-priv fn hear_variables(s: Player, scene: u64, mut heard: [f32; 66]) {
+priv fn hear_variables(s: Player, scene: u64, mut heard: [f32; 70]) {
     for t in s.steps { if t.scene == scene && t.named < MOST_VARIABLES { heard[VARIABLES + t.named] = if t.job == .NumberVariable { t.numbers[0] } else { t.numbers[t.numbers.len() - 1] } } }
 }
 

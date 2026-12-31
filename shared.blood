@@ -72,7 +72,8 @@ pub fn Graph.name_problem(g: Graph, id: u64, name: str) -> str {
     if name.is_empty() { return "it needs a name" }
     if name.len() > LONGEST_NAME { return "that name is too long" }
     if !is_word(name) { return "use letters, digits and _, with a letter first" }
-    if means_something(name) { return "\"$name\" already means something in formulas" }
+    let keeps = is_clock(name) && (g.shared.any { s => s.id == id && s.name == name })
+    if means_something(name) && !keeps { return "\"$name\" already means something in formulas" }
     if (g.shared.any { s => s.id != id && s.name == name }) { return "there is a \"$name\" already" }
     if (g.nodes.any { n => is_variable(n.kind) && word_of(n, "name") == name }) { return "a variable is called \"$name\"" }
     // A step of a formula may have this name; the formula would then read that instead.

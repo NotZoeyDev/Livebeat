@@ -306,7 +306,13 @@ pub struct Player {
     pub crowded: bool
     /// What [[Listener.sound]] wrote for this frame.
     pub sound: Vec<f32>
+    /// The time of day formulas read: hour, minute, second and weekday. It stands still at [[NOON]] unless the show
+    /// sets it, so previews always look the same.
+    pub clock: [f32; 4]
 }
+
+/// 12 o'clock on a Wednesday.
+pub const NOON: [f32; 4] = [12.0, 0.0, 0.0, 3.0]
 
 /// Something wrong with one node, for the window to show on it.
 pub struct Trouble { pub node: u64, pub message: str }
@@ -314,7 +320,7 @@ pub struct Trouble { pub node: u64, pub message: str }
 pub fn Player.new() -> Player {
     Player {
         steps: [], cues: [], scene: 0, left: 0, came: 0.0, fade: 0.0, style: 0, turned: false, turned_at: .None, flying: false, tick: 1, next_fade: 0.0, next_style: 0, asked: .None, since: Since {}, left_since: Since {}, is_new: true, prior: 0, commons: [], shared: [0.0; 32], pads: [], looked: .None, morphs: [], glide_next: 0.0, glide: 0.0, glided: 0.0, inks: Inks {}, inks_goal: Inks {}, movers: [], auto: false, ruled: Since {}, is_ruled: false, moves: 0, cue: .None, cue_drawn: false, rest: 0, rested: 0, trial: TRIAL, arena: Vec.filled(stage.MAX_SHAPES, stage.Shape {}), used: 0
-        passes: Vec.filled(MAX_PASSES, Pass { kind: .Finish }), pass_count: 0, frame: 0, controls: Vec.filled(CONTROLS, 0.0f32), taken: Vec.filled(SLOTS, false), clouds: [false; 8], peek: .None, crowded: false, sound: Vec.filled(SOUND, 0.0f32)
+        passes: Vec.filled(MAX_PASSES, Pass { kind: .Finish }), pass_count: 0, frame: 0, controls: Vec.filled(CONTROLS, 0.0f32), taken: Vec.filled(SLOTS, false), clouds: [false; 8], peek: .None, crowded: false, sound: Vec.filled(SOUND, 0.0f32), clock: NOON
     }
 }
 
@@ -791,7 +797,7 @@ pub fn Player.morph_of(s: Player, scene: u64) -> f32 {
 }
 
 /// Sees which pads were pressed, and works out the morphs and the palette.
-priv fn look_around(mut s: Player, signals: [f32; 66], seconds: f32) {
+priv fn look_around(mut s: Player, signals: [f32; 70], seconds: f32) {
     for i in 0..s.pads.len() {
         let down = s.controls[s.pads[i].place] > s.pads[i].over
         if down && !s.pads[i].down && s.pads[i].scene == s.scene { s.looked = .Some(s.pads[i].id) }
@@ -823,7 +829,7 @@ priv fn Player.between(s: Player, i: u64) -> Option<(u64, u64, f32)> {
 priv fn tamed(value: f32, low: f32, high: f32) -> f32 { if value.is_finite() { std.f32.max(low, std.f32.min(value, high)) } else { low } }
 
 /// What knob `k` says in one of the snapshots, or `now` if that is from before the node.
-priv fn look_value(mut t: Step, a: u64, k: u64, now: f32, heard: [f32; 66], seconds: f32) -> f32 {
+priv fn look_value(mut t: Step, a: u64, k: u64, now: f32, heard: [f32; 70], seconds: f32) -> f32 {
     if k < t.looks[a].len() { tamed(t.looks[a][k].value(heard, seconds), t.lows[k], t.highs[k]) } else { now }
 }
 
@@ -967,7 +973,7 @@ priv fn Player.goal(s: Player, goal: Goal) -> Option<u64> {
 }
 
 /// Asks for another scene when a rule says so.
-priv fn follow_rules(mut s: Player, signals: [f32; 66], now: Since, seconds: f32) {
+priv fn follow_rules(mut s: Player, signals: [f32; 70], now: Since, seconds: f32) {
     let heard = signals
     // Switching the rules on counts as arriving, or a scene that is there for long would leave at once.
     heard[SCENE_BEATS] = std.f32.min(heard[SCENE_BEATS], now.beat - s.ruled.beat)
@@ -985,7 +991,7 @@ priv fn follow_rules(mut s: Player, signals: [f32; 66], now: Since, seconds: f32
 }
 
 /// Works out the shared values and puts them where formulas read them.
-priv fn share(mut s: Player, mut signals: [f32; 66], seconds: f32) {
+priv fn share(mut s: Player, mut signals: [f32; 70], seconds: f32) {
     for i in 0..s.commons.len() { signals[SHARED + i] = s.shared[i] }
     for i in 0..s.commons.len() {
         signals[X] = if s.commons[i].place is .Some(place) { s.controls[place] } else { 0.0 }
@@ -1026,6 +1032,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
     let signals = signals_of(music)
     signals[SCENE_BEATS] = now.beat - s.since.beat
     signals[SCENE_TIME] = now.time - s.since.time
+    for i in 0..CLOCK_PARTS { signals[CLOCK + i] = s.clock[i] }
     share(mut s, mut signals, seconds)
     follow_rules(mut s, signals, now, seconds)
     look_around(mut s, signals, seconds)
@@ -1125,7 +1132,7 @@ priv fn add_pass(mut s: Player, pass: Pass) {
 }
 
 /// Works out a step's knobs and the numbers it gives.
-priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 66], seconds: f32) needs { Renderer } {
+priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 70], seconds: f32) needs { Renderer } {
     let heard = signals
     if s.steps[i].hears { hear_variables(s, s.steps[i].scene, mut heard) }
     let between = s.between(i)

@@ -163,6 +163,10 @@ uint64_t viz_osc_start(uint32_t port);
 // address's length, 0 when there is none.
 uint64_t viz_osc_take(uint8_t *out, size_t cap, float *value, size_t value_cap);
 
+// Any thread: [the hour from 0 to 24, the minute and the second from 0 to 60, all with what is past of them, and the day of
+// the week, 1 for Monday to 7 for Sunday], where the computer is. Lives in now.c, the same on every system.
+void viz_local_time(float *out, size_t count);
+
 // --- Scripts: scripts.c, the same on every system ---
 // The place of the script of node `owner`, made if there is none yet. UINT64_MAX when there are too many.
 uint64_t viz_script_place(uint64_t owner);

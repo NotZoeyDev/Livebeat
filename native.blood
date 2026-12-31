@@ -73,6 +73,7 @@ pub shareable extern service Renderer {
     fn controls_read(mut out: [f32]) -> u64 = "viz_controls_read"
     fn control_touched(mut out: [u8]) -> u64 = "viz_control_touched"
     fn osc_take(mut out: [u8], mut value: [f32]) -> u64 = "viz_osc_take"
+    fn local_time(mut out: [f32]) = "viz_local_time"
     fn script_place(owner: u64) -> u64 = "viz_script_place"
     fn script_set(place: u64, language: u32, stays: u32, text: [u8]) -> u64 = "viz_script_set"
     fn script_keep(places: u64) = "viz_script_keep"

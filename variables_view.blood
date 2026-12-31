@@ -6,12 +6,13 @@ priv const FIRST_CASES: [(str, u64, str, str); 3] = [("On a drop", 2, "8", "drop
 
 /// What a comparison can look at: the music, time, its cables, and what has a name.
 priv fn Desk.case_sources(d: Desk, n: Node) -> Vec<str> {
-    let all: Vec<str> = []
-    for i in 0..SIGNALS.len { all.push(SIGNALS[i].clone()) }
-    all.push(EVERY.clone())
     let own = word_of(n, "name")
-    for name in d.graph.variables_in(n.scene) { if name != own { all.push(name.clone()) } }
-    for name in d.graph.shared_names() { all.push(name.clone()) }
+    let named = [name.clone() for name in d.graph.variables_in(n.scene) if name != own]
+    for name in d.graph.shared_names() { named.push(name.clone()) }
+    // A name of the project goes before the clock.
+    let all = [SIGNALS[i].clone() for i in 0..SIGNALS.len if !named.contains(SIGNALS[i])]
+    all.push(EVERY.clone())
+    for name in named { all.push(name.clone()) }
     all
 }
 

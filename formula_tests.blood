@@ -73,7 +73,10 @@ test "every signal is read under its own name" {
     let signals = signals_of(stage.Music { time: 1.0, beat: 2.0, bpm: 3.0, energy: 4.0, volume: 5.0, lows: 6.0, mids: 7.0, highs: 8.0, kick: 9.0, snare: 10.0, hat: 11.0, drop: 12.0, build: 13.0, breakdown: 14.0 })
     signals[X] = 15.0
     signals[Y] = 16.0
-    let names = ["time", "beat", "bpm", "energy", "volume", "lows", "mids", "highs", "kick", "snare", "hat", "drop", "build", "breakdown", "x", "y"]
+    signals[SCENE_BEATS] = 17.0
+    signals[SCENE_TIME] = 18.0
+    for i in 0..CLOCK_PARTS { signals[CLOCK + i] = 19.0 + i.to_f32() }
+    let names = ["time", "beat", "bpm", "energy", "volume", "lows", "mids", "highs", "kick", "snare", "hat", "drop", "build", "breakdown", "x", "y", "scene_beats", "scene_time", "hour", "minute", "second", "weekday"]
     for i in 0..names.len {
         let f = Formula.parse(names[i])?
         assert f.value(signals, 0.0) == (i + 1).to_f32()

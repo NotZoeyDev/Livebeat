@@ -407,7 +407,7 @@ priv fn Desk.describe_scene(d: Desk, scene: u64) -> str {
 
 /// Every kind of node there is, with all that can be connected and set.
 pub fn Desk.describe_kinds(d: Desk) -> str {
-    let out = "Formulas can read ${std.text.join([SIGNALS[i].clone() for i in 0..SOUNDS], ", ")}, the shared values of the project and the variables of the scene by name, scene_beats and scene_time, which count since the scene came, and x, which is what a cable brings (0 without one).\nEvery node but audio in and output also has the knob skip: 1 leaves it out.\n"
+    let out = "Formulas can read ${std.text.join([SIGNALS[i].clone() for i in 0..SOUNDS], ", ")}, the shared values of the project and the variables of the scene by name, scene_beats and scene_time, which count since the scene came, the time of day as hour (0 to 24, so 18.5 is half past six), minute and second (0 to 60), all with decimals, and weekday (1 for Monday to 7 for Sunday), and x, which is what a cable brings (0 without one). In a preview it is always 12 o'clock on a Wednesday.\nEvery node but audio in and output also has the knob skip: 1 leaves it out.\n"
     for k in d.kinds {
         out = "$out\n${k.name} (${k.group}): ${k.about}\n"
         if k.gathers { out = "$out  takes the object output of 3D nodes, 3d cameras and 3d lights: 1, 2, 3 and on, up to $MOST_INPUTS; connect without an input to use the next free one. Its input $MAIN_CAMERA takes one 3d camera, which counts as the first\n" }
