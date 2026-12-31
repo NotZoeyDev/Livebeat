@@ -94,7 +94,7 @@ static struct {
     Picture shadow; // how far the light of a lamp gets, made when one first throws a shadow
     ID3D11DepthStencilView *shadow_depth;
     Picture low; // shaders at less than full size draw here first
-    Picture sound, target, black, clear, letters;
+    Picture sound[VIZ_EARS], target, black, clear, letters;
     Picture cue; // the scene being prepared, made when there first is one
     Picture room; // a 3D scene as someone looks around in it, the same
     SpoutEnd *sender;
@@ -478,7 +478,7 @@ static bool make_resources(const char *name, uint32_t width, uint32_t height) {
     ok = ok && (viz.shapes = make_buffer(viz.max_shapes * sizeof(VizShape), sizeof(VizShape), D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DYNAMIC));
     ok = ok && SUCCEEDED(ID3D11Device_CreateShaderResourceView(win.device, (ID3D11Resource *)viz.shapes, NULL, &viz.shapes_view));
     ok = ok && (viz.checked = malloc(viz.max_shapes * sizeof(VizShape)));
-    ok = ok && picture_make(&viz.sound, DXGI_FORMAT_R8_UNORM, SOUND_WIDTH, 2, FOR_SHADERS, NULL, 0);
+    for (int e = 0; e < VIZ_EARS; e++) ok = ok && picture_make(&viz.sound[e], DXGI_FORMAT_R8_UNORM, SOUND_WIDTH, 2, FOR_SHADERS, NULL, 0);
     ok = ok && picture_make(&viz.target, SCREEN_FORMAT, width, height, FOR_DRAWING, NULL, 0);
     ok = ok && picture_make(&viz.black, DXGI_FORMAT_R8G8B8A8_UNORM, 1, 1, FOR_SHADERS, (const uint8_t[4]){0, 0, 0, 255}, 4);
     ok = ok && picture_make(&viz.clear, DXGI_FORMAT_R8G8B8A8_UNORM, 1, 1, FOR_SHADERS, (const uint8_t[4]){0}, 4);
@@ -618,8 +618,9 @@ void viz_close(void) {
     RELEASE(viz.skin_depth);
     picture_free(&viz.shadow);
     RELEASE(viz.shadow_depth);
-    Picture *rest[] = {&viz.low, &viz.sound, &viz.target, &viz.black, &viz.clear, &viz.letters, &viz.cue, &viz.room};
+    Picture *rest[] = {&viz.low, &viz.target, &viz.black, &viz.clear, &viz.letters, &viz.cue, &viz.room};
     for (size_t i = 0; i < COUNT(rest); i++) picture_free(rest[i]);
+    for (int e = 0; e < VIZ_EARS; e++) picture_free(&viz.sound[e]);
     for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
         RELEASE(viz.flights[i].whole);
         RELEASE(viz.flights[i].begin);
@@ -947,10 +948,11 @@ static void run_shader(Frame *frame, const VizPass *pass, const Picture *target)
             .frame = (int32_t)viz.frame,
             .sample_rate = 48000.0f,
         };
-        // Channel 0 is the picture that comes in, or else what Shadertoy gives for music.
+        // Channel 0 is the picture that comes in, or else what Shadertoy gives for music. With both that goes to channel 1.
+        const Picture *heard = &viz.sound[pass->second ? MIN(pass->second, VIZ_EARS) - 1 : 0];
         ID3D11SamplerState *repeat[VIZ_CHANNELS];
         for (int i = 0; i < VIZ_CHANNELS; i++) {
-            const Picture *channel = i > 0 ? &viz.black : pass->count ? &frame->slots[pass->source] : &viz.sound;
+            const Picture *channel = i == 0 ? pass->count ? &frame->slots[pass->source] : heard : i == 1 && pass->count && pass->second ? heard : &viz.black;
             uniforms.channel_resolution[i][0] = (float)channel->width;
             uniforms.channel_resolution[i][1] = (float)channel->height;
             uniforms.channel_resolution[i][2] = 1.0f;
@@ -1277,7 +1279,7 @@ static void run_pass(Frame *frame, const VizPass *pass) {
 }
 
 // The picture Shadertoy shaders expect of music: pitches in the first row, the wave in the second.
-static void write_sound(const float *sound, size_t len) {
+static void write_sound(Picture *to, const float *sound, size_t len) {
     uint8_t rows[2][SOUND_WIDTH] = {0};
     if (len >= VIZ_BARS + VIZ_WAVE) {
         for (int x = 0; x < SOUND_WIDTH; x++) {
@@ -1287,7 +1289,7 @@ static void write_sound(const float *sound, size_t len) {
             rows[1][x] = (uint8_t)(MIN(MAX(sound[VIZ_BARS + x * VIZ_WAVE / SOUND_WIDTH] * 0.5f + 0.5f, 0.0f), 1.0f) * 255.0f);
         }
     }
-    ID3D11DeviceContext_UpdateSubresource(DC, (ID3D11Resource *)viz.sound.texture, 0, NULL, rows, SOUND_WIDTH, 0);
+    ID3D11DeviceContext_UpdateSubresource(DC, (ID3D11Resource *)to->texture, 0, NULL, rows, SOUND_WIDTH, 0);
 }
 
 // Copies a finished picture for the windows, which get to see it once the GPU is done.
@@ -1346,7 +1348,10 @@ static bool draw_frame(const VizShape *shapes, size_t shape_count, const VizPass
     ID3D11DeviceContext_PSSetConstantBuffers(DC, 0, PLACES, viz.settings);
     ID3D11DeviceContext_PSSetSamplers(DC, 0, 4, viz.samplers);
 
-    write_sound(sound, sound_len);
+    for (size_t e = 0; e < VIZ_EARS; e++) {
+        const size_t at = e * (VIZ_BARS + VIZ_WAVE);
+        if (e == 0 || at < sound_len) write_sound(&viz.sound[e], sound + at, sound_len - at);
+    }
     if (shape_count > viz.max_shapes) shape_count = viz.max_shapes;
     check_shapes(shapes, shape_count);
     set_constants(viz.shapes, viz.checked, shape_count * sizeof *shapes);

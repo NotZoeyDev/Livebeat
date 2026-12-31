@@ -107,7 +107,7 @@ static struct {
     id<MTLTexture> shadow; // how far the light of a lamp gets, made when one first throws a shadow
     id<MTLTexture> many, many_depth; // several bodies before their edges are smoothed, made when there first are
     id<MTLTexture> low; // shaders at less than full size draw here first
-    id<MTLTexture> sound[FRAMES_IN_FLIGHT];
+    id<MTLTexture> sound[FRAMES_IN_FLIGHT][VIZ_EARS];
     id<MTLTexture> target; // made anew when the size changes; other threads read it under `lock`
     id<MTLTexture> cue; // the scene being prepared, made when there first is one
     id<MTLTexture> room; // a 3D scene as someone looks around in it, the same
@@ -300,7 +300,7 @@ static bool make_resources(NSString *name, uint32_t width, uint32_t height) {
     }
     for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
         ok &= (viz.shapes[i] = [viz.device newBufferWithLength:viz.max_shapes * sizeof(VizShape) options:MTLResourceStorageModeShared]) != nil;
-        ok &= (viz.sound[i] = viz_make_texture(MTLPixelFormatR8Unorm, SOUND_WIDTH, 2, MTLStorageModeShared, false)) != nil;
+        for (int e = 0; e < VIZ_EARS; e++) ok &= (viz.sound[i][e] = viz_make_texture(MTLPixelFormatR8Unorm, SOUND_WIDTH, 2, MTLStorageModeShared, false)) != nil;
     }
     ok &= (viz.target = viz_make_texture(MTLPixelFormatBGRA8Unorm, width, height, MTLStorageModePrivate, false)) != nil;
     ok &= (viz.letters = make_letters()) != nil;
@@ -421,7 +421,7 @@ void viz_close(void) {
         for (int i = 0; i < BLOOM_LEVELS; i++) viz.bloom[i] = nil;
         for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
             viz.shapes[i] = nil;
-            viz.sound[i] = nil;
+            for (int e = 0; e < VIZ_EARS; e++) viz.sound[i][e] = nil;
         }
         viz.target = viz.cue = viz.room = viz.low = viz.clear = viz.black = viz.letters = nil;
         viz.sampler = nil;
@@ -662,7 +662,7 @@ static void draw_screen(id<MTLRenderCommandEncoder> encoder, id<MTLRenderPipelin
 typedef struct {
     id<MTLCommandBuffer> commands;
     id<MTLBuffer> shapes;
-    id<MTLTexture> sound;
+    __unsafe_unretained id<MTLTexture> sound[VIZ_EARS];
     __unsafe_unretained id<MTLRenderPipelineState> shaders[VIZ_SHADERS];
     __unsafe_unretained id<MTLTexture> slots[VIZ_SLOTS];
     float screens;
@@ -738,10 +738,10 @@ static void run_shader(Frame *frame, const VizPass *pass, id<MTLTexture> target)
             .frame = (int32_t)viz.frame,
             .sample_rate = 48000.0f,
         };
-        // Channel 0 is the picture that comes in, or else what Shadertoy gives for music.
-        id<MTLTexture> first = pass->count ? frame->slots[pass->source] : frame->sound;
+        // Channel 0 is the picture that comes in, or else what Shadertoy gives for music. With both that goes to channel 1.
+        id<MTLTexture> heard = frame->sound[pass->second ? MIN(pass->second, VIZ_EARS) - 1 : 0], first = pass->count ? frame->slots[pass->source] : heard;
         for (int i = 0; i < VIZ_CHANNELS; i++) {
-            id<MTLTexture> channel = i == 0 ? first : viz.black;
+            id<MTLTexture> channel = i == 0 ? first : i == 1 && pass->count && pass->second ? heard : viz.black;
             uniforms.channel_resolution[i][0] = (float)channel.width;
             uniforms.channel_resolution[i][1] = (float)channel.height;
             uniforms.channel_resolution[i][2] = 1.0f;
@@ -1136,8 +1136,12 @@ uint64_t viz_render(const VizShape *shapes, size_t shape_count, const VizPass *p
         if (has_room && !viz.room) viz.room = viz_make_texture(MTLPixelFormatBGRA8Unorm, viz.target.width, viz.target.height, MTLStorageModePrivate, false);
         has_room = has_room && viz.room;
         // Each frame in flight owns one buffer, so the GPU never reads this one.
-        Frame frame = {.shapes = viz.shapes[viz.frame % FRAMES_IN_FLIGHT], .sound = viz.sound[viz.frame % FRAMES_IN_FLIGHT]};
-        write_sound(frame.sound, sound, sound_len);
+        Frame frame = {.shapes = viz.shapes[viz.frame % FRAMES_IN_FLIGHT]};
+        for (size_t e = 0; e < VIZ_EARS; e++) {
+            const size_t at = e * (VIZ_BARS + VIZ_WAVE);
+            frame.sound[e] = viz.sound[viz.frame % FRAMES_IN_FLIGHT][e];
+            if (e == 0 || at < sound_len) write_sound(frame.sound[e], sound + at, sound_len - at);
+        }
         if (shape_count > viz.max_shapes) shape_count = viz.max_shapes;
         memcpy(frame.shapes.contents, shapes, shape_count * sizeof *shapes);
         os_unfair_lock_lock(&viz.lock);

@@ -322,3 +322,125 @@ test "one click plays what an Audio in hears through an output, before its filte
         assert findings.is_empty()
     }
 }
+
+/// Connects a sound.
+priv fn lead(mut g: Graph, kinds: [Kind], from: u64, to: u64) {
+    let ok = try g.connect(kinds, Cable { from, output: SOUND_CABLE.clone(), to, input: SOUND_CABLE.clone() })
+    assert ok is .Ok(_)
+}
+
+/// Which ear the node hears with.
+priv fn ear_of(s: Player, id: u64) -> u64 { if s.step_of(id) is .Some(i) { s.steps[i].ear } else { 99 } }
+
+test "nodes that draw the sound share an ear by what comes to them, and need none for what the scene hears" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let g = Graph {}
+        let (source, first, second, ear) = (g.add(SOURCE_NODE, 0.0, 0.0), g.add(FILTER_NODE, 0.0, 0.0), g.add(FILTER_NODE, 0.0, 0.0), g.add(AUDIO_IN, 0.0, 0.0))
+        let ids: Vec<u64> = [g.add(name, 0.0, 0.0) for name in ["spectrum", "waveform", "strings", "shader", "spectrum"]]
+        lead(mut g, kinds, source, first)
+        lead(mut g, kinds, source, second)
+        lead(mut g, kinds, first, ear)
+        // The same as the Audio in, another filter twice, and the whole song. The last has no cable.
+        lead(mut g, kinds, first, ids[0])
+        lead(mut g, kinds, second, ids[1])
+        lead(mut g, kinds, second, ids[2])
+        lead(mut g, kinds, source, ids[4])
+        let (steps, _) = prepare(g, kinds)
+        let s = Player.new()
+        s.adopt(move steps)
+        s.tend_ears()
+        let (bass, whole) = (ear_of(s, ids[1]), ear_of(s, ids[4]))
+        assert ear_of(s, ids[0]) == 0 && ear_of(s, ids[3]) == 0 && bass != 0 && ear_of(s, ids[2]) == bass && whole != 0 && whole != bass && !s.deaf && s.sound_used() == SOUND * 3
+        // A skipped filter takes nothing out, so then it is the whole song too.
+        s.steps[s.step_of(second) ?? 0].skipped = true
+        s.tend_ears()
+        assert ear_of(s, ids[1]) == whole && ear_of(s, ids[4]) == whole
+        // And with the scene's own filter skipped all of them hear the same.
+        s.steps[s.step_of(first) ?? 0].skipped = true
+        s.tend_ears()
+        assert ids.all({ id => ear_of(s, id) == 0 }) && s.sound_used() == SOUND
+    }
+}
+
+test "there are only so many ears, those in use are kept, and scenes nobody sees take none" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let g = Graph {}
+        let (source, ear) = (g.add(SOURCE_NODE, 0.0, 0.0), g.add(AUDIO_IN, 0.0, 0.0))
+        lead(mut g, kinds, source, ear)
+        let shown: Vec<u64> = []
+        for _ in 0..EARS + 1 {
+            let (f, w) = (g.add(FILTER_NODE, 0.0, 0.0), g.add("waveform", 0.0, 0.0))
+            lead(mut g, kinds, source, f)
+            lead(mut g, kinds, f, w)
+            shown.push(w)
+        }
+        let s = ready(g)
+        s.tend_ears()
+        assert s.deaf && shown.filter({ w => ear_of(s, w) == 0 }).len() == 1
+        // Without the first one the last gets its ear, and the others stay with theirs.
+        let before = [ear_of(s, w) for w in shown]
+        s.steps[s.step_of(shown[0]) ?? 0].skipped = true
+        s.tend_ears()
+        assert !s.deaf && [ear_of(s, w) for w in shown][1..EARS] == before[1..EARS] && ear_of(s, shown[EARS]) == before[0]
+        let other = g.add_scene("Other")
+        let away = ready(g)
+        away.cut_to(other)
+        away.tend_ears()
+        assert !away.deaf && away.sound_used() == SOUND
+    }
+}
+
+test "an ear hears low and high notes in their own bars, and forgets them for another sound" {
+    let e = Ear.new(48_000.0)
+    let out: Vec<f32> = Vec.filled(SOUND, 0.0f32)
+    let loudest: Vec<u64> = []
+    for hertz in [80.0f32, 5000.0] {
+        e.begin(48_000.0)
+        e.sound(mut out)
+        assert out.all({ x => x == 0.0 })
+        e.hear([std.f32.sin(i.to_f32() * hertz * stage.TAU / 48_000.0) * 0.5 for i in 0u64..9600])
+        e.fall(0.0166)
+        e.sound(mut out)
+        let best: u64 = 0
+        for i in 0..BARS { if out[i] > out[best] { best = i } }
+        loudest.push(best)
+        assert out[best] > 0.5
+    }
+    assert loudest[0] < BARS / 3 && loudest[1] > BARS / 2
+}
+
+test "one click filters what a Waveform hears and leaves the Audio in alone" {
+    let d = desk_with([AUDIO_IN.clone(), "waveform", "output"])
+    let (ear, wave) = (d.graph.nodes[0].id, d.graph.nodes[1].id)
+    d.graph.set_word(ear, "from", "file")
+    d.graph.set_word(ear, "file", "song.mp3")
+    d.act(.FilterSound { node: wave })
+    let filter = d.only() ?? 0
+    let source = d.graph.teller_of(wave)
+    assert d.graph.cable_into(wave, SOUND_CABLE) is .Some(c) && c.from == filter && source != wave && d.graph.teller_of(ear) == source
+    assert d.graph.cable_into(ear, SOUND_CABLE) is .Some(straight) && straight.from == source && word_of(d.graph.nodes[d.graph.at(source) ?? 0], "file") == "song.mp3" && !d.graph.hears_other(wave)
+    // Another song cannot play beside it, but one that is set the same is the same.
+    let second = d.graph.add(SOURCE_NODE, 0.0, 0.0)
+    lead(mut d.graph, d.kinds, second, wave)
+    assert d.graph.hears_other(wave)
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    d.deaf = true
+    for id in [wave, filter] {
+        d.selected = [id]
+        d.reading = Reading { values: Vec.filled(20, 0.33f32) }
+        scene.invalidate()
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+        for f in findings { provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln("$id: ${f.detail}") } }
+        assert findings.is_empty()
+    }
+    // Without an Audio in it gets a source of its own.
+    let bare = desk_with(["spectrum", "output"])
+    bare.act(.FilterSound { node: bare.graph.nodes[0].id })
+    assert bare.graph.teller_of(bare.graph.nodes[0].id) != bare.graph.nodes[0].id
+    let into = bare.popup_items(.Dot { node: bare.graph.nodes[0].id, input: SOUND_CABLE }, 1480.0, 860.0)
+    assert into.len() > 0
+}

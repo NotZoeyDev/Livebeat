@@ -99,7 +99,7 @@ static struct {
     Picture skin_depth;
     Picture shadow; // how far the light of a lamp gets, made when one first throws a shadow
     Picture *low; // shaders at less than full size draw here first
-    Picture *sound, *target, *black, *clear, *letters;
+    Picture *sound[VIZ_EARS], *target, *black, *clear, *letters;
     Picture *cue; // the scene being prepared, made when there first is one
     Picture *room; // a 3D scene as someone looks around in it, the same
     Flight flights[FRAMES_IN_FLIGHT];
@@ -739,7 +739,7 @@ static bool make_states(void) {
         ok = ok && buffer_make(&f->shapes, MAX(viz.max_shapes, 1u) * sizeof(VizShape), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, TO_CARD);
         // One for each run of shapes at worst, and some for the passes.
         ok = ok && buffer_make(&f->constants, (viz.max_shapes + 8192) * viz.slot + 256 * ALL_BONES * BONE_FLOATS * sizeof(float), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, TO_CARD);
-        ok = ok && buffer_make(&f->sound, SOUND_WIDTH * 2, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, TO_CARD);
+        ok = ok && buffer_make(&f->sound, SOUND_WIDTH * 2 * VIZ_EARS, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, TO_CARD);
     }
     return ok;
 }
@@ -762,7 +762,7 @@ static bool make_resources(const char *name, uint32_t width, uint32_t height) {
     bool ok = true;
     // These go by the canvas and not by the output's size, so light spreads as far in any.
     for (int i = 0; i < BLOOM_LEVELS; i++) ok = ok && (viz.bloom[i] = picture_make(SCENE_FORMAT, CANVAS_WIDTH >> (i + 1), CANVAS_HEIGHT >> (i + 1), FOR_DRAWING, NULL, 0));
-    ok = ok && (viz.sound = picture_make(VK_FORMAT_R8_UNORM, SOUND_WIDTH, 2, FOR_SHADERS, NULL, 0));
+    for (int e = 0; e < VIZ_EARS; e++) ok = ok && (viz.sound[e] = picture_make(VK_FORMAT_R8_UNORM, SOUND_WIDTH, 2, FOR_SHADERS, NULL, 0));
     ok = ok && (viz.target = picture_make(SCREEN_FORMAT, width, height, FOR_DRAWING, NULL, 0));
     ok = ok && (viz.black = picture_make(VK_FORMAT_R8G8B8A8_UNORM, 1, 1, FOR_SHADERS, (const uint8_t[4]){0, 0, 0, 255}, 4));
     ok = ok && (viz.clear = picture_make(VK_FORMAT_R8G8B8A8_UNORM, 1, 1, FOR_SHADERS, (const uint8_t[4]){0}, 4));
@@ -894,8 +894,9 @@ void viz_close(void) {
         free_many();
         free_skins();
         free_shadow();
-        Picture **rest[] = {&viz.low, &viz.sound, &viz.target, &viz.black, &viz.clear, &viz.letters, &viz.cue, &viz.room};
+        Picture **rest[] = {&viz.low, &viz.target, &viz.black, &viz.clear, &viz.letters, &viz.cue, &viz.room};
         for (size_t i = 0; i < COUNT(rest); i++) picture_swap(rest[i], NULL);
+        for (int e = 0; e < VIZ_EARS; e++) picture_swap(&viz.sound[e], NULL);
         for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
             Flight *f = &viz.flights[i];
             buffer_free(&f->shapes);
@@ -1280,11 +1281,12 @@ static void run_shader(Frame *f, const VizPass *pass, Picture *target) {
             .frame = (int32_t)viz.frame,
             .sample_rate = 48000.0f,
         };
-        // Channel 0 is the picture that comes in, or else what Shadertoy gives for music.
+        // Channel 0 is the picture that comes in, or else what Shadertoy gives for music. With both that goes to channel 1.
+        const Picture *heard = viz.sound[pass->second ? MIN(pass->second, VIZ_EARS) - 1 : 0];
         VkDescriptorImageInfo channels[VIZ_CHANNELS];
         VkWriteDescriptorSet all[VIZ_CHANNELS + 1];
         for (uint32_t i = 0; i < VIZ_CHANNELS; i++) {
-            const Picture *channel = i > 0 ? viz.black : pass->count ? f->slots[pass->source] : viz.sound;
+            const Picture *channel = i == 0 ? pass->count ? f->slots[pass->source] : heard : i == 1 && pass->count && pass->second ? heard : viz.black;
             if (channel == target) channel = viz.black;
             uniforms.channel_resolution[i][0] = (float)channel->width;
             uniforms.channel_resolution[i][1] = (float)channel->height;
@@ -1632,8 +1634,10 @@ static void run_pass(Frame *f, const VizPass *pass, const VizShape *shapes) {
 }
 
 // The picture Shadertoy shaders expect of music: pitches in the first row, the wave in the second.
-static void write_sound(Frame *f, const float *sound, size_t len) {
-    uint8_t *rows = f->flight->sound.mapped;
+static void write_sound(Frame *f, int ear, const float *sound, size_t len) {
+    const size_t from = (size_t)ear * SOUND_WIDTH * 2;
+    uint8_t *rows = (uint8_t *)f->flight->sound.mapped + from;
+    Picture *to = viz.sound[ear];
     memset(rows, 0, SOUND_WIDTH * 2);
     if (len >= VIZ_BARS + VIZ_WAVE) {
         for (int x = 0; x < SOUND_WIDTH; x++) {
@@ -1643,11 +1647,11 @@ static void write_sound(Frame *f, const float *sound, size_t len) {
             rows[SOUND_WIDTH + x] = (uint8_t)(MIN(MAX(sound[VIZ_BARS + x * VIZ_WAVE / SOUND_WIDTH] * 0.5f + 0.5f, 0.0f), 1.0f) * 255.0f);
         }
     }
-    viz.sound->fresh = false;
-    image_barrier(f->to, viz.sound->image, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    const VkBufferImageCopy whole = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {SOUND_WIDTH, 2, 1}};
-    vkCmdCopyBufferToImage(f->to, f->flight->sound.buffer, viz.sound->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &whole);
-    image_barrier(f->to, viz.sound->image, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    to->fresh = false;
+    image_barrier(f->to, to->image, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    const VkBufferImageCopy whole = {.bufferOffset = from, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {SOUND_WIDTH, 2, 1}};
+    vkCmdCopyBufferToImage(f->to, f->flight->sound.buffer, to->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &whole);
+    image_barrier(f->to, to->image, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 // A copy nobody looks at now, -1 when there is none. With the lock held.
@@ -1718,7 +1722,12 @@ static bool draw_frame(const VizShape *shapes, size_t shape_count, const VizPass
     vkCmdWriteTimestamp2(frame.to, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, flight->clock, 0);
     memory_barrier(frame.to); // what the frame before left behind
 
-    write_sound(&frame, sound, sound_len);
+    for (int e = 0; e < VIZ_EARS; e++) {
+        const size_t at = (size_t)e * (VIZ_BARS + VIZ_WAVE);
+        // A picture has to have something in it before a shader may read it.
+        if (e == 0 || at < sound_len) write_sound(&frame, e, sound + at, sound_len - at);
+        else if (viz.sound[e]->fresh) write_sound(&frame, e, NULL, 0);
+    }
     if (shape_count > viz.max_shapes) shape_count = viz.max_shapes;
     check_shapes(flight->shapes.mapped, shapes, shape_count);
     pthread_mutex_lock(&viz.lock);

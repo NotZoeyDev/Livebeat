@@ -476,6 +476,8 @@ pub struct Desk {
     pub skipped: Vec<u64> = []
     /// More effects are visible at once than fit.
     pub crowded: bool = false
+    /// Whether more different sounds go to nodes than fit.
+    pub deaf: bool = false
     pub learning: Option<Learner> = .None
     /// Which of [[PANELS]] shows while no node is selected.
     pub panel: u64 = 0
@@ -784,6 +786,7 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
     d.showing = e.player.with { mut p => p.showing() }
     d.skipped = e.player.with { mut p => p.skipped() }
     d.crowded = e.player.with { mut p => p.crowded }
+    d.deaf = e.player.with { mut p => p.deaf }
     d.shared = e.player.with { mut p => p.shared }
     let here = d.graph.scene
     d.morph = e.player.with { mut p => p.morph_of(here) }
@@ -1430,7 +1433,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         }
         .FilterSound { node } => {
             // Its settings go into a node, so the canvas shows the way the sound takes.
-            if d.graph.cable_into(node, SOUND_CABLE) is .None { let _ = d.graph.hand_over(d.kinds, node, SOURCE_NODE, SOUND_CABLE) }
+            d.graph.lead_sound(d.kinds, node)
             let .Some(cable) = d.graph.cable_into(node, SOUND_CABLE) else { return }
             if d.inject(cable, FILTER_NODE) is .Some(id) { d.draft = .None; d.select([id]); d.changed("") }
         }

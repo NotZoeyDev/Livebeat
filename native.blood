@@ -93,6 +93,7 @@ pub shareable extern service Renderer {
     fn song_about(mut out: [f32], mut problem: [u8]) -> u64 = "viz_song_about"
     fn audio_rate() -> f32 = "viz_audio_rate"
     fn audio_read(mut out: [f32]) -> u64 = "viz_audio_read"
+    fn audio_also(ear: u32, filters: [f32], mut out: [f32]) -> u64 = "viz_audio_also"
     fn resize(width: u32, height: u32) -> u64 = "viz_resize"
     fn clock_start(fps: u32) = "viz_clock_start"
     fn clock_wait() -> u64 = "viz_clock_wait"

@@ -314,7 +314,7 @@ priv fn plain_kinds() -> Vec<Kind> {
             numbers: [SIGNALS[i].clone() for i in 0..SOUNDS], drawings: [SOUND_CABLE.clone()], knobs: sound_knobs(), words: sound_words()
         }
         Kind { name: SOURCE_NODE.clone(), group: "Sound", about: "A device or an audio file for an audio in to hear", job: .Source, knobs: sound_knobs(), words: sound_words() }
-        Kind { name: FILTER_NODE.clone(), group: "Sound", about: "Takes a part out of the sound before an audio in hears it", job: .Filter, drawings: [SOUND_CABLE.clone()], knobs: filter_knobs(), words: ["filter", "changes"] }
+        Kind { name: FILTER_NODE.clone(), group: "Sound", about: "Takes a part out of the sound before an audio in, a spectrum or another node hears it", job: .Filter, drawings: [SOUND_CABLE.clone()], knobs: filter_knobs(), words: ["filter", "changes"] }
         Kind { name: SPEAKER_NODE.clone(), group: "Sound", about: "Plays the sound through your speakers or another output, filters and all", job: .Speaker, drawings: [SOUND_CABLE.clone()], knobs: [knob("level", "1", 0.0, 1.0, "how loud it plays; the visuals do not mind")], words: [OUTPUT_WORD.clone()] }
         Kind {
             name: "maths", group: "Numbers", about: "A number worked out from two others", job: .Maths, numbers: ["result"]
@@ -390,7 +390,7 @@ priv fn plain_kinds() -> Vec<Kind> {
             }
         }
         Kind {
-            name: "spectrum", group: "Sound", about: "Bars of low to high notes", job: .Spectrum, words: ["shape"]
+            name: "spectrum", group: "Sound", about: "Bars of low to high notes", job: .Spectrum, words: ["shape"], drawings: [SOUND_CABLE.clone()]
             knobs: {
                 let all: Vec<KnobKind> = [
                     counted("bars", "48", 4.0, 64.0, "how many"), knob("height", "360", 0.0, 1080.0, "of the loudest bar"), knob("width", "1500", 0.0, 1920.0, "of a line of bars")
@@ -400,7 +400,7 @@ priv fn plain_kinds() -> Vec<Kind> {
             }
         }
         Kind {
-            name: "waveform", group: "Sound", about: "The sound itself, as a line", job: .Waveform, words: ["shape"]
+            name: "waveform", group: "Sound", about: "The sound itself, as a line", job: .Waveform, words: ["shape"], drawings: [SOUND_CABLE.clone()]
             knobs: coloured(placing([
                 knob("height", "400", 0.0, 1080.0, "of the loudest wave"), knob("width", "1920", 0.0, 1920.0, "of a line"), knob("radius", "300", 0.0, 900.0, "of a ring")
                 knob("thickness", "6", 1.0, 60.0, "of the line"), knob("halo", "20", 0.0, 100.0, "soft light around it")
@@ -438,7 +438,7 @@ priv fn plain_kinds() -> Vec<Kind> {
             knobs: placing([knob("width", "1920", 0.0, 1920.0, "how wide it is, by width")])
         }
         Kind {
-            name: "shader", group: "Media", about: "A GLSL picture, from Shadertoy or GLSL Sandbox", job: .Shader, words: ["file"], drawings: ["picture"]
+            name: "shader", group: "Media", about: "A GLSL picture, from Shadertoy or GLSL Sandbox", job: .Shader, words: ["file"], drawings: ["picture", SOUND_CABLE.clone()]
             knobs: [knob("speed", "1", 0.0, 4.0, "how fast its time runs"), knob("resolution", "1", 0.1, 1.0, "less is lighter on the $COMPUTER, but softer")]
         }
         Kind {
@@ -468,7 +468,7 @@ priv fn plain_kinds() -> Vec<Kind> {
             ]))
         }
         Kind {
-            name: "strings", group: "Draw", about: "Strings that a hit plucks, or the notes they hear, and that swing until they are quiet", job: .Strings, words: ["form", "pluck"]
+            name: "strings", group: "Draw", about: "Strings that a hit plucks, or the notes they hear, and that swing until they are quiet", job: .Strings, words: ["form", "pluck"], drawings: [SOUND_CABLE.clone()]
             knobs: {
                 let all: Vec<KnobKind> = [
                     counted("strings", "12", 1.0, 48.0, "how many"), knob("trigger", "kick", 0.0, 1.0, "plucks when it passes half, but not by their notes"), knob("strength", "90", 0.0, 500.0, "how far they swing")

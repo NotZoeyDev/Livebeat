@@ -147,6 +147,9 @@ pub struct Step {
     priv wires: Vec<Option<Wire>>
     /// The steps its drawings come from.
     priv drawings: Vec<Option<u64>>
+    /// Which of those is a sound, and which of the ears hears that: 0 for what the scene hears.
+    priv sound_in: u64 = NONE
+    priv ear: u64 = 0
     /// The words of a Text, which take turns, and their font.
     priv lines: Vec<Line>
     priv face: Typeface
@@ -304,8 +307,14 @@ pub struct Player {
     pub peek: Option<(u64, Sight)>
     /// Whether more effects are visible at once than there are slots.
     pub crowded: bool
-    /// What [[Listener.sound]] wrote for this frame.
+    /// What [[Listener.sound]] wrote for this frame, and after it the same of every ear.
     pub sound: Vec<f32>
+    priv ears: Vec<Ear>
+    /// The step whose cable each of them listens to, and what tells that sound from others, 0 for an ear that is free.
+    priv ear_steps: [u64; 4]
+    priv ear_keys: [u64; 4]
+    /// Whether more different sounds go to nodes than there are ears.
+    pub deaf: bool
     /// The time of day formulas read: hour, minute, second and weekday. It stands still at [[NOON]] unless the show
     /// sets it, so previews always look the same.
     pub clock: [f32; 4]
@@ -320,7 +329,7 @@ pub struct Trouble { pub node: u64, pub message: str }
 pub fn Player.new() -> Player {
     Player {
         steps: [], cues: [], scene: 0, left: 0, came: 0.0, fade: 0.0, style: 0, turned: false, turned_at: .None, flying: false, tick: 1, next_fade: 0.0, next_style: 0, asked: .None, since: Since {}, left_since: Since {}, is_new: true, prior: 0, commons: [], shared: [0.0; 32], pads: [], looked: .None, morphs: [], glide_next: 0.0, glide: 0.0, glided: 0.0, inks: Inks {}, inks_goal: Inks {}, movers: [], auto: false, ruled: Since {}, is_ruled: false, moves: 0, cue: .None, cue_drawn: false, rest: 0, rested: 0, trial: TRIAL, arena: Vec.filled(stage.MAX_SHAPES, stage.Shape {}), used: 0
-        passes: Vec.filled(MAX_PASSES, Pass { kind: .Finish }), pass_count: 0, frame: 0, controls: Vec.filled(CONTROLS, 0.0f32), taken: Vec.filled(SLOTS, false), clouds: [false; 8], peek: .None, crowded: false, sound: Vec.filled(SOUND, 0.0f32), clock: NOON
+        passes: Vec.filled(MAX_PASSES, Pass { kind: .Finish }), pass_count: 0, frame: 0, controls: Vec.filled(CONTROLS, 0.0f32), taken: Vec.filled(SLOTS, false), clouds: [false; 8], peek: .None, crowded: false, sound: Vec.filled(SOUND * (1 + EARS), 0.0f32), ears: [Ear.new(48_000.0) for _ in 0..EARS], ear_steps: [0; 4], ear_keys: [0; 4], deaf: false, clock: NOON
     }
 }
 
@@ -383,6 +392,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
             })
         }
         for name in g.inputs_of(kind, id) {
+            if name == SOUND_CABLE { s.sound_in = s.drawings.len() }
             s.drawings.push(match g.cable_into(id, name) { .Some(c) => steps.find_index { t => t.id == c.from }, .None => .None })
         }
         // The floor someone sees who looks around in it.
@@ -1006,7 +1016,7 @@ priv fn share(mut s: Player, mut signals: [f32; 70], seconds: f32) {
 @budget(max_heap_allocs: 0)
 pub fn Player.run(mut s: Player, music: stage.Music, seconds: f32) -> bool needs { Renderer } {
     work_out(mut s, music, seconds)
-    let drawn = Renderer.render(s.arena.view_of()[0..s.used], s.passes_view(), s.sound) == 1
+    let drawn = Renderer.render(s.arena.view_of()[0..s.used], s.passes_view(), s.sound.view_of()[0..s.sound_used()]) == 1
     if drawn { s.frame += 1 }
     // The show comes first: the cue waits, longer each time, before the frames pile up if possible.
     if s.rest == 0 && s.cue is .Some(_) && (!drawn && (s.cue_drawn || s.trial > 0) || Renderer.cue_slow() > 1) {
@@ -1362,7 +1372,7 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
         .Strings => {
             let k = s.steps[i].values.view_of()
             let playing = Playing { count: k[0].to_u64(), how: s.steps[i].picks[1], trigger: k[1], strength: k[2], place: k[3], speed: k[4], fade: k[5] }
-            s.steps[i].harp.play(playing, s.sound.view_of()[0..BARS], seconds)
+            s.steps[i].harp.play(playing, s.sound.view_of()[SOUND * s.steps[i].ear..SOUND * s.steps[i].ear + BARS], seconds)
             let room = s.arena.len()
             s.used += s.steps[i].harp.draw(s.inks, s.steps[i].values, s.steps[i].picks[0], mut s.arena.items.slice_mut(first, room))
         }
@@ -1494,7 +1504,7 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
         _ if job.is_effect() => run_effect(mut s, i, job, music, seconds)
         _ => {
             let room = s.arena.len()
-            s.used += draw_from_nothing(s.inks, job, s.steps[i].values, s.steps[i].choice, s.sound, mut s.arena.items.slice_mut(first, room))
+            s.used += draw_from_nothing(s.inks, job, s.steps[i].values, s.steps[i].choice, s.sound.view_of()[SOUND * s.steps[i].ear..SOUND * (s.steps[i].ear + 1)], mut s.arena.items.slice_mut(first, room))
         }
     }
     let used = s.used
@@ -1727,7 +1737,7 @@ priv fn run_effect(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
         .Rays => pass = Pass { kind: .Rays, ..pass }
         .Cut => pass = Pass { kind: .Cut, h: choice, ..pass }
         .Gradient => pass = Pass { kind: .Gradient, c: k[2] * 0.32, f: k[5] * stage.TAU, g: std.f32.fract(k[6] * 0.5) * 2.0, h: choice, ..pass }
-        .Shader => pass = Pass { kind: .Shader, first: s.steps[i].slot.to_u32(), count: if has_input { 1 } else { 0 }, a: s.steps[i].memory.place.to_f32(), b: seconds, c: k[1], ..pass }
+        .Shader => pass = Pass { kind: .Shader, first: s.steps[i].slot.to_u32(), count: if has_input { 1 } else { 0 }, second: if s.sound_into(i) is .Some(_) { s.steps[i].ear.to_u32() + 1 } else { 0 }, a: s.steps[i].memory.place.to_f32(), b: seconds, c: k[1], ..pass }
         _ => ()
     }
     add_pass(mut s, pass)

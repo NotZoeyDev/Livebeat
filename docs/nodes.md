@@ -25,7 +25,7 @@ Every node except Audio in and Output also has **Skip**, the dot on its header. 
 | **Audio in** | What Livebeat hears, as numbers to cable to knobs. See the list below |
 | **Audio source** | An input or an audio file for an Audio in to hear. See [Playing a song](#playing-a-song) |
 | **Audio output** | Plays the sound through your speakers or another output. See [Playing it on](#playing-it-on) |
-| **Audio filter** | Takes a part out of the sound before an Audio in hears it. See [Filtering the sound](#filtering-the-sound) |
+| **Audio filter** | Takes a part out of the sound before an Audio in, a Spectrum or another node hears it. See [Filtering the sound](#filtering-the-sound) |
 | **Spectrum** | Bars from low to high notes, as a line or a ring |
 | **Waveform** | The sound itself as a line, straight or as a ring |
 
@@ -73,6 +73,14 @@ Click **Filter what it hears** on an Audio in to put an **Audio filter** between
 **Changes** says for whom it is. With **Visuals only** you hear the music as it is. With **Speakers too** a [file](#playing-a-song) also sounds like that, for a sweep before a drop. Once there is an [Audio output](#playing-it-on), the cables say this instead.
 
 All formulas and nodes of the scene hear what is left. Kicks and the tempo are found by the whole sound, so a filter that takes much away can lose them.
+
+#### For one node only
+
+**Spectrum**, **Waveform**, **Strings** and **Shader** have a **Sound** of their own. With nothing connected they hear what the scene hears. Click **Filter what it hears** on one of them, or connect an Audio source or Audio filter to its Sound, and only that node hears what is left. So a Waveform can follow the bass while a Spectrum beside it shows the whole song, and the kicks are still found by all of it.
+
+- Strings use it with **Pluck** at **By their notes**. A **Trigger** such as `kick` still comes from what the scene hears.
+- Nodes can share a filter. Up to 4 different sounds can be drawn at once besides the one the scene hears.
+- Only one song plays at a time, so this is always the song of the scene, filtered in another way. The node says so when its cable comes from another source.
 
 ### Playing it on
 
@@ -201,7 +209,7 @@ PowerShell reaches all of .NET, and C functions with `Add-Type`.
 | **Spout in** (Windows), **Syphon in** (Mac), **PipeWire in** (Linux) | The live picture of another app |
 | **Shader** | A GLSL picture from Shadertoy or GLSL Sandbox, from a file. Lower **Resolution** when it is too heavy |
 
-Shaders can hear the music: `iChannel0` holds the spectrum and the waveform, as on Shadertoy. Cable a drawing in, and it holds that instead.
+Shaders can hear the music: `iChannel0` holds the spectrum and the waveform, as on Shadertoy. Cable a drawing in, and it holds that instead. With a drawing and a [Sound](#for-one-node-only) connected, the sound is in `iChannel1`.
 
 Videos play in the formats your system knows. On a Mac that includes ProRes, on Windows it does not. On Linux, Livebeat brings its own decoders: H.264, HEVC, VP9, AV1, ProRes, DNxHD, HAP and most others. They run on the processor, so prefer 1080p over 4K there.
 

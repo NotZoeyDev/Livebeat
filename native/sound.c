@@ -69,6 +69,8 @@ enum { RING = 1 << 18 }; // over 5 seconds, twice the most that wireless speaker
 static float ring[RING];
 static atomic_ullong written; // by the thread that brings the sound
 static uint64_t consumed;     // by the one reader
+static float fresh[1 << 14]; // what it read last, before any filter
+static size_t fresh_count;
 static _Atomic float sample_rate = 48000.0f; // until an input starts, which can wait for permission or never happen
 typedef struct Track Track;
 static _Atomic(Track *) current; // the file that plays, if one does. The window's thread changes it
@@ -106,6 +108,7 @@ uint64_t viz_audio_read(float *out, size_t cap) {
     uint64_t end = atomic_load_explicit(&written, memory_order_acquire);
     const uint64_t late = atomic_load(&behind);
     end = end > late ? end - late : 0;
+    fresh_count = 0;
     if (end <= consumed) return 0;
     // After a stall keep only the newest second or so, well clear of the samples being overwritten.
     if (end - consumed > RING / 4) consumed = end - RING / 4;
@@ -113,24 +116,43 @@ uint64_t viz_audio_read(float *out, size_t cap) {
     if (count > cap) count = cap;
     for (uint64_t i = 0; i < count; i++) out[i] = ring[(consumed + i) % RING];
     consumed += count;
+    fresh_count = count < sizeof fresh / sizeof *fresh ? count : sizeof fresh / sizeof *fresh;
+    memcpy(fresh, out + count - fresh_count, fresh_count * sizeof *fresh);
     if (atomic_load(&filters_set)) for (int f = 0; f < FILTERS; f++) filter_run(&for_visuals[f], seen[f], out, 1, count);
     return count;
 }
 
-void viz_sound_filters(const float *all, size_t count) {
+// The numbers a filter goes to, from its settings.
+static void filter_aim(const float *s, float to[PASSES]) {
     enum { LOW_PASS, HIGH_PASS, BAND_PASS, NOTCH }; // in the order of FILTER_KINDS in sound.blood
-    const float rate = viz_audio_rate();
+    const float rate = viz_audio_rate(), loud = powf(10.0f, s[3] / 20.0f), k = 1.414f * exp2f(-4.5f * s[2]);
+    to[0] = tanf(3.14159265f * fminf(fmaxf(s[1], 10.0f), rate * 0.45f) / rate);
+    to[1] = k;
+    const float mix[][3] = {[LOW_PASS] = {0, 0, 1}, [HIGH_PASS] = {1, -k, -1}, [BAND_PASS] = {0, k, 0}, [NOTCH] = {1, -k, 0}, {1, 0, 0}};
+    for (int i = 0; i < 3; i++) to[2 + i] = mix[(int)s[0]][i] * loud;
+}
+
+uint64_t viz_audio_also(uint32_t ear, const float *filters, size_t count, float *out, size_t cap) {
+    enum { MOST = 8 };
+    static Filter all[VIZ_EARS - 1][MOST];
+    const size_t frames = fresh_count < cap ? fresh_count : cap;
+    if (ear >= VIZ_EARS - 1) return 0;
+    memcpy(out, fresh, frames * sizeof *out);
+    for (size_t f = 0; f < MOST; f++) {
+        float to[PASSES];
+        memcpy(to, THROUGH, sizeof to);
+        if (f * 6 + 6 <= count) filter_aim(filters + f * 6, to);
+        filter_run(&all[ear][f], to, out, 1, frames);
+    }
+    return frames;
+}
+
+void viz_sound_filters(const float *all, size_t count) {
     for (size_t f = 0; f < FILTERS; f++) {
         float to[PASSES];
         memcpy(to, THROUGH, sizeof to);
         const float *s = f * 6 + 6 <= count ? all + f * 6 : NULL;
-        if (s) {
-            const float loud = powf(10.0f, s[3] / 20.0f), k = 1.414f * exp2f(-4.5f * s[2]);
-            to[0] = tanf(3.14159265f * fminf(fmaxf(s[1], 10.0f), rate * 0.45f) / rate);
-            to[1] = k;
-            const float mix[][3] = {[LOW_PASS] = {0, 0, 1}, [HIGH_PASS] = {1, -k, -1}, [BAND_PASS] = {0, k, 0}, [NOTCH] = {1, -k, 0}, {1, 0, 0}};
-            for (int i = 0; i < 3; i++) to[2 + i] = mix[(int)s[0]][i] * loud;
-        }
+        if (s) filter_aim(s, to);
         for (int i = 0; i < PASSES; i++) {
             seen[f][i] = s && s[4] > 0.5f ? to[i] : THROUGH[i];
             atomic_store(&spoken[f][i], s && s[5] > 0.5f ? to[i] : THROUGH[i]);

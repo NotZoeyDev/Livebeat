@@ -59,6 +59,7 @@ typedef struct {
 // What the shaders hear: the loudness of rising pitches, then one stretch of the sound itself.
 #define VIZ_BARS 64
 #define VIZ_WAVE 256
+#define VIZ_EARS 5 // what the scene hears, then what comes to nodes through cables of their own
 
 // One GPU pass, the twin of `Pass` in player.blood. `target`, `source` and `second` are slots.
 enum {
@@ -69,7 +70,8 @@ enum {
 };
 typedef struct {
     uint32_t kind, target, source, second; // VIZ_FINISH: target 0 is the output, 1 the cue and 2 the room someone edits, which only the window shows
-    uint32_t first, count; // VIZ_DRAW: the shapes. VIZ_SHADER: which one, and whether `source` is a picture for it
+    uint32_t first, count; // VIZ_DRAW: the shapes. VIZ_SHADER: which one, and whether `source` is a picture for it;
+    // `second` is which ear it hears with, counted from 1, or 0 when nothing is connected to its sound
     // VIZ_STIR moves the particles of place `first`, born where `count` says, all anew if `second`; VIZ_SPARKS draws them.
     // VIZ_MORE only holds more settings for the 3D pass after it. VIZ_SPACE begins a room for bodies with its camera, and
     // the air in the VIZ_MORE before it. Each VIZ_LAMP lights it, going on in the VIZ_MORE before. VIZ_DARK begins the shadow of
@@ -237,6 +239,9 @@ void viz_song_stop(void);
 // end.
 void viz_song_set(uint32_t playing, float level, uint32_t repeats);
 void viz_song_seek(float share); // of its length
+// Render thread, after viz_audio_read: writes the same samples once more, without the filters of the scene but through others,
+// as viz_sound_filters takes them. `ear` from 0 to VIZ_EARS - 2 says who listens, as filters remember what came before.
+uint64_t viz_audio_also(uint32_t ear, const float *filters, size_t count, float *out, size_t cap);
 // Has a file, or with `passes` what the input brings, play through the output called `name`, or without a name through the one
 // the system uses. To be called all the time, as outputs come and go. Writes why it cannot, and returns the length of that.
 uint64_t viz_speaker_tend(uint32_t passes, const uint8_t *name, size_t name_len, uint8_t *problem, size_t cap);

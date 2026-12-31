@@ -165,13 +165,127 @@ priv fn Hits.show(mut h: Hits, seconds: f32, release: f32) -> f32 {
     shown
 }
 
-pub struct Listener {
+/// The sound of the last moment and its pitches, which is all it takes to draw it. The listener has one, and so has every
+/// cable with a sound of its own to a node that draws.
+pub struct Ear {
     priv rate: f32
     priv window: Vec<f32>
+    /// The last samples; those of the hop under way are at the end, `pending` of them.
     priv recent: Vec<f32>
     priv pending: u64
     priv re: Vec<f32>
     priv im: Vec<f32>
+    /// The loudness of rising pitches, in the last hop and as shown, and the loudest of them lately.
+    priv bars_now: Vec<f32>
+    priv bars: Vec<f32>
+    priv bars_peak: f32
+    /// The loudest sample lately.
+    priv wave_peak: f32
+}
+
+pub fn Ear.new(sample_rate: f32) -> Ear {
+    Ear {
+        rate: sample_rate, window: audio.hann_window(WINDOW), recent: Vec.filled(WINDOW, 0.0f32), pending: 0, re: Vec.filled(WINDOW, 0.0f32), im: Vec.filled(WINDOW, 0.0f32)
+        bars_now: Vec.filled(BARS, 0.0f32), bars: Vec.filled(BARS, 0.0f32), bars_peak: SILENCE, wave_peak: SILENCE
+    }
+}
+
+/// Forgets what it heard, for another sound.
+@budget(max_heap_allocs: 0)
+pub fn Ear.begin(mut e: Ear, sample_rate: f32) {
+    e.rate = sample_rate
+    e.pending = 0
+    e.bars_peak = SILENCE
+    e.wave_peak = SILENCE
+    for i in 0..WINDOW { e.recent[i] = 0.0 }
+    for i in 0..BARS { e.bars[i] = 0.0; e.bars_now[i] = 0.0 }
+}
+
+/// Takes new mono samples, in any amount.
+@budget(max_heap_allocs: 0)
+pub fn Ear.hear(mut e: Ear, samples: [f32]) {
+    for s in samples { if e.take(s) { e.look(HOP.to_f32() / e.rate); e.move_on() } }
+}
+
+/// Takes one sample. True when a hop is full, which then has to be looked at before [[Ear.move_on]].
+priv fn Ear.take(mut e: Ear, s: f32) -> bool {
+    e.recent[WINDOW - HOP + e.pending] = if s.is_finite() { s } else { 0.0 }
+    e.pending += 1
+    e.pending == HOP
+}
+
+priv fn Ear.move_on(mut e: Ear) {
+    for i in 0..WINDOW - HOP { e.recent[i] = e.recent[i + HOP] }
+    e.pending = 0
+}
+
+/// Works out the spectrum of the last samples. It is in `re` afterwards.
+priv fn Ear.look(mut e: Ear, seconds: f32) {
+    e.wave_peak = std.f32.max(e.wave_peak * std.f32.exp(0.0 - seconds / 8.0), SILENCE)
+    for i in WINDOW - HOP..WINDOW { e.wave_peak = std.f32.max(e.wave_peak, e.recent[i].abs()) }
+    for i in 0..WINDOW {
+        e.re[i] = e.recent[i] * e.window[i]
+        e.im[i] = 0.0
+    }
+    audio.fft_radix2_inplace(mut e.re, mut e.im, WINDOW)
+    // Magnitudes scaled so a full-scale sine reads 1 in its bin.
+    let scale = 4.0 / WINDOW.to_f32()
+    for k in 0..WINDOW / 2 { e.re[k] = std.f32.sqrt(e.re[k] * e.re[k] + e.im[k] * e.im[k]) * scale }
+    hear_bars(mut e, seconds)
+}
+
+/// Lets the pitches sink that got quieter in the `seconds` since the last call.
+@budget(max_heap_allocs: 0)
+pub fn Ear.fall(mut e: Ear, seconds: f32) {
+    let fall = std.f32.exp(0.0 - seconds / 0.11)
+    for i in 0..BARS { e.bars[i] = std.f32.max(e.bars_now[i], e.bars[i] * fall) }
+}
+
+/// Writes [[SOUND]] numbers: every pitch from 0 to 1, then a stretch of the wave from -1 to 1 that
+/// starts where it crosses zero upwards, so a steady note stands still.
+@budget(max_heap_allocs: 0)
+pub fn Ear.sound(e: Ear, mut out: [f32]) {
+    for i in 0..BARS { out[i] = e.bars[i] }
+    let step: u64 = 4
+    let last = WINDOW - HOP + e.pending - WAVE * step
+    let start = last
+    for back in 0..HOP - 1 {
+        let i = last - back
+        if e.recent[i - 1] < 0.0 && e.recent[i] >= 0.0 { start = i; break }
+    }
+    for i in 0..WAVE { out[BARS + i] = std.f32.clamp(e.recent[start + i * step] / e.wave_peak, -1.0, 1.0) }
+}
+
+/// The pitches of this hop, evenly spread from 40 Hz to 16 kHz.
+priv fn hear_bars(mut e: Ear, seconds: f32) {
+    let width = e.rate / WINDOW.to_f32()
+    let loudest: f32 = 0.0
+    for i in 0..BARS {
+        let low = 40.0 * std.f32.pow(400.0, i.to_f32() / BARS.to_f32()) / width
+        let high = low * std.f32.pow(400.0, 1.0 / BARS.to_f32())
+        let level: f32 = 0.0
+        if high - low < 1.0 {
+            // Low bars are narrower than the spectrum is fine, so read between its lines.
+            let k = std.num.min<u64>(low.to_u64(), WINDOW / 2 - 2)
+            level = e.re[k] + (e.re[k + 1] - e.re[k]) * (low - k.to_f32())
+        } else {
+            for k in low.to_u64()..std.num.min<u64>(high.to_u64() + 1, WINDOW / 2) { level = std.f32.max(level, e.re[k]) }
+        }
+        // Music gets quieter with pitch; lifting it by 3 dB an octave makes a mix look level.
+        e.bars_now[i] = level * std.f32.sqrt(low * width / 1000.0)
+        loudest = std.f32.max(loudest, e.bars_now[i])
+    }
+    e.bars_peak = std.f32.max(std.f32.max(loudest, SILENCE), e.bars_peak * std.f32.exp(0.0 - seconds / 20.0))
+    // The top 48 dB, which is about what one hears next to the loudest note.
+    for i in 0..BARS {
+        let db = 20.0 * std.f32.log10(std.f32.max(e.bars_now[i] / e.bars_peak, 0.00001))
+        e.bars_now[i] = std.f32.clamp(1.0 + db / 48.0, 0.0, 1.0)
+    }
+}
+
+pub struct Listener {
+    /// The sound itself and its pitches.
+    priv ear: Ear
     priv before: Vec<f32>
 
     priv level: Band
@@ -202,13 +316,6 @@ pub struct Listener {
     priv landed: Vec<f32>
     /// The hop from which that record counts.
     priv trust_from: u64
-
-    /// The loudness of rising pitches, in the last hop and as shown, and the loudest of them lately.
-    priv bars_now: Vec<f32>
-    priv bars: Vec<f32>
-    priv bars_peak: f32
-    /// The loudest sample lately.
-    priv wave_peak: f32
 
     priv time: f64
     priv beat: f64
@@ -241,17 +348,14 @@ pub struct Listener {
 
 pub fn Listener.new(sample_rate: f32) -> Listener {
     Listener {
-        rate: sample_rate
-        window: audio.hann_window(WINDOW)
-        recent: Vec.filled(WINDOW, 0.0f32), pending: 0
-        re: Vec.filled(WINDOW, 0.0f32), im: Vec.filled(WINDOW, 0.0f32), before: Vec.filled(WINDOW / 2, 0.0f32)
+        ear: Ear.new(sample_rate)
+        before: Vec.filled(WINDOW / 2, 0.0f32)
         level: Band.new(), bass: Band.new(), mid: Band.new(), high: Band.new()
         parts: [Band.new(); 5], low_end: Follower.new(30.0, 140.0, sample_rate), punch: Follower.new(140.0, 600.0, sample_rate)
         kick: Hits.new(), snare: Hits.new(), hat: Hits.new()
         usual: 0.0, rises: Vec.filled(HISTORY, 0.0f32), thumps: Vec.filled(HISTORY, 0.0f32), lags: Vec.filled(MAX_LAG + 2, 0.0f32), hops: 0
         bpm: 120.0, rival: 0.0, rival_votes: 0, locked: false
         landed: Vec.filled(SLICES, 0.0f32), trust_from: HISTORY
-        bars_now: Vec.filled(BARS, 0.0f32), bars: Vec.filled(BARS, 0.0f32), bars_peak: SILENCE, wave_peak: SILENCE
         time: 0.0, beat: 0.0, drift: 0.0, steady: 0.0, kick_beat: 0.0, heard_beat: 0.0 - FILL_BEATS, tally: [0.0f32; 5], every_beat: 0.0 - EVEN_LASTS, even_beat: 0.0 - EVEN_LASTS
         energy: 0.0, bass_now: 0.0, quiet_for: 0.0, drop: 0.0, bass_slow: BASS_THERE, bright: 0.0, bright_before: 0.0, build: 0.0, built: 0.0, breakdown: 0.0, since_full: 0.0
     }
@@ -261,13 +365,7 @@ pub fn Listener.new(sample_rate: f32) -> Listener {
 @budget(max_heap_allocs: 0)
 pub fn Listener.hear(mut l: Listener, samples: [f32]) {
     for s in samples {
-        l.recent[WINDOW - HOP + l.pending] = if s.is_finite() { s } else { 0.0 }
-        l.pending += 1
-        if l.pending == HOP {
-            hear_hop(mut l)
-            for i in 0..WINDOW - HOP { l.recent[i] = l.recent[i + HOP] }
-            l.pending = 0
-        }
+        if l.ear.take(s) { hear_hop(mut l); l.ear.move_on() }
     }
 }
 
@@ -286,8 +384,7 @@ pub fn Listener.frame(mut l: Listener, seconds: f32) -> stage.Music {
     }
     l.time += seconds.to_f64()
     l.drop *= std.f32.exp(0.0 - seconds * l.bpm / 60.0 / 3.0)
-    let fall = std.f32.exp(0.0 - seconds / 0.11)
-    for i in 0..BARS { l.bars[i] = std.f32.max(l.bars_now[i], l.bars[i] * fall) }
+    l.ear.fall(seconds)
     let volume = l.level.show(seconds, 0.18)
     l.energy += (volume - l.energy) * std.f32.min(seconds / 2.5, 1.0)
     stage.Music {
@@ -331,47 +428,9 @@ priv fn is_tail(l: Listener) -> bool {
     l.bpm > FILL_BPM && l.beat - l.every_beat < EVEN_LASTS && l.beat - l.heard_beat < TAIL_BEATS
 }
 
-/// Writes [[SOUND]] numbers: every pitch from 0 to 1, then a stretch of the wave from -1 to 1 that
-/// starts where it crosses zero upwards, so a steady note stands still.
+/// As [[Ear.sound]], of what it listens to.
 @budget(max_heap_allocs: 0)
-pub fn Listener.sound(l: Listener, mut out: [f32]) {
-    for i in 0..BARS { out[i] = l.bars[i] }
-    let step: u64 = 4
-    let last = WINDOW - HOP + l.pending - WAVE * step
-    let start = last
-    for back in 0..HOP - 1 {
-        let i = last - back
-        if l.recent[i - 1] < 0.0 && l.recent[i] >= 0.0 { start = i; break }
-    }
-    for i in 0..WAVE { out[BARS + i] = std.f32.clamp(l.recent[start + i * step] / l.wave_peak, -1.0, 1.0) }
-}
-
-/// The pitches of this hop, evenly spread from 40 Hz to 16 kHz.
-priv fn hear_bars(mut l: Listener, seconds: f32) {
-    let width = l.rate / WINDOW.to_f32()
-    let loudest: f32 = 0.0
-    for i in 0..BARS {
-        let low = 40.0 * std.f32.pow(400.0, i.to_f32() / BARS.to_f32()) / width
-        let high = low * std.f32.pow(400.0, 1.0 / BARS.to_f32())
-        let level: f32 = 0.0
-        if high - low < 1.0 {
-            // Low bars are narrower than the spectrum is fine, so read between its lines.
-            let k = std.num.min<u64>(low.to_u64(), WINDOW / 2 - 2)
-            level = l.re[k] + (l.re[k + 1] - l.re[k]) * (low - k.to_f32())
-        } else {
-            for k in low.to_u64()..std.num.min<u64>(high.to_u64() + 1, WINDOW / 2) { level = std.f32.max(level, l.re[k]) }
-        }
-        // Music gets quieter with pitch; lifting it by 3 dB an octave makes a mix look level.
-        l.bars_now[i] = level * std.f32.sqrt(low * width / 1000.0)
-        loudest = std.f32.max(loudest, l.bars_now[i])
-    }
-    l.bars_peak = std.f32.max(std.f32.max(loudest, SILENCE), l.bars_peak * std.f32.exp(0.0 - seconds / 20.0))
-    // The top 48 dB, which is about what one hears next to the loudest note.
-    for i in 0..BARS {
-        let db = 20.0 * std.f32.log10(std.f32.max(l.bars_now[i] / l.bars_peak, 0.00001))
-        l.bars_now[i] = std.f32.clamp(1.0 + db / 48.0, 0.0, 1.0)
-    }
-}
+pub fn Listener.sound(l: Listener, mut out: [f32]) { l.ear.sound(mut out) }
 
 /// Whether a steady tempo has been found.
 pub fn Listener.is_locked(l: Listener) -> bool { l.locked }
@@ -386,8 +445,8 @@ priv fn hear_drums(mut l: Listener, seconds: f32) -> (f32, f32) {
         kick += rise * KICK.rise[i] + below * KICK.level[i]
         snare += rise * SNARE.rise[i] + below * SNARE.level[i]
     }
-    l.low_end.hear(l.recent[WINDOW - HOP..WINDOW], seconds)
-    l.punch.hear(l.recent[WINDOW - HOP..WINDOW], seconds)
+    l.low_end.hear(l.ear.recent[WINDOW - HOP..WINDOW], seconds)
+    l.punch.hear(l.ear.recent[WINDOW - HOP..WINDOW], seconds)
     for i in 0..4 {
         let (bass, punch) = (l.low_end.levels[i], l.punch.levels[i])
         kick += bass * KICK.bass[i] + punch * KICK.punch[i]
@@ -398,7 +457,7 @@ priv fn hear_drums(mut l: Listener, seconds: f32) -> (f32, f32) {
 
 /// The level and average rise of the bins between two frequencies, against the last spectrum.
 priv fn scan(l: Listener, from_hz: f32, to_hz: f32) -> (f32, f32) {
-    let width = l.rate / WINDOW.to_f32()
+    let width = l.ear.rate / WINDOW.to_f32()
     let first = std.num.max<u64>((from_hz / width).round().to_u64(), 1)
     let end = std.num.min<u64>(std.num.max<u64>((to_hz / width).round().to_u64(), first + 1), WINDOW / 2)
     if first >= end { return (0.0, 0.0) }
@@ -408,7 +467,7 @@ priv fn scan(l: Listener, from_hz: f32, to_hz: f32) -> (f32, f32) {
     // The floor keeps the first sound after silence from counting as an enormous hit.
     let gain = 120.0 / std.f32.max(l.level.peak, 0.01)
     for k in first..end {
-        let magnitude = l.re[k]
+        let magnitude = l.ear.re[k]
         power += magnitude * magnitude
         let grown = std.f32.ln((1.0 + gain * magnitude) / (1.0 + gain * l.before[k]))
         if grown > 0.0 { rise += grown }
@@ -417,26 +476,15 @@ priv fn scan(l: Listener, from_hz: f32, to_hz: f32) -> (f32, f32) {
 }
 
 priv fn hear_hop(mut l: Listener) {
-    let seconds = HOP.to_f32() / l.rate
-    l.wave_peak = std.f32.max(l.wave_peak * std.f32.exp(0.0 - seconds / 8.0), SILENCE)
-    for i in WINDOW - HOP..WINDOW { l.wave_peak = std.f32.max(l.wave_peak, l.recent[i].abs()) }
-    for i in 0..WINDOW {
-        l.re[i] = l.recent[i] * l.window[i]
-        l.im[i] = 0.0
-    }
-    audio.fft_radix2_inplace(mut l.re, mut l.im, WINDOW)
-    // Magnitudes scaled so a full-scale sine reads 1 in its bin.
-    let scale = 4.0 / WINDOW.to_f32()
-    for k in 0..WINDOW / 2 { l.re[k] = std.f32.sqrt(l.re[k] * l.re[k] + l.im[k] * l.im[k]) * scale }
-
-    hear_bars(mut l, seconds)
+    let seconds = HOP.to_f32() / l.ear.rate
+    l.ear.look(seconds)
     let (bass, low_rise) = scan(l, 30.0, 150.0)
     let (mid, mid_rise) = scan(l, 180.0, 4000.0)
     let (high, high_rise) = scan(l, 6000.0, 16000.0)
     let (kicked, snared) = hear_drums(mut l, seconds)
     // What nearly was a kick counts for the beat too.
     let thump = std.f32.max(kicked + 2.0, 0.0)
-    for k in 0..WINDOW / 2 { l.before[k] = l.re[k] }
+    for k in 0..WINDOW / 2 { l.before[k] = l.ear.re[k] }
 
     let level = std.f32.sqrt(bass * bass + mid * mid + high * high)
     l.level.hear(level, seconds)
@@ -525,7 +573,7 @@ priv fn tempo_score(l: Listener, lag: f32) -> f32 {
         sum += l.lags[whole] * (1.0 - part) + l.lags[whole + 1] * part
         weight += 1.0
     }
-    let bpm = 60.0 * l.rate / HOP.to_f32() / lag
+    let bpm = 60.0 * l.ear.rate / HOP.to_f32() / lag
     // Half and double tempo match almost as well; lean towards the range people dance to.
     let away = std.f32.log2(bpm / 145.0) / 0.7
     sum / weight * std.f32.exp(0.0 - 0.5 * away * away)
@@ -536,7 +584,7 @@ priv fn best_tempo(l: Listener, low: f32, high: f32, step: f32) -> (f32, f32) {
     let (best, best_score) = (low, 0.0f32)
     let bpm = low
     while bpm <= high {
-        let score = tempo_score(l, 60.0 * l.rate / HOP.to_f32() / bpm)
+        let score = tempo_score(l, 60.0 * l.ear.rate / HOP.to_f32() / bpm)
         if score > best_score { best = bpm; best_score = score }
         bpm += step
     }
@@ -579,7 +627,7 @@ priv fn find_tempo(mut l: Listener) {
     }
     if l.level.now < SILENCE || l.lags[0] <= 0.000001 { return }
 
-    let per_minute = 60.0 * l.rate / HOP.to_f32()
+    let per_minute = 60.0 * l.ear.rate / HOP.to_f32()
     let (coarse, _) = best_tempo(l, SLOWEST_BPM, FASTEST_BPM, 0.5)
     let (best, best_score) = best_tempo(l, coarse - 0.5, coarse + 0.5, 0.05)
     // Uptempo matches itself as well at half its tempo, but then there are kicks between the beats.
@@ -660,7 +708,7 @@ priv fn find_beat(mut l: Listener, lag: f32, count: u64) {
         l.steady = std.f32.max(l.steady - 0.5, 0.0)
         return
     }
-    let since_beat = best + THUMP_DELAY + l.pending.to_f32() / HOP.to_f32()
+    let since_beat = best + THUMP_DELAY + l.ear.pending.to_f32() / HOP.to_f32()
     let measured = (since_beat / lag).to_f64()
     let raw = measured - running
     let error = raw - std.f64.round(raw)

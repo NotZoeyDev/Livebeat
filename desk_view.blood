@@ -722,11 +722,16 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         // The modes of a Blend are beside its drawings.
         for word in kind.words { if !d.graph.is_mute(n, word) && !is_variable(n.kind) && word != "modes" && word != MOVES_WORD && word != PARTS_WORD { draw_word(d, n, word, if kind.job == .Blend { "Mode of all without their own" } else { label(word) }, mut v) } }
         if has_sound(n.kind) { draw_hearing(d, n, mut v) }
+        if draws_sound(kind) && (kind.job != .Strings || word_of(n, "pluck") == PLUCKS[3]) {
+            ui.kit.button(mut v, "filter", "Filter what it hears", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .FilterSound { node: n.id })
+            if d.graph.hears_other(n.id) { note(mut v, "other source", "Only one song plays at a time: it gets the one its scene hears, through the filters on its cable", amber()) }
+            if d.deaf && d.graph.cable_into(n.id, SOUND_CABLE) is .Some(_) { note(mut v, "deaf", "More than $EARS different sounds at once, so some nodes get what the scene hears", amber()) }
+        }
         if kind.job == .Filter {
-            if !d.graph.cables.any({ c => c.from == n.id }) { note(mut v, "loose", "Connect it to the Sound of an Audio in", t.muted) }
+            if !d.graph.cables.any({ c => c.from == n.id }) { note(mut v, "loose", "Connect it to the Sound of an Audio in, a Spectrum, a Waveform, Strings or a Shader", t.muted) }
             if d.reading.values.len() > 0 && word_of(n, "filter") != FILTER_KINDS[4] { note(mut v, "hertz", "Cuts at ${fixed(cutoff_of(d.reading.values[0]).to_f64(), 0)} Hz", cyan()) }
             if word_of(n, "changes") == FILTER_CHANGES[1] && !d.graph.has_speaker() && !d.tuned.plays() { note(mut v, "ears", "You only hear it on an audio file, or with an Audio output", t.muted) }
-            if d.graph.has_speaker() { note(mut v, "cables", "You hear it if its cable leads to an Audio output, and the visuals if it leads to an Audio in", t.muted) }
+            if d.graph.has_speaker() { note(mut v, "cables", "You hear it if its cable leads to an Audio output, and the visuals if it leads to an Audio in or a node that draws the sound", t.muted) }
         }
         if kind.job == .Speaker {
             if d.graph.cable_into(n.id, SOUND_CABLE) is .None { note(mut v, "loose", "Connect the Sound of an Audio source to it", t.muted) }

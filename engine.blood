@@ -82,11 +82,14 @@ pub fn render_loop(e: Engine) needs { Renderer } {
         listener.hear(samples.view_of()[0..count])
         // Without input the levels would hang where they were, so an absent device is silence.
         quiet = if count == 0 { quiet + elapsed } else { 0 }
-        if quiet > DEAF_AFTER { listener.hear(silence[0..(48_000 / fps).to_u64()]) }
+        let still = silence[0..if quiet > DEAF_AFTER { (48_000 / fps).to_u64() } else { 0 }]
+        listener.hear(still)
 
         let music = listener.frame(seconds)
         let drawn = e.player.with { mut p =>
             listener.sound(mut p.sound)
+            p.tend_ears()
+            p.listen(mut samples, still, rate, seconds)
             Renderer.local_time(mut p.clock)
             if p.hearing() is .Some(h) { Renderer.song_set(if h.plays { 1 } else { 0 }, h.level * (if p.outlet() is .Some(o) { o.level } else { 1.0 }), if h.repeats { 1 } else { 0 }) }
             let filters = [0.0f32; 96]

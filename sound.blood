@@ -1,6 +1,6 @@
 /// What the show hears: the input picked for all of the app, a device of its own, or an audio file that Livebeat plays. An
 /// Audio in says which, or the Audio source cabled into it. There is one listener for every formula, so it is the scene on
-/// screen that counts.
+/// screen that counts. Nodes that draw the sound can have it through filters of their own, which takes an [[Ear]] each.
 namespace livebeat
 
 pub const SOURCE_NODE: str = "audio source"
@@ -24,6 +24,8 @@ pub const FILTER_KINDS: [str; 5] = ["low pass", "high pass", "band pass", "notch
 pub const FILTER_CHANGES: [str; 2] = ["visuals only", "speakers too"]
 /// For the visuals, and as many again that only the speakers get.
 pub const MOST_FILTERS: u64 = 8
+/// How many different sounds nodes can draw at once besides what the scene hears, `VIZ_EARS` without that one.
+pub const EARS: u64 = 4
 /// The numbers of a filter for `viz_sound_filters`.
 pub const FILTER_SIZE: u64 = 6
 
@@ -42,6 +44,18 @@ priv fn sound_knobs() -> Vec<KnobKind> { [knob("play", "1", 0.0, 1.0, "over half
 priv fn sound_words() -> Vec<str> { [SOUND_WORDS[i].clone() for i in 0..SOUND_WORDS.len] }
 
 pub fn has_sound(kind: str) -> bool { kind == AUDIO_IN || kind == SOURCE_NODE }
+
+/// Whether a node of this kind draws the sound, from its own cable if there is one.
+pub fn draws_sound(k: Kind) -> bool { k.job is .Spectrum | .Waveform | .Strings | .Shader }
+
+/// Whether the sound that comes to a node through its cable is from another source than its scene hears, so it only gets the
+/// filters on the way.
+pub fn Graph.hears_other(g: Graph, id: u64) -> bool {
+    let (from, .Some(i)) = (g.teller_of(id), g.at(id)) else { return false }
+    let (.Some(theirs), .Some(heard)) = (g.at(from), g.sound_of(g.nodes[i].scene)) else { return false }
+    let .Some(ours) = g.at(heard) else { return false }
+    from != id && heard != from && SOUND_WORDS.any({ w => word_of(g.nodes[theirs], w) != word_of(g.nodes[ours], w) })
+}
 
 /// Where a node says the sound comes from, as a place in [[SOUNDS_FROM]].
 pub fn sound_from(n: Node) -> u64 { let from = word_of(n, "from"); SOUNDS_FROM.find_index({ f => f == from }) ?? 0 }
@@ -68,6 +82,19 @@ pub fn Graph.teller_of(g: Graph, ear: u64) -> u64 {
         at = c.from
     }
     ear
+}
+
+/// Connects the sound a scene hears to a node that draws it, which gives that sound a node of its own if it has none.
+pub fn Graph.lead_sound(mut g: Graph, kinds: [Kind], id: u64) {
+    let .Some(i) = g.at(id) else { return }
+    if g.cable_into(id, SOUND_CABLE) is .Some(_) { return }
+    let ear: Option<u64> = if g.nodes[i].kind == AUDIO_IN { .Some(i) } else { g.nodes.find_index { n => n.kind == AUDIO_IN && n.scene == g.nodes[i].scene } }
+    if ear is .None { let _ = g.hand_over(kinds, id, SOURCE_NODE, SOUND_CABLE); return }
+    let heard = g.nodes[ear ?? 0].id
+    if g.cable_into(heard, SOUND_CABLE) is .None { let _ = g.hand_over(kinds, heard, SOURCE_NODE, SOUND_CABLE) }
+    if heard == id { return }
+    let source = g.teller_of(heard)
+    if source != heard { g.connect(kinds, Cable { from: source, output: SOUND_CABLE.clone(), to: id, input: SOUND_CABLE.clone() }) catch { GraphError { .. } => () } }
 }
 
 /// Whether an Audio source goes right into an Audio in, which could then take its place.
@@ -169,13 +196,15 @@ pub fn Player.hearing(s: Player) -> Option<Hearing> {
         found = .Some(h)
         if h.picks { break }
     }
-    // A song can go to the speakers alone.
-    if found is .None && s.speaker_in(true) is .Some(o) && s.steps[s.source_of(o)].job == .Source { return .Some(s.heard_by(o)) }
-    found
+    if found is .Some(_) { return found }
+    // A song can go to the speakers alone, or to something that draws it.
+    if s.speaker_in(true) is .Some(o) && s.steps[s.source_of(o)].job == .Source { return .Some(s.heard_by(o)) }
+    for i in 0..s.steps.len() { if s.steps[i].scene == s.scene && s.steps[i].draws_sound() && s.steps[s.source_of(i)].job == .Source { return .Some(s.heard_by(i)) } }
+    .None
 }
 
 /// The step whose sound goes into another one. Steps come after what they take from, so this ends.
-priv fn Player.sound_into(s: Player, i: u64) -> Option<u64> { if s.steps[i].drawings.len() > 0 { s.steps[i].drawings[0] } else { .None } }
+pub fn Player.sound_into(s: Player, i: u64) -> Option<u64> { if s.steps[i].sound_in != NONE { s.steps[i].drawings[s.steps[i].sound_in] } else { .None } }
 
 /// Writes the filters before what the scene on screen hears, as `viz_sound_filters` takes them, and says how many. None
 /// where nothing says what is heard, so those there are stay. With an Audio output those before it are for the speakers.
@@ -213,6 +242,84 @@ priv fn Player.put_filter(s: Player, k: u64, seen: bool, spoken: bool, mut out: 
     let all = [s.steps[k].picks[0].to_f32(), cutoff_of(s.steps[k].values[0]), s.steps[k].values[1], s.steps[k].values[2], if seen { 1.0 } else { 0.0 }, if spoken { 1.0 } else { 0.0 }]
     for q in 0..FILTER_SIZE { out[count * FILTER_SIZE + q] = all[q] }
     count += 1
+}
+
+priv fn Step.draws_sound(t: Step) -> bool { t.job is .Spectrum | .Waveform | .Strings | .Shader }
+
+/// What tells the sound that comes to a step from others: the last filter it went through, or this without one.
+const AS_IT_IS: u64 = 0xffff_ffff_ffff_ffff
+
+@budget(max_heap_allocs: 0)
+priv fn Player.sound_key(s: Player, i: u64) -> u64 {
+    let next = s.sound_into(i)
+    while next is .Some(k) {
+        if s.steps[k].job == .Filter && !s.steps[k].skipped { return s.steps[k].id }
+        next = s.sound_into(k)
+    }
+    AS_IT_IS
+}
+
+/// Gives every sound that comes to a visible node through a cable an ear, the same one to all that get the same. What the
+/// scene hears anyway takes none.
+@budget(max_heap_allocs: 0)
+pub fn Player.tend_ears(mut s: Player) {
+    let heard = if s.hearing() is .Some(h) { s.sound_key(h.ear) } else { 0 }
+    let used = [false; 4]
+    s.deaf = false
+    // Those that are listened to already keep their ear, before a new sound takes a free one.
+    for turn in 0u64..2 {
+        for i in 0..s.steps.len() {
+            if turn == 0 { s.steps[i].ear = 0 }
+            if !s.steps[i].draws_sound() || s.steps[i].skipped || s.sound_into(i) is .None || !(s.is_live(i) || s.cue == .Some(s.steps[i].scene)) { continue }
+            let key = s.sound_key(i)
+            if key == heard { continue }
+            let mine = NONE
+            for e in 0..EARS { if s.ear_keys[e] == key { mine = e } }
+            if turn == 0 {
+                if mine != NONE { used[mine] = true }
+                continue
+            }
+            for e in 0..EARS { if mine == NONE && !used[e] {
+                mine = e
+                s.ear_keys[e] = key
+                s.ears[e].begin(s.ears[e].rate)
+            } }
+            if mine == NONE { s.deaf = true; continue }
+            used[mine] = true
+            s.ear_steps[mine] = i
+            s.steps[i].ear = mine + 1
+        }
+    }
+    for e in 0..EARS { if !used[e] { s.ear_keys[e] = 0 } }
+}
+
+/// Has every ear hear what was read last, or `silence`, through the filters of its cable. After [[Player.tend_ears]].
+@budget(max_heap_allocs: 0)
+pub fn Player.listen(mut s: Player, mut room: Vec<f32>, silence: [f32], rate: f32, seconds: f32) needs { Renderer } {
+    for e in 0..EARS {
+        if s.ear_keys[e] == 0 { continue }
+        if s.ears[e].rate != rate { s.ears[e].begin(rate) }
+        let all = [0.0f32; 96]
+        let count: u64 = 0
+        let next = s.sound_into(s.ear_steps[e])
+        while next is .Some(k) {
+            if count < MOST_FILTERS { s.put_filter(k, true, false, mut all, mut count) }
+            next = s.sound_into(k)
+        }
+        let got = Renderer.audio_also(e.to_u32(), all[0..count * FILTER_SIZE], mut room)
+        s.ears[e].hear(room.view_of()[0..got])
+        s.ears[e].hear(silence)
+        s.ears[e].fall(seconds)
+        s.ears[e].sound(mut s.sound.items.slice_mut(SOUND * (e + 1), SOUND * (e + 2)))
+    }
+}
+
+/// How much of the sound the engine needs: up to the last ear in use.
+@budget(max_heap_allocs: 0)
+pub fn Player.sound_used(s: Player) -> u64 {
+    let last: u64 = 0
+    for e in 0..EARS { if s.ear_keys[e] != 0 { last = e + 1 } }
+    SOUND * (last + 1)
 }
 
 // ── What the app listens to ──
