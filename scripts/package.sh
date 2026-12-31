@@ -126,6 +126,7 @@ cat >"$app/Contents/Info.plist" <<END
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Livebeat listens to your music to move the visuals with it.</string>
   <key>NSCameraUsageDescription</key><string>Livebeat shows your camera in the visuals when you add a camera node.</string>
+  <key>NSAppleEventsUsageDescription</key><string>A script you allowed in a Script node wants to work with this app.</string>
 </dict>
 </plist>
 END

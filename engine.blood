@@ -102,7 +102,7 @@ pub fn render_loop(e: Engine) needs { Renderer } {
 pub fn swap_in(e: Engine, g: Graph, move steps: Vec<Step>, fresh: bool) needs { Renderer } {
     let (cues, commons, movers) = (cues_of(g), commons_of(g), movers_of(g))
     let (pads, morphs, inks) = (pads_of(g), morphs_of(g), g.palette.ready())
-    let (files, shaders, bodies) = e.player.with { mut p =>
+    let (files, shaders, bodies, scripts) = e.player.with { mut p =>
         p.set_cues(move cues)
         p.set_transition(g.transition)
         p.set_shared(move commons)
@@ -113,12 +113,15 @@ pub fn swap_in(e: Engine, g: Graph, move steps: Vec<Step>, fresh: bool) needs { 
             p.cut_to(g.scene)
         }
         p.adopt(move steps)
-        (p.files(), p.shaders(), p.bodies())
+        (p.files(), p.shaders(), p.bodies(), p.scripts())
     }
     Renderer.image_keep(files)
     Renderer.media_keep(files)
     Renderer.shader_keep(shaders)
     Renderer.model_keep(bodies)
+    let places: u64 = 0
+    for (_, place) in scripts { places |= 1u64 << place }
+    Renderer.script_keep(places)
 }
 
 /// Builds the nodes ordered, one after another, until the orders close. The one a graph uses now

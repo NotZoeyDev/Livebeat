@@ -202,6 +202,8 @@ pub struct Step {
     /// The same for an Image, with the shape of each picture, and the seconds it takes to fade over.
     priv spoken: Vec<(u64, f32)> = []
     priv fading: f32 = 0.0
+    /// Which of the two texts of a Script is the newer, for those that show it.
+    priv side: u64 = 0
     /// Which values are its hue, colour and light, where a variable can say those.
     priv dye: [u64; 3] = [NONE; 3]
     /// Where an effect's result goes, while it is visible. Trails has two.
@@ -348,6 +350,15 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
                 s.told = steps.find_index { t => t.id == c.from }
                 texts = texts_of(g.nodes[from])
             }
+        }
+        if s.told is .None && kind.takes(WORDING) && g.cable_into(id, WORDING) is .Some(c) && g.at(c.from) is .Some(from) && g.nodes[from].kind == SCRIPT {
+            s.told = steps.find_index { t => t.id == c.from }
+            if s.told is .Some(j) { texts = told_by_script(steps[j].slot, kind.job == .Text) }
+        }
+        if kind.job == .Script {
+            s.slot = Renderer.script_place(id)
+            s.side = Renderer.script_side(s.slot)
+            if s.slot == NONE { troubles.push(Trouble { node: id, message: last_native_error() }) }
         }
         if kind.takes(INK_IN) { for q in 0u64..3 { s.dye[q] = kind.knob_at(INK_KNOBS[q]) ?? NONE } }
         if kind.takes(FLAT_SPOT) { s.spots[0] = kind.knob_at("x") ?? NONE; s.spots[1] = kind.knob_at("y") ?? NONE }
@@ -1047,7 +1058,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
 }
 
 /// Whether a step only shows in the room of a 3D scene.
-priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material | .Deform | .Movement | .NumberVariable | .TextVariable | .ColourVariable | .ImageVariable || t.job.is_place() || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
+priv fn Step.is_apart(t: Step) -> bool { t.job is .Eye | .Lamp | .Material | .Deform | .Movement | .Script | .NumberVariable | .TextVariable | .ColourVariable | .ImageVariable || t.job.is_place() || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
 
 /// Draws the steps of the show, or all the others.
 priv fn draw_steps(mut s: Player, live: bool, music: stage.Music, seconds: f32) needs { Renderer } {
@@ -1137,6 +1148,7 @@ priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 66
     let job = s.steps[i].job
     let last = s.steps[i].values.len()
     let live = s.is_live(i)
+    let arrived = live && !s.steps[i].memory.on_screen
     begin_with_scene(mut s.steps[i], live)
     s.steps[i].skipped = s.steps[i].can_skip && s.steps[i].values[last - 1] > 0.5
     if s.steps[i].skipped {
@@ -1157,6 +1169,7 @@ priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 66
             let _ = Renderer.node_numbers(handle, music, s.steps[i].values.view_of()[0..last - 1], mut s.steps[i].numbers)
         }
         .Switch => take_turn(mut s.steps[i], music)
+        .Script => run_script(mut s.steps[i], live, arrived, music, seconds)
         .Text => { if told_now(s, i) is .Some(now) { let count = s.steps[i].lines.len(); say_line(mut s.steps[i], now, count, seconds * music.bpm / 60.0) } else { next_words(mut s.steps[i], music, seconds) } }
         .Letters => { if told_now(s, i) is .Some(now) && now < s.steps[i].spoken.len() { let (slot, reach) = s.steps[i].spoken[now]; s.steps[i].slot = slot; s.steps[i].reach = reach } }
         .Image => { if told_now(s, i) is .Some(now) { show_told(mut s, i, now, seconds) } }
@@ -1822,7 +1835,7 @@ priv fn places_of(steps: [Step], shaders: bool) -> u64 {
 /// The nodes with a live input, and its slot.
 pub fn Player.live_inputs(s: Player) -> Vec<(u64, u64)> { [(t.id, t.slot) for t in s.steps if t.job is .Camera | .Receive && t.slot != NONE] }
 
-/// Moves the Switch or the words of the Text `id` on at the next frame.
+/// Moves the Switch or the words of the Text `id` on at the next frame, or runs the Script.
 pub fn Player.ask_next(mut s: Player, id: u64) { if s.step_of(id) is .Some(i) { s.steps[i].memory.turn.asked = true } }
 
 /// Takes the Video `id` to a share of its film at the next frame.

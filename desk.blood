@@ -308,6 +308,11 @@ pub enum Msg {
     Reset { knob: str, node: u64 = 0 }
     Unplug { input: str, node: u64 = 0 }
     Word { word: str, text: str, node: u64 = 0 }
+    /// Lets a script run, exactly as it was on screen.
+    AllowScript { node: u64, language: str, script: str }
+    /// Changes one that was not allowed yet, once someone has seen it.
+    WriteScript { node: u64 }
+    RunScript { node: u64 }
     /// Lets the user pick the file of a setting.
     PickFile { word: str, node: u64 = 0 }
 }
@@ -353,7 +358,7 @@ pub struct Draft { pub node: u64, pub knob: str, pub text: str, pub problem: str
 
 /// The one selected node's numbers in the last frame. Of a group, `values` are those of the inputs it shows.
 /// `second` is where a Video is and `length` how long it is, in seconds.
-pub struct Reading { pub values: Vec<f32> = [], pub numbers: Vec<f32> = [], pub shapes: u64 = 0, pub screens: f32 = 0.0, pub second: f32 = 0.0, pub length: f32 = 0.0, pub model: ModelInfo = ModelInfo {} }
+pub struct Reading { pub values: Vec<f32> = [], pub numbers: Vec<f32> = [], pub shapes: u64 = 0, pub screens: f32 = 0.0, pub second: f32 = 0.0, pub length: f32 = 0.0, pub said: str = "", pub model: ModelInfo = ModelInfo {} }
 
 pub struct Desk {
     pub settings: Settings
@@ -501,6 +506,11 @@ pub struct Desk {
     pub sources: Vec<str> = []
     /// What is wrong with cameras and those apps, which come and go while the graph stays the same.
     pub live_troubles: Vec<Trouble> = []
+    /// The scripts the user let run on this computer, why some do not, and the node whose script is being written.
+    pub allowed: Vec<Allowed> = []
+    pub script_troubles: Vec<Trouble> = []
+    pub script_failures: Vec<Trouble> = []
+    pub scripting: u64 = 0
     /// Why MIDI or OSC does not work yet, and why agents cannot come in.
     pub control_problem: str = ""
     pub agent_problem: str = ""
@@ -521,7 +531,7 @@ pub struct Desk {
     priv counted_at: u64 = 0
 }
 
-pub struct Errands { pub put: Option<(u64, str)> = .None, pub link: Option<str> = .None, pub open: Option<str> = .None, pub example: Option<str> = .None, pub menu: bool = false, pub close_scene: Option<u64> = .None, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub scroll: Option<(u64, f32)> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
+pub struct Errands { pub put: Option<(u64, str)> = .None, pub link: Option<str> = .None, pub open: Option<str> = .None, pub example: Option<str> = .None, pub menu: bool = false, pub close_scene: Option<u64> = .None, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub allow: bool = false, pub run: Option<u64> = .None, pub scroll: Option<(u64, f32)> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
 
 pub fn Desk.new(move settings: Settings, move graph: Graph, project: str) -> Desk {
     let live = graph.scene
@@ -544,6 +554,8 @@ pub fn Desk.trouble_with(d: Desk, id: u64) -> str {
     if d.building.contains(d.graph.nodes[i].kind) { return "" }
     for t in d.troubles { if t.node == id { return t.message.clone() } }
     for t in d.live_troubles { if t.node == id { return t.message.clone() } }
+    for t in d.script_troubles { if t.node == id { return t.message.clone() } }
+    for t in d.script_failures { if t.node == id { return t.message.clone() } }
     ""
 }
 
@@ -590,7 +602,12 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
             d.own_problem = ""
             d.own = load_palettes() catch { GraphError { message } => { d.own_problem = message.clone(); [] } }
         }
+        if !d.errands.allow { d.allowed = load_allowed() }
         d.follow_library()
+    }
+    if d.errands.allow {
+        d.errands.allow = false
+        d.notice = try { save_allowed(d.allowed)?; d.notice.clone() } catch { std.sys.IoError { path, kind } => "Could not save $path: $kind" }
     }
     if d.errands.rebuild {
         d.errands.rebuild = false
@@ -674,6 +691,8 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
     }
     if d.errands.prepare {
         d.errands.prepare = false
+        // What the scripts of another project said is not for this one, whose nodes can have the same numbers.
+        if d.errands.fresh { Renderer.script_keep(0) }
         let (steps, troubles) = prepare(d.graph, d.kinds)
         d.troubles = move troubles
         let fresh = d.errands.fresh
@@ -681,6 +700,13 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         if d.errands.glide is .Some(seconds) { e.player.with { mut p => p.glide_over(seconds) } }
         d.errands.glide = .None
         swap_in(e, d.graph, move steps, fresh)
+        let scripts = e.player.with { mut p => p.scripts() }
+        d.script_troubles = tend_scripts(d.graph, d.allowed, scripts)
+        d.script_failures = failed_scripts(scripts)
+        if d.errands.run is .Some(id) {
+            d.errands.run = .None
+            e.player.with { mut p => p.ask_next(id) }
+        }
     }
     // After the scenes themselves, which may be new.
     if d.errands.show {
@@ -754,6 +780,9 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
         .Some(i) => Reading { values: p.steps[i].values.clone(), numbers: p.steps[i].numbers.clone(), shapes: p.steps[i].drawn.count, screens: p.screens(p.steps[i].drawn), second: p.steps[i].film_now().0, length: p.steps[i].film_now().1 }
         .None => Reading {}
     } }
+    let scripts = e.player.with { mut p => p.scripts() }
+    if scripts_have_news(d.graph, scripts) { d.errands.prepare = true }
+    if d.selected_node() is .Some(i) && d.graph.nodes[i].kind == SCRIPT { for (id, place) in scripts { if id == wanted { d.reading.said = script_text(place, TEXT_NOW) } } }
     if d.selected_node() is .Some(i) && d.model_behind(i) is .Some(model) {
         let place = e.player.with { mut p => p.place_of(model) }
         if place is .Some(at) { d.reading.model = model_info(at) }
@@ -796,6 +825,7 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
         if d.selected_node() is .Some(i) && d.graph.nodes[i].kind == CAMERA { d.cameras = live_names(true) }
         let inputs = e.player.with { mut p => p.live_inputs() }
         d.live_troubles = tend_live(inputs)
+        d.script_failures = failed_scripts(scripts)
     }
 }
 
@@ -960,6 +990,7 @@ priv fn Desk.restore(mut d: Desk, move graph: Graph) {
     d.draft = .None
     d.learning = .None
     d.grab = .Nothing
+    d.scripting = 0
     d.notice = ""
     d.step = ""
     d.errands.prepare = true
@@ -1277,6 +1308,14 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         .TakeOut { node } => { d.graph.take_out(d.kinds, node); d.draft = .None; d.changed("") }
         .SelectAll => { let all = [c.id for c in d.cards()]; d.select(move all) }
         .Next => d.errands.next = d.only()
+        .RunScript { node } => d.errands.next = .Some(node)
+        .WriteScript { node } => d.scripting = node
+        .AllowScript { node, language, script } => {
+            if !is_allowed(d.allowed, language, script) { d.allowed.push(Allowed { language: move language, script: move script }) }
+            d.errands.allow = true
+            d.errands.prepare = true
+            d.errands.run = .Some(node)
+        }
         .Seek { share } => { if d.only() is .Some(id) { d.errands.seek = .Some((id, share)) } }
         .Press { x, y, more, twice } => {
             if d.press_minimize(x, y) { return }
@@ -1908,6 +1947,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         .Word { word, text, node } => {
             if d.meaning(node) is .Some(id) {
                 d.graph.set_word(id, word, text)
+                if word == "script" { d.scripting = id }
                 d.source_open = .None
                 d.changed("word $id $word")
             }
@@ -2025,6 +2065,7 @@ pub fn Desk.is_set_skipped(d: Desk, id: u64) -> bool { if d.graph.at(id) is .Som
 
 pub fn Desk.select(mut d: Desk, move ids: Vec<u64>) {
     if d.selected != ids {
+        d.scripting = 0
         d.draft = .None
         d.learning = .None
     }
@@ -2106,8 +2147,21 @@ priv fn Desk.pull_to(mut d: Desk, x: f32, speed: f32) {
     d.type_formula(node, knob, shown)
 }
 
+/// Puts a script that was copied into its node. It may come from anywhere, so it has to be read before it runs.
+priv fn Desk.paste_script(mut d: Desk, node: u64, text: str) {
+    let script = text.replace("\r\n", "\n").replace("\r", "\n")
+    if script.trim().is_empty() || script.len() > LONGEST_SCRIPT { d.notice = if script.trim().is_empty() { "There is no text on the clipboard" } else { "A script has at most $LONGEST_SCRIPT characters" }; return }
+    let before = d.graph.clone()
+    d.scripting = 0
+    d.graph.set_word(node, "script", script)
+    d.changed("")
+    d.edited = .None
+    d.remember(move before, "")
+}
+
 /// Puts what was copied into a knob, if it is a number or formula.
 pub fn Desk.put_value(mut d: Desk, node: u64, knob: str, text: str) {
+    if knob == "script" && d.graph.at(node) is .Some(i) && d.graph.nodes[i].kind == SCRIPT { return d.paste_script(node, text) }
     let value = text.trim()
     if value.is_empty() || value.len() > 500 || !d.formula_problem_in(d.scene_of(node), value).is_empty() { d.notice = "What was copied is no number or formula"; return }
     let before = d.graph.clone()

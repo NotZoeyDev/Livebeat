@@ -40,7 +40,7 @@ priv const DOCS: str = "https://github.com/NotZoeyDev/Livebeat/blob/main/docs/no
 /// The part of the node reference about a kind.
 pub fn docs_of(k: Kind) -> str {
     let part = match k.name {
-        "sequencer" | "curve" | "strings" | "animate" | "shatter" | "push" | "physics" | "hero" | "feedback" => k.name.clone()
+        "sequencer" | "curve" | "strings" | "animate" | "shatter" | "push" | "physics" | "hero" | "feedback" | "script" => k.name.clone()
         "drawn line" | "3d text" | "draw on" | "follow path" | "morph shapes" => k.name.replace(" ", "-")
         "video" => "playing-videos"
         "text" => "words-that-take-turns"

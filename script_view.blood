@@ -1,0 +1,40 @@
+/// The panel of a Script node.
+namespace livebeat
+
+/// Its script: to change while it may run or someone writes it, and else to read first and allow.
+priv fn draw_script(d: Desk, n: Node, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
+    let (language, script) = (word_of(n, "language"), word_of(n, "script"))
+    let (allowed, lines) = (is_allowed(d.allowed, language, script), script.split("\n").len())
+    let writing = allowed || d.scripting == n.id
+    if writing && lines <= MOST_FIELDS { draw_lines(n, "script", mut v) } else {
+        let card = v.style(ui.Style { bg: .Some(t.bg), radius: 6.0, pad: ui.Insets.all(10.0), border_w: 1.0, border: .Some(if allowed { t.border } else { amber() }) })
+        let code = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.text) })
+        v.col("whole", ui.Box { gap: 1.0, style: card }) { mut v =>
+            let whole = plain_script(script)
+            for i in 0..whole.len() { v.text("line $i", if whole[i].is_empty() { " " } else { whole[i] }, code) }
+        }
+    }
+    if !allowed && speaks(language) && !script.trim().is_empty() && script.len() <= LONGEST_SCRIPT {
+        note(mut v, "warning", "A script can do anything you can on this $COMPUTER:", amber())
+        note(mut v, "warning 2", "open files, control apps and call the system.", amber())
+        if !writing { note(mut v, "warning 3", "Only allow it if you know what it does.", amber()) }
+    }
+    v.row("script buttons", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        if speaks(language) && !script.trim().is_empty() {
+            if allowed { ui.kit.button(mut v, "run", "Run now", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .RunScript { node: n.id }) }
+            // The text goes along, so what is allowed is what was on screen, whatever an agent changes meanwhile.
+            else if script.len() <= LONGEST_SCRIPT { violet_button(mut v, "allow", "Allow and run", true, .AllowScript { node: n.id, language: language.clone(), script: script.clone() }) }
+        }
+        if !writing && lines <= MOST_FIELDS { ui.kit.button(mut v, "edit", "Edit", ghost, .Dark, .WriteScript { node: n.id }) }
+        v.space()
+        ui.kit.button(mut v, "copy script", "Copy", ghost, .Dark, .CopyText { text: script.clone() })
+        ui.kit.button(mut v, "paste script", "Paste", ghost, .Dark, .PasteValue { node: n.id, knob: "script" })
+    }
+    if !d.reading.said.is_empty() {
+        note(mut v, "gives", "Gives", t.muted)
+        let whole = plain_script(d.reading.said)
+        for i in 0..std.num.min<u64>(whole.len(), 6) { note(mut v, "said $i", whole[i], t.text) }
+    }
+}

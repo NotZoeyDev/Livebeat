@@ -30,12 +30,15 @@ priv fn supervise(e: Engine, mut graph: Graph, kinds: [Kind], limit_ns: Option<u
     let samples: Vec<f32> = Vec.filled(4096, 0.0f32)
     let load = [0.0f32; 3]
     let tended = start
+    let failures: Vec<Trouble> = []
     loop (reported: u64 = start, rendered: u64 = 0) {
         Host.pump(50)
         // A pad may have moved on to another scene.
         let on_screen = e.player.with { mut p => p.heading() }
         graph.scene = on_screen
-        if receive_osc(mut graph, kinds) {
+        let scripts = e.player.with { mut p => p.scripts() }
+        let news = scripts_have_news(graph, scripts)
+        if receive_osc(mut graph, kinds) || news {
             let (steps, _) = prepare(graph, kinds)
             swap_in(e, graph, move steps, false)
             if graph.scene != on_screen { let to = graph.scene; e.player.with { mut p => p.show(to) } }
@@ -45,6 +48,8 @@ priv fn supervise(e: Engine, mut graph: Graph, kinds: [Kind], limit_ns: Option<u
             tended = now
             let inputs = e.player.with { mut p => p.live_inputs() }
             let _ = tend_live(inputs)
+            for t in failed_scripts(scripts) { if !failures.any({ f => f.node == t.node && f.message == t.message }) { std.sys.Stdio.eprintln("node ${t.node}: ${t.message}") } }
+            failures = failed_scripts(scripts)
         }
         if limit_ns is .Some(limit) && now - start >= limit { Renderer.request_stop() }
         let stopping = Renderer.stop_requested() == 1
@@ -70,11 +75,13 @@ priv fn supervise(e: Engine, mut graph: Graph, kinds: [Kind], limit_ns: Option<u
 }
 
 /// Builds what `g` uses and puts it on screen, telling what is wrong on the way.
-priv fn show_graph(e: Engine, g: Graph) -> Vec<Kind> needs { Renderer, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn show_graph(e: Engine, g: Graph, allowed: [Allowed]) -> Vec<Kind> needs { Renderer, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let kinds = kinds_for(g)
     let (steps, troubles) = prepare(g, kinds)
     for t in troubles { std.sys.Stdio.eprintln("node ${t.node}: ${t.message}") }
     swap_in(e, g, move steps, true)
+    let scripts = e.player.with { mut p => p.scripts() }
+    for t in tend_scripts(g, allowed, scripts) { std.sys.Stdio.eprintln("node ${t.node}: ${t.message}") }
     kinds
 }
 
@@ -122,12 +129,13 @@ priv fn run(c: Cli)
     check_native(Host.open(name, width_of(settings.height), settings.height, stage.MAX_SHAPES.to_u32()))?
     defer Host.close()
     defer Host.audio_stop()
+    defer Renderer.script_stop()
 
     let e = Engine.new(settings.height, settings.fps)
     defer Engine.release(move e)
     if !c.headless { return run_window(e, move settings, move graph, graph_file)? }
 
-    let kinds = show_graph(e, graph)
+    let kinds = show_graph(e, graph, load_allowed())
     check_native(Host.audio_start(settings.input))?
     check_native(Host.midi_start())?
     check_native(Host.osc_start(settings.osc_port))?

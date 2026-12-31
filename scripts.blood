@@ -1,0 +1,171 @@
+/// Script nodes: scripts that reach the system and other apps, and give what they return as a text and a number.
+/// `native/scripts.c` runs them, each in a process of its own. None runs before the user allowed exactly its text.
+namespace livebeat
+
+pub const SCRIPT: str = "script"
+/// What they can be written in, as `native/scripts.c` numbers them, and how a run begins.
+pub const LANGUAGES: [str; 4] = ["applescript", "javascript", "powershell", "shell"]
+pub const STARTS: [str; 2] = ["each time", "keep running"]
+/// As much as Windows has room for beside its other variables.
+pub const LONGEST_SCRIPT: u64 = 16_000
+/// More lines than that are only shown, and changed by pasting.
+pub const MOST_FIELDS: u64 = 40
+priv const ALLOWED_FILE: str = "scripts.json"
+priv const MOST_ALLOWED: u64 = 500
+
+/// A script the user let run on this computer. The text itself, so no other can pass for it.
+@derive(std.Json, Eq)
+pub struct Allowed { pub language: str, pub script: str }
+
+@derive(std.Json)
+priv struct AllowedFile { scripts: Vec<Allowed> = [] }
+
+/// What a new one says, which does no harm and works right away.
+pub fn starting_script(language: str) -> str {
+    match language {
+        "javascript" => "return new Date().toLocaleTimeString()"
+        "powershell" => "Get-Date -Format HH:mm:ss"
+        "shell" => "date +%H:%M:%S"
+        _ => "return time string of (current date)"
+    }
+}
+
+/// Whether this system has the interpreter for it.
+pub fn speaks(language: str) -> bool { match language { "applescript" | "javascript" => ON_MAC, "powershell" => ON_WINDOWS, _ => !ON_WINDOWS } }
+
+pub fn where_it_runs(language: str) -> str { match language { "applescript" | "javascript" => "macOS", "powershell" => "Windows", _ => "macOS and Linux" } }
+
+pub fn is_allowed(all: [Allowed], language: str, script: str) -> bool {
+    script == starting_script(language) || all.any { a => a.language == language && a.script == script }
+}
+
+/// One that cannot be read allows nothing, and everything is asked again.
+pub fn load_allowed() -> Vec<Allowed> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(ALLOWED_FILE) ?? "{}"
+    let file = std.json.decode<AllowedFile>(text) ?? AllowedFile {}
+    file.scripts.clone()
+}
+
+pub fn save_allowed(all: Vec<Allowed>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let first = if all.len() > MOST_ALLOWED { all.len() - MOST_ALLOWED } else { 0 }
+    let text = std.json.encode(AllowedFile { scripts: all.slice(first, all.len()) })
+    std.sys.write_text("$ALLOWED_FILE.new", std.json.format_pretty(text) ?? text)?
+    std.sys.Fs.rename("$ALLOWED_FILE.new", ALLOWED_FILE)?
+}
+
+/// Why a script does not run at all, or nothing.
+pub fn script_problem(n: Node, allowed: [Allowed]) -> str {
+    let (language, script) = (word_of(n, "language"), word_of(n, "script"))
+    if script.trim().is_empty() { "the script is empty" }
+    else if script.len() > LONGEST_SCRIPT { "the script is longer than $LONGEST_SCRIPT characters" }
+    else if !speaks(language) { "scripts in ${label(language)} run on ${where_it_runs(language)}" }
+    else if !is_allowed(allowed, language, script) { "not allowed yet: it runs once the user has read it on this node and pressed Allow and run" }
+    else { "" }
+}
+
+/// Lets the scripts of a graph run that may, and stops the others. `places` are where the player has them. Returns why some
+/// do not.
+pub fn tend_scripts(g: Graph, allowed: [Allowed], places: [(u64, u64)]) -> Vec<Trouble> needs { Renderer } {
+    let troubles: Vec<Trouble> = []
+    for (id, place) in places {
+        let .Some(i) = g.at(id) else { continue }
+        let n = g.nodes[i]
+        let problem = script_problem(n, allowed)
+        let (language, stays) = (LANGUAGES.find_index({ l => l == word_of(n, "language") }) ?? 0, word_of(n, "start") == STARTS[1])
+        let ok = Renderer.script_set(place, language.to_u32(), if stays { 1 } else { 0 }, if problem.is_empty() { word_of(n, "script") } else { "" }) == 1
+        if !problem.is_empty() { troubles.push(Trouble { node: id, message: problem }) } else if !ok { troubles.push(Trouble { node: id, message: last_native_error() }) }
+    }
+    troubles
+}
+
+/// What the last run of each script failed with, if it did.
+pub fn failed_scripts(places: [(u64, u64)]) -> Vec<Trouble> needs { Renderer } {
+    [Trouble { node: id, message: script_text(place, PROBLEM_NOW) } for (id, place) in places if !script_text(place, PROBLEM_NOW).is_empty()]
+}
+
+/// Whether a text someone sees changed, so the letters of it have to be made ready.
+pub fn scripts_have_news(g: Graph, places: [(u64, u64)]) -> bool needs { Renderer } {
+    let any = false
+    for (id, place) in places { if g.cables.any({ c => c.from == id && c.output == TEXT_OUT }) && Renderer.script_news(place) == 1 { any = true } }
+    any
+}
+
+/// The texts `script_text` can give: the two on show, of which `Renderer.script_side` is the newer, the last one a script
+/// gave, and what went wrong.
+pub const TEXT_NOW: u32 = 2
+pub const PROBLEM_NOW: u32 = 3
+
+pub fn script_text(place: u64, which: u32) -> str needs { Renderer } {
+    let buffer: Vec<u8> = Vec.filled(4096, 0u8)
+    let len = Renderer.script_text(place, which, mut buffer)
+    std.text.from_utf8_slice(buffer.view_of()[0..std.num.min<u64>(len, buffer.len())]) ?? ""
+}
+
+/// What a script says now and said before, for a node that shows it. A flat text has one line.
+priv fn told_by_script(place: u64, flat: bool) -> Vec<str> needs { Renderer } {
+    [if flat { script_text(place, side).replace("\n", " ") } else { script_text(place, side) } for side in 0u32..2]
+}
+
+/// The scripts there are, by node, with their places.
+pub fn Player.scripts(s: Player) -> Vec<(u64, u64)> { [(t.id, t.slot) for t in s.steps if t.job == .Script && t.slot != NONE] }
+
+/// Asks for a run when one is due, which only happens on screen, and takes what the last one gave. Never waits.
+priv fn run_script(mut t: Step, live: bool, arrived: bool, music: stage.Music, seconds: f32) needs { Renderer } {
+    let now = [0.0f32; 6]
+    Renderer.script_read(t.slot, mut now)
+    // A script that goes by time does not wait for it when its scene comes, nor when it is new.
+    let is_new = now[4].to_u64() != t.memory.held
+    t.memory.held = now[4].to_u64()
+    let asked = t.memory.turn.asked
+    t.memory.turn.asked = false
+    let at_once = asked || t.count is .Beats | .Seconds && (arrived || is_new)
+    let due = t.memory.tally.due(t.count, t.values[0], t.values[1], music, at_once)
+    if live && due && now[4] > 0.0 { Renderer.script_fire(t.slot, t.values.view_of()[2..5]) }
+    let changed = now[1].to_u64() != t.memory.now
+    t.memory.now = now[1].to_u64()
+    t.memory.number = if changed { 1.0 } else { std.f32.max(t.memory.number - seconds * 2.0, 0.0) }
+    t.numbers[0] = now[0]
+    t.numbers[1] = t.memory.number
+    t.numbers[2] = now[2]
+    t.numbers[3] = now[3]
+}
+
+// ── To read before allowing it ──
+
+/// Letters in one line of it, where wide ones count twice.
+priv const WIDE: u64 = 46
+
+/// A script as someone has to see it: every line whole, broken where it is too long, and with a name in place of each
+/// letter that is not to be seen or turns others around.
+pub fn plain_script(script: str) -> Vec<str> {
+    let all: Vec<str> = []
+    for line in script.split("\n") {
+        let (now, wide) = ("", 0u64)
+        for c in line.chars() {
+            let hidden = c < 32 && c != 9 || c >= 0x7F && c <= 0xA0 || c == 0xAD || c == 0x34F || c == 0x61C || c >= 0x115F && c <= 0x1160 || c == 0x180E || c >= 0x2000 && c <= 0x200F || c >= 0x2028 && c <= 0x202F || c >= 0x205F && c <= 0x206F || c == 0x3000 || c == 0x3164 || c >= 0xFE00 && c <= 0xFE0F || c == 0xFEFF || c >= 0xFFF0 && c <= 0xFFFB || c >= 0xE0000
+            let piece = if c == 9 { "    " } else if hidden { "<U+${hexadecimal(c)}>" } else { letter(c) }
+            let takes = if hidden || c == 9 { piece.len() } else if c >= 0x1100 { 2 } else { 1 }
+            if wide + takes > WIDE { all.push(now.clone()); now = "  "; wide = 2 }
+            now.push(piece)
+            wide += takes
+        }
+        all.push(now.clone())
+    }
+    all
+}
+
+priv fn letter(c: u32) -> str {
+    let bytes: Vec<u8> = []
+    if c < 0x80 { bytes.push(c.to_u8()) }
+    else if c < 0x800 { bytes.push((0xC0 | c >> 6).to_u8()); bytes.push((0x80 | c & 0x3F).to_u8()) }
+    else if c < 0x10000 { bytes.push((0xE0 | c >> 12).to_u8()); bytes.push((0x80 | c >> 6 & 0x3F).to_u8()); bytes.push((0x80 | c & 0x3F).to_u8()) }
+    else { bytes.push((0xF0 | c >> 18).to_u8()); bytes.push((0x80 | c >> 12 & 0x3F).to_u8()); bytes.push((0x80 | c >> 6 & 0x3F).to_u8()); bytes.push((0x80 | c & 0x3F).to_u8()) }
+    std.text.from_utf8_slice(bytes) ?? "?"
+}
+
+priv fn hexadecimal(c: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let (out, left) = ("", c)
+    while left > 0 || out.len() < 4 { let d = (left % 16).to_u64(); out = "${digits[d..d + 1]}$out"; left /= 16 }
+    out
+}

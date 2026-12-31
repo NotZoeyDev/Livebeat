@@ -1,0 +1,167 @@
+/// Scripts: what may run, when it does, and what comes of it.
+namespace livebeat
+
+priv fn desk_with_script(language: str, script: str) -> Desk {
+    let g = Graph {}
+    let (id, words, output) = (g.add(SCRIPT, 0.0, 0.0), g.add("text", 200.0, 0.0), g.add("output", 400.0, 0.0))
+    g.set_word(id, "language", language)
+    if !script.is_empty() { g.set_word(id, "script", script) }
+    let kinds = built_in_kinds()
+    g.connect(kinds, Cable { from: id, output: TEXT_OUT, to: words, input: WORDING }) ?? ()
+    g.connect(kinds, Cable { from: words, output: DRAWING, to: output, input: DRAWING }) ?? ()
+    Desk.new(Settings {}, move g, "graph.json")
+}
+
+priv fn why(d: Desk) -> str { script_problem(d.graph.nodes[0], d.allowed) }
+
+test "only the user lets a script run, and only as they saw it" {
+    let language = if ON_WINDOWS { "powershell" } else { "shell" }
+    let d = desk_with_script(language, "")
+    // A new one does no harm and works at once.
+    assert why(d).is_empty()
+    assert d.consider(Question { ask: .Edit, changes: [Change { action: "word", node: .Str { value: "1" }, word: "script", text: "echo a" }] }) is .Some(a) && a.ok
+    assert why(d).contains("not allowed")
+    // It changes while the user reads it: what they allowed is what was on screen.
+    d.graph.set_word(1, "script", "echo b")
+    d.act(.AllowScript { node: 1, language: language.clone(), script: "echo a" })
+    assert why(d).contains("not allowed") && d.errands.allow
+    d.graph.set_word(1, "script", "echo a")
+    assert why(d).is_empty()
+    for other in ["echo a ", "echo A", "echo a\n"] { d.graph.set_word(1, "script", other); assert why(d).contains("not allowed") }
+    d.graph.set_word(1, "script", "echo a")
+    d.graph.set_word(1, "language", if ON_MAC { "applescript" } else if ON_WINDOWS { "shell" } else { "javascript" })
+    assert !why(d).is_empty()
+}
+
+test "a script is read whole before it is allowed, also after an agent changed what the user writes" {
+    let d = desk_with_script("shell", "echo hi")
+    d.select([1])
+    assert d.scripting == 0
+    d.act(.WriteScript { node: 1 })
+    d.act(.Word { word: "script", text: "echo hi there", node: 1 })
+    assert d.scripting == 1
+    assert d.consider(Question { ask: .Edit, changes: [Change { action: "word", node: .Str { value: "1" }, word: "script", text: "rm x" }] }) is .Some(a) && a.ok && d.scripting == 0
+    d.act(.WriteScript { node: 1 })
+    d.put_value(1, "script", "one\r\ntwo\rthree")
+    assert d.scripting == 0 && word_of(d.graph.nodes[0], "script") == "one\ntwo\nthree"
+    d.act(.Undo)
+    assert word_of(d.graph.nodes[0], "script") == "rm x"
+    d.put_value(1, "script", std.text.join([ "x" for _ in 0..LONGEST_SCRIPT ], "y"))
+    assert word_of(d.graph.nodes[0], "script") == "rm x" && !d.notice.is_empty()
+}
+
+test "nothing in a script can hide from its reader" {
+    let long = "echo ok${std.text.join([" " for _ in 0u64..200], "")}; rm -rf secret"
+    let seen = plain_script(long)
+    assert seen.len() > 4 && std.text.join([l.trim() for l in seen], "").contains("rm -rf secret")
+    for l in seen { assert l.len() <= 46 }
+    assert plain_script("a\u{202E}b\u{200B}c\rd") == ["a<U+202E>b<U+200B>c<U+000D>d"]
+    assert plain_script("é 日本 🌼\n\tx") == ["é 日本 🌼", "    x"]
+}
+
+test "all of a long script is on the panel" {
+    let lines = ["echo ${i}" for i in 0u64..900]
+    let d = desk_with_script("shell", std.text.join(lines, "\n"))
+    d.select([1])
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    let whole = ui.key("root").child("right").child("settings").child("inside").child("word 1 script").child("whole")
+    assert scene.rect_of(whole.child("line 0")) is .Some(_) && scene.rect_of(whole.child("line 899")) is .Some(_)
+}
+
+test "what was allowed is known the next time, and a damaged list allows nothing" {
+    provide { std.sys.MemFs } {
+        assert load_allowed().is_empty()
+        let all: Vec<Allowed> = [Allowed { language: "shell", script: "echo \"é\"\n" }]
+        save_allowed(all)?
+        assert load_allowed() == all && is_allowed(load_allowed(), "shell", "echo \"é\"\n") && !is_allowed(load_allowed(), "powershell", "echo \"é\"\n")
+        std.sys.write_text("scripts.json", "{\"scripts\": [")?
+        assert load_allowed().is_empty()
+    }
+}
+
+/// Goes on for up to five seconds until the script ran `runs` times, and returns the numbers it gives.
+priv fn after_runs(mut s: Player, runs: f32) -> [f32; 4] needs { Renderer } {
+    let start = std.perf.now_ns()
+    loop {
+        let t = ((std.perf.now_ns() - start) / 1_000_000).to_f32() / 1000.0
+        work_out(mut s, stage.Music { time: 100.0 + t, beat: 200.0 + t * 2.0, bpm: 120.0 }, 0.016)
+        let n = s.steps[s.step_of(1) ?? 0].numbers.clone()
+        if n[2] >= runs || t > 5.0 { break [n[0], n[1], n[2], n[3]] }
+        continue
+    }
+}
+
+test "a script runs only once it is allowed and on screen, and its text reaches what shows it" {
+    if ON_WINDOWS { return }
+    let kinds = built_in_kinds()
+    provide { std.sys.MemFs, Renderer } {
+        let script = r#"n=$((n + 1)); if [ "$x" = 9 ]; then echo broken >&2; exit 4; fi; echo $((n * 10))"#
+        let d = desk_with_script("shell", script)
+        d.graph.set_word(1, "start", "keep running")
+        d.graph.set_word(1, "count", "triggers")
+        d.graph.set_knob(1, "every", .Some("1"))
+        d.graph.set_knob(1, "trigger", .Some("kick"))
+        let s = Player.new()
+        s.set_cues(cues_of(d.graph))
+        s.cut_to(d.graph.scene)
+        let (steps, _) = prepare(d.graph, kinds)
+        s.adopt(move steps)
+        assert tend_scripts(d.graph, d.allowed, s.scripts()).len() == 1
+        s.ask_next(1)
+        assert after_runs(mut s, 1.0)[2] == 0.0
+        d.act(.AllowScript { node: 1, language: "shell", script: script.clone() })
+        assert tend_scripts(d.graph, d.allowed, s.scripts()).is_empty()
+        s.ask_next(1)
+        let first = after_runs(mut s, 1.0)
+        assert first[0] == 10.0 && first[2] == 1.0 && first[3] == 0.0
+        assert scripts_have_news(d.graph, s.scripts()) && !scripts_have_news(d.graph, s.scripts())
+        let (told, _) = prepare(d.graph, kinds)
+        s.adopt(move told)
+        work_out(mut s, stage.Music { time: 200.0, beat: 400.0, bpm: 120.0 }, 0.016)
+        let words = s.step_of(2) ?? 0
+        assert told_now(s, words) == .Some(1) && s.steps[words].memory.turn.now == 1 && s.steps[words].lines.len() == 2
+        // One kick is one run, however long it lasts, and no frame asks for memory.
+        for _ in 0u64..3 { strict_frame(mut s, stage.Music { time: 201.0, beat: 402.0, bpm: 120.0, kick: 1.0 }) }
+        assert after_runs(mut s, 2.0)[0] == 20.0
+        // In another scene it rests.
+        s.cut_to(77)
+        s.ask_next(1)
+        for _ in 0u64..3 { strict_frame(mut s, stage.Music { time: 300.0, beat: 600.0, bpm: 120.0, kick: 1.0 }) }
+        s.cut_to(d.graph.scene)
+        assert after_runs(mut s, 2.0)[2] == 2.0
+        d.graph.set_knob(1, "x", .Some("9"))
+        let (wrong, _) = prepare(d.graph, kinds)
+        s.adopt(move wrong)
+        s.ask_next(1)
+        let last = after_runs(mut s, 3.0)
+        assert last[0] == 20.0 && last[3] == 1.0 && failed_scripts(s.scripts())[0].message == "broken"
+        Renderer.script_stop()
+    }
+}
+
+test "an agent connects a script to a text without naming the input, and hears that it waits" {
+    let d = desk_with_script("shell", "echo hi")
+    let a = d.consider(Question { ask: .Edit, changes: [Change { action: "add", kind: "text", label: "t" }, Change { action: "connect", from: .Str { value: "1" }, to: .Str { value: "t" } }] }) ?? Answer { ok: false, text: "" }
+    assert a.ok && d.graph.cable_into(4, WORDING) is .Some(_)
+    let long = d.consider(Question { ask: .Edit, changes: [Change { action: "word", node: .Str { value: "1" }, word: "script", text: std.text.join(["x" for _ in 0..LONGEST_SCRIPT], "y") }] }) ?? Answer { ok: true, text: "" }
+    assert !long.ok && d.describe_kinds().contains("Allow and run")
+}
+
+test "the button on the panel allows the script that is above it" {
+    let language = if ON_WINDOWS { "powershell" } else { "shell" }
+    let d = desk_with_script(language, "echo hi")
+    d.select([1])
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    let word = ui.key("root").child("right").child("settings").child("inside").child("word 1 script")
+    let at = scene.rect_of(word.child("script buttons").child("allow")) ?? ui.Rect.zero()
+    // In sight without scrolling, below the whole script.
+    assert at.w > 0.0 && at.y + at.h < 860.0 && scene.rect_of(word.child("whole")) is .Some(whole) && whole.y + whole.h <= at.y
+    scene.input_with(mut d, .Down { x: at.x + 5.0, y: at.y + 5.0 }, draw_desk, on_message)
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    scene.input_with(mut d, .Up { x: at.x + 5.0, y: at.y + 5.0 }, draw_desk, on_message)
+    assert d.allowed == [Allowed { language: language.clone(), script: "echo hi" }] && d.errands.allow && d.errands.run == .Some(1) && why(d).is_empty()
+}

@@ -55,6 +55,7 @@ These make or change numbers between Audio in and a knob.
 | **Curve** | Follows a line you draw. See [Curve](#curve) |
 | **MIDI in** | One control of your MIDI controller, for as many cables as you like |
 | **OSC in** | The same for an OSC message |
+| **Script** | Runs a script that reaches other apps and your system. See [Script](#script) |
 
 ### Variables
 
@@ -92,6 +93,51 @@ Draw a line, and its number follows it. Click to add a point and drag points aro
 **Play** says what moves it along: **Loop** goes on with the beat, **Once** plays when the scene comes and on every trigger, and **By position** follows the **Position** knob. Cable a Counter, a MIDI fader or `build` into that to bend it to your taste.
 
 **Low** and **High** are what the bottom and the top stand for. **Duck** with **Once** and `kick` as the trigger pumps like a sidechain.
+
+### Script
+
+Runs a small script and gives you what it returns: the song that is playing, a sensor, the weather, anything a script can find out. It also works the other way: a kick or a drop can run one that switches your lights.
+
+| Language | Runs on |
+|---|---|
+| **AppleScript**, **JavaScript** | macOS |
+| **PowerShell** | Windows |
+| **Shell** | macOS and Linux |
+
+Type it in line by line, or write it anywhere, copy it and click **Paste**. The last value of the script is its result, in Shell whatever it prints. This one shows the song in Spotify. Connect **Text** to the **Words** of a Text or 3D text to see it:
+
+```applescript
+if application "Spotify" is running then
+    tell application "Spotify" to return name of current track & " by " & artist of current track
+end if
+```
+
+**Allowing it:** a script can do anything you can on your computer, so none runs before you allowed it, also not in a project someone sent you or when an agent wrote it. Livebeat shows you all of it first; **Allow and run** is for exactly that text on this computer, and any change asks again. Only allow what you understand. The ones you allowed are in `scripts.json`, beside the settings; delete that file to be asked about all of them again. When a script controls another app for the first time, macOS asks as well.
+
+**When it runs:** **Count** and **Every** say when, such as every 5 seconds or every 4 beats. With **Triggers** it runs when **Trigger** passes half, as with a kick. It only runs while its scene is on screen, and one that goes by beats or seconds also runs as the scene comes. **Run now** tries it out.
+
+**Start:** **Each time** starts the script from scratch, which takes some hundredths of a second, in PowerShell longer. **Keep running** leaves it open, so it answers a kick at once and remembers its variables. In JavaScript, keep them in `globalThis`.
+
+**Limit** is how many seconds it may take before it is stopped. The visuals never wait for it: until it is done, the node gives what it gave before.
+
+| Output | What it is |
+|---|---|
+| **Text** | What the script returned |
+| **Number** | The same as a number, 1 for true, and 0 if it is none |
+| **Changed** | 1 when the text changes, then fades. Good as the trigger of a Switch |
+| **Runs** | How often it ran |
+| **Failed** | 1 if the last run went wrong. The node says why |
+
+**X** and **Y** are numbers for the script, from a formula or cable. JavaScript, PowerShell and Shell have them as variables; in AppleScript write `on run {x, y}` before the script and `end run` after it.
+
+JavaScript can also call macOS directly, both Objective-C and C. This one returns the app in front:
+
+```javascript
+ObjC.import('AppKit')
+return $.NSWorkspace.sharedWorkspace.frontmostApplication.localizedName
+```
+
+PowerShell reaches all of .NET, and C functions with `Add-Type`.
 
 ## Media
 

@@ -415,7 +415,7 @@ priv fn list_menu(mut v: ui.View<Msg>, on: MenuOn) {
 pub fn label(name: str) -> str {
     if name == FLAT_SPOT { return "Position" }
     if name.starts_with("3d ") { return "3D ${name[3..name.len()]}" }
-    match name { "bpm" => "BPM", "lfo" => "LFO", "midi in" => "MIDI in", "osc in" => "OSC in", "rgb split" => "RGB split", "ascii" => "ASCII", "old tv" => "Old TV", "syphon in" => "$SHARING in", _ => sentence(name.replace("_", " ")) }
+    match name { "bpm" => "BPM", "lfo" => "LFO", "midi in" => "MIDI in", "osc in" => "OSC in", "rgb split" => "RGB split", "ascii" => "ASCII", "old tv" => "Old TV", "syphon in" => "$SHARING in", "applescript" => "AppleScript", "javascript" => "JavaScript", "powershell" => "PowerShell", _ => sentence(name.replace("_", " ")) }
 }
 
 /// `midi 1 cc 74` as people read it.
@@ -890,6 +890,7 @@ priv fn draw_word(d: Desk, n: Node, word: str, title: str, mut v: ui.View<Msg>) 
         if word == CAMERA || word == "source" { return draw_live_choices(d, n, word, mut v) }
         let choices = word_choices(n.kind, word)
         if !choices.is_empty() { return draw_choices(mut v, n.id, word, choices, word_of(n, word)) }
+        if n.kind == SCRIPT { return draw_script(d, n, mut v) }
         if word == "words" {
             if d.graph.cable_into(n.id, WORDING) is .Some(c) {
                 return teller_button(d, c.from, "says them", mut v)

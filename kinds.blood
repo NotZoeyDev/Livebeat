@@ -5,7 +5,7 @@ namespace livebeat
 /// GPU passes over a whole picture.
 @derive(Copy, Eq)
 pub enum Job {
-    AudioIn, Maths, Smooth, Lfo, Envelope, Counter, Random, Sequencer, Curve, Control, NumberVariable, TextVariable, ColourVariable, ImageVariable
+    AudioIn, Maths, Smooth, Lfo, Envelope, Counter, Random, Sequencer, Curve, Control, Script, NumberVariable, TextVariable, ColourVariable, ImageVariable
     Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Sketch, Strings, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Trace, Push, Follow, Flow, Physics, Hero, Repeat, Layers, Switch
     /// From here to Shader a whole picture on the GPU.
     Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Feedback, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Letters, Board, Space, Tunnel, Shader
@@ -98,9 +98,9 @@ pub fn Kind.draws(k: Kind) -> bool { k.numbers.is_empty() && !(k.job is .Output 
 pub fn Kind.wants(k: Kind, input: str) -> Sort { if !k.takes(input) { .Number } else if k.gathers || k.job == .Deform { .Object } else if input == WORDING { .Words } else if input == INK_IN { .Ink } else if input == PICTURE_IN { .Picture } else if input == DEFORM { .Deform } else if input == ANIMATION { .Animation } else if input == TRANSFORM { if k.is_flat() { .Placement } else { .Transform } } else if input == POSITION || input == TARGET { .Position } else if input == FLAT_SPOT { .Spot } else if input == DIMENSIONS { .Dimensions } else if input == STRETCH { .Stretch } else if input == ROTATION { .Rotation } else if k.job is .Solid | .Model | .Letters | .Board && input.starts_with(MATERIAL) { .Material } else { .Drawing } }
 
 /// What an output gives.
-pub fn Kind.gives(k: Kind, output: str) -> Sort { if k.job == .TextVariable && output == TEXT_OUT { .Words } else if k.job == .ColourVariable && output == INK_OUT { .Ink } else if k.job == .ImageVariable && output == PICTURE_OUT { .Picture } else if k.job is .Eye | .Lamp || k.job is .Solid | .Model | .Letters | .Board && output == OBJECT { .Object } else if k.job == .Material { .Material } else if k.job == .Deform { .Deform } else if k.job == .Movement { .Animation } else if k.job == .Placed { .Transform } else if k.job == .Position { .Position } else if k.job == .Stretch { .Stretch } else if k.job == .Rotation { .Rotation } else if k.job == .Placement { .Placement } else if k.job == .Spot { .Spot } else if k.job == .Dimensions { .Dimensions } else if k.draws() { .Drawing } else { .Number } }
+pub fn Kind.gives(k: Kind, output: str) -> Sort { if k.job is .TextVariable | .Script && output == TEXT_OUT { .Words } else if k.job == .ColourVariable && output == INK_OUT { .Ink } else if k.job == .ImageVariable && output == PICTURE_OUT { .Picture } else if k.job is .Eye | .Lamp || k.job is .Solid | .Model | .Letters | .Board && output == OBJECT { .Object } else if k.job == .Material { .Material } else if k.job == .Deform { .Deform } else if k.job == .Movement { .Animation } else if k.job == .Placed { .Transform } else if k.job == .Position { .Position } else if k.job == .Stretch { .Stretch } else if k.job == .Rotation { .Rotation } else if k.job == .Placement { .Placement } else if k.job == .Spot { .Spot } else if k.job == .Dimensions { .Dimensions } else if k.draws() { .Drawing } else { .Number } }
 
-pub fn Kind.output_names(k: Kind) -> Vec<str> { if k.job == .TextVariable { [TEXT_OUT.clone(), "condition"] } else if k.job == .ImageVariable { [PICTURE_OUT.clone(), "condition"] } else if k.job == .ColourVariable { [INK_OUT.clone(), "hue", "vividness", "light", "condition"] } else if k.job == .Eye { [CAMERA_OUT.clone()] } else if k.job == .Lamp { [LIGHT_OUT.clone()] } else if k.job == .Material { [MATERIAL.clone()] } else if k.job == .Deform { [DEFORM.clone()] } else if k.job == .Movement { [ANIMATION.clone()] } else if k.job == .Placed { [TRANSFORM.clone()] } else if k.job == .Position { [POSITION.clone()] } else if k.job == .Stretch { [STRETCH.clone()] } else if k.job == .Rotation { [ROTATION.clone()] } else if k.job == .Placement { [TRANSFORM.clone()] } else if k.job == .Spot { [FLAT_SPOT.clone()] } else if k.job == .Dimensions { [DIMENSIONS.clone()] } else if k.job is .Solid | .Model | .Letters | .Board { [DRAWING.clone(), OBJECT.clone()] } else if k.draws() { [DRAWING.clone()] } else { k.numbers.clone() } }
+pub fn Kind.output_names(k: Kind) -> Vec<str> { if k.job == .Script { let all: Vec<str> = [TEXT_OUT.clone()]; for n in k.numbers { all.push(n.clone()) }; all } else if k.job == .TextVariable { [TEXT_OUT.clone(), "condition"] } else if k.job == .ImageVariable { [PICTURE_OUT.clone(), "condition"] } else if k.job == .ColourVariable { [INK_OUT.clone(), "hue", "vividness", "light", "condition"] } else if k.job == .Eye { [CAMERA_OUT.clone()] } else if k.job == .Lamp { [LIGHT_OUT.clone()] } else if k.job == .Material { [MATERIAL.clone()] } else if k.job == .Deform { [DEFORM.clone()] } else if k.job == .Movement { [ANIMATION.clone()] } else if k.job == .Placed { [TRANSFORM.clone()] } else if k.job == .Position { [POSITION.clone()] } else if k.job == .Stretch { [STRETCH.clone()] } else if k.job == .Rotation { [ROTATION.clone()] } else if k.job == .Placement { [TRANSFORM.clone()] } else if k.job == .Spot { [FLAT_SPOT.clone()] } else if k.job == .Dimensions { [DIMENSIONS.clone()] } else if k.job is .Solid | .Model | .Letters | .Board { [DRAWING.clone(), OBJECT.clone()] } else if k.draws() { [DRAWING.clone()] } else { k.numbers.clone() } }
 
 /// What someone sets first on a 3D thing: where it is, how large, and how it is turned.
 priv const FIRST_KNOBS: [str; 10] = ["x", "y", "z", "size", "width", "height", "depth", "spin", "tumble", "lean"]
@@ -375,6 +375,16 @@ priv fn plain_kinds() -> Vec<Kind> {
         Kind {
             name: "osc in", group: "Numbers", about: "An OSC message, for as many cables as you like", job: .Control, numbers: ["value", "presses"], words: ["address"]
             knobs: [knob("value", "x", 0.0, 1.0, "press Learn, or type its address")]
+        }
+        Kind {
+            name: SCRIPT.clone(), group: "Numbers", about: "Runs a script that can reach other apps and the system, and gives what it returns", job: .Script, numbers: ["number", "changed", "runs", "failed"], words: ["language", "script", "start", "count"]
+            knobs: {
+                let all = counting("5")
+                all.push(anything("x", "x", "a number the script reads as x"))
+                all.push(anything("y", "x", "and one it reads as y"))
+                all.push(knob("limit", "10", 0.1, 120.0, "seconds a run may take before it is stopped"))
+                all
+            }
         }
         Kind {
             name: "spectrum", group: "Sound", about: "Bars of low to high notes", job: .Spectrum, words: ["shape"]
@@ -852,6 +862,9 @@ pub fn starting_words(kind: str, word: str) -> str {
         ("arrange", "place") => "copies"
         ("switch" | "random" | "text", "count") => "beats"
         ("counter", "count") => "kicks"
+        ("script", "language") => LANGUAGES[0].clone()
+        ("script", "start") => STARTS[0].clone()
+        ("script", "count") => "seconds"
         ("lfo", "wave") => "sine"
         ("switch" | "image folder" | "text", "order") => "in order"
         ("image folder", "count") => "beats"
@@ -888,6 +901,8 @@ pub fn starting_words(kind: str, word: str) -> str {
 pub fn word_choices(kind: str, word: str) -> Vec<str> {
     match (kind, word) {
         (_, "count") => [COUNTS[i].clone() for i in 0..COUNTS.len]
+        ("script", "language") => [LANGUAGES[i].clone() for i in 0..LANGUAGES.len]
+        ("script", "start") => [STARTS[i].clone() for i in 0..STARTS.len]
         ("lfo", "wave") => [WAVES[i].clone() for i in 0..WAVES.len]
         (_, "order") => ["in order", "shuffled"]
         ("drawn line", "line") => [LINES[i].clone() for i in 0..LINES.len]

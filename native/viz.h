@@ -163,6 +163,29 @@ uint64_t viz_osc_start(uint32_t port);
 // address's length, 0 when there is none.
 uint64_t viz_osc_take(uint8_t *out, size_t cap, float *value, size_t value_cap);
 
+// --- Scripts: scripts.c, the same on every system ---
+// The place of the script of node `owner`, made if there is none yet. UINT64_MAX when there are too many.
+uint64_t viz_script_place(uint64_t owner);
+// Window thread: what it runs from now on, in a language by its place in LANGUAGES of scripts.blood. The same again changes
+// nothing, another one ends what runs, and an empty one runs nothing. With `stays` its process goes on from run to run.
+// Only call this with what the user allowed.
+uint64_t viz_script_set(uint64_t place, uint32_t language, uint32_t stays, const uint8_t *text, size_t len);
+// Lets go of all whose bit is not set.
+void viz_script_keep(uint64_t places);
+// Ends all of them and waits a moment until they are gone, before the app closes.
+void viz_script_stop(void);
+// Render thread, never waits: runs it with [x, y, the seconds it may take]. While one runs, the last one asked for is next.
+void viz_script_fire(uint64_t place, const float *given, size_t count);
+// Render thread: [the number it gave, how often its text changed, how often it ran, 1 if the last run failed, which script
+// it is or 0 without one, 1 while it runs].
+void viz_script_read(uint64_t place, float *out, size_t count);
+// Window thread: puts its newest text on show, 1 if that is another one. Not more than ten times a second.
+uint64_t viz_script_news(uint64_t place);
+// Which of the two texts on show is the newer.
+uint64_t viz_script_side(uint64_t place);
+// Those two for 0 and 1, the last one it gave for 2, and what the last run failed with for 3. Returns the length.
+uint64_t viz_script_text(uint64_t place, uint32_t which, uint8_t *out, size_t cap);
+
 // Compiles complete Vulkan GLSL for VIZ_SHADER passes, or finds it again. Returns its place,
 // UINT64_MAX on failure. With `on_body` it paints bodies for VIZ_SKIN passes, see surfaces.blood.
 uint64_t viz_shader_load(const uint8_t *glsl, size_t glsl_len, uint32_t on_body);

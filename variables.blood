@@ -390,7 +390,7 @@ priv fn hear_variables(s: Player, scene: u64, mut heard: [f32; 66]) {
 }
 
 /// The text its variable has now, by its place.
-priv fn told_now(s: Player, i: u64) -> Option<u64> { if s.steps[i].told is .Some(j) { .Some(s.steps[j].numbers[s.steps[j].numbers.len() - 1].to_u64()) } else { .None } }
+priv fn told_now(s: Player, i: u64) -> Option<u64> { if s.steps[i].told is .Some(j) && s.steps[j].job == .Script { .Some(s.steps[j].side) } else if s.steps[i].told is .Some(j) { .Some(s.steps[j].numbers[s.steps[j].numbers.len() - 1].to_u64()) } else { .None } }
 
 /// Goes over to another line of a Text or picture of an Image, of `count`, once its variable says so.
 priv fn say_line(mut t: Step, now: u64, count: u64, passed: f32) {

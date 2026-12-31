@@ -166,7 +166,7 @@ pub fn Graph.set_word(mut g: Graph, id: u64, word: str, value: str) {
 /// The formula of a knob: the one set, or the kind's own.
 pub fn formula_of(n: Node, k: KnobKind) -> str { setting_in(n.knobs, k.name) ?? k.start.clone() }
 
-pub fn word_of(n: Node, word: str) -> str { setting_in(n.words, word) ?? starting_words(n.kind, word) }
+pub fn word_of(n: Node, word: str) -> str { setting_in(n.words, word) ?? (if n.kind == SCRIPT && word == "script" { starting_script(word_of(n, "language")) } else { starting_words(n.kind, word) }) }
 
 pub fn Graph.cable_into(g: Graph, to: u64, input: str) -> Option<Cable> {
     for c in g.cables { if c.to == to && c.input == input { return .Some(c.clone()) } }
