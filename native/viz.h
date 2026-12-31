@@ -59,6 +59,7 @@ typedef struct {
 // What the shaders hear: the loudness of rising pitches, then one stretch of the sound itself.
 #define VIZ_BARS 64
 #define VIZ_WAVE 256
+#define VIZ_VOICES 8 // videos whose sound something listens to
 #define VIZ_EARS 5 // what the scene hears, then what comes to nodes through cables of their own
 
 // One GPU pass, the twin of `Pass` in player.blood. `target`, `source` and `second` are slots.
@@ -240,8 +241,21 @@ void viz_song_stop(void);
 void viz_song_set(uint32_t playing, float level, uint32_t repeats);
 void viz_song_seek(float share); // of its length
 // Render thread, after viz_audio_read: writes the same samples once more, without the filters of the scene but through others,
-// as viz_sound_filters takes them. `ear` from 0 to VIZ_EARS - 2 says who listens, as filters remember what came before.
-uint64_t viz_audio_also(uint32_t ear, const float *filters, size_t count, float *out, size_t cap);
+// as viz_sound_filters takes them. `ear` from 0 to VIZ_EARS - 2 says who listens, as filters remember what came before. With
+// a `voice` it writes what that one said last instead.
+uint64_t viz_audio_also(uint32_t ear, uint64_t voice, const float *filters, size_t count, float *out, size_t cap);
+
+// --- The sound of videos: sound.c ---
+// `owner` is the node. Returns a voice, UINT64_MAX when all are in use, and in a preview, which hears nothing.
+uint64_t viz_voice_open(uint64_t owner, const uint8_t *path, size_t len);
+void viz_voice_keep(uint64_t voices); // closes everything whose voice's bit is not set
+// Window's thread, all the time: has this voice be what Livebeat hears, in place of an input or a file. Stop those before.
+// UINT64_MAX is none, to be called before another one starts.
+void viz_voice_main(uint64_t voice);
+// Render thread, once a frame before viz_audio_read: says the next `seconds` of sound, which end at the second `place` of a
+// film `length` seconds long, on a line that runs on through every repeat, as viz_video_want takes it.
+void viz_voice_say(uint64_t voice, double place, double length, float seconds);
+uint64_t viz_voice_broken(uint64_t voice); // whether the file turned out to have no sound that can be read
 // Has a file, or with `passes` what the input brings, play through the output called `name`, or without a name through the one
 // the system uses. To be called all the time, as outputs come and go. Writes why it cannot, and returns the length of that.
 uint64_t viz_speaker_tend(uint32_t passes, const uint8_t *name, size_t name_len, uint8_t *problem, size_t cap);
@@ -413,8 +427,6 @@ enum { CANVAS_WIDTH = 1920, CANVAS_HEIGHT = 1080 };
 #import <Metal/Metal.h>
 NSString *viz_string(const uint8_t *bytes, size_t len);
 id<MTLDevice> viz_device(void);
-// Previews have no Syphon server and wait for pictures instead of skipping them.
-bool viz_is_preview(void);
 // The output itself, nil without one.
 NSString *viz_server_uuid(void);
 // The corners of a body, three to a triangle.
@@ -438,6 +450,8 @@ id<MTLRenderPipelineState> viz_show_pipeline(void);
 id<MTLTexture> viz_media_texture(int index, NSMutableArray *held);
 bool viz_write_picture(id<MTLTexture> bgra, NSString *path, uint32_t width, bool bottom_first);
 #endif
+// Previews share nothing with other apps, hear nothing, and wait for pictures instead of skipping them.
+bool viz_is_preview(void);
 void viz_fail(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 #ifdef __linux__
 // Returns malloc'd SPIR-V, or NULL: of a GLSL fragment shader, or with an `entry` of that part of HLSL. `stage` is 'v',

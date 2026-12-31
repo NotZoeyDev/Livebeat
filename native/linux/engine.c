@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 Gpu gpu = {.queue_lock = PTHREAD_MUTEX_INITIALIZER, .is_preview = true};
+bool viz_is_preview(void) { return gpu.is_preview; }
 
 // --- Errors -------------------------------------------------------------------------------
 

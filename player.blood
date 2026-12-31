@@ -150,6 +150,10 @@ pub struct Step {
     /// Which of those is a sound, and which of the ears hears that: 0 for what the scene hears.
     priv sound_in: u64 = NONE
     priv ear: u64 = 0
+    /// The voice of a Video whose sound goes somewhere, whether something hears that now, and the second its picture is at.
+    pub voice: u64 = NONE
+    priv voiced: bool = false
+    priv place: f64 = 0.0
     /// The words of a Text, which take turns, and their font.
     priv lines: Vec<Line>
     priv face: Typeface
@@ -309,7 +313,13 @@ pub struct Player {
     pub crowded: bool
     /// What [[Listener.sound]] wrote for this frame, and after it the same of every ear.
     pub sound: Vec<f32>
-    priv ears: Vec<Ear>
+    priv ears: Vec<Listener>
+    /// What those hear that an Audio in listens with, and whether that is another song than the scene hears.
+    priv ear_music: [stage.Music; 4]
+    priv ear_full: [bool; 4]
+    priv ear_apart: [bool; 4]
+    /// The Video the scene hears, 0 without one. It stays so in a scene that says nothing about it.
+    priv film: u64
     /// The step whose cable each of them listens to, and what tells that sound from others, 0 for an ear that is free.
     priv ear_steps: [u64; 4]
     priv ear_keys: [u64; 4]
@@ -329,7 +339,7 @@ pub struct Trouble { pub node: u64, pub message: str }
 pub fn Player.new() -> Player {
     Player {
         steps: [], cues: [], scene: 0, left: 0, came: 0.0, fade: 0.0, style: 0, turned: false, turned_at: .None, flying: false, tick: 1, next_fade: 0.0, next_style: 0, asked: .None, since: Since {}, left_since: Since {}, is_new: true, prior: 0, commons: [], shared: [0.0; 32], pads: [], looked: .None, morphs: [], glide_next: 0.0, glide: 0.0, glided: 0.0, inks: Inks {}, inks_goal: Inks {}, movers: [], auto: false, ruled: Since {}, is_ruled: false, moves: 0, cue: .None, cue_drawn: false, rest: 0, rested: 0, trial: TRIAL, arena: Vec.filled(stage.MAX_SHAPES, stage.Shape {}), used: 0
-        passes: Vec.filled(MAX_PASSES, Pass { kind: .Finish }), pass_count: 0, frame: 0, controls: Vec.filled(CONTROLS, 0.0f32), taken: Vec.filled(SLOTS, false), clouds: [false; 8], peek: .None, crowded: false, sound: Vec.filled(SOUND * (1 + EARS), 0.0f32), ears: [Ear.new(48_000.0) for _ in 0..EARS], ear_steps: [0; 4], ear_keys: [0; 4], deaf: false, clock: NOON
+        passes: Vec.filled(MAX_PASSES, Pass { kind: .Finish }), pass_count: 0, frame: 0, controls: Vec.filled(CONTROLS, 0.0f32), taken: Vec.filled(SLOTS, false), clouds: [false; 8], peek: .None, crowded: false, sound: Vec.filled(SOUND * (1 + EARS), 0.0f32), ears: [Listener.new(48_000.0) for _ in 0..EARS], ear_music: [stage.Music {}; 4], ear_full: [false; 4], ear_apart: [false; 4], film: 0, ear_steps: [0; 4], ear_keys: [0; 4], deaf: false, clock: NOON
     }
 }
 
@@ -436,6 +446,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
                 .Receive => Renderer.live_open(0, word_of(n, "source"))
                 _ => NONE
             }
+            if kind.job == .Video && s.slot != NONE && g.cables.any({ c => c.from == id && c.output == SOUND_CABLE }) { s.voice = Renderer.voice_open(id, word_of(n, "file")) }
             let problem = if kind.job == .Shader { load_shader(mut s, word_of(n, "file"), false) } else if kind.job == .Material { let file = word_of(n, "shader"); if file.is_empty() { "" } else { load_shader(mut s, file, true) } } else if s.slot == NONE && !(s.told is .Some(_) && texts.all({ x => x.trim().is_empty() })) { last_native_error() } else { "" }
             if !problem.is_empty() { troubles.push(Trouble { node: id, message: problem }) }
             if kind.job == .Model && s.slot != NONE {
@@ -724,6 +735,7 @@ pub fn Player.adopt(mut s: Player, move steps: Vec<Step>) {
                 if old.numbers.len() == steps[i].numbers.len() { steps[i].numbers = old.numbers.clone() }
                 if old.job == .Echo { steps[i].echoes = old.echoes.copied() }
                 steps[i].film = old.film
+                steps[i].place = old.place
                 steps[i].drawn = old.drawn
                 steps[i].pictures = old.pictures
                 steps[i].cloud = old.cloud
@@ -1062,6 +1074,8 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
     finish(mut s, music.time)
     // After the show, so it only takes the room and the pictures that are left.
     draw_steps(mut s, false, music, seconds)
+    // A Video nobody sees runs on while its sound is heard.
+    for i in 0..s.steps.len() { if s.steps[i].voiced && (!s.steps[i].seen || s.steps[i].skipped) && s.steps[i].slot != NONE { run_film(mut s.steps[i], music, seconds) } }
     if s.cue_drawn && s.cue is .Some(id) {
         let (shapes, brightness) = outgoing(s, id)
         let source = as_picture(mut s, shapes, GATHER)
@@ -1175,7 +1189,14 @@ priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 70
         return
     }
     match job {
-        .AudioIn => { for n in 0..SOUNDS { s.steps[i].numbers[n] = signals[n] } }
+        .AudioIn => {
+            for n in 0..SOUNDS { s.steps[i].numbers[n] = signals[n] }
+            if s.steps[i].ear > 0 {
+                let own = signals_of(s.ear_music[s.steps[i].ear - 1])
+                // The same song has one beat, however little of it is left.
+                for n in 0..SOUNDS { if s.ear_apart[s.steps[i].ear - 1] || !(SIGNALS[n] is "beat" | "bpm" | "time") { s.steps[i].numbers[n] = own[n] } }
+            }
+        }
         .Maths => {
             heard[X] = s.steps[i].values[0]
             heard[Y] = s.steps[i].values[1]
@@ -1618,6 +1639,16 @@ priv fn as_picture(mut s: Player, shapes: Range, gather: u64) -> u32 {
 }
 
 /// Tells a video or folder what to show now, and draws what it has.
+/// Moves a Video on.
+priv fn run_film(mut t: Step, music: stage.Music, seconds: f32) needs { Renderer } {
+    let info = [0.0f32; 4]
+    Renderer.media_info(t.slot, mut info)
+    let k = t.values.view_of()
+    let how = Reeling { timing: t.picks[2], repeat: t.picks[3], speed: k[0], beats: k[1], play: k[7], position: k[8], jump: k[9], start: k[10], end: k[11] }
+    t.film = info[2]
+    t.place = t.memory.reel.run(how, info[2].to_f64(), music.beat, music.bpm, seconds)
+}
+
 priv fn draw_media(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: f32) needs { Renderer } {
     let slot = s.steps[i].slot
     if slot == NONE { return }
@@ -1625,10 +1656,8 @@ priv fn draw_media(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
     Renderer.media_info(slot, mut info)
     let is_live = job is .Camera | .Receive
     if is_live { () } else if job == .Video {
-        let k = s.steps[i].values.view_of()
-        let how = Reeling { timing: s.steps[i].picks[2], repeat: s.steps[i].picks[3], speed: k[0], beats: k[1], play: k[7], position: k[8], jump: k[9], start: k[10], end: k[11] }
-        s.steps[i].film = info[2]
-        Renderer.video_want(slot, s.steps[i].memory.reel.run(how, info[2].to_f64(), music.beat, music.bpm, seconds))
+        run_film(mut s.steps[i], music, seconds)
+        Renderer.video_want(slot, s.steps[i].place)
     } else {
         let count = std.num.max<u64>(info[3].to_u64(), 1)
         let m = s.steps[i].memory.clone()
@@ -1830,6 +1859,14 @@ pub fn Player.step_of(s: Player, id: u64) -> Option<u64> { s.steps.find_index { 
 
 /// A bit for every slot of an image, video or folder in use.
 pub fn Player.files(s: Player) -> u64 { places_of(s.steps, false) }
+/// A bit for every voice of a Video in use, and those that turned out to have no sound.
+pub fn Player.voices(s: Player) -> u64 {
+    let all: u64 = 0
+    for t in s.steps { if t.voice != NONE { all |= 1u64 << t.voice } }
+    all
+}
+pub fn Player.silent(s: Player) -> Vec<u64> needs { Renderer } { [t.id for t in s.steps if t.voice != NONE && Renderer.voice_broken(t.voice) == 1] }
+
 /// A bit for every shader in use.
 pub fn Player.shaders(s: Player) -> u64 { places_of(s.steps, true) }
 

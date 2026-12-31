@@ -249,10 +249,10 @@ priv fn Desk.items_into(d: Desk, node: u64, input: str, place: Option<(f32, f32)
     let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return all }
     // These take over what the node has now.
     let helper: Option<str> = if input == TRANSFORM { .Some(kind.place_node()) } else if input == WORDING { .Some(TEXT_VARIABLE.clone()) } else if input == INK_IN { .Some(COLOUR_VARIABLE.clone()) } else if input == PICTURE_IN { .Some(IMAGE_VARIABLE.clone()) } else if input == SOUND_CABLE { .Some(SOURCE_NODE.clone()) } else if input == MAIN_CAMERA { .Some("3d camera") } else if TRIOS.find_index({ t => t == input }) is .Some(t) { .Some(TRIO_NODES[t].clone()) } else { .None }
-    if input == SOUND_CABLE && draws_sound(kind) {
-        all.push(PopupItem { name: "Filter What It Hears", keys: "", msg: .Some(.FilterSound { node }) })
-        for n in d.graph.nodes { if n.scene == d.graph.nodes[i].scene && n.kind is "audio source" | "audio filter" { all.push(PopupItem { name: "Take ${n.called()}", keys: "", msg: .Some(.Plug { cable: Cable { from: n.id, output: SOUND_CABLE.clone(), to: node, input: input.clone() } }) }) } }
-        return all
+    if input == SOUND_CABLE {
+        if draws_sound(kind) { all.push(PopupItem { name: "Filter What It Hears", keys: "", msg: .Some(.FilterSound { node }) }) }
+        for n in d.graph.nodes { if n.scene == d.graph.nodes[i].scene && n.kind is "audio source" | "audio filter" | "video" && !d.graph.leads(node, n.id) { all.push(PopupItem { name: "Take ${n.called()}", keys: "", msg: .Some(.Plug { cable: Cable { from: n.id, output: SOUND_CABLE.clone(), to: node, input: input.clone() } }) }) } }
+        if draws_sound(kind) { return all }
     }
     if helper is .Some(name) {
         all.push(PopupItem { name: "Add a ${label(name)}", keys: "", msg: .Some(if place is .Some(at) { .GiveAt { node, kind: name.clone(), input: input.clone(), place: at } } else { .GiveHelper { node, kind: name.clone(), input: input.clone() } }) })

@@ -13,6 +13,7 @@
 #include "spout.h"
 
 Win win = {.is_preview = true};
+bool viz_is_preview(void) { return win.is_preview; }
 
 __attribute__((constructor)) static void before_all(void) { InitializeCriticalSectionAndSpinCount(&win.context_lock, 4000); }
 

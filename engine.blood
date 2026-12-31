@@ -78,23 +78,24 @@ pub fn render_loop(e: Engine) needs { Renderer } {
             rate = Renderer.audio_rate()
             listener = Listener.new(rate)
         }
-        let count = Renderer.audio_read(mut samples)
-        listener.hear(samples.view_of()[0..count])
-        // Without input the levels would hang where they were, so an absent device is silence.
-        quiet = if count == 0 { quiet + elapsed } else { 0 }
-        let still = silence[0..if quiet > DEAF_AFTER { (48_000 / fps).to_u64() } else { 0 }]
-        listener.hear(still)
-
-        let music = listener.frame(seconds)
-        let drawn = e.player.with { mut p =>
-            listener.sound(mut p.sound)
+        let (drawn, music) = e.player.with { mut p =>
+            // Which sounds are wanted, then those of videos, which may be what is read next.
             p.tend_ears()
+            p.speak(seconds)
+            let count = Renderer.audio_read(mut samples)
+            listener.hear(samples.view_of()[0..count])
+            // Without input the levels would hang where they were, so an absent device is silence.
+            quiet = if count == 0 { quiet + elapsed } else { 0 }
+            let still = silence[0..if quiet > DEAF_AFTER { (48_000 / fps).to_u64() } else { 0 }]
+            listener.hear(still)
+            let music = listener.frame(seconds)
+            listener.sound(mut p.sound)
             p.listen(mut samples, still, rate, seconds)
             Renderer.local_time(mut p.clock)
             if p.hearing() is .Some(h) { Renderer.song_set(if h.plays { 1 } else { 0 }, h.level * (if p.outlet() is .Some(o) { o.level } else { 1.0 }), if h.repeats { 1 } else { 0 }) }
             let filters = [0.0f32; 96]
             if p.filters(mut filters) is .Some(count) { Renderer.sound_filters(filters[0..count * FILTER_SIZE]) }
-            p.run(music, seconds)
+            (p.run(music, seconds), music)
         }
         e.music.with { mut m => m = music }
         e.locked.store(if listener.is_locked() { 1 } else { 0 }, .Relaxed)
@@ -109,7 +110,7 @@ pub fn render_loop(e: Engine) needs { Renderer } {
 pub fn swap_in(e: Engine, g: Graph, move steps: Vec<Step>, fresh: bool) needs { Renderer } {
     let (cues, commons, movers) = (cues_of(g), commons_of(g), movers_of(g))
     let (pads, morphs, inks) = (pads_of(g), morphs_of(g), g.palette.ready())
-    let (files, shaders, bodies, scripts) = e.player.with { mut p =>
+    let (files, shaders, bodies, scripts, voices) = e.player.with { mut p =>
         p.set_cues(move cues)
         p.set_transition(g.transition)
         p.set_shared(move commons)
@@ -120,10 +121,11 @@ pub fn swap_in(e: Engine, g: Graph, move steps: Vec<Step>, fresh: bool) needs { 
             p.cut_to(g.scene)
         }
         p.adopt(move steps)
-        (p.files(), p.shaders(), p.bodies(), p.scripts())
+        (p.files(), p.shaders(), p.bodies(), p.scripts(), p.voices())
     }
     Renderer.image_keep(files)
     Renderer.media_keep(files)
+    Renderer.voice_keep(voices)
     Renderer.shader_keep(shaders)
     Renderer.model_keep(bodies)
     let places: u64 = 0

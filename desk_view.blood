@@ -454,7 +454,7 @@ priv fn draw_input(d: Desk, mut v: ui.View<Msg>) {
     v.col("input", ui.Box { gap: 6.0 }) { mut v =>
         ui.kit.section_heading(mut v, "title", "Listening to", .Dark)
         drop_down(mut v, "device", d.settings.input, d.inputs, selected, d.inputs_open, .ToggleInputs) { i => .PickInput { input: i } }
-        if d.graph.at(d.tuned.node) is .Some(i) && sound_from(d.graph.nodes[i]) != 0 && d.tuned.trouble.is_empty() { note(mut v, "instead", "${d.graph.scene_name(d.graph.nodes[i].scene)} hears ${heard_name(d.graph.nodes[i])} instead", cyan()) }
+        if d.graph.at(d.tuned.node) is .Some(i) && says_sound(d.graph.nodes[i]) && d.tuned.trouble.is_empty() { note(mut v, "instead", "${d.graph.scene_name(d.graph.nodes[i].scene)} hears ${heard_name(d.graph.nodes[i])} instead", cyan()) }
         if !d.tuned.problem.is_empty() { note(mut v, "problem", sentence(d.tuned.problem), red()) }
     }
 }
@@ -724,9 +724,9 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         if has_sound(n.kind) { draw_hearing(d, n, mut v) }
         if draws_sound(kind) && (kind.job != .Strings || word_of(n, "pluck") == PLUCKS[3]) {
             ui.kit.button(mut v, "filter", "Filter what it hears", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .FilterSound { node: n.id })
-            if d.graph.hears_other(n.id) { note(mut v, "other source", "Only one song plays at a time: it gets the one its scene hears, through the filters on its cable", amber()) }
-            if d.deaf && d.graph.cable_into(n.id, SOUND_CABLE) is .Some(_) { note(mut v, "deaf", "More than $EARS different sounds at once, so some nodes get what the scene hears", amber()) }
+            draw_limits(d, n, mut v)
         }
+        if kind.job == .Video && !d.graph.cables.any({ c => c.from == n.id && c.output == SOUND_CABLE }) { ui.kit.button(mut v, "hear", "React to its sound", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .HearVideo { node: n.id }) }
         if kind.job == .Filter {
             if !d.graph.cables.any({ c => c.from == n.id }) { note(mut v, "loose", "Connect it to the Sound of an Audio in, a Spectrum, a Waveform, Strings or a Shader", t.muted) }
             if d.reading.values.len() > 0 && word_of(n, "filter") != FILTER_KINDS[4] { note(mut v, "hertz", "Cuts at ${fixed(cutoff_of(d.reading.values[0]).to_f64(), 0)} Hz", cyan()) }
@@ -736,7 +736,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         if kind.job == .Speaker {
             if d.graph.cable_into(n.id, SOUND_CABLE) is .None { note(mut v, "loose", "Connect the Sound of an Audio source to it", t.muted) }
             else if n.scene == d.live && d.tuned.outlet != 0 && d.tuned.outlet != n.id && !d.skipped.contains(n.id) { note(mut v, "other", "Another Audio output plays in this scene", amber()) }
-            else if !d.tuned.plays() { note(mut v, "howl", "With a microphone use headphones, or it hears itself and howls", t.muted) }
+            else if !d.tuned.plays() && !d.tuned.film { note(mut v, "howl", "With a microphone use headphones, or it hears itself and howls", t.muted) }
         }
         if !kind.placed_knobs().is_empty() {
             if d.graph.cable_into(n.id, TRANSFORM) is .Some(_) { back_row(mut v, "placed", if kind.is_flat() { "Its transform places it" } else { "Its 3D transform places it" }, n.id, TRANSFORM) }
@@ -763,17 +763,27 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
     }
 }
 
+/// Why a node may get another sound than its cable says.
+priv fn draw_limits(d: Desk, n: Node, mut v: ui.View<Msg>) {
+    if d.graph.hears_other(n.id) { note(mut v, "other source", "Only one song plays at a time: it gets the one its scene hears, through the filters on its cable", amber()) }
+    if d.deaf && d.graph.cable_into(n.id, SOUND_CABLE) is .Some(_) { note(mut v, "deaf", "More than $EARS different sounds at once, so some nodes get what the scene hears", amber()) }
+}
+
 /// Who says what an Audio in hears, and the ways to have it elsewhere.
 priv fn draw_hearing(d: Desk, n: Node, mut v: ui.View<Msg>) {
     if n.kind == AUDIO_IN { ui.kit.button(mut v, "filter", "Filter what it hears", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .FilterSound { node: n.id }) }
     if n.kind == AUDIO_IN && !d.graph.nodes.any({ o => o.kind == SPEAKER_NODE && o.scene == n.scene }) { ui.kit.button(mut v, "speak", "Play it through an output", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PlaySound { node: n.id }) }
+    if n.kind == AUDIO_IN {
+        draw_limits(d, n, mut v)
+        if d.graph.ear_of(n.scene) is .Some(ear) && ear != n.id && d.graph.at(ear) is .Some(e) { note(mut v, "by name", "Its numbers go through its cables. Names typed in formulas, such as kick, are those of ${if d.graph.nodes[e].name.trim().is_empty() { "the first Audio in" } else { d.graph.nodes[e].called() }}", ui.Theme.dark().muted) }
+    }
     let teller = if n.kind == AUDIO_IN { d.graph.teller_of(n.id) } else { n.id }
     if teller != n.id { return if d.graph.can_merge_sound(teller) && d.graph.cable_into(n.id, SOUND_CABLE) is .Some(c) && c.from == teller { back_row(mut v, "source", "Its audio source says what it hears", n.id, SOUND_CABLE) } else { teller_button(d, teller, "says what it hears", mut v) } }
     if n.kind == AUDIO_IN && d.graph.cable_into(n.id, SOUND_CABLE) is .None { helper_button(mut v, "own", "Give the sound its own node", n.id, SOURCE_NODE, SOUND_CABLE) }
     if sound_from(n) == 0 { return }
     let used = n.kind == AUDIO_IN || d.graph.cables.any({ c => c.from == n.id })
     if !used { note(mut v, "loose", "Connect it to the Sound of an Audio in", ui.Theme.dark().muted) }
-    else if n.scene == d.live && d.tuned.node != n.id { note(mut v, "other", "Another Audio in says what this scene hears", amber()) }
+    else if n.scene == d.live && d.tuned.node != n.id { note(mut v, "other", "Another one says what this scene hears", amber()) }
     else if !d.graph.all_hear(n.id) { ui.kit.button(mut v, "all", "Hear it in every scene", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .HearEverywhere { node: n.id }) }
 }
 

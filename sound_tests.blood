@@ -329,6 +329,9 @@ priv fn lead(mut g: Graph, kinds: [Kind], from: u64, to: u64) {
     assert ok is .Ok(_)
 }
 
+/// The numbers a node gives.
+priv fn heard_numbers(s: Player, id: u64) -> Vec<f32> { s.steps[s.step_of(id) ?? 0].numbers.clone() }
+
 /// Which ear the node hears with.
 priv fn ear_of(s: Player, id: u64) -> u64 { if s.step_of(id) is .Some(i) { s.steps[i].ear } else { 99 } }
 
@@ -443,4 +446,129 @@ test "one click filters what a Waveform hears and leaves the Audio in alone" {
     assert bare.graph.teller_of(bare.graph.nodes[0].id) != bare.graph.nodes[0].id
     let into = bare.popup_items(.Dot { node: bare.graph.nodes[0].id, input: SOUND_CABLE }, 1480.0, 860.0)
     assert into.len() > 0
+}
+
+test "every Audio in has the numbers of its own cable, on the beat of the one song, and names are those of the first" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let g = Graph {}
+        let (source, low, first, second, third) = (g.add(SOURCE_NODE, 0.0, 0.0), g.add(FILTER_NODE, 0.0, 0.0), g.add(AUDIO_IN, 0.0, 0.0), g.add(AUDIO_IN, 0.0, 0.0), g.add(AUDIO_IN, 0.0, 0.0))
+        let (by_cable, by_name) = (g.add("maths", 0.0, 0.0), g.add("maths", 0.0, 0.0))
+        lead(mut g, kinds, source, first)
+        lead(mut g, kinds, source, low)
+        lead(mut g, kinds, low, second)
+        g.connect(kinds, Cable { from: second, output: "lows", to: by_cable, input: "x" })?
+        g.set_word(by_cable, "formula", "x")
+        g.set_word(by_name, "formula", "lows")
+        assert g.ear_of(g.scene) == .Some(first)
+        let s = ready(g)
+        s.tend_ears()
+        // The third has no cable and goes by the source of the scene, like the first.
+        let e = ear_of(s, second)
+        assert ear_of(s, first) == 0 && ear_of(s, third) == 0 && e > 0 && s.ear_full[e - 1] && !s.ear_apart[e - 1]
+        s.ear_music[e - 1] = stage.Music { lows: 0.75, kick: 1.0, beat: 99.0, bpm: 60.0 }
+        work_out(mut s, stage.Music { time: 2.0, beat: 4.0, bpm: 120.0, lows: 0.25 }, 0.0166)
+        let (a, b) = (heard_numbers(s, first), heard_numbers(s, second))
+        assert a[1] == 0.25 && b[1] == 0.75 && b[4] == 1.0 && a[4] == 0.0
+        assert b[11] == a[11] && b[12] == 120.0 && b[13] == 2.0
+        assert heard_numbers(s, by_cable)[0] == 0.75 && heard_numbers(s, by_name)[0] == 0.25
+        // Another song has a beat of its own.
+        s.ear_apart[e - 1] = true
+        work_out(mut s, stage.Music { time: 2.0, beat: 4.0, bpm: 120.0, lows: 0.25 }, 0.0166)
+        assert heard_numbers(s, second)[11] == 99.0 && heard_numbers(s, second)[12] == 60.0
+    }
+}
+
+test "an ear with an Audio in works out hits, and one that is only drawn does not" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let g = Graph {}
+        let (source, first, a, b, wave, other) = (g.add(SOURCE_NODE, 0.0, 0.0), g.add(AUDIO_IN, 0.0, 0.0), g.add(FILTER_NODE, 0.0, 0.0), g.add(FILTER_NODE, 0.0, 0.0), g.add("waveform", 0.0, 0.0), g.add("spectrum", 0.0, 0.0))
+        let second = g.add(AUDIO_IN, 0.0, 0.0)
+        for (from, to) in [(source, first), (source, a), (source, b), (a, wave), (a, second), (b, other)] { lead(mut g, kinds, from, to) }
+        let s = ready(g)
+        s.tend_ears()
+        let (both, drawn) = (ear_of(s, wave), ear_of(s, other))
+        assert both == ear_of(s, second) && s.ear_full[both - 1] && !s.ear_full[drawn - 1]
+        s.steps[s.step_of(second) ?? 0].scene = 99
+        s.tend_ears()
+        assert ear_of(s, wave) == both && !s.ear_full[both - 1]
+    }
+}
+
+test "a Video gives its sound: to an ear beside the song, or to the whole scene, and it stays that way in a scene that says nothing" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let g = Graph {}
+        let (source, first, film, second, wave) = (g.add(SOURCE_NODE, 0.0, 0.0), g.add(AUDIO_IN, 0.0, 0.0), g.add(VIDEO, 0.0, 0.0), g.add(AUDIO_IN, 0.0, 0.0), g.add("waveform", 0.0, 0.0))
+        g.set_word(source, "from", "file")
+        lead(mut g, kinds, source, first)
+        lead(mut g, kinds, film, second)
+        lead(mut g, kinds, film, wave)
+        assert g.teller_of(second) == film && !g.hears_other(second) && !g.can_merge_sound(film) && g.sound_of(g.scene) == .Some(source)
+        let (steps, _) = prepare(g, kinds)
+        let s = Player.new()
+        s.adopt(move steps)
+        s.cut_to(g.scene)
+        s.tend_ears()
+        let e = ear_of(s, second)
+        assert e > 0 && ear_of(s, wave) == e && ear_of(s, first) == 0 && s.ear_apart[e - 1] && s.film == 0 && s.steps[s.step_of(film) ?? 0].voiced
+        assert s.hearing() is .Some(h) && h.node == source
+        // Without the song the scene goes by the film, and the one that draws it needs no ear.
+        g.remove(first)
+        let quiet = g.add_scene("Nothing to hear")
+        let (again, _) = prepare(g, kinds)
+        let t = Player.new()
+        t.adopt(move again)
+        t.cut_to(g.nodes[0].scene)
+        t.tend_ears()
+        assert t.hearing() is .Some(own) && own.node == film && own.plays && t.film == film && ear_of(t, wave) == 0 && g.sound_of(g.nodes[0].scene) == .Some(film)
+        t.cut_to(quiet)
+        t.tend_ears()
+        assert t.hearing() is .None && t.film == film && t.steps[t.step_of(film) ?? 0].voiced
+        // What the scene hears cannot be copied from a film, nor onto one.
+        let like = g.clone()
+        like.hear_like(g.nodes[0].scene, source)
+        assert word_of(like.nodes[like.at(film) ?? 0], "from") == word_of(g.nodes[g.at(film) ?? 0], "from")
+    }
+}
+
+test "one click has an Audio in react to a video, and the panels and menus go along" {
+    let d = desk_with([AUDIO_IN.clone(), VIDEO, "waveform", "output"])
+    let (ear, film, wave) = (d.graph.nodes[0].id, d.graph.nodes[1].id, d.graph.nodes[2].id)
+    d.act(.HearVideo { node: film })
+    let own = d.only() ?? 0
+    assert own != ear && d.graph.teller_of(own) == film && kind_named(d.kinds, VIDEO) is .Some(k) && k.output_names() == [DRAWING.clone(), SOUND_CABLE.clone()] && k.gives(DRAWING) == .Drawing
+    // The music goes on as before, whichever comes first. Only alone the film leads.
+    assert d.graph.ear_of(d.graph.scene) == .Some(ear)
+    let turned = d.graph.clone()
+    turned.nodes.reverse()
+    assert turned.ear_of(d.graph.scene) == .Some(ear)
+    provide { std.sys.MemFs, Renderer } {
+        for g in [d.graph.clone(), turned.clone()] {
+            let s = Player.new()
+            let (steps, _) = prepare(g, d.kinds)
+            s.adopt(move steps)
+            s.cut_to(d.graph.scene)
+            assert s.hearing() is .Some(h) && h.node == ear
+        }
+    }
+    turned.remove(ear)
+    assert turned.ear_of(d.graph.scene) == .Some(own)
+    assert d.popup_items(.Dot { node: wave, input: SOUND_CABLE }, 1480.0, 860.0).any({ p => p.name == "Take Video" }) && d.popup_items(.Dot { node: ear, input: SOUND_CABLE }, 1480.0, 860.0).any({ p => p.name == "Take Video" })
+    assert d.graph.fits_after(d.kinds, film, SOUND_CABLE).contains(AUDIO_IN) && !d.graph.fits_after(d.kinds, film, DRAWING).contains(AUDIO_IN)
+    d.silent = [film]
+    assert !d.trouble_with(film).is_empty()
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    d.deaf = true
+    for id in [ear, film, own, wave] {
+        d.selected = [id]
+        d.reading = Reading { values: Vec.filled(20, 0.33f32) }
+        scene.invalidate()
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+        for f in findings { provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln("$id: ${f.detail}") } }
+        assert findings.is_empty()
+    }
 }

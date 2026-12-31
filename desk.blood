@@ -177,6 +177,8 @@ pub enum Msg {
     FilterSound { node: u64 }
     /// Has what an Audio in hears play through an output.
     PlaySound { node: u64 }
+    /// Gives the sound of a Video an Audio in of its own.
+    HearVideo { node: u64 }
     /// Has every scene hear what an Audio in or Audio source says.
     HearEverywhere { node: u64 }
     /// The pointer is over a number that can be dragged; takes hold of it, drags it, and lets go. One that did not move
@@ -478,6 +480,8 @@ pub struct Desk {
     pub crowded: bool = false
     /// Whether more different sounds go to nodes than fit.
     pub deaf: bool = false
+    /// Videos whose sound goes somewhere, but that turned out to have none.
+    pub silent: Vec<u64> = []
     pub learning: Option<Learner> = .None
     /// Which of [[PANELS]] shows while no node is selected.
     pub panel: u64 = 0
@@ -566,6 +570,7 @@ pub fn Desk.trouble_with(d: Desk, id: u64) -> str {
     for t in d.live_troubles { if t.node == id { return t.message.clone() } }
     for t in d.script_troubles { if t.node == id { return t.message.clone() } }
     for t in d.script_failures { if t.node == id { return t.message.clone() } }
+    if d.silent.contains(id) { return "this video has no sound, or none that can be read" }
     if d.tuned.outlet == id { return d.tuned.mute.clone() }
     if d.tuned.node == id { return d.tuned.trouble.clone() }
     ""
@@ -797,7 +802,7 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
     let hearing = e.player.with { mut p => p.hearing() }
     let outlet = e.player.with { mut p => p.outlet() }
     d.tuned.follow(d.graph, hearing, outlet, d.settings.input)
-    if d.tuned.node == wanted { d.reading.second = d.tuned.second; d.reading.length = d.tuned.length }
+    if d.tuned.node == wanted && !d.tuned.film { d.reading.second = d.tuned.second; d.reading.length = d.tuned.length }
     let scripts = e.player.with { mut p => p.scripts() }
     if scripts_have_news(d.graph, scripts) { d.errands.prepare = true }
     if d.selected_node() is .Some(i) && d.graph.nodes[i].kind == SCRIPT { for (id, place) in scripts { if id == wanted { d.reading.said = script_text(place, TEXT_NOW) } } }
@@ -843,6 +848,7 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer } {
         if d.selected_node() is .Some(i) && d.graph.nodes[i].kind == CAMERA { d.cameras = live_names(true) }
         let inputs = e.player.with { mut p => p.live_inputs() }
         d.live_troubles = tend_live(inputs)
+        d.silent = e.player.with { mut p => p.silent() }
         d.script_failures = failed_scripts(scripts)
     }
 }
@@ -1453,6 +1459,18 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.graph.connect(d.kinds, Cable { from, output: SOUND_CABLE.clone(), to: id, input: SOUND_CABLE.clone() }) catch { GraphError { .. } => () }
             d.draft = .None
             d.errands.rescan = true
+            d.select([id])
+            d.changed("")
+        }
+        .HearVideo { node } => {
+            let (.Some(i), .Some(new)) = (d.graph.at(node), kind_named(d.kinds, AUDIO_IN)) else { return }
+            let (x, y) = d.graph.room_beside(d.kinds, d.graph.nodes[i], new)
+            let id = d.graph.add(AUDIO_IN, x, y)
+            let last = d.graph.nodes.len() - 1
+            d.graph.nodes[last].scene = d.graph.nodes[i].scene
+            d.graph.nodes[last].group = d.graph.nodes[i].group
+            d.graph.connect(d.kinds, Cable { from: node, output: SOUND_CABLE.clone(), to: id, input: SOUND_CABLE.clone() }) catch { GraphError { .. } => () }
+            d.draft = .None
             d.select([id])
             d.changed("")
         }

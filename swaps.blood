@@ -280,7 +280,7 @@ priv fn Graph.way_on(g: Graph, kinds: [Kind], node: u64, output: str, new: Kind)
     let .Some(i) = g.at(node) else { return .None }
     let .Some(giver) = kind_named(kinds, g.nodes[i].kind) else { return .None }
     let sort = giver.gives(output)
-    if new.job == .AudioIn { return .None }
+    if new.job == .AudioIn && sort != .Sound { return .None }
     if new.job == .Output && g.nodes.any({ n => n.kind == "output" && n.scene == g.nodes[i].scene }) { return .None }
     if giver.job == .Eye { return if new.job == .Space { .Some(MAIN_CAMERA.clone()) } else { .None } }
     if sort == .Object && new.gathers { return .Some("1") }

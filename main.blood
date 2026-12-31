@@ -155,7 +155,7 @@ priv fn run(c: Cli)
     if !tuned.problem.is_empty() { fail NativeError { message: tuned.problem.clone() } }
     check_native(Host.midi_start())?
     check_native(Host.osc_start(settings.osc_port))?
-    std.sys.Stdio.eprintln("${c.glsl ?? graph_file} on $SHARING as \"$name\", ${width_of(settings.height)}x${settings.height} at ${settings.fps} fps, listening to ${if tuned.plays() && graph.at(tuned.node) is .Some(i) { heard_name(graph.nodes[i]) } else { settings.input }}. Ctrl-C stops.")
+    std.sys.Stdio.eprintln("${c.glsl ?? graph_file} on $SHARING as \"$name\", ${width_of(settings.height)}x${settings.height} at ${settings.fps} fps, listening to ${if (tuned.plays() || tuned.film) && graph.at(tuned.node) is .Some(i) { heard_name(graph.nodes[i]) } else { settings.input }}. Ctrl-C stops.")
     let limit_ns: Option<u64> = match c.seconds { .Some(s) => .Some(s * 1_000_000_000), .None => .None }
     scope {
         let renderer = fork { render_loop(e) }

@@ -52,9 +52,18 @@ An Audio in can hear something else than what is picked under **Listening to**. 
 
 With a file you can pause it, go to any place in it and start over. **Repeat** plays it over and over or once. **Level** is how loud you hear it; the visuals see all of it, also at 0. **Play** can be a formula, and stands still under half.
 
-What is heard belongs to the scene on screen. **Hear it in every scene** gives all scenes the same song, which then goes on through every change of scene. It starts from the beginning when a scene brings it back after another sound. New scenes hear what the one before does, and a scene without an Audio in goes on with what plays already. With several in a scene, the first one that picks something counts.
+What is heard belongs to the scene on screen. **Hear it in every scene** gives all scenes the same song, which then goes on through every change of scene. It starts from the beginning when a scene brings it back after another sound. New scenes hear what the one before does, and a scene without an Audio in goes on with what plays already. With several in a scene, the first one that picks something says what plays. See [Several at once](#several-at-once) for the others.
 
 **Give the sound its own node** moves these settings into an **Audio source**, connected to the **Sound** of the Audio in. **Merge it back** undoes that.
+
+### Several at once
+
+A scene can have more than one Audio in, each with its own cable into **Sound** and its own numbers. Put a low pass before one and a high pass before another, and `lows` and `kick` of the first and `highs` of the second each go by what is left there.
+
+- **Names in formulas**, such as `kick`, and nodes that count beats go by the first Audio in. The numbers of the others come through their cables.
+- The beat and tempo of the same song are the same on all of them, however much a filter takes out.
+- Up to 4 different sounds can be heard at once besides that of the first. That counts these and [nodes with their own sound](#for-one-node-only) together.
+- Only one Audio source is heard at a time. A [video](#the-sound-of-a-video) can be heard beside it.
 
 ### Filtering the sound
 
@@ -72,15 +81,15 @@ Click **Filter what it hears** on an Audio in to put an **Audio filter** between
 
 **Changes** says for whom it is. With **Visuals only** you hear the music as it is. With **Speakers too** a [file](#playing-a-song) also sounds like that, for a sweep before a drop. Once there is an [Audio output](#playing-it-on), the cables say this instead.
 
-All formulas and nodes of the scene hear what is left. Kicks and the tempo are found by the whole sound, so a filter that takes much away can lose them.
+Everything that goes by this Audio in hears what is left. Kicks and the tempo are found by the whole sound, so a filter that takes much away can lose them.
 
 #### For one node only
 
-**Spectrum**, **Waveform**, **Strings** and **Shader** have a **Sound** of their own. With nothing connected they hear what the scene hears. Click **Filter what it hears** on one of them, or connect an Audio source or Audio filter to its Sound, and only that node hears what is left. So a Waveform can follow the bass while a Spectrum beside it shows the whole song, and the kicks are still found by all of it.
+**Spectrum**, **Waveform**, **Strings** and **Shader** have a **Sound** of their own. With nothing connected they hear what the scene hears. Click **Filter what it hears** on one of them, or connect an Audio source, an Audio filter or a [video](#the-sound-of-a-video) to its Sound, and only that node hears what is left. So a Waveform can follow the bass while a Spectrum beside it shows the whole song, and the kicks are still found by all of it.
 
 - Strings use it with **Pluck** at **By their notes**. A **Trigger** such as `kick` still comes from what the scene hears.
-- Nodes can share a filter. Up to 4 different sounds can be drawn at once besides the one the scene hears.
-- Only one song plays at a time, so this is always the song of the scene, filtered in another way. The node says so when its cable comes from another source.
+- Nodes can share a filter. Up to 4 different sounds can be heard at once besides the one the scene hears.
+- Only one Audio source is heard at a time, so this is always the song of the scene, filtered in another way. The node says so when its cable comes from another source.
 
 ### Playing it on
 
@@ -94,7 +103,7 @@ The cables say who gets what:
 - A filter whose cable leads to the Audio in changes what the visuals react to.
 - One that leads to both does both.
 
-Its sound has to come from the same **Audio source** as that of the Audio in. One Audio output counts for all scenes that have none of their own, so the music never stops with a change of scene. With several in a scene, the first one plays. What comes in from outside takes some hundredths of a second longer to reach your ears.
+Its sound has to come from the same **Audio source** or **Video** as that of the first Audio in. One Audio output counts for all scenes that have none of their own, so the music never stops with a change of scene. With several in a scene, the first one plays. What comes in from outside takes some hundredths of a second longer to reach your ears.
 
 **It says that Livebeat would hear itself:** what plays on that output comes back in through the input, round and round and louder each time, so it stays silent. Pick another output. That is also so when the output is several in one, made in Audio MIDI Setup, and the input is among them. On Windows and Linux, listen to a device of its own rather than to what the PC plays. A microphone near speakers howls too, which Livebeat can only tell for those built into a Mac. Use headphones there.
 
@@ -204,7 +213,7 @@ PowerShell reaches all of .NET, and C functions with `Add-Type`.
 |---|---|
 | **Image** | A picture from a file. See-through PNGs stay see-through |
 | **Image folder** | The pictures of a folder one after another, by beats, seconds or hits |
-| **Video** | A video to play, pause, seek and repeat, without its sound. See [Playing videos](#playing-videos) |
+| **Video** | A video to play, pause, seek and repeat, and its sound for the visuals. See [Playing videos](#playing-videos) |
 | **Camera** | What a camera sees. It stays on as long as the project has this node |
 | **Spout in** (Windows), **Syphon in** (Mac), **PipeWire in** (Linux) | The live picture of another app |
 | **Shader** | A GLSL picture from Shadertoy or GLSL Sandbox, from a file. Lower **Resolution** when it is too heavy |
@@ -225,6 +234,15 @@ Click the node for **Pause** and a bar to drag the video along. All of it can mo
 | **Jump** | Goes to **Position** on a hit. Type `kick` here, and `random(beat)` in Position, for cuts on the kick |
 | **Start**, **End** | The part that plays, from 0 to 1. Good for a short loop out of a long video |
 | **Speed** | Under 0 it plays backwards |
+
+#### The sound of a video
+
+Click **React to its sound** on a Video, or drag from its yellow **Sound** to an Audio in, an Audio filter, a Spectrum, a Waveform, Strings or a Shader. The sound follows the picture: it pauses with it, jumps with it, and gets higher when it plays faster. Backwards it is silent.
+
+- An Audio in with a video gives the numbers of that video. Another Audio in of the scene goes on hearing the music. Without another one, the whole scene goes by the video.
+- You do not hear the video at first. For that, let the whole scene go by it and click **Play it through an output** on the Audio in.
+- A **Camera** has no sound of its own. Pick its microphone as the **Device** of an Audio in. **Syphon**, **Spout** and **PipeWire** pictures come without sound as well.
+- Up to 8 videos can be heard. A video without sound says so.
 
 Most videos are made to run forwards. Backwards, and in many jumps, they show fewer pictures a second. Short videos, or ones saved with every frame as a keyframe, do it best.
 

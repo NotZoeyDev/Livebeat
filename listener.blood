@@ -361,6 +361,10 @@ pub fn Listener.new(sample_rate: f32) -> Listener {
     }
 }
 
+/// Only what it takes to draw the sound: the rest stands still meanwhile.
+@budget(max_heap_allocs: 0)
+pub fn Listener.look(mut l: Listener, samples: [f32], seconds: f32) { l.ear.hear(samples); l.ear.fall(seconds) }
+
 /// Takes new mono samples, in any amount.
 @budget(max_heap_allocs: 0)
 pub fn Listener.hear(mut l: Listener, samples: [f32]) {
