@@ -24,6 +24,7 @@ pub fn Kind.way_in(k: Kind, sort: Sort) -> Option<str> {
         if k.grows { return .Some("1") }
         for name in k.drawings { if k.wants(name) == .Drawing { return .Some(name.clone()) } }
     }
+    if sort == .Sound && k.job == .Filter { return .Some(SOUND_CABLE.clone()) }
     if sort == .Number && !k.numbers.is_empty() && k.name != "midi in" && k.name != OSC_IN { for b in k.knobs { if b.start == "x" { return .Some(b.name.clone()) } } }
     .None
 }
@@ -36,7 +37,7 @@ pub fn Graph.fits_between(g: Graph, kinds: [Kind], cable: Cable) -> Vec<str> {
     let (.Some(a), .Some(b)) = (g.at(cable.from), g.at(cable.to)) else { return [] }
     let .Some(giver) = kind_named(kinds, g.nodes[a].kind) else { return [] }
     let sort = giver.gives(cable.output)
-    if !(sort is .Drawing | .Number) || g.nodes[a].scene != g.nodes[b].scene { return [] }
+    if !(sort is .Drawing | .Number | .Sound) || g.nodes[a].scene != g.nodes[b].scene { return [] }
     [k.name.clone() for k in kinds if !(k.job is .Output | .AudioIn | .Script | .NumberVariable | .TextVariable | .ColourVariable | .ImageVariable) && k.way_in(sort) is .Some(_) && k.output_names().any({ o => k.gives(o) == sort })]
 }
 
@@ -45,6 +46,7 @@ pub fn Graph.good_between(g: Graph, kinds: [Kind], cable: Cable) -> Vec<str> {
     let fitting = g.fits_between(kinds, cable)
     let (.Some(a), .Some(b)) = (g.at(cable.from), g.at(cable.to)) else { return [] }
     let (.Some(giver), .Some(taker)) = (kind_named(kinds, g.nodes[a].kind), kind_named(kinds, g.nodes[b].kind)) else { return [] }
+    if giver.gives(cable.output) == .Sound { return fitting }
     let list = if giver.gives(cable.output) == .Number {
         // A hit is short, so it wants a shape; anything else wants to be calmer.
         if cable.output is "kick" | "snare" | "hat" | "drop" | "presses" { "envelope,smooth,counter,maths,curve" } else { "smooth,maths,envelope,counter,curve" }
@@ -61,7 +63,7 @@ pub fn Graph.good_between(g: Graph, kinds: [Kind], cable: Cable) -> Vec<str> {
 pub fn Graph.stand_ins(g: Graph, kinds: [Kind], id: u64) -> Vec<str> {
     let .Some(i) = g.at(id) else { return [] }
     let .Some(old) = kind_named(kinds, g.nodes[i].kind) else { return [] }
-    if old.job == .Output || old.job == .AudioIn { return [] }
+    if old.job is .Output | .AudioIn | .Source | .Filter { return [] }
     let drawings: u64 = 0
     for c in g.cables { if c.to == id && old.wants(c.input) == .Drawing { drawings += 1 } }
     let used: Vec<Sort> = []

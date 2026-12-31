@@ -24,6 +24,7 @@ Every node except Audio in and Output also has **Skip**, the dot on its header. 
 |---|---|
 | **Audio in** | What Livebeat hears, as numbers to cable to knobs. See the list below |
 | **Audio source** | An input or an audio file for an Audio in to hear. See [Playing a song](#playing-a-song) |
+| **Audio filter** | Takes a part out of the sound before an Audio in hears it. See [Filtering the sound](#filtering-the-sound) |
 | **Spectrum** | Bars from low to high notes, as a line or a ring |
 | **Waveform** | The sound itself as a line, straight or as a ring |
 
@@ -53,6 +54,24 @@ With a file you can pause it, go to any place in it and start over. **Repeat** p
 What is heard belongs to the scene on screen. **Hear it in every scene** gives all scenes the same song, which then goes on through every change of scene. It starts from the beginning when a scene brings it back after another sound. New scenes hear what the one before does, and a scene without an Audio in goes on with what plays already. With several in a scene, the first one that picks something counts.
 
 **Give the sound its own node** moves these settings into an **Audio source**, connected to the **Sound** of the Audio in. **Merge it back** undoes that.
+
+### Filtering the sound
+
+Click **Filter what it hears** on an Audio in to put an **Audio filter** between its sound and it. Up to 8 can stand in a row; drop more of them on the yellow cable.
+
+| Filter | What is left |
+|---|---|
+| **Low pass** | What is below the cutoff, such as the bass |
+| **High pass** | What is above it |
+| **Band pass** | Only what is around it, such as a voice |
+| **Notch** | All but what is around it, such as a hum |
+| **Gain only** | Everything, louder or softer |
+
+**Cutoff** goes from 0 to 1, so a MIDI knob or an LFO fits as it is: 0 is 20 Hz, a third 200 Hz, two thirds 2000 Hz and 1 is 20000 Hz. The node shows the Hz. **Resonance** brings out what is right at the cutoff, and makes a band pass or a notch narrower. **Gain** is in decibels. Livebeat evens out how loud music is, so the visuals mostly see it while it changes; with a formula such as `if(drop > 0.5, 0, -40)` it opens and closes.
+
+**Changes** says for whom it is. With **Visuals only** you hear the music as it is. With **Speakers too** a [file](#playing-a-song) also sounds like that, for a sweep before a drop. What another app plays comes out of that app, so there you never hear the filter.
+
+All formulas and nodes of the scene hear what is left. Kicks and the tempo are found by the whole sound, so a filter that takes much away can lose them.
 
 ## Numbers
 

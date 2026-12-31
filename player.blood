@@ -1065,7 +1065,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
 }
 
 /// Whether a step only shows in the room of a 3D scene.
-priv fn Step.is_apart(t: Step) -> bool { t.job is .AudioIn | .Source | .Eye | .Lamp | .Material | .Deform | .Movement | .Script | .NumberVariable | .TextVariable | .ColourVariable | .ImageVariable || t.job.is_place() || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
+priv fn Step.is_apart(t: Step) -> bool { t.job is .AudioIn | .Source | .Filter | .Eye | .Lamp | .Material | .Deform | .Movement | .Script | .NumberVariable | .TextVariable | .ColourVariable | .ImageVariable || t.job.is_place() || t.job is .Solid | .Model | .Letters | .Board && !t.flat }
 
 /// Draws the steps of the show, or all the others.
 priv fn draw_steps(mut s: Player, live: bool, music: stage.Music, seconds: f32) needs { Renderer } {
@@ -1490,7 +1490,7 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
             if t.told is .None && t.slot != NONE { let shape = picture_shape(t.slot, t.values, t.fit, t.aspect, 0.0); put(mut s, shape) }
         }
         .Video | .Folder | .Camera | .Receive => draw_media(mut s, i, job, music, seconds)
-        .Output | .AudioIn | .Source | .Maths | .Smooth | .Lfo | .Envelope | .Counter | .Random | .Sequencer | .Curve | .Control => ()
+        .Output | .AudioIn | .Source | .Filter | .Maths | .Smooth | .Lfo | .Envelope | .Counter | .Random | .Sequencer | .Curve | .Control => ()
         _ if job.is_effect() => run_effect(mut s, i, job, music, seconds)
         _ => {
             let room = s.arena.len()

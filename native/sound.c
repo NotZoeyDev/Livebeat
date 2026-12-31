@@ -19,6 +19,49 @@
 #include <pthread.h>
 #endif
 
+// --- Filters ------------------------------------------------------------------------------
+
+enum { FILTERS = 8, PASSES = 5 }; // the numbers of one: g and k of a state variable filter, and how much of what
+                                  // goes in, of its band and of its low part comes out
+static const float THROUGH[PASSES] = {0.1f, 1.414f, 1.0f, 0.0f, 0.0f};
+typedef struct { float now[PASSES], band[2], low[2]; bool used; } Filter;
+static Filter for_visuals[FILTERS], for_ears[FILTERS]; // of the render thread, and of the speakers' thread
+static float seen[FILTERS][PASSES];
+static _Atomic float spoken[FILTERS][PASSES];
+static atomic_bool filters_set;
+
+// Every number glides, so neither a knob nor another kind of filter clicks.
+static void filter_run(Filter *f, const float *wanted, float *samples, uint32_t channels, size_t frames) {
+    bool idle = true;
+    for (int i = 2; i < PASSES; i++) idle &= wanted[i] == THROUGH[i] && (!f->used || fabsf(f->now[i] - THROUGH[i]) < 1e-4f);
+    if (idle) {
+        f->used = false;
+        return;
+    }
+    if (!f->used) {
+        *f = (Filter){.used = true};
+        memcpy(f->now, THROUGH, sizeof f->now);
+        f->now[0] = wanted[0], f->now[1] = wanted[1];
+    }
+    for (size_t n = 0; n < frames; n++) {
+        // The cutoff by its share, or a leap from low to high would be over within a few samples.
+        f->now[0] += fminf(fmaxf((wanted[0] - f->now[0]) * (1.0f / 256.0f), f->now[0] * -0.01f), f->now[0] * 0.01f);
+        for (int i = 1; i < PASSES; i++) f->now[i] += (wanted[i] - f->now[i]) * (1.0f / 256.0f);
+        const float g = f->now[0], a = 1.0f / (1.0f + g * (g + f->now[1]));
+        for (uint32_t c = 0; c < channels; c++) {
+            float *s = samples + n * channels + c;
+            const float rest = *s - f->low[c], band = a * f->band[c] + g * a * rest, low = f->low[c] + g * band;
+            f->band[c] = 2.0f * band - f->band[c];
+            f->low[c] = 2.0f * low - f->low[c];
+            *s = f->now[2] * *s + f->now[3] * band + f->now[4] * low;
+        }
+    }
+    for (uint32_t c = 0; c < channels; c++) {
+        if (!(fabsf(f->band[c]) > 1e-15f)) f->band[c] = 0.0f; // numbers this small are slow, and a broken one would stay
+        if (!(fabsf(f->low[c]) > 1e-15f)) f->low[c] = 0.0f;
+    }
+}
+
 // --- What it hears ------------------------------------------------------------------------
 
 enum { RING = 1 << 18 }; // over 5 seconds, twice the most that wireless speakers lag behind
@@ -56,7 +99,28 @@ uint64_t viz_audio_read(float *out, size_t cap) {
     if (count > cap) count = cap;
     for (uint64_t i = 0; i < count; i++) out[i] = ring[(consumed + i) % RING];
     consumed += count;
+    if (atomic_load(&filters_set)) for (int f = 0; f < FILTERS; f++) filter_run(&for_visuals[f], seen[f], out, 1, count);
     return count;
+}
+
+void viz_sound_filters(const float *all, size_t count) {
+    enum { LOW_PASS, HIGH_PASS, BAND_PASS, NOTCH }; // in the order of FILTER_KINDS in sound.blood
+    const float rate = viz_audio_rate();
+    for (size_t f = 0; f < FILTERS; f++) {
+        float to[PASSES];
+        memcpy(to, THROUGH, sizeof to);
+        const float *s = f * 5 + 5 <= count ? all + f * 5 : NULL;
+        if (s) {
+            const float loud = powf(10.0f, s[3] / 20.0f), k = 1.414f * exp2f(-4.5f * s[2]);
+            to[0] = tanf(3.14159265f * fminf(fmaxf(s[1], 10.0f), rate * 0.45f) / rate);
+            to[1] = k;
+            const float mix[][3] = {[LOW_PASS] = {0, 0, 1}, [HIGH_PASS] = {1, -k, -1}, [BAND_PASS] = {0, k, 0}, [NOTCH] = {1, -k, 0}, {1, 0, 0}};
+            for (int i = 0; i < 3; i++) to[2 + i] = mix[(int)s[0]][i] * loud;
+        }
+        memcpy(seen[f], to, sizeof to);
+        for (int i = 0; i < PASSES; i++) atomic_store(&spoken[f][i], s && s[4] > 0.5f ? to[i] : THROUGH[i]);
+    }
+    atomic_store(&filters_set, true);
 }
 
 // --- Playing a file -----------------------------------------------------------------------
@@ -232,6 +296,14 @@ void speaker_fill(float *stereo, uint32_t frames) {
         atomic_store(&t->place, place);
         atomic_store(&t->marks_taken, at);
         atomic_store(&t->taken, taken);
+    }
+    if (atomic_load(&filters_set)) {
+        for (int f = 0; f < FILTERS; f++) {
+            float to[PASSES];
+            for (int i = 0; i < PASSES; i++) to[i] = atomic_load(&spoken[f][i]);
+            filter_run(&for_ears[f], to, stereo, 2, frames);
+        }
+        for (uint32_t i = 0; i < frames * 2; i++) stereo[i] = fminf(fmaxf(stereo[i], -1.0f), 1.0f);
     }
     atomic_fetch_sub(&filling, 1);
 }

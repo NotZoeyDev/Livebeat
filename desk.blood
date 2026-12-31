@@ -173,6 +173,8 @@ pub enum Msg {
     /// Takes one back into a 3D thing, and one into everything it is connected to.
     TakeBack { node: u64, input: str }
     MergeHelper { node: u64 }
+    /// Puts a filter right before an Audio in.
+    FilterSound { node: u64 }
     /// Has every scene hear what an Audio in or Audio source says.
     HearEverywhere { node: u64 }
     /// The pointer is over a number that can be dragged; takes hold of it, drags it, and lets go. One that did not move
@@ -1419,6 +1421,12 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.graph.take_back(d.kinds, node, input)
             d.draft = .None
             d.changed("")
+        }
+        .FilterSound { node } => {
+            // Its settings go into a node, so the canvas shows the way the sound takes.
+            if d.graph.cable_into(node, SOUND_CABLE) is .None { let _ = d.graph.hand_over(d.kinds, node, SOURCE_NODE, SOUND_CABLE) }
+            let .Some(cable) = d.graph.cable_into(node, SOUND_CABLE) else { return }
+            if d.inject(cable, FILTER_NODE) is .Some(id) { d.draft = .None; d.select([id]); d.changed("") }
         }
         .HearEverywhere { node } => {
             for s in [s.id for s in d.graph.scenes] { d.graph.hear_like(s, node) }

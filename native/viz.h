@@ -236,6 +236,9 @@ void viz_song_stop(void);
 // Any thread, as often as it likes: whether it plays, how loud from 0 to 1, and whether it starts over at its end.
 void viz_song_set(uint32_t playing, float level, uint32_t repeats);
 void viz_song_seek(float share); // of its length
+// Render thread, every frame: at most 8 filters for what is heard, 5 numbers each: which one by its place in FILTER_KINDS of
+// sound.blood, its cutoff in Hz, its resonance from 0 to 1, its gain in dB, and 1 if a file sounds like that as well.
+void viz_sound_filters(const float *all, size_t count);
 // Writes [the second it is at, how many it has or 0 until that is known] and what is wrong, whose length it returns. Has to
 // be called now and then: the speakers are opened here, once the file says how fast they have to run.
 uint64_t viz_song_about(float *out, size_t count, uint8_t *problem, size_t cap);

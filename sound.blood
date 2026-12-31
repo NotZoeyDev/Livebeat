@@ -4,7 +4,8 @@
 namespace livebeat
 
 pub const SOURCE_NODE: str = "audio source"
-/// What goes from an Audio source into an Audio in.
+pub const FILTER_NODE: str = "audio filter"
+/// What goes from an Audio source into an Audio in, through as many filters as there are.
 pub const SOUND_CABLE: str = "sound"
 /// Where the sound comes from, and what happens at the end of a file.
 pub const SOUNDS_FROM: [str; 3] = ["app input", "device", "file"]
@@ -14,6 +15,22 @@ pub const ROUNDS: [str; 2] = ["loop", "once"]
 /// What an Audio in and an Audio source both have, in this order.
 pub const SOUND_WORDS: [str; 4] = ["from", "device", "file", "repeat"]
 pub const SOUND_KNOBS: [str; 2] = ["play", "level"]
+
+/// In the order `viz_sound_filters` numbers them, and whether a filter is for the ears too.
+pub const FILTER_KINDS: [str; 5] = ["low pass", "high pass", "band pass", "notch", "gain only"]
+pub const FILTER_CHANGES: [str; 2] = ["visuals only", "speakers too"]
+pub const MOST_FILTERS: u64 = 8
+
+priv fn filter_knobs() -> Vec<KnobKind> {
+    [
+        knob("cutoff", "0.33", 0.0, 1.0, "where it cuts: 0 is 20 Hz, a third 200 Hz, two thirds 2000 Hz and 1 is 20000 Hz")
+        knob("resonance", "0", 0.0, 1.0, "how much it brings out what is right at the cutoff; narrower for a band pass and a notch")
+        knob("gain", "0", -40.0, 24.0, "louder or softer, in decibels. Visuals even out how loud music is, so they mostly see it change")
+    ]
+}
+
+/// The cutoff in Hz, which goes up by as many octaves everywhere on the knob.
+pub fn cutoff_of(share: f32) -> f32 { 20.0 * std.f32.pow(1000.0, share) }
 
 priv fn sound_knobs() -> Vec<KnobKind> { [knob("play", "1", 0.0, 1.0, "over half plays the file, under it stands still"), knob("level", "1", 0.0, 1.0, "how loud you hear the file; the visuals see all of it anyway")] }
 priv fn sound_words() -> Vec<str> { [SOUND_WORDS[i].clone() for i in 0..SOUND_WORDS.len] }
@@ -26,17 +43,32 @@ pub fn sound_from(n: Node) -> u64 { let from = word_of(n, "from"); SOUNDS_FROM.f
 /// Whether a setting or knob of such a node says nothing as it is set now: one that is for files while it hears a device.
 pub fn Graph.is_mute(g: Graph, n: Node, name: str) -> bool {
     if !has_sound(n.kind) { return false }
-    if n.kind == AUDIO_IN && g.cable_into(n.id, SOUND_CABLE) is .Some(_) { return name != SKIP }
+    if n.kind == AUDIO_IN && g.teller_of(n.id) != n.id { return name != SKIP }
     let from = sound_from(n)
     name == "device" && from != FROM_DEVICE || (name == "file" || name == "repeat" || SOUND_KNOBS.any({ k => k == name })) && from != FROM_FILE
 }
+
+/// The Audio source behind an Audio in and its filters, or the Audio in itself when there is none.
+pub fn Graph.teller_of(g: Graph, ear: u64) -> u64 {
+    let at = ear
+    // Cables never go in circles, but a file can be written by hand.
+    for _ in 0..g.nodes.len() {
+        let .Some(c) = g.cable_into(at, SOUND_CABLE) else { return ear }
+        if g.at(c.from) is .Some(i) && g.nodes[i].kind == SOURCE_NODE { return c.from }
+        at = c.from
+    }
+    ear
+}
+
+/// Whether an Audio source goes right into an Audio in, which could then take its place.
+pub fn Graph.can_merge_sound(g: Graph, id: u64) -> bool { g.cables.any { c => c.from == id && c.input == SOUND_CABLE && g.at(c.to) is .Some(i) && g.nodes[i].kind == AUDIO_IN } }
 
 /// The node that says what a scene hears: the source of its first Audio in that picks something, or that itself.
 pub fn Graph.sound_of(g: Graph, scene: u64) -> Option<u64> {
     let first: Option<u64> = .None
     for n in g.nodes {
         if n.scene != scene || n.kind != AUDIO_IN { continue }
-        let teller = if g.cable_into(n.id, SOUND_CABLE) is .Some(c) { c.from } else { n.id }
+        let teller = g.teller_of(n.id)
         if first is .None { first = .Some(teller) }
         if g.at(teller) is .Some(i) && sound_from(g.nodes[i]) != 0 { return .Some(teller) }
     }
@@ -72,7 +104,7 @@ pub fn heard_name(n: Node) -> str {
 
 /// What the scene on screen hears: the node that says it, whether its file plays, how loud, and over and over or once.
 @derive(Copy, Show, Eq)
-pub struct Hearing { pub node: u64, pub plays: bool, pub level: f32, pub repeats: bool }
+pub struct Hearing { pub node: u64, priv ear: u64 = 0, pub plays: bool, pub level: f32, pub repeats: bool }
 
 /// None in a scene without an Audio in, which goes on with what is heard already.
 @budget(max_heap_allocs: 0)
@@ -80,13 +112,39 @@ pub fn Player.hearing(s: Player) -> Option<Hearing> {
     let found: Option<Hearing> = .None
     for i in 0..s.steps.len() {
         if s.steps[i].job != .AudioIn || s.steps[i].scene != s.scene { continue }
-        let j = if s.steps[i].drawings.len() > 0 && s.steps[i].drawings[0] is .Some(from) && !s.steps[from].skipped { from } else { i }
+        let j = i
+        let next = s.sound_into(i)
+        while next is .Some(k) {
+            if s.steps[k].job == .Source && !s.steps[k].skipped { j = k }
+            next = s.sound_into(k)
+        }
         let from = s.steps[j].picks[0]
         if found is .Some(_) && from == 0 { continue }
-        found = .Some(Hearing { node: s.steps[j].id, plays: s.steps[j].values[0] > 0.5, level: s.steps[j].values[1], repeats: s.steps[j].picks[3] == 0 })
+        found = .Some(Hearing { ear: i, node: s.steps[j].id, plays: s.steps[j].values[0] > 0.5, level: s.steps[j].values[1], repeats: s.steps[j].picks[3] == 0 })
         if from != 0 { break }
     }
     found
+}
+
+/// The step whose sound goes into another one. Steps come after what they take from, so this ends.
+priv fn Player.sound_into(s: Player, i: u64) -> Option<u64> { if s.steps[i].drawings.len() > 0 { s.steps[i].drawings[0] } else { .None } }
+
+/// Writes the filters before what the scene on screen hears, as `viz_sound_filters` takes them, and says how many. None
+/// where nothing says what is heard, so those there are stay.
+@budget(max_heap_allocs: 0)
+pub fn Player.filters(s: Player, mut out: [f32; 40]) -> Option<u64> {
+    let .Some(h) = s.hearing() else { return .None }
+    let count: u64 = 0
+    let next = s.sound_into(h.ear)
+    while next is .Some(k) {
+        if s.steps[k].job == .Filter && !s.steps[k].skipped && count < MOST_FILTERS {
+            let all = [s.steps[k].picks[0].to_f32(), cutoff_of(s.steps[k].values[0]), s.steps[k].values[1], s.steps[k].values[2], s.steps[k].picks[1].to_f32()]
+            for q in 0u64..5 { out[count * 5 + q] = all[q] }
+            count += 1
+        }
+        next = s.sound_into(k)
+    }
+    .Some(count)
 }
 
 // ── What the app listens to ──

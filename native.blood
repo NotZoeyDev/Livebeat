@@ -86,6 +86,7 @@ pub shareable extern service Renderer {
     fn song_play(path: [u8]) -> u64 = "viz_song_play"
     fn song_stop() = "viz_song_stop"
     fn song_set(playing: u32, level: f32, repeats: u32) = "viz_song_set"
+    fn sound_filters(all: [f32]) = "viz_sound_filters"
     fn song_seek(share: f32) = "viz_song_seek"
     fn song_about(mut out: [f32], mut problem: [u8]) -> u64 = "viz_song_about"
     fn audio_rate() -> f32 = "viz_audio_rate"

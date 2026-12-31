@@ -461,6 +461,8 @@ pub fn Graph.take_back(mut g: Graph, kinds: [Kind], id: u64, input: str) {
         if g.cable_into(h.id, POSITION) is .Some(_) { g.take_back(kinds, h.id, POSITION); g.take_back(kinds, id, input); return }
         for name in CAMERA_KNOBS { pairs.push((name.clone(), name.clone())) }
     } else if input == SOUND_CABLE {
+        // Only an Audio in can say itself what it hears.
+        if body.job != .AudioIn || helper.job != .Source { return }
         for name in SOUND_KNOBS { pairs.push((name.clone(), name.clone())) }
         for word in SOUND_WORDS { g.set_word(id, word, word_of(h, word)) }
     } else { return }

@@ -59,7 +59,7 @@ test "the first Audio in of the scene on screen that picks something says what i
         g.next_id = 80
         let s = ready(g)
         moment(mut s, 1.0, 0.0, 0.0)
-        assert s.hearing() == .Some(Hearing { node: ear, plays: true, level: 1.0, repeats: true })
+        assert s.hearing() is .Some(h) && h.node == ear && h.plays && h.level == 1.0 && h.repeats
         // One without an Audio in goes on with what is heard.
         s.cut_to(quiet)
         moment(mut s, 2.0, 0.0, 0.0)
@@ -74,7 +74,7 @@ test "the first Audio in of the scene on screen that picks something says what i
         g.set_knob(source, "level", .Some("0.25"))
         let t = ready(g)
         moment(mut t, 1.0, 0.0, 0.0)
-        assert t.hearing() == .Some(Hearing { node: source, plays: true, level: 0.25, repeats: false })
+        assert t.hearing() is .Some(set) && set.node == source && set.plays && set.level == 0.25 && !set.repeats
         moment(mut t, 2.0, 1.0, 0.0)
         assert t.hearing() is .Some(still) && !still.plays
         g.set_knob(source, SKIP, .Some("1"))
@@ -157,4 +157,71 @@ test "an Audio in shows only the settings that count, and all of its panels fit"
         }
     }
     assert [o.name.clone() for o in d.face(0).inputs] == ["sound"] && [o.name.clone() for o in d.face(1).inputs] == ["play", "level"]
+}
+
+test "filters stand between a source and its Audio in, and only those of the scene on screen count" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let (g, ear) = with_file("a.wav")
+        let .Some(source) = g.hand_over(kinds, ear, SOURCE_NODE, SOUND_CABLE) else { assert false; return }
+        let into = g.cable_into(ear, SOUND_CABLE) ?? Cable { from: 0, output: "", to: 0, input: "" }
+        assert g.good_between(kinds, into) == [FILTER_NODE.clone()]
+        let first = g.put_between(kinds, into, FILTER_NODE, 0.0, 0.0, 0) ?? 0
+        let last = g.put_between(kinds, g.cable_into(ear, SOUND_CABLE) ?? into, FILTER_NODE, 0.0, 0.0, 0) ?? 0
+        g.set_word(first, "filter", "high pass")
+        g.set_word(first, "changes", "speakers too")
+        g.set_knob(first, "cutoff", .Some("1"))
+        g.set_knob(last, "cutoff", .Some("drop"))
+        g.set_knob(last, "gain", .Some("-6"))
+        assert g.teller_of(ear) == source && g.sound_of(g.scene) == .Some(source) && !g.can_merge_sound(source) && g.is_mute(g.nodes[g.at(ear) ?? 9], "file")
+        let s = ready(g)
+        moment(mut s, 1.0, 0.0, 0.0)
+        let out = [9.0f32; 40]
+        assert s.hearing() is .Some(h) && h.node == source && s.filters(mut out) == .Some(2)
+        assert out[0] == 0.0 && (out[1] - 20.0).abs() < 0.01 && out[3] == -6.0 && out[4] == 0.0 && out[5] == 1.0 && (out[6] - 20000.0).abs() < 1.0 && out[9] == 1.0
+        g.set_knob(first, SKIP, .Some("1"))
+        let t = ready(g)
+        moment(mut t, 1.0, 0.0, 0.0)
+        assert t.filters(mut out) == .Some(1) && t.hearing() is .Some(same) && same.node == source
+        // Merging the source back passes the filters by, so it does nothing while there are some.
+        g.take_back(kinds, first, SOUND_CABLE)
+        assert g.at(source) is .Some(_) && g.cable_into(first, SOUND_CABLE) is .Some(_)
+        // Without a source they filter what the Audio in itself is set to.
+        g.remove(source)
+        g.set_word(ear, "from", "file")
+        assert g.teller_of(ear) == ear && !g.is_mute(g.nodes[g.at(ear) ?? 9], "file")
+        let u = ready(g)
+        moment(mut u, 1.0, 0.0, 0.0)
+        assert u.hearing() is .Some(own) && own.node == ear && u.filters(mut out) == .Some(1)
+        for _ in 0u64..12 { let _ = g.put_between(kinds, g.cable_into(ear, SOUND_CABLE) ?? into, FILTER_NODE, 0.0, 0.0, 0) }
+        let w = ready(g)
+        moment(mut w, 1.0, 0.0, 0.0)
+        assert w.filters(mut out) == .Some(MOST_FILTERS)
+        w.cut_to(99)
+        moment(mut w, 2.0, 0.0, 0.0)
+        assert w.filters(mut out) is .None
+    }
+}
+
+test "one click filters what an Audio in hears, and the panels of both fit" {
+    let d = desk_with([AUDIO_IN.clone(), "output"])
+    let ear = d.graph.nodes[0].id
+    d.graph.set_word(ear, "from", "file")
+    d.graph.set_word(ear, "file", "a.wav")
+    d.act(.FilterSound { node: ear })
+    d.act(.FilterSound { node: ear })
+    assert [n.kind.clone() for n in d.graph.nodes] == [AUDIO_IN.clone(), "output", SOURCE_NODE.clone(), FILTER_NODE.clone(), FILTER_NODE.clone()]
+    assert d.graph.teller_of(ear) == d.graph.nodes[2].id && word_of(d.graph.nodes[2], "file") == "a.wav" && d.only() == .Some(d.graph.nodes[4].id)
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    d.graph.set_word(d.graph.nodes[4].id, "changes", "speakers too")
+    for id in [n.id for n in d.graph.nodes] {
+        d.selected = [id]
+        d.reading = Reading { values: [0.33, 0.0, 0.0, 0.0] }
+        scene.invalidate()
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+        for f in findings { provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln("$id: ${f.detail}") } }
+        assert findings.is_empty()
+    }
 }
