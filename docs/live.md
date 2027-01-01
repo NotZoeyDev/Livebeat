@@ -37,7 +37,7 @@ Click a control to change it on the right:
 - **Glide:** how long it takes to get there, for slow changes with a quick move.
 - **What it moves:** from where to where, for each parameter. **+ Another parameter** lets one control move several, also in other scenes. **Let go** leaves a parameter as it is now.
 
-**Colour** is the [colour picker](guide.md#picking-a-colour) to play live: drag in the field for how vivid and how light it is, and in the bar for the hue. **+ Another colour** lets one lead several nodes. What of a colour moves by a formula or cable goes on doing that.
+**Colour** is the [colour picker](guide.md#picking-a-colour) to play live: drag in the field for how vivid and how light it is, and in the bar for the hue. **+ Another colour** lets one lead several nodes, which then all have that colour. What of a colour moves by a formula or cable goes on doing that.
 
 ### Play
 

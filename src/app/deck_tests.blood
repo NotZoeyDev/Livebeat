@@ -353,6 +353,8 @@ test "a colour leads the hue, colour and light of a node from where they are, an
     d.act(.Deck { act: .Adding })
     d.act(.Deck { act: .AddInk { node: text } })
     assert d.graph.widgets.len() == 1 && d.graph.moved_by(w.id, 2).len() == 2 && d.graph.widgets[0].value == 0.25
+    // Both have the very colour the control shows.
+    for lane in 0..LANES { for id in [shape, text] { assert moves_of(formula_for(d, id, INK_KNOBS[lane])) is .Some(m) && moved_to(m, 0.3) == .Some(0.3) } }
     d.act(.Deck { act: .Adding })
     d.act(.Deck { act: .AddKnob { node: shape, knob: "size" } })
     assert d.graph.widgets.len() == 2
