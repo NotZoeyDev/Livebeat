@@ -31,6 +31,51 @@ pub fn Desk.foot_text(d: Desk, part: FootPart) -> (str, bool) {
     }
 }
 
+/// What its dot and its words mean, for who rests the mouse on it.
+pub fn Desk.foot_hint(d: Desk, part: FootPart) -> str {
+    match part {
+        .Sound => if !d.tuned.problem.is_empty() { sentence(d.tuned.problem) } else if d.hears_sound() { "Sound is coming in" } else { "No sound is coming in right now. Click to listen to something else" }
+        .Output => if d.too_large { "Not enough GPU memory for this size" } else if !d.settings.ndi { "The size of your picture. The dot is green while someone receives it over NDI®, which is off" } else if !d.ndi_problem.is_empty() { sentence(d.ndi_problem) } else if d.ndi_watching == 0 { "Nobody receives your picture over NDI® yet" } else if d.ndi_watching == 1 { "1 program receives your picture over NDI®" } else { "${d.ndi_watching} programs receive your picture over NDI®" }
+        .Controls => if !d.control_problem.is_empty() { sentence(d.control_problem) } else if !d.agent_problem.is_empty() { sentence(d.agent_problem) } else if d.midi.is_empty() { "No MIDI device is plugged in. OSC works without one" } else { "Your MIDI devices: ${std.text.join(d.midi, ", ")}" }
+    }
+}
+
+priv fn Desk.hears_sound(d: Desk) -> bool { d.music.volume > 0.02 }
+
+/// How long the mouse rests on a part before it says more.
+priv const REST_NS: u64 = 500_000_000
+
+/// Notes which part of the bar the mouse is on.
+pub fn Desk.mind_foot(mut d: Desk, on: ui.Id, now: u64) {
+    let bar = ui.key("foot").child("down").child("bar")
+    for part in FOOT_PARTS {
+        let own = bar.child(foot_name(part))
+        if on != own.child("open") && on != own.child("state").child("dot") { continue }
+        if !(d.over_foot is .Some((was, _)) && was == part) { d.over_foot = .Some((part, now)) }
+        return
+    }
+    d.over_foot = .None
+}
+
+/// The part that says more now. An open panel says it all itself.
+pub fn Desk.hinted(d: Desk, now: u64) -> Option<FootPart> {
+    if d.foot is .None && !d.settings_open && d.over_foot is .Some((part, since)) && now - since >= REST_NS { .Some(part) } else { .None }
+}
+
+priv fn foot_name(part: FootPart) -> str { match part { .Sound => "sound", .Output => "output", .Controls => "controls" } }
+priv fn foot_place(part: FootPart) -> f32 { match part { .Sound => 0.0, .Output => 1.0, .Controls => 2.0 } }
+
+priv fn draw_hint(d: Desk, mut v: ui.View<Msg>) {
+    let .Some(part) = d.hinted(std.perf.now_ns()) else { return }
+    let t = ui.Theme.dark()
+    let size = v.vp()
+    v.stack("foot hint", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h - FOOT }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => v.row("across", ui.Box { w: .Hug, h: .Fixed { pt: size.h - FOOT }, align: .End }) { mut v =>
+        v.spacer("left", .Fixed { pt: GAP + part_width(size.w) * foot_place(part) }, .Fixed { pt: 1.0 })
+        let look = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(10.0, 7.0) })
+        v.col("box", ui.Box { w: .Fixed { pt: 250.0 }, h: .Hug, style: look }) { mut v => note(mut v, "text", d.foot_hint(part), t.text) }
+    } }
+}
+
 /// How wide each part is, so its panel stands right over it.
 priv fn part_width(all: f32) -> f32 { std.f32.min((all - 2.0 * GAP - 100.0) / 3.0, 250.0) }
 
@@ -49,15 +94,15 @@ pub fn draw_foot(d: Desk, mut v: ui.View<Msg>) {
             }
         }
     }
+    draw_hint(d, mut v)
     let .Some(part) = d.foot else { return }
-    let place = match part { .Sound => 0.0f32, .Output => 1.0, .Controls => 2.0 }
     // The bar stays free, so a click there goes from one panel to the next.
     let high = size.h - FOOT
     v.stack("foot panel", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: high }, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
         v.rect("beside", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: high }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
         v.on_click(.OpenFoot { part })
         v.row("across", ui.Box { w: .Hug, h: .Fixed { pt: high }, align: .End }) { mut v =>
-            v.spacer("left", .Fixed { pt: GAP + wide * place }, .Fixed { pt: 1.0 })
+            v.spacer("left", .Fixed { pt: GAP + wide * foot_place(part) }, .Fixed { pt: 1.0 })
             let look = v.style(ui.Style { bg: .Some(t.bg), border: .Some(t.border), border_w: 1.0, radius: 10.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.3 })
             v.stack("panel", ui.Box { w: .Fixed { pt: PANEL_W }, h: .Hug }) { mut v =>
                 draw_floor(mut v, look)
@@ -88,11 +133,20 @@ priv fn foot_button(mut v: ui.View<Msg>, key: str, text: str, on: bool, color: u
 priv fn draw_part(d: Desk, part: FootPart, wide: f32, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let (text, wrong) = d.foot_text(part)
-    let lit = match part { .Sound => d.music.volume > 0.02, .Output => d.settings.ndi && d.ndi_watching > 0, .Controls => !d.midi.is_empty() }
-    v.row(match part { .Sound => "sound", .Output => "output", .Controls => "controls" }, ui.Box { w: .Fixed { pt: wide }, align: .Center, gap: 2.0 }) { mut v =>
-        v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(if wrong { red() } else if lit { green() } else { t.border }), radius: 3.5 }) })
+    let lit = match part { .Sound => d.hears_sound(), .Output => d.settings.ndi && d.ndi_watching > 0, .Controls => !d.midi.is_empty() }
+    v.row(foot_name(part), ui.Box { w: .Fixed { pt: wide }, align: .Center }) { mut v =>
+        let says = "${match part { .Sound => "Sound", .Output => "Output", .Controls => "Controls" }}: $text"
+        // The dot takes the mouse as well.
+        v.stack("state", ui.Box { w: .Fixed { pt: 13.0 }, h: .Fixed { pt: 26.0 } }) { mut v =>
+            v.rect("dot", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+            v.on_input { move ev => match ev.kind { .Down { button: .Left, .. } => .Send(.OpenFoot { part }), _ => .Pass } }
+            v.row("face", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fill, align: .Center }) { mut v =>
+                v.decorative()
+                v.rect("fill", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(if wrong { red() } else if lit { green() } else { t.subtle }), radius: 3.5 }) })
+            }
+        }
         foot_button(mut v, "open", text, d.foot == .Some(part), if wrong { red() } else { t.text }, .Fixed { pt: wide - 17.0 }, .OpenFoot { part })
-        v.describe_click_label("${match part { .Sound => "Sound", .Output => "Output", .Controls => "Controls" }}: $text")
+        v.describe_click_label(says)
     }
 }
 

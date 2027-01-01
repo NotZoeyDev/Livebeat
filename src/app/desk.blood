@@ -541,6 +541,8 @@ pub struct Desk {
     /// Which panel of the bar at the bottom is open, and whether all settings are.
     pub foot: Option<FootPart> = .None
     pub settings_open: bool = false
+    /// The part of that bar the mouse is on, and since when.
+    pub over_foot: Option<(FootPart, u64)> = .None
     /// Whose steps are shown.
     pub steps_open: Option<StepOf> = .None
     /// Whose colour picker is open.
@@ -2848,6 +2850,7 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
             move_list(mut desk, mut scene)
             desk.measure_lists(scene)
             show_look(mut window, pointer_look(desk, scene))
+            desk.mind_foot(scene.hovered(), std.perf.now_ns())
             let (off, on) = desk.menu_state(is_typing(scene))
             Host.menu_state(off, on)
             desk.menu_off = off

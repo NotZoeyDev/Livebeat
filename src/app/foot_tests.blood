@@ -148,3 +148,75 @@ test "only a port that can be used for OSC is taken, and it is remembered" {
         assert Settings.load().osc_port == 65535
     }
 }
+
+test "resting on a part of the bar says what its dot means, and not while a panel is open" {
+    let d = desk_with(["shape", "output"])
+    let scene = foot_window(d, 1080.0, 700.0)
+    // On the dot, at the very left of it, and on the words.
+    for (part, along) in [(FootPart.Sound, 6.0f32), (FootPart.Output, 6.0), (FootPart.Controls, 6.0), (FootPart.Sound, 60.0)] {
+        let r = scene.rect_of(foot_part(foot_name(part))) ?? ui.Rect.zero()
+        scene.input_with(mut d, .Move { x: r.x + along, y: r.y + 13.0 }, draw_desk, on_message)
+        let now = std.perf.now_ns()
+        d.mind_foot(scene.hovered(), now - REST_NS)
+        assert d.hinted(now) == .Some(part) && d.hinted(now - REST_NS) is .None
+        foot_redraw(d, mut scene)
+        let box = scene.rect_of(ui.key("foot hint").child("across").child("box").child("text")) ?? ui.Rect.zero()
+        assert box.h > 0.0 && (box.x - r.x - 10.0).abs() < 1.0 && (box.y + box.h + 7.0 - (700.0 - FOOT)).abs() < 2.0 && box.x + box.w <= 1080.0
+        assert ui.lint_layout(scene, ui.LayoutLintConfig {}).is_empty()
+        // It stands in nobody's way.
+        d.mind_foot(scene.hovered(), now)
+        assert d.hinted(now) == .Some(part)
+    }
+    let fill = scene.rect_of(foot_part("output").child("state").child("face").child("fill")) ?? ui.Rect.zero()
+    assert fill.h == 7.0 && (fill.y + 3.5 - (700.0 - FOOT * 0.5)).abs() < 1.0
+    let dot = scene.rect_of(foot_part("output").child("state").child("dot")) ?? ui.Rect.zero()
+    foot_click(mut d, mut scene, dot.x + 6.0, dot.y + 13.0)
+    assert d.foot == .Some(.Output)
+    d.act(.OpenFoot { part: .Output })
+    d.act(.OpenFoot { part: .Sound })
+    assert d.hinted(std.perf.now_ns()) is .None
+    d.act(.OpenFoot { part: .Sound })
+    d.mind_foot(ui.key("root"), std.perf.now_ns())
+    assert d.over_foot is .None
+}
+
+test "what the bar says more fits what is going on" {
+    let d = desk_with(["shape", "output"])
+    d.settings.ndi = true
+    assert d.foot_hint(.Sound).starts_with("No sound") && d.foot_hint(.Output).starts_with("Nobody") && d.foot_hint(.Controls).starts_with("No MIDI")
+    d.music.volume = 0.5
+    d.ndi_watching = 1
+    d.midi = ["APC Key 25", "Launchpad"]
+    assert d.foot_hint(.Sound) == "Sound is coming in" && d.foot_hint(.Output).starts_with("1 program") && d.foot_hint(.Controls) == "Your MIDI devices: APC Key 25, Launchpad"
+    d.tuned.problem = "the device is gone"
+    d.ndi_problem = "NDI is not installed"
+    d.control_problem = "could not listen"
+    assert d.foot_hint(.Sound) == "The device is gone" && d.foot_hint(.Output) == "NDI is not installed" && d.foot_hint(.Controls) == "Could not listen"
+}
+
+test "a click between the shortcuts leaves their list open, and one beside it closes it" {
+    let d = desk_with(["shape", "output"])
+    d.help = true
+    let scene = foot_window(d, 1480.0, 860.0)
+    let r = scene.rect_of(ui.key("help").child("down").child("across").child("panel")) ?? ui.Rect.zero()
+    assert r.w > 0.0
+    for (x, y) in [(r.x + 6.0, r.y + 6.0), (r.x + r.w * 0.5, r.y + 30.0), (r.x + r.w * 0.5, r.y + r.h * 0.5)] {
+        foot_click(mut d, mut scene, x, y)
+        assert d.help
+    }
+    foot_click(mut d, mut scene, r.x - 20.0, r.y + 100.0)
+    assert !d.help
+}
+
+test "the panel with the meters is as high with a beat as without, and says so on one line" {
+    let d = desk_with(["shape", "output"])
+    let sound = ui.key("root").child("right").child("sound")
+    let scene = foot_window(d, 1480.0, 860.0)
+    let without = scene.rect_of(sound) ?? ui.Rect.zero()
+    assert without.h > 0.0 && ui.lint_layout(scene, ui.LayoutLintConfig {}).is_empty()
+    d.locked = true
+    d.music.bpm = 128.0
+    foot_redraw(d, mut scene)
+    assert (scene.rect_of(sound) ?? ui.Rect.zero()).h == without.h
+    assert (scene.rect_of(sound.child("beat").child("tempo").child("unit")) ?? ui.Rect.zero()).h < 24.0
+}

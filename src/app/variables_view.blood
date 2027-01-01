@@ -25,7 +25,7 @@ priv fn Desk.in_case(d: Desk, node: u64, key: str, saved: str) -> (str, str) {
 
 priv fn case_field(d: Desk, node: u64, at: u64, what: str, hint: str, saved: str, mut v: ui.View<Msg>) -> str {
     let (text, problem) = d.in_case(node, "$what $at", saved)
-    let look = field_style(mut v, !problem.is_empty())
+    let look = if what == "when" { code_style(mut v, !problem.is_empty()) } else { field_style(mut v, !problem.is_empty()) }
     v.field("case $node $at $what", hint, text, .{ style: look }) { move new => .TypeCase { node, at, what: what.clone(), text: move new } }
     problem
 }

@@ -48,19 +48,21 @@ pub fn draw_help(d: Desk, mut v: ui.View<Msg>) {
             v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: (size.h - high) * 0.5 })
             v.row("across", ui.Box { w: .Hug, h: .Hug }) { mut v =>
                 v.spacer("left", .Fixed { pt: (size.w - wide) * 0.5 }, .Fixed { pt: 1.0 })
-                let panel = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(20.0) })
-                v.col("panel", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, gap: 6.0, style: panel }) { mut v =>
-                    v.row("head", ui.Box { align: .Center }) { mut v =>
-                        v.text("title", "Shortcuts", v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) }))
-                        v.space()
-                        ui.kit.button(mut v, "done", "Done", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Help)
-                    }
-                    scrolled(mut v, "all", 0.0) { mut v =>
-                        v.row("columns", ui.Box { gap: 28.0 }) { mut v =>
-                            for side in 0u64..2 { v.col_ix(side, ui.Box { w: .Fixed { pt: (wide - 68.0) * 0.5 }, gap: 5.0 }) { mut v => draw_help_side(side, mut v) } }
+                v.stack("panel", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high } }) { mut v =>
+                    draw_floor(mut v, v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 10.0 }))
+                    v.col("inside", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: v.style(ui.Style { pad: ui.Insets.all(20.0) }) }) { mut v =>
+                        v.row("head", ui.Box { align: .Center }) { mut v =>
+                            v.text("title", "Shortcuts", v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) }))
+                            v.space()
+                            ui.kit.button(mut v, "done", "Done", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Help)
                         }
-                        v.spacer("before mark", .Fill, .Fixed { pt: 12.0 })
-                        note(mut v, "ndi", NDI_MARK, t.subtle)
+                        scrolled(mut v, "all", 0.0) { mut v =>
+                            v.row("columns", ui.Box { gap: 28.0 }) { mut v =>
+                                for side in 0u64..2 { v.col_ix(side, ui.Box { w: .Fixed { pt: (wide - 68.0) * 0.5 }, gap: 5.0 }) { mut v => draw_help_side(side, mut v) } }
+                            }
+                            v.spacer("before mark", .Fill, .Fixed { pt: 12.0 })
+                            note(mut v, "ndi", NDI_MARK, t.subtle)
+                        }
                     }
                 }
             }

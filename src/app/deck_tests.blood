@@ -435,3 +435,18 @@ test "a colour is played by mouse, MIDI and OSC, and the picture follows" {
     d.act(.PaletteOn)
     pictures(d)
 }
+
+test "a control shows percent for what goes from 0 to 1, and the number itself for the rest" {
+    let d = deck_desk(["shape", "trails", "tunnel", "output"])
+    for (kind, knob, from, to, value, text) in [
+        ("shape", "opacity", "0", "1", 1.0f32, "100%"), ("trails", "amount", "0", "0.95", 0.6, "57%"), ("shape", "light", "0", "1", 0.0, "0%")
+        ("shape", "size", "100", "300", 0.5, "200"), ("shape", "turn", "-1", "1", 0.75, "0.5"), ("tunnel", "light", "0", "1", 1.0, "100%"), ("tunnel", "bend", "0", "2", 0.5, "1")
+    ] {
+        let node = id_of(d, kind)
+        let w = d.graph.widget_at(add_led(mut d, node, knob)) ?? 0
+        let i = d.graph.at(node) ?? 0
+        put_setting(mut d.graph.nodes[i].knobs, knob, .Some("mix($from, $to, x)"))
+        d.graph.widgets[w].value = value
+        assert d.widget_text(d.graph.widgets[w], 0) == text
+    }
+}

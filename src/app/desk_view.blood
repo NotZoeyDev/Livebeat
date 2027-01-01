@@ -560,9 +560,10 @@ priv fn draw_sound(d: Desk, mut v: ui.View<Msg>, width: f32) {
             }
         }
         v.col("beat", ui.Box { w: .Fixed { pt: half }, gap: 10.0 }) { mut v =>
-            v.row("tempo", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
-                let big = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(if d.locked { t.text } else { t.subtle }) })
-                v.text("bpm", if d.locked { fixed(d.music.bpm.to_f64(), 1) } else { "---" }, big)
+            // As high without a beat, so nothing moves when one comes.
+            v.row("tempo", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center, gap: 7.0 }) { mut v =>
+                let big = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+                if d.locked { v.text("bpm", fixed(d.music.bpm.to_f64(), 1), big) }
                 note(mut v, "unit", if d.locked { "BPM" } else { "No beat yet" }, t.muted)
                 v.space()
                 for i in 0u64..4 {
@@ -865,7 +866,7 @@ priv fn draw_trio(d: Desk, n: Node, kind: Kind, trio: u64, mut v: ui.View<Msg>) 
                 let value = if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }
                 v.col("one $name", ui.Box { w: .Fixed { pt: wide }, gap: 4.0 }) { mut v =>
                     note(mut v, "value", "${label(name)}  ${fixed(value.to_f64(), 2)}", t.muted)
-                    let look = field_style(mut v, !problem.is_empty())
+                    let look = code_style(mut v, !problem.is_empty())
                     number_field(d, n, kind.knobs[k], typed, look, mut v)
                 }
                 right_click(mut v, v.scope_id().child("one $name"), .Value { node: n.id, knob: name.clone() })
@@ -990,7 +991,7 @@ priv fn list_title(word: str) -> str {
 /// A field for a pattern or a piece of text, with what is wrong with it and how it is written.
 priv fn draw_pattern(n: Node, word: str, mut v: ui.View<Msg>) {
     let problem = pattern_problem(n, word)
-    let look = field_style(mut v, !problem.is_empty())
+    let look = code_style(mut v, !problem.is_empty())
     v.field("${n.id} $word", list_title(word), word_of(n, word), .{ style: look }) { move text => .Word { word: word.clone(), text: move text, node: n.id } }
     if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
     else if word == "filter" || word == "keep" { note(mut v, "how", "Such as loop*, !*old*  or  /^\\d+/", ui.Theme.dark().muted) }
@@ -1640,7 +1641,7 @@ priv fn draw_snapshots(d: Desk, mut v: ui.View<Msg>) {
             if is_number(text) { drag_bar(mut v, "level", "Morph", d.morph, inner) { r => .TypeMorph { text: if s.morph_step > 0.0 { slid(r, s.morph_step) } else { short(std.f32.clamp(r, 0.0, 1.0), 3) } } } }
             else { v.col("level", ui.Box { h: .Fixed { pt: 18.0 }, justify: .Center }) { mut v => bar(mut v, "bar", d.morph, inner, 6.0, cyan()) } }
             if !s.morph_control.is_empty() { note(mut v, "control", "x is ${control_label(s.morph_control)}", cyan()) }
-            let look = field_style(mut v, !problem.is_empty())
+            let look = code_style(mut v, !problem.is_empty())
             v.field("morph ${s.id}", "Formula of the morph", text, .{ style: look }) { move text => .TypeMorph { text: move text } }
             if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
             draw_own_steps(d, .Morph { scene: s.id }, s.morph_step, is_number(text) || !s.morph_control.is_empty() && vj_of(s.morph_control) is .None, mut v)
@@ -1786,7 +1787,7 @@ priv fn draw_rules(d: Desk, mut v: ui.View<Msg>) {
                 }
                 note(mut v, "when", "When", t.muted)
                 let (text, problem) = d.typed(r.id, "formula", r.formula)
-                let look = field_style(mut v, !problem.is_empty())
+                let look = code_style(mut v, !problem.is_empty())
                 v.field("rule ${r.id}", "When the scene changes", text, .{ style: look }) { move text => .TypeRule { id: r.id, text: move text } }
                 if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
                 let open = d.goals_open == r.id
@@ -1837,7 +1838,7 @@ priv fn draw_shared(d: Desk, mut v: ui.View<Msg>) {
                 if is_number(text) { drag_bar(mut v, "level", s.name, d.shared[i], inner) { r => .TypeShared { id: s.id, text: slid(r, s.step) } } }
                 else { v.col("level", ui.Box { h: .Fixed { pt: 18.0 }, justify: .Center }) { mut v => bar(mut v, "bar", d.shared[i], inner, 6.0, cyan()) } }
                 if !s.control.is_empty() { note(mut v, "control", "x is ${control_label(s.control)}", cyan()) }
-                let look = field_style(mut v, !problem.is_empty())
+                let look = code_style(mut v, !problem.is_empty())
                 v.field("shared formula ${s.id}", "Formula of ${s.name}", text, .{ style: look }) { move text => .TypeShared { id: s.id, text: move text } }
                 if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
                 draw_own_steps(d, .Shared { id: s.id }, s.step, is_number(text) || !s.control.is_empty() && vj_of(s.control) is .None, mut v)
@@ -1883,10 +1884,15 @@ priv fn draw_choices(mut v: ui.View<Msg>, node: u64, word: str, choices: [str], 
     }
 }
 
-priv fn field_style(mut v: ui.View<Msg>, wrong: bool) -> ui.StyleId {
+priv fn field_style(mut v: ui.View<Msg>, wrong: bool) -> ui.StyleId { field_look(mut v, wrong, false) }
+
+/// The same for formulas and patterns, where every sign counts.
+priv fn code_style(mut v: ui.View<Msg>, wrong: bool) -> ui.StyleId { field_look(mut v, wrong, true) }
+
+priv fn field_look(mut v: ui.View<Msg>, wrong: bool, code: bool) -> ui.StyleId {
     let t = ui.Theme.dark()
     v.style(ui.Style {
-        font: ui.Font.sized(12.5, ui.FACE_MONO), color: .Some(t.text), bg: .Some(t.bg), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0)
+        font: ui.Font.sized(12.5, if code { ui.FACE_MONO } else { ui.FACE_REGULAR }), color: .Some(t.text), bg: .Some(t.bg), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0)
         border_w: 1.0, border: .Some(if wrong { red() } else { t.border })
     })
 }
@@ -1943,7 +1949,7 @@ priv fn draw_knob(d: Desk, n: Node, k: KnobKind, name: str, value: f32, mut v: u
                 ui.kit.button(mut v, "unplug", "Unplug", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Unplug { input: k.name.clone(), node: n.id })
             }
         }
-        let look = field_style(mut v, !problem.is_empty())
+        let look = code_style(mut v, !problem.is_empty())
         number_field(d, n, k, typed, look, mut v)
         if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
         else { draw_smoothing(d, n, k, typed, mut v) }

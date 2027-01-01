@@ -563,13 +563,21 @@ pub fn Desk.chosen(d: Desk, w: Widget) -> u64 {
     if d.graph.at(w.what) is .Some(i) { let now = word_of(d.graph.nodes[i], w.word); all.find_index({ c => c == now }) ?? 0 } else { 0 }
 }
 
-/// What a control says where it stands: the number of its first knob, or a share of the way.
+/// What a control says where it stands: the number of its first knob, in percent if it goes from 0 to 1, or a share of
+/// the way.
 pub fn Desk.widget_text(d: Desk, w: Widget, lane: u64) -> str {
     let value = w.at(lane)
     for (node, knob) in d.graph.moved_by(w.id, lane) {
         let .Some(i) = d.graph.at(node) else { continue }
         if knob == SKIP { return if value > 0.5 { "On" } else { "Off" } }
-        if moves_of(setting_in(d.graph.nodes[i].knobs, knob) ?? "") is .Some(m) && moved_to(m, value) is .Some(now) { return short(now, if now.abs() >= 20.0 { 0 } else { 2 }) }
+        if moves_of(setting_in(d.graph.nodes[i].knobs, knob) ?? "") is .Some(m) && moved_to(m, value) is .Some(now) {
+            // Also when only the control does, as for a light that could go on to 2.
+            let share = if kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(kind) && kind.knob_at(knob) is .Some(at) {
+                let k = kind.knobs[at]
+                k.low == 0.0 && !k.whole && measure_of(k) is .Share && (k.high <= 1.0 || moved_to(m, 0.0) == .Some(0.0) && moved_to(m, 1.0) == .Some(1.0))
+            } else { false }
+            return if share { "${short(now * 100.0, 0)}%" } else { short(now, if now.abs() >= 20.0 { 0 } else { 2 }) }
+        }
     }
     "${short(value * 100.0, 0)}%"
 }

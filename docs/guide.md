@@ -70,7 +70,7 @@ An example opens as a copy among your own projects, so you cannot break it. Pick
 4. **The picture,** just as the audience sees it. Click it to open it in its own window. Below it is how many frames a second you get, and how many were missed.
 5. **The meters.** How loud the music is, how fast, and what is happening in it. If these do not move, Livebeat hears nothing.
 6. **The settings** of what you selected. With nothing selected, they are about the scene and the project.
-7. **The bar at the bottom** says what Livebeat listens to, how large and smooth the picture is, and what controls the show. Click one to change it. What is wrong turns red. The bar stays in VJ mode and without the side bars.
+7. **The bar at the bottom** says what Livebeat listens to, how large and smooth the picture is, and what controls the show. Click one to change it. What is wrong turns red, and a green dot means something is there: sound, someone receiving your picture over NDI, or a MIDI device. Rest the mouse on one and it says more. The bar stays in VJ mode and without the side bars.
 
 **Settings** at its right end, or **Ctrl+,**, has all of these in one place. They are for every project. See [Playing live](live.md).
 
