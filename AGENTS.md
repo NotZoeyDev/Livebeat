@@ -1,4 +1,11 @@
-This is a Blood package (`package.blood` + `.blood` files).
+This is a Blood package: `package.blood`, and the sources in `src/`, with the tests of a file beside it. All of them share the namespace `livebeat`, so the folders are only for finding things, and a file can move without a change elsewhere:
+- `src/`: where the program starts, and what it knows of the native layer and the system
+- `src/app/`: the window, its panels and menus, the canvas and VJ mode
+- `src/project/`: what a project is made of and keeps: the graph, the kinds of nodes, groups, scenes, variables, files and settings
+- `src/show/`: what runs while it plays: the player, sound, formulas and shaders
+- `src/builtin/`: what single built-in nodes do
+- `src/tools/`: previews, the probe, building nodes, and what agents use
+
 Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics.
 Run `blood check` and `blood test` after edits (both auto-sync disk).
 Run `scripts/vendor.sh` (on Windows `scripts/vendor.ps1`) once after cloning: it builds the pinned GLSL translator the package links, and Spout on Windows.
