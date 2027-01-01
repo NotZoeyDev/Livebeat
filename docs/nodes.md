@@ -420,7 +420,7 @@ To keep all that apart from the thing itself, click **Place it with a 3D transfo
 
 Double-click the 3D scene, or click **Arrange in 3D**, to see the room from the outside:
 
-- Click a thing to get its handles. **Move** has an arrow for each direction, **Turn** a ring for **Tumble**, **Spin** and **Lean**, and **Size** one for **Width**, **Height** and **Depth** each and a white one for all of it. W, E and R switch between them. With Shift they go in steps.
+- Click a thing to get its handles. **Move** has an arrow for each direction, **Turn** a ring for **Tumble**, **Spin** and **Lean**, and **Size** one for **Width**, **Height** and **Depth** each and a white one for all of it. W, E and R switch between them. With Shift they go in steps, and without it as well once a thing has **Steps** of its own in the panel.
 - Drag the thing itself to move it along the floor. Hold Shift to move it up and down.
 - A sun or spot has a second dot where it shines to, which moves the same way.
 - Drag anywhere else to look around, use the wheel to go closer, and the right button to push the view aside.

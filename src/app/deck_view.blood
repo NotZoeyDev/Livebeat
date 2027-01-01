@@ -382,9 +382,9 @@ priv fn draw_widget_panel(d: Desk, w: Widget, mut v: ui.View<Msg>) {
                     v.row("head", ui.Box { align: .Center }) { mut v =>
                         v.text("name", "Steps", bold)
                         v.space()
-                        note(mut v, "value", if w.step > 0.0 { "Every ${step_text(w.step)}" } else { "None" }, t.text)
+                        note(mut v, "value", if w.step > 0.0 { "Every ${step_text(.Share, w.step)}" } else { "None" }, t.text)
                     }
-                    draw_snaps(d, .Control { id: w.id }, w.step, mut v)
+                    draw_snaps(d, .Control { id: w.id }, .Share, w.step, mut v)
                 }
             }
             ui.kit.section_heading(mut v, "moves", "What it moves", .Dark)

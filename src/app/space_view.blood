@@ -158,7 +158,6 @@ pub fn Desk.room_drag(mut d: Desk, x: f32, y: f32, up: bool) {
         .Nothing => ()
         .Handle { thing, tool, axis, start, last, total } => {
             let at = (thing.x, thing.y, thing.z)
-            // With Shift in whole steps.
             let (name, goes) = if tool == TURNING {
                 // Turned with the body as it was, or the ring would run away from the pointer.
                 let now = on_ring(thing, view, axis, x, y, .Some(last)).0
@@ -169,12 +168,14 @@ pub fn Desk.room_drag(mut d: Desk, x: f32, y: f32, up: bool) {
                 let .Some(far) = view.along(at, axis_of(axis), x, y) else { return }
                 (place_knob(axis, thing.being == .Aim), std.f32.clamp(start + far - last, 0.0 - ROOM_ENDS, ROOM_ENDS))
             } else { (SIZED_BY[axis].clone(), std.f32.clamp(start * pulled(thing, view, axis, x, y) / last, 0.0, if axis == ALL_OF_IT { 5.0 } else { 20.0 })) }
-            let step = if tool == TURNING { 1.0f32 / 24.0 } else { 0.25 }
-            let value = if up { std.f32.round(goes / step) * step } else { goes }
-            let .Some(formula) = d.free_knob(thing.id, name) else { return }
-            let next = if tool == SIZING { with_factor(formula, value) } else { with_offset(formula, value, if tool == TURNING { 3 } else { 2 }) }
-            let key = "room ${thing.id} ${d.room.taken}"
+            // With Shift in steps, or in those someone chose for it.
             let (on, knob) = d.knob_behind(thing.id, name)
+            let own = d.grid_at(on, knob)
+            let step = if own > 0.0 { own } else if tool == TURNING { 1.0f32 / 24.0 } else { 0.25 }
+            let value = if up || own > 0.0 { on_grid(goes, step) } else { goes }
+            let .Some(formula) = d.free_knob(thing.id, name) else { return }
+            let next = if tool == SIZING { with_factor(formula, value) } else { with_offset(formula, value, if own > 0.0 { 5 } else if tool == TURNING { 3 } else { 2 }) }
+            let key = "room ${thing.id} ${d.room.taken}"
             d.graph.set_knob(on, knob, .Some(next))
             d.draft = .None
             d.changed(key)
@@ -190,7 +191,7 @@ pub fn Desk.room_drag(mut d: Desk, x: f32, y: f32, up: bool) {
                 if !up && name.ends_with("y") && (to.1 - from.1).abs() < 0.001 { continue }
                 let .Some(formula) = d.free_knob(id, name) else { bound.push(name.upper()); continue }
                 let (on, knob) = d.knob_behind(id, name)
-                d.graph.set_knob(on, knob, .Some(with_offset(formula, std.f32.clamp(value, 0.0 - ROOM_ENDS, ROOM_ENDS), 2)))
+                d.graph.set_knob(on, knob, .Some(with_offset(formula, std.f32.clamp(on_grid(value, d.grid_at(on, knob)), 0.0 - ROOM_ENDS, ROOM_ENDS), if d.grid_at(on, knob) > 0.0 { 5 } else { 2 })))
             }
             if !bound.is_empty() { d.notice = if bound.len() == 1 { "A cable moves ${bound[0]}, so it stays" } else { "Cables move ${std.text.join(bound, " and ")}, so they stay" } }
             d.draft = .None

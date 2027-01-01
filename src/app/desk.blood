@@ -2374,10 +2374,12 @@ priv fn Desk.pull_to(mut d: Desk, x: f32, speed: f32) {
     let .Some(at) = kind.knob_at(knob) else { return }
     let (low, high) = (kind.knobs[at].low, kind.knobs[at].high)
     // Where there are steps, a few points go to the next one.
-    let step = std.f32.max(pull_step(low, high, p.value), kind.knobs[at].step * 0.125) * speed
+    let n = d.graph.nodes[i]
+    let apart = std.f32.max(kind.knobs[at].step, std.f32.max(grid_of(n, knob), if high - low < 5000.0 { step_of(n, knob) * (high - low) } else { 0.0 }))
+    let step = std.f32.max(pull_step(low, high, p.value), apart * 0.125) * speed
     let value = std.f32.clamp(p.value + (x - p.x) * step, low, high)
     d.pull = .Some(NumberPull { node, knob: knob.clone(), field, start, x, value, moved: true })
-    let shown = if step_of(d.graph.nodes[i], knob) > 0.0 { stepped(d.graph.nodes[i], kind.knobs[at], value) } else { short(kind.knobs[at].landed(value, speed < 1.0), if step < 0.01 || kind.knobs[at].step > 0.0 { 3 } else { 2 }) }
+    let shown = if step_of(d.graph.nodes[i], knob) > 0.0 || grid_of(d.graph.nodes[i], knob) > 0.0 { stepped(d.graph.nodes[i], kind.knobs[at], value) } else { short(kind.knobs[at].landed(value, speed < 1.0), if step < 0.01 || kind.knobs[at].step > 0.0 { 3 } else { 2 }) }
     d.type_formula(node, knob, shown)
 }
 

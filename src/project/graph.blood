@@ -28,7 +28,8 @@ pub struct Node {
     pub words: Vec<Setting> = []
     /// MIDI or OSC controls that act as the cable of a knob, by the knob's name.
     pub controls: Vec<Setting> = []
-    /// The steps knobs go in when they are dragged or moved by MIDI or OSC, by the knob's name, as a share of the range.
+    /// The steps knobs go in when they are dragged or moved by MIDI or OSC, by the knob's name: a share of the range, or
+    /// `by 0.125` for steps in what the knob itself counts, from 0 on.
     pub steps: Vec<Setting> = []
 }
 
@@ -180,6 +181,18 @@ pub fn step_of(n: Node, knob: str) -> f32 {
 
 pub fn Graph.set_step(mut g: Graph, id: u64, knob: str, step: f32) { if g.at(id) is .Some(i) { put_setting(mut g.nodes[i].steps, knob, if step > 0.0 { .Some(short(step, 4)) } else { .None }) } }
 
+/// The step in what the knob itself counts, 0 for none.
+pub fn grid_of(n: Node, knob: str) -> f32 {
+    let .Some(text) = setting_in(n.steps, knob) else { return 0.0 }
+    if !text.starts_with("by ") { return 0.0 }
+    let read: Option<f64> = try std.num.parse_f64(text[3..text.len()])
+    if read is .Some(x) && x.is_finite() && x > 0.0 { x.to_f32() } else { 0.0 }
+}
+
+pub fn Graph.set_grid(mut g: Graph, id: u64, knob: str, by: f32) { if g.at(id) is .Some(i) { put_setting(mut g.nodes[i].steps, knob, if by > 0.0 { .Some("by ${short(by, 6)}") } else { .None }) } }
+
+pub fn on_grid(value: f32, by: f32) -> f32 { if by > 0.0 { std.f32.round(value / by) * by + 0.0 } else { value } }
+
 /// The step next to a value from 0 to 1. The far end is always one, also where the steps do not come out even.
 pub fn on_step(value: f32, step: f32) -> f32 {
     let at = std.f32.clamp(value, 0.0, 1.0)
@@ -191,7 +204,8 @@ pub fn on_step(value: f32, step: f32) -> f32 {
 
 /// Where a knob lands by hand, for a place in its range: on one of its steps if it has any.
 pub fn stepped(n: Node, k: KnobKind, value: f32) -> str {
-    let (step, span) = (step_of(n, k.name), k.high - k.low)
+    let (step, by, span) = (step_of(n, k.name), grid_of(n, k.name), k.high - k.low)
+    if by > 0.0 { return short(std.f32.clamp(on_grid(value, by), k.low, k.high), 5) }
     if step <= 0.0 || span <= 0.0 || span >= 5000.0 { return hand_set(k, k.landed(value, false)) }
     let to = k.low + span * on_step((value - k.low) / span, step)
     if k.whole { hand_set(k, to) } else { short(to, 4) }
@@ -459,6 +473,7 @@ pub fn Graph.hand_over(mut g: Graph, kinds: [Kind], id: u64, kind: str, input: s
             }
             if value != start { g.snapshots[s].nodes[place].knobs.push(Setting { name: theirs.clone(), value }) }
         }
+        if setting_in(n.steps, name) is .Some(step) { g.nodes[last].steps.push(Setting { name: theirs.clone(), value: step.clone() }) }
         for c in n.controls { if c.name == name { g.nodes[last].controls.push(Setting { name: theirs.clone(), value: c.value.clone() }) } }
         for c in 0..g.cables.len() { if g.cables[c].to == id && g.cables[c].input == name { g.cables[c].to = made; g.cables[c].input = theirs.clone() } }
         for q in 0..g.groups.len() { for p in 0..g.groups[q].inputs.len() { if g.groups[q].inputs[p].node == id && g.groups[q].inputs[p].name == name { g.groups[q].inputs[p].node = made; g.groups[q].inputs[p].name = theirs.clone() } } }
@@ -519,6 +534,7 @@ pub fn Graph.take_back(mut g: Graph, kinds: [Kind], id: u64, input: str) {
         let now = formula_of(h, helper.knobs[at])
         put_setting(mut g.nodes[i].knobs, own, if now == start { .None } else { .Some(now) })
         put_setting(mut g.nodes[i].controls, own, setting_in(h.controls, theirs))
+        put_setting(mut g.nodes[i].steps, own, setting_in(h.steps, theirs))
         for s in 0..g.snapshots.len() {
             let held = g.snapshots[s].nodes.clone()
             let .Some(from) = held.find_index { q => q.node == h.id } else { continue }

@@ -1,29 +1,77 @@
 /// Steps that sliders and the controls of VJ mode snap to, such as every 10%. They are shares of the whole way, so 50% is
-/// the middle whatever a knob goes from and to.
+/// the middle whatever a knob goes from and to. Places, sizes and turns go by what they count themselves, such as 45°.
 namespace livebeat
 
-/// What has the steps.
+/// What has the steps: a knob, the three of a line such as Position, or a control of VJ mode.
 @derive(Eq)
-pub enum StepOf { Knob { node: u64, knob: str }, Control { id: u64 } }
+pub enum StepOf { Knob { node: u64, knob: str }, Trio { node: u64, trio: u64 }, Control { id: u64 } }
 
-priv const USUAL: [f32; 6] = [0.0, 0.05, 0.1, 0.2, 0.25, 0.5]
+/// What they are counted in. Where something is and how it is turned has no whole way worth a share of.
+@derive(Copy, Eq)
+pub enum Measure { Share, Degrees, Points, Units, Times }
 
-pub fn step_text(step: f32) -> str { if step > 0.0 { "${short(step * 100.0, 2)}%" } else { "Off" } }
+pub fn measure_of(k: KnobKind) -> Measure {
+    let span = k.high - k.low
+    if k.about.contains("full turn") { return .Degrees }
+    if k.name is "x" | "y" | "z" | "to x" | "to y" | "to z" { return if span == 200.0 { .Units } else if span == 1920.0 || span == 1080.0 { .Points } else { .Share } }
+    if k.name is "width" | "height" | "depth" { return if k.high == 10.0 || k.high == 20.0 { .Times } else if k.high >= 1000.0 { .Points } else { .Share } }
+    .Share
+}
 
-priv fn StepOf.draft(of: StepOf) -> (u64, str) { match of { .Knob { node, knob } => (node, "step $knob"), .Control { id } => (id, "step") } }
+/// Some to choose from, the first for none.
+priv fn usual(m: Measure) -> [f32; 6] {
+    match m {
+        .Share => [0.0, 0.05, 0.1, 0.2, 0.25, 0.5]
+        .Degrees => [0.0, 5.0 / 360.0, 15.0 / 360.0, 30.0 / 360.0, 0.125, 0.25]
+        .Points => [0.0, 10.0, 20.0, 50.0, 100.0, 200.0]
+        .Units => [0.0, 0.1, 0.25, 0.5, 1.0, 2.0]
+        .Times => [0.0, 0.05, 0.1, 0.25, 0.5, 1.0]
+    }
+}
+
+pub fn step_text(m: Measure, step: f32) -> str { if step <= 0.0 { "Off" } else { match m { .Share => "${short(step * 100.0, 2)}%", .Degrees => "${short(step * 360.0, 1)}°", _ => short(step, 3) } } }
+
+priv fn same(a: f32, b: f32) -> bool { (a - b).abs() < 0.0002 }
+
+/// How far the steps of a knob are apart now.
+pub fn steps_now(n: Node, k: KnobKind) -> f32 { if measure_of(k) == .Share { step_of(n, k.name) } else { grid_of(n, k.name) } }
+
+/// The same in what it counts itself, for what is moved in the room of a 3D scene.
+pub fn Desk.grid_at(d: Desk, node: u64, knob: str) -> f32 { if d.graph.at(node) is .Some(i) { grid_of(d.graph.nodes[i], knob) } else { 0.0 } }
+
+priv fn StepOf.draft(of: StepOf) -> (u64, str) { match of { .Knob { node, knob } => (node, "step $knob"), .Trio { node, trio } => (node, "steps ${TRIOS[std.num.min<u64>(trio, TRIOS.len - 1)]}"), .Control { id } => (id, "step") } }
+
+priv fn Desk.step_knob(mut d: Desk, node: u64, knob: str, step: f32) {
+    let .Some(k) = d.knob_of(node, knob) else { return }
+    if measure_of(k) == .Share { d.graph.set_step(node, knob, std.f32.clamp(step, 0.0, 1.0)) } else { d.graph.set_grid(node, knob, step) }
+    // A number goes to the next one right away, so that it is seen what they do.
+    if step > 0.0 && d.graph.at(node) is .Some(i) && is_plain(formula_of(d.graph.nodes[i], k)) is .Some(now) { d.graph.set_knob(node, knob, .Some(stepped(d.graph.nodes[i], k, now))) }
+}
+
+/// The knobs of a line, without those that have a cable or control and so stand by themselves.
+priv fn Desk.trio_free(d: Desk, node: u64, trio: u64) -> Vec<str> {
+    let .Some(i) = d.graph.at(node) else { return [] }
+    let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return [] }
+    [name.clone() for name in kind.trio_knobs(trio) if d.in_trio(d.graph.nodes[i], kind, name)]
+}
+
+/// What the steps of something are counted in.
+priv fn Desk.measured(d: Desk, of: StepOf) -> Measure {
+    match of {
+        .Knob { node, knob } => if d.knob_of(node, knob) is .Some(k) { measure_of(k) } else { .Share }
+        .Trio { node, trio } => { let free = d.trio_free(node, trio); if !free.is_empty() && d.knob_of(node, free[0]) is .Some(k) { measure_of(k) } else { .Share } }
+        .Control { .. } => .Share
+    }
+}
 
 pub fn Desk.set_step(mut d: Desk, of: StepOf, step: f32) {
-    let to = std.f32.clamp(step, 0.0, 1.0)
+    let to = std.f32.max(step, 0.0)
     match of {
-        .Knob { node, knob } => {
-            let .Some(k) = d.knob_of(node, knob) else { return }
-            d.graph.set_step(node, knob, to)
-            // A number goes to the next one right away, so that it is seen what they do.
-            if to > 0.0 && d.graph.at(node) is .Some(i) && is_plain(formula_of(d.graph.nodes[i], k)) is .Some(now) { d.graph.set_knob(node, knob, .Some(stepped(d.graph.nodes[i], k, now))) }
-        }
+        .Knob { node, knob } => d.step_knob(node, knob, to)
+        .Trio { node, trio } => { for name in d.trio_free(node, trio) { d.step_knob(node, name, to) } }
         .Control { id } => {
             let .Some(i) = d.graph.widget_at(id) else { return }
-            d.graph.widgets[i].step = to
+            d.graph.widgets[i].step = std.f32.min(to, 1.0)
             let w = d.graph.widgets[i].clone()
             if to > 0.0 { for lane in 0..w.lanes() { d.graph.widgets[i].put(lane, on_step(w.at(lane), to)); d.say_touch(id, lane, on_step(w.at(lane), to), false) } }
         }
@@ -31,30 +79,36 @@ pub fn Desk.set_step(mut d: Desk, of: StepOf, step: f32) {
     d.changed("")
 }
 
-/// The same for one that is typed, as 12.5% or 12.5.
+/// The same for one that is typed, as 12.5% or 12.5, 45° or 45, or only a number.
 pub fn Desk.type_step(mut d: Desk, of: StepOf, text: str) {
     let (id, what) = of.draft()
-    let read: Option<f64> = try std.num.parse_f64(text.replace("%", "").trim())
-    let share = if read is .Some(x) && x.is_finite() && x >= 1.0 && x <= 100.0 { x.to_f32() / 100.0 } else { 0.0 }
-    let none = text.trim().is_empty()
-    if !d.is_right(id, what, text, if share > 0.0 || none { "" } else { "write it from 1% to 100%" }) { return }
-    d.set_step(of, share)
+    let read: Option<f64> = try std.num.parse_f64(text.replace("%", "").replace("°", "").trim())
+    let (low, high, one, hint): (f64, f64, f32, str) = match d.measured(of) {
+        .Share => (1.0, 100.0, 100.0, "write it from 1% to 100%")
+        .Degrees => (0.5, 360.0, 360.0, "write it from 0.5° to 360°")
+        .Points => (1.0, 1000.0, 1.0, "write it from 1 to 1000")
+        _ => (0.01, 100.0, 1.0, "write it from 0.01 to 100")
+    }
+    let step = if read is .Some(x) && x.is_finite() && x >= low && x <= high { x.to_f32() / one } else { 0.0 }
+    if !d.is_right(id, what, text, if step > 0.0 || text.trim().is_empty() { "" } else { hint }) { return }
+    d.set_step(of, step)
 }
 
 /// The steps to choose from, and a field for any other.
-pub fn draw_snaps(d: Desk, of: StepOf, now: f32, mut v: ui.View<Msg>) {
+pub fn draw_snaps(d: Desk, of: StepOf, m: Measure, now: f32, mut v: ui.View<Msg>) {
     let wide = (RIGHT - 24.0 - 30.0) / 6.0
+    let all = usual(m)
     v.row("steps", ui.Box { gap: 6.0 }) { mut v =>
-        for i in 0..USUAL.len { chip(mut v, "step $i", step_text(USUAL[i]), (USUAL[i] - now).abs() < 0.0005, wide, .SetStep { of: of.clone(), step: USUAL[i] }) }
+        for i in 0..all.len { chip(mut v, "step $i", step_text(m, all[i]), same(all[i], now), wide, .SetStep { of: of.clone(), step: all[i] }) }
     }
     let (id, what) = of.draft()
-    let (typed, problem) = d.typed(id, what, if USUAL.any({ u => (u - now).abs() < 0.0005 }) { "" } else { step_text(now) })
+    let (typed, problem) = d.typed(id, what, if all.any({ u => same(u, now) }) { "" } else { step_text(m, now) })
     let look = field_style(mut v, !problem.is_empty())
-    v.field("step $id $what", "Or your own, such as 12.5%", typed, .{ style: look }) { move text => .TypeStep { of: of.clone(), text: move text } }
+    v.field("step $id $what", "Or your own, such as ${match m { .Share => "12.5%", .Degrees => "22.5°", .Points => "25", _ => "0.2" }}", typed, .{ style: look }) { move text => .TypeStep { of: of.clone(), text: move text } }
     if !problem.is_empty() { note(mut v, "step problem", sentence(problem), red()) }
 }
 
 /// Opens them, and says which they are.
-pub fn steps_button(d: Desk, of: StepOf, now: f32, mut v: ui.View<Msg>) {
-    violet_button(mut v, "steps button", if now > 0.0 { "Steps ${step_text(now)}" } else { "Steps" }, now > 0.0 || d.steps_open == .Some(of.clone()), .OpenSteps { of: of.clone() })
+pub fn steps_button(d: Desk, of: StepOf, m: Measure, now: f32, mut v: ui.View<Msg>) {
+    violet_button(mut v, "steps button", if now > 0.0 { "Steps ${step_text(m, now)}" } else { "Steps" }, now > 0.0 || d.steps_open == .Some(of.clone()), .OpenSteps { of: of.clone() })
 }

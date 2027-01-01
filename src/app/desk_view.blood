@@ -884,13 +884,16 @@ priv fn draw_trio(d: Desk, n: Node, kind: Kind, trio: u64, mut v: ui.View<Msg>) 
     if d.graph.cable_into(n.id, input) is .Some(_) { return back_row(mut v, "by $input", if trio == 4 { "Its dimensions node says how large it is" } else if trio == 5 { "Its position node says where it is" } else { "Its ${label(TRIO_NODES[trio])} says ${["where it is", "how it is stretched", "how it is turned", "where it shines to"][trio]}" }, n.id, input) }
     let free = [name.clone() for name in kind.trio_knobs(trio) if d.in_trio(n, kind, name)]
     if free.is_empty() { return }
+    let .Some(first) = kind.knob_at(free[0]) else { return }
+    let (measure, apart) = (measure_of(kind.knobs[first]), steps_now(n, kind.knobs[first]))
     let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
     let title = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     v.col("$input ${n.id}", ui.Box { gap: 7.0, style: card }) { mut v =>
-        v.row("head", ui.Box { align: .Center }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
             v.text("name", kind.input_label(input), title)
             v.space()
             if free.any({ name => setting_in(n.knobs, name) is .Some(_) }) { ui.kit.button(mut v, "reset", "Reset", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ResetTrio { node: n.id, trio }) }
+            steps_button(d, .Trio { node: n.id, trio }, measure, apart, mut v)
             helper_button(mut v, "own", "Its own node", n.id, TRIO_NODES[trio], input)
         }
         let problems: Vec<str> = []
@@ -910,6 +913,7 @@ priv fn draw_trio(d: Desk, n: Node, kind: Kind, trio: u64, mut v: ui.View<Msg>) 
             }
         }
         for i in 0..problems.len() { note(mut v, "problem $i", sentence(problems[i]), red()) }
+        if d.steps_open == .Some(StepOf.Trio { node: n.id, trio }) { draw_snaps(d, .Trio { node: n.id, trio }, measure, apart, mut v) }
     }
     right_click(mut v, v.scope_id().child("$input ${n.id}"), .Value { node: n.id, knob: free[0].clone() })
 }
@@ -1122,7 +1126,7 @@ priv fn draw_smoothing(d: Desk, n: Node, k: KnobKind, formula: str, mut v: ui.Vi
             }
         }
         v.space()
-        if is_number(formula) && k.name != SKIP && k.high - k.low < 5000.0 { steps_button(d, .Knob { node: n.id, knob: k.name.clone() }, step_of(n, k.name), mut v) }
+        if is_number(formula) && k.name != SKIP && (k.high - k.low < 5000.0 || measure_of(k) != .Share) { steps_button(d, .Knob { node: n.id, knob: k.name.clone() }, measure_of(k), steps_now(n, k), mut v) }
         if d.moves(formula) is .None { violet_button(mut v, "moves", "Move with", d.moves_open is .Some(open) && open.0 == n.id && open.1 == k.name, .OpenMoves { node: n.id, knob: k.name.clone() }) }
     }
     if d.moves(formula) is .Some(m) { draw_moves(n, k, m, "Moves with ${m.by}", mut v); return }
@@ -1962,7 +1966,7 @@ priv fn draw_knob(d: Desk, n: Node, k: KnobKind, name: str, value: f32, mut v: u
                 note(mut v, "from", "x is ${control_label(key)}", cyan())
                 v.space()
                 // One of VJ mode has its own.
-                if vj_of(key) is .None { steps_button(d, .Knob { node: n.id, knob: k.name.clone() }, step_of(n, k.name), mut v) }
+                if vj_of(key) is .None { steps_button(d, .Knob { node: n.id, knob: k.name.clone() }, measure_of(k), steps_now(n, k), mut v) }
                 ui.kit.button(mut v, "unplug", "Unplug", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Unplug { input: k.name.clone(), node: n.id })
             }
         }
@@ -1971,7 +1975,7 @@ priv fn draw_knob(d: Desk, n: Node, k: KnobKind, name: str, value: f32, mut v: u
         if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
         else { draw_smoothing(d, n, k, typed, mut v) }
         let steps = StepOf.Knob { node: n.id, knob: k.name.clone() }
-        if d.steps_open == .Some(steps.clone()) { draw_snaps(d, steps, step_of(n, k.name), mut v) }
+        if d.steps_open == .Some(steps.clone()) { draw_snaps(d, steps, measure_of(k), steps_now(n, k), mut v) }
     }
     right_click(mut v, v.scope_id().child("knob ${n.id} ${k.name}"), .Value { node: n.id, knob: k.name.clone() })
 }
