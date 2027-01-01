@@ -13,7 +13,7 @@
 enum { MAX_CONTROLS = 1024, KEY = 128, QUEUE = 256 };
 
 static SRWLOCK lock = SRWLOCK_INIT; // guards the tables below
-static struct { char key[KEY]; float value, peak; } controls[MAX_CONTROLS];
+static struct { char key[KEY], from[KEY]; float value, peak; } controls[MAX_CONTROLS]; // `from` is the MIDI device
 static uint32_t control_count;
 static int touched = -1;
 static struct { char address[KEY]; float value; } queue[QUEUE]; // for the app itself, "/livebeat/..."
@@ -28,10 +28,15 @@ static int find(const char *key) {
     return (int)control_count++;
 }
 
-static void move(const char *key, float value) {
+enum { MAX_INPUTS = 32, NAMES = MAX_INPUTS * 100 };
+static char sources[MAX_INPUTS][KEY]; // the names of the MIDI inputs
+
+// `source` is the place in `sources` from 1, or 0 for OSC.
+static void move(const char *key, float value, size_t source) {
     AcquireSRWLockExclusive(&lock);
     int i = find(key);
     if (i >= 0) {
+        if (source > 0) strcpy_s(controls[i].from, KEY, sources[source - 1]);
         controls[i].value = value;
         controls[i].peak = MAX(controls[i].peak, value);
         // Letting go of a pad is not touching it.
@@ -72,36 +77,44 @@ uint64_t viz_control_touched(uint8_t *out, size_t cap) {
     return len <= cap ? len : 0;
 }
 
+uint64_t viz_control_from(uint64_t place, uint8_t *out, size_t cap) {
+    AcquireSRWLockExclusive(&lock);
+    const size_t len = place < control_count ? MIN(strlen(controls[place].from), cap) : 0;
+    memcpy(out, controls[place < control_count ? place : 0].from, len);
+    ReleaseSRWLockExclusive(&lock);
+    return len;
+}
+
 // --- MIDI ---------------------------------------------------------------------------------
 
-enum { MAX_INPUTS = 32, NAMES = MAX_INPUTS * 100 };
 static SRWLOCK midi_lock = SRWLOCK_INIT; // guards the two texts below
 static char midi_names[NAMES];
 static char midi_problem[256];
+static atomic_bool outputs_changed; // those that are open may be others now
 
-static void hear_midi(uint32_t status, uint32_t a, uint32_t b) {
+static void hear_midi(uint32_t status, uint32_t a, uint32_t b, size_t source) {
     const uint32_t channel = (status & 0xF) + 1;
     char key[KEY];
     switch (status >> 4) {
         case 0x8:
         case 0x9:
             snprintf(key, sizeof key, "midi %u note %u", channel, a);
-            move(key, status >> 4 == 0x9 ? b / 127.0f : 0.0f);
+            move(key, status >> 4 == 0x9 ? b / 127.0f : 0.0f, source);
             break;
         case 0xB:
             snprintf(key, sizeof key, "midi %u cc %u", channel, a);
-            move(key, b / 127.0f);
+            move(key, b / 127.0f, source);
             break;
         case 0xE:
             snprintf(key, sizeof key, "midi %u bend", channel);
-            move(key, (float)(b << 7 | a) / 16383.0f);
+            move(key, (float)(b << 7 | a) / 16383.0f, source);
             break;
         default: break;
     }
 }
 
 static void CALLBACK on_midi(HMIDIIN input, UINT what, DWORD_PTR context, DWORD_PTR message, DWORD_PTR time) {
-    if (what == MIM_DATA) hear_midi(message & 0xFF, message >> 8 & 0x7F, message >> 16 & 0x7F);
+    if (what == MIM_DATA) hear_midi(message & 0xFF, message >> 8 & 0x7F, message >> 16 & 0x7F, (size_t)context);
 }
 
 static UINT list_midi(char names[NAMES]) {
@@ -116,6 +129,17 @@ static UINT list_midi(char names[NAMES]) {
         if (used >= NAMES) break;
     }
     return count;
+}
+
+// Keeps what the inputs are called, for who moved what.
+static void name_sources(const char *names) {
+    AcquireSRWLockExclusive(&lock);
+    for (size_t i = 0; i < MAX_INPUTS; i++) {
+        const size_t len = strcspn(names, "\n");
+        snprintf(sources[i], KEY, "%.*s", (int)MIN(len, KEY - 1), names);
+        names += len + (names[len] == '\n');
+    }
+    ReleaseSRWLockExclusive(&lock);
 }
 
 // Opens every input there is, and all of them anew when one comes or goes, as Windows counts them anew too.
@@ -135,11 +159,15 @@ static void run_midi(void *unused) {
             midiInClose(open[i]);
             open[i] = NULL;
         }
+        if (changed) {
+            name_sources(names);
+            atomic_store(&outputs_changed, true);
+        }
         char problem[sizeof midi_problem] = {0};
         refused = false;
         for (UINT i = 0; i < count; i++) {
             if (open[i]) continue;
-            MMRESULT result = midiInOpen(&open[i], i, (DWORD_PTR)on_midi, 0, CALLBACK_FUNCTION);
+            MMRESULT result = midiInOpen(&open[i], i, (DWORD_PTR)on_midi, i + 1, CALLBACK_FUNCTION);
             if (result == MMSYSERR_NOERROR) {
                 midiInStart(open[i]);
                 continue;
@@ -171,6 +199,51 @@ uint64_t viz_midi_start(void) {
     return fine;
 }
 
+// Opens the way back to the device whose input has that name. Most are called the same; of a device with several ports
+// the later ones are `MIDIIN2 (Name)` and `MIDIOUT2 (Name)`.
+static HMIDIOUT open_output(const char *device) {
+    char wanted[KEY + 1];
+    if (strncmp(device, "MIDIIN", 6) == 0) snprintf(wanted, sizeof wanted, "MIDIOUT%s", device + 6);
+    else snprintf(wanted, sizeof wanted, "%s", device);
+    const UINT count = midiOutGetNumDevs();
+    for (UINT i = 0; i < count; i++) {
+        MIDIOUTCAPSW about;
+        char name[3 * MAXPNAMELEN] = {0};
+        if (midiOutGetDevCapsW(i, &about, sizeof about) != MMSYSERR_NOERROR) continue;
+        WideCharToMultiByte(CP_UTF8, 0, about.szPname, -1, name, sizeof name, NULL, NULL);
+        // A name has room for 31 letters, so the longer `MIDIOUT` can lose its last one.
+        if (strcmp(name, wanted) != 0 && !(wcslen(about.szPname) == MAXPNAMELEN - 1 && strncmp(name, wanted, strlen(name)) == 0)) continue;
+        HMIDIOUT out = NULL;
+        if (midiOutOpen(&out, i, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR) return out;
+    }
+    return NULL;
+}
+
+uint64_t viz_midi_send(const uint8_t *device, size_t device_len, uint32_t message) {
+    static struct { char name[KEY]; HMIDIOUT out; } outputs[8];
+    if (device_len == 0 || device_len >= KEY) return 0;
+    char name[KEY];
+    memcpy(name, device, device_len);
+    name[device_len] = 0;
+    if (atomic_exchange(&outputs_changed, false)) {
+        for (size_t i = 0; i < COUNT(outputs); i++) {
+            if (outputs[i].out) midiOutClose(outputs[i].out);
+            outputs[i].out = NULL;
+        }
+    }
+    size_t at = 0;
+    while (at < COUNT(outputs) && !(outputs[at].out && strcmp(outputs[at].name, name) == 0)) at++;
+    if (at == COUNT(outputs)) {
+        for (at = 0; at < COUNT(outputs) && outputs[at].out; at++) { }
+        if (at == COUNT(outputs) || !(outputs[at].out = open_output(name))) return 0;
+        strcpy_s(outputs[at].name, KEY, name);
+    }
+    if (midiOutShortMsg(outputs[at].out, message & 0xFFFFFF) == MMSYSERR_NOERROR) return 1;
+    midiOutClose(outputs[at].out);
+    outputs[at].out = NULL;
+    return 0;
+}
+
 uint64_t viz_midi_inputs(uint8_t *out, size_t cap) {
     AcquireSRWLockShared(&midi_lock);
     const size_t len = give_text(midi_names, out, cap);
@@ -183,7 +256,7 @@ uint64_t viz_midi_inputs(uint8_t *out, size_t cap) {
 static void hear_osc(const char *address, float value) {
     if (strncmp(address, "/livebeat/", 10) != 0) {
         char key[KEY];
-        if (snprintf(key, sizeof key, "osc %s", address) < KEY) move(key, value);
+        if (snprintf(key, sizeof key, "osc %s", address) < KEY) move(key, value, 0);
         return;
     }
     AcquireSRWLockExclusive(&lock);

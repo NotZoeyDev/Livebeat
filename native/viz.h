@@ -155,6 +155,12 @@ uint64_t viz_control(const uint8_t *key, size_t key_len);
 uint64_t viz_controls_read(float *out, size_t cap);
 // Copies the key of the control moved last since the previous call; returns its length or 0.
 uint64_t viz_control_touched(uint8_t *out, size_t cap);
+// Copies the name of the MIDI device that moved the control at a place last and returns its length, 0 while none has.
+uint64_t viz_control_from(uint64_t place, uint8_t *out, size_t cap);
+// Main thread. Sends one short message, its status in the lowest byte and its two numbers after that, back to the device
+// of that name, such as for the light of a pad. 0 when there is none to send to. Never to one that only hands on what
+// programs send, or it would come back as if someone had moved it.
+uint64_t viz_midi_send(const uint8_t *device, size_t device_len, uint32_t message);
 // Main thread. Listens to every MIDI input there is, also those plugged in later.
 // Comes up in the background and tries until it does; ask again to hear whether it is there. 0 while it is refused.
 uint64_t viz_midi_start(void);

@@ -14,7 +14,7 @@
 enum { MAX_CONTROLS = 1024, KEY = 128, QUEUE = 256 };
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; // guards the tables below
-static struct { char key[KEY]; float value, peak; } controls[MAX_CONTROLS];
+static struct { char key[KEY], from[KEY]; float value, peak; } controls[MAX_CONTROLS]; // `from` is the MIDI device
 static uint32_t control_count;
 static int touched = -1;
 static struct { char address[KEY]; float value; } queue[QUEUE]; // for the app itself, "/livebeat/..."
@@ -29,10 +29,12 @@ static int find(const char *key) {
     return (int)control_count++;
 }
 
-static void move(const char *key, float value) {
+// `from` is the MIDI device, or NULL for OSC.
+static void move(const char *key, float value, const char *from) {
     pthread_mutex_lock(&lock);
     int i = find(key);
     if (i >= 0) {
+        if (from) snprintf(controls[i].from, KEY, "%s", from);
         controls[i].value = value;
         controls[i].peak = MAX(controls[i].peak, value);
         // Letting go of a pad is not touching it.
@@ -73,27 +75,54 @@ uint64_t viz_control_touched(uint8_t *out, size_t cap) {
     return len <= cap ? len : 0;
 }
 
+uint64_t viz_control_from(uint64_t place, uint8_t *out, size_t cap) {
+    pthread_mutex_lock(&lock);
+    const size_t len = place < control_count ? MIN(strlen(controls[place].from), cap) : 0;
+    memcpy(out, controls[place < control_count ? place : 0].from, len);
+    pthread_mutex_unlock(&lock);
+    return len;
+}
+
 // --- MIDI ---------------------------------------------------------------------------------
 
 enum { NAMES = 4096 };
 static pthread_mutex_t midi_lock = PTHREAD_MUTEX_INITIALIZER; // guards the names
 static char midi_names[NAMES];
 
-static void hear_midi(const snd_seq_event_t *e) {
+static atomic_uint midi_round; // counts up as devices come and go
+
+// What the port an event came from is called, asked once for many events in a row.
+static const char *sender_of(snd_seq_t *seq, snd_seq_addr_t from) {
+    static snd_seq_addr_t last;
+    static char name[KEY];
+    static unsigned round = UINT32_MAX;
+    const unsigned now = atomic_load(&midi_round);
+    if (round == now && last.client == from.client && last.port == from.port) return name;
+    snd_seq_port_info_t *info;
+    snd_seq_port_info_alloca(&info);
+    name[0] = 0;
+    if (snd_seq_get_any_port_info(seq, from.client, from.port, info) >= 0) snprintf(name, sizeof name, "%s", snd_seq_port_info_get_name(info));
+    last = from;
+    round = now;
+    return name;
+}
+
+static void hear_midi(snd_seq_t *seq, const snd_seq_event_t *e) {
     char key[KEY];
+    const char *from = sender_of(seq, e->source);
     switch (e->type) {
         case SND_SEQ_EVENT_NOTEON:
         case SND_SEQ_EVENT_NOTEOFF:
             snprintf(key, sizeof key, "midi %u note %u", e->data.note.channel + 1u, e->data.note.note);
-            move(key, e->type == SND_SEQ_EVENT_NOTEON ? e->data.note.velocity / 127.0f : 0.0f);
+            move(key, e->type == SND_SEQ_EVENT_NOTEON ? e->data.note.velocity / 127.0f : 0.0f, from);
             break;
         case SND_SEQ_EVENT_CONTROLLER:
             snprintf(key, sizeof key, "midi %u cc %u", e->data.control.channel + 1u, e->data.control.param);
-            move(key, (float)e->data.control.value / 127.0f);
+            move(key, (float)e->data.control.value / 127.0f, from);
             break;
         case SND_SEQ_EVENT_PITCHBEND:
             snprintf(key, sizeof key, "midi %u bend", e->data.control.channel + 1u);
-            move(key, (float)(e->data.control.value + 8192) / 16383.0f);
+            move(key, (float)(e->data.control.value + 8192) / 16383.0f, from);
             break;
         default: break;
     }
@@ -126,6 +155,7 @@ static void list_midi(snd_seq_t *seq, int port) {
     pthread_mutex_lock(&midi_lock);
     memcpy(midi_names, names, sizeof names);
     pthread_mutex_unlock(&midi_lock);
+    atomic_fetch_add(&midi_round, 1);
 }
 
 typedef struct { snd_seq_t *seq; int port; } Midi;
@@ -142,7 +172,7 @@ static void *run_midi(void *context) {
         if (result < 0) return NULL;
         // Something was plugged in or out.
         if (e->type >= SND_SEQ_EVENT_CLIENT_START && e->type <= SND_SEQ_EVENT_PORT_CHANGE) list_midi(m.seq, m.port);
-        else hear_midi(e);
+        else hear_midi(m.seq, e);
     }
 }
 
@@ -174,6 +204,74 @@ uint64_t viz_midi_start(void) {
 
 void viz_midi_hold(void) {} // only the Mac's MIDI needs a helper
 
+// The port a program can send to that has this name.
+static bool find_output(snd_seq_t *seq, const char *name, snd_seq_addr_t *found) {
+    snd_seq_client_info_t *client;
+    snd_seq_port_info_t *to;
+    snd_seq_client_info_alloca(&client);
+    snd_seq_port_info_alloca(&to);
+    snd_seq_client_info_set_client(client, -1);
+    while (snd_seq_query_next_client(seq, client) >= 0) {
+        const int id = snd_seq_client_info_get_client(client);
+        if (id == SND_SEQ_CLIENT_SYSTEM || id == snd_seq_client_id(seq)) continue;
+        snd_seq_port_info_set_client(to, id);
+        snd_seq_port_info_set_port(to, -1);
+        while (snd_seq_query_next_port(seq, to) >= 0) {
+            const unsigned writable = SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE;
+            if ((snd_seq_port_info_get_capability(to) & writable) != writable || strcmp(snd_seq_port_info_get_name(to), name) != 0) continue;
+            *found = (snd_seq_addr_t){.client = (unsigned char)id, .port = (unsigned char)snd_seq_port_info_get_port(to)};
+            return true;
+        }
+    }
+    return false;
+}
+
+uint64_t viz_midi_send(const uint8_t *device, size_t device_len, uint32_t message) {
+    static snd_seq_t *seq; // its own, as the other one belongs to the thread that listens
+    static int port;
+    static struct { char name[KEY]; snd_seq_addr_t at; } outputs[8];
+    static size_t count;
+    static unsigned round;
+    if (device_len == 0 || device_len >= KEY) return 0;
+    char name[KEY];
+    memcpy(name, device, device_len);
+    name[device_len] = 0;
+    if (!seq) {
+        if (snd_seq_open(&seq, "default", SND_SEQ_OPEN_OUTPUT, SND_SEQ_NONBLOCK) < 0) {
+            seq = NULL;
+            return 0;
+        }
+        snd_seq_set_client_name(seq, "Livebeat lights");
+        port = snd_seq_create_simple_port(seq, "out", 0, SND_SEQ_PORT_TYPE_MIDI_GENERIC | SND_SEQ_PORT_TYPE_APPLICATION);
+    }
+    if (port < 0) return 0;
+    const unsigned now = atomic_load(&midi_round);
+    if (round != now) count = 0;
+    round = now;
+    size_t at = 0;
+    while (at < count && strcmp(outputs[at].name, name) != 0) at++;
+    if (at == count) {
+        // A device only takes what comes over a connection. One that is there already is refused, which does no harm.
+        if (count == COUNT(outputs) || !find_output(seq, name, &outputs[at].at)) return 0;
+        snd_seq_connect_to(seq, port, outputs[at].at.client, outputs[at].at.port);
+        strcpy(outputs[at].name, name);
+        count++;
+    }
+    const unsigned char channel = message & 0xF, a = message >> 8 & 0x7F, b = message >> 16 & 0x7F;
+    snd_seq_event_t e;
+    snd_seq_ev_clear(&e);
+    switch (message >> 4 & 0xF) {
+        case 0x9: snd_seq_ev_set_noteon(&e, channel, a, b); break;
+        case 0xB: snd_seq_ev_set_controller(&e, channel, a, b); break;
+        case 0xE: snd_seq_ev_set_pitchbend(&e, channel, (b << 7 | a) - 8192); break;
+        default: return 0;
+    }
+    snd_seq_ev_set_source(&e, port);
+    snd_seq_ev_set_dest(&e, outputs[at].at.client, outputs[at].at.port);
+    snd_seq_ev_set_direct(&e);
+    return snd_seq_event_output_direct(seq, &e) >= 0;
+}
+
 uint64_t viz_midi_inputs(uint8_t *out, size_t cap) {
     pthread_mutex_lock(&midi_lock);
     const size_t len = give_text(midi_names, out, cap);
@@ -186,7 +284,7 @@ uint64_t viz_midi_inputs(uint8_t *out, size_t cap) {
 static void hear_osc(const char *address, float value) {
     if (strncmp(address, "/livebeat/", 10) != 0) {
         char key[KEY];
-        if (snprintf(key, sizeof key, "osc %s", address) < KEY) move(key, value);
+        if (snprintf(key, sizeof key, "osc %s", address) < KEY) move(key, value, NULL);
         return;
     }
     pthread_mutex_lock(&lock);

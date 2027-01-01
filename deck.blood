@@ -28,6 +28,12 @@ pub struct Widget {
     /// The MIDI or OSC controls that move it.
     pub control: str = ""
     pub control_up: str = ""
+    /// The MIDI devices those are on, which get lights and motors moved in return.
+    pub device: str = ""
+    pub device_up: str = ""
+    /// What a pad or button is sent while it is on and off. Many take that for a colour.
+    pub light_on: u32 = 127
+    pub light_off: u32 = 0
     /// The seconds it takes from one end to the other.
     pub glide: f32 = 0.0
     /// Whether a MIDI or OSC control only takes hold once it passes where this stands.
@@ -240,9 +246,9 @@ pub fn Part.leave_deck(mut p: Part) {
 /// Lets a MIDI or OSC control move one on a page, and no other on any.
 pub fn Graph.teach_widget(mut g: Graph, id: u64, up: bool, key: str) {
     for i in 0..g.widgets.len() {
-        if g.widgets[i].control == key { g.widgets[i].control = "" }
-        if g.widgets[i].control_up == key { g.widgets[i].control_up = "" }
-        if g.widgets[i].id == id { if up { g.widgets[i].control_up = key.clone() } else { g.widgets[i].control = key.clone() } }
+        if g.widgets[i].control == key { g.widgets[i].control = ""; g.widgets[i].device = "" }
+        if g.widgets[i].control_up == key { g.widgets[i].control_up = ""; g.widgets[i].device_up = "" }
+        if g.widgets[i].id == id { if up { g.widgets[i].control_up = key.clone(); g.widgets[i].device_up = "" } else { g.widgets[i].control = key.clone(); g.widgets[i].device = "" } }
     }
 }
 
@@ -437,6 +443,10 @@ pub enum DeckAct {
     TypeControl { up: bool, text: str }
     Glide { seconds: f32 }
     Pickup
+    /// What the pad or button behind the selected control is sent while it is on, or off.
+    Shine { on: bool, step: f32 }
+    /// Tells MIDI controllers how controls stand, or not.
+    Lights
     Page { id: u64 }
     NewPage
     NamePage { text: str }
@@ -445,9 +455,9 @@ pub enum DeckAct {
 
 /// What is known of a control while it plays.
 @derive(Copy)
-pub struct DialNow { pub id: u64, pub goal: [f32; 2], pub now: [f32; 2], pub presses: u32, pub moves: u32 }
+pub struct DialNow { pub id: u64, pub goal: [f32; 2], pub now: [f32; 2], pub presses: u32, pub moves: u32, pub heard: [f32; 2] = [0.0; 2] }
 
-pub fn Player.dials_now(s: Player) -> Vec<DialNow> { [DialNow { id: o.id, goal: o.goal, now: o.now, presses: o.presses, moves: o.moves } for o in s.dials] }
+pub fn Player.dials_now(s: Player) -> Vec<DialNow> { [DialNow { id: o.id, goal: o.goal, now: o.now, presses: o.presses, moves: o.moves, heard: o.heard } for o in s.dials] }
 
 /// The page that shows, 0 while there is none.
 pub fn Desk.page_now(d: Desk) -> u64 { if d.graph.pages.any({ p => p.id == d.vj_page }) { d.vj_page } else if d.graph.pages.is_empty() { 0 } else { d.graph.pages[0].id } }
@@ -935,7 +945,7 @@ pub fn Desk.deck_act(mut d: Desk, move act: DeckAct) {
             let .Some(n) = d.graph.widget_at(id) else { return }
             let made = d.graph.widgets[n].clone()
             // A knob has one control, so the copy does the same only where a press does something.
-            d.graph.widgets[n] = Widget { id, page: made.page, x: made.x, y: made.y, control: "", control_up: "", ..w.clone() }
+            d.graph.widgets[n] = Widget { id, page: made.page, x: made.x, y: made.y, control: "", control_up: "", device: "", device_up: "", ..w.clone() }
             d.changed("")
         }
         .Name { text } => { if d.picked_widget() is .Some(i) { d.graph.widgets[i].name = text.replace("\n", " "); d.changed("control name ${d.graph.widgets[i].id}") } }
@@ -989,6 +999,13 @@ pub fn Desk.deck_act(mut d: Desk, move act: DeckAct) {
         }
         .Glide { seconds } => { if d.picked_widget() is .Some(i) { d.graph.widgets[i].glide = if seconds < 0.05 { 0.0 } else { std.f32.min(seconds, LONGEST_GLIDE) }; d.changed("control glide") } }
         .Pickup => { if d.picked_widget() is .Some(i) { d.graph.widgets[i].pickup = !d.graph.widgets[i].pickup; d.changed("") } }
+        .Shine { on, step } => {
+            let .Some(i) = d.picked_widget() else { return }
+            let to = std.f32.round(std.f32.clamp(step, 0.0, 127.0)).to_u32()
+            if on { d.graph.widgets[i].light_on = to } else { d.graph.widgets[i].light_off = to }
+            d.changed("control light")
+        }
+        .Lights => { d.settings.midi_back = !d.settings.midi_back; d.errands.save = true }
         .Page { id } => { d.deck_up(); d.vj_page = id; d.vj_widget = .None }
         .NewPage => {
             if d.graph.pages.len() >= MOST_PAGES { d.notice = "There is room for $MOST_PAGES pages"; return }

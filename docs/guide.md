@@ -336,6 +336,10 @@ Click **MIDI Learn**, click the first control, and move a knob, fader or pad on 
 
 With **Wait until it passes this one**, a knob or fader on your controller does nothing until it is where the one on the screen stands. That avoids jumps after you moved that one by hand.
 
+**Your controller shows what is on.** Pads light up for the scene on screen and for switches that are on, and motor faders and the lights around knobs follow when you move a control on the screen. There is nothing to set up: a pad gets its light once you have moved it in Livebeat. On many controllers the number a pad is sent is its colour, so with the control selected, drag **Its light while on** and **Its light while off** until you like them. Some controllers only take lights from programs in a mode of their own, often called programmer, user or external LED mode.
+
+If a controller does odd things with this, or you learned a control from another program that sends back all it gets, switch off **Lights on your controller**. It is on the right in VJ mode while no control is selected.
+
 On the canvas, **Add to VJ Mode** in the menu of a right click on a value makes a control for it.
 
 ## Showing it to people

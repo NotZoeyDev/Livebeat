@@ -34,6 +34,7 @@ pub extern service Host {
     fn midi_start() -> u64 = "viz_midi_start"
     fn midi_hold() = "viz_midi_hold"
     fn midi_inputs(mut out: [u8]) -> u64 = "viz_midi_inputs"
+    fn midi_send(device: [u8], message: u32) -> u64 = "viz_midi_send"
     fn osc_start(port: u32) -> u64 = "viz_osc_start"
     fn audio_stop() = "viz_audio_stop"
     fn probe(name: [u8], seconds: f64, png: [u8], mut out: [f64]) -> u64 = "viz_probe"
@@ -73,6 +74,7 @@ pub shareable extern service Renderer {
     fn control(key: [u8]) -> u64 = "viz_control"
     fn controls_read(mut out: [f32]) -> u64 = "viz_controls_read"
     fn control_touched(mut out: [u8]) -> u64 = "viz_control_touched"
+    fn control_from(place: u64, mut out: [u8]) -> u64 = "viz_control_from"
     fn osc_take(mut out: [u8], mut value: [f32]) -> u64 = "viz_osc_take"
     fn local_time(mut out: [f32]) = "viz_local_time"
     fn script_place(owner: u64) -> u64 = "viz_script_place"
@@ -222,6 +224,13 @@ pub fn touched_control() -> Option<str> needs { Renderer } {
     let buffer: Vec<u8> = Vec.filled(256, 0u8)
     let len = Renderer.control_touched(mut buffer)
     if len == 0 { .None } else { .Some(native_text(buffer, len)) }
+}
+
+/// The MIDI device that moved a control last, empty while none has.
+pub fn device_of(key: str) -> str needs { Renderer } {
+    let buffer: Vec<u8> = Vec.filled(256, 0u8)
+    let len = Renderer.control_from(Renderer.control(key), mut buffer)
+    native_text(buffer, len)
 }
 
 /// Puts what arrived for `/livebeat/...` in the graph; true when that changed it.

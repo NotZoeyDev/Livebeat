@@ -475,6 +475,8 @@ pub struct Desk {
     pub vj_goes_on: bool = false
     /// What the player did with the controls last.
     pub dials: Vec<DialNow> = []
+    /// What the MIDI controllers show of them.
+    pub lights: Vec<Light> = []
     /// Whether the next drag on the canvas draws a frame.
     pub framing: bool = false
     pub guides: Vec<[f32; 4]> = []
@@ -835,6 +837,7 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs 
     if !d.errands.fresh {
         let dials = e.player.with { mut p => p.dials_now() }
         d.follow_dials(dials)
+        d.tend_lights()
     }
     if !d.errands.show {
         let cue = d.cue()
@@ -909,7 +912,9 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs 
         d.missed_then = d.missed
         d.counted_at = now
         d.start_controls()
-        d.midi = midi_names()
+        let midi = midi_names()
+        if midi != d.midi { d.forget_lights() }
+        d.midi = move midi
         d.sources = live_names(false)
         if d.selected_node() is .Some(i) && d.graph.nodes[i].kind == CAMERA { d.cameras = live_names(true) }
         let inputs = e.player.with { mut p => p.live_inputs() }
@@ -2799,5 +2804,6 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
         std.tasks.Task.join_ok(move builder)
         std.tasks.Task.join_ok(move renderer)
     }
+    desk.end_lights()
     desk.save()
 }

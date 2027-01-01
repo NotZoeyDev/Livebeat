@@ -208,6 +208,50 @@ test "pressing in play mode shows scenes, flips switches, picks choices and turn
     assert d.live == second
 }
 
+test "MIDI messages for lights, rings and motors" {
+    assert midi_message("midi 1 note 36", 127) == .Some(0x7F2490) && midi_message("midi 16 cc 7", 64) == .Some(0x4007BF) && midi_message("midi 2 bend", 16383) == .Some(0x7F7FE1) && midi_message("midi 1 bend", 8192) == .Some(0x4000E0)
+    for wrong in ["osc /a", "midi 17 cc 1", "midi 1 cc 200", "vj 3", "midi 1 cc", ""] { assert midi_message(wrong, 1) is .None }
+}
+
+test "a light is told once, again after its pad was hit, and a motor only after the hand let go" {
+    let second: u64 = 1_000_000_000
+    let pad = Light { id: 1, up: false, key: "midi 1 note 36", device: "x", stays: false }
+    assert pad.look(0.0, 0, 127, second)
+    pad.told(127, true, second)
+    assert !pad.look(0.0, 0, 127, second) && pad.look(0.0, 0, 5, second)
+    pad.told(5, true, second)
+    // Hit and let go between two frames: many pads are dark after that, whatever they were told.
+    assert pad.look(0.0, 1, 5, second)
+    pad.told(5, true, second)
+    assert pad.look(0.8, 2, 5, second)
+    pad.told(5, true, second)
+    assert pad.look(0.0, 2, 5, second)
+    // One that is gone is asked again after a while.
+    pad.told(5, false, second)
+    assert !pad.look(0.0, 2, 5, second + 1000) && pad.look(0.0, 2, 5, second * 3)
+    let fader = Light { id: 2, up: false, key: "midi 1 cc 7", device: "x", stays: true }
+    assert fader.look(0.5, 0, 20, second)
+    fader.told(20, true, second)
+    // It knows where the hand put it.
+    assert !fader.look(64.0 / 127.0, 0, 64, second * 2) && !fader.look(64.0 / 127.0, 0, 64, second * 4)
+    // A control that stands elsewhere moves it, but not under the hand.
+    assert !fader.look(80.0 / 127.0, 0, 30, second * 5) && !fader.look(80.0 / 127.0, 0, 30, second * 5 + 1000) && fader.look(80.0 / 127.0, 0, 30, second * 6)
+}
+
+test "what a controller is shown: scenes that are live, switches, and where faders stand" {
+    let d = deck_desk(["glow", "output"])
+    d.act(.AddScene { copy: true })
+    d.act(.Deck { act: .AddScenes })
+    d.act(.Deck { act: .Shine { on: true, step: 21.2 } })
+    let now = DialNow { id: 0, goal: [0.0; 2], now: [0.0; 2], presses: 0, moves: 0 }
+    let (first, second) = (d.graph.widgets[0].clone(), d.graph.widgets[1].clone())
+    assert d.live == second.what && d.step_for(first, now, "midi 1 note 1", false) == 0 && d.step_for(second, now, "midi 1 note 2", false) == 21
+    let half = DialNow { goal: [0.5, 1.0], ..now }
+    let fader = Widget { id: 9, page: 0, kind: "fader" }
+    assert d.step_for(fader, half, "midi 1 cc 7", false) == 64 && d.step_for(Widget { kind: "xy", ..fader.clone() }, half, "midi 1 bend", true) == 16383
+    assert d.step_for(Widget { kind: "switch", light_off: 3, ..fader.clone() }, now, "midi 1 cc 7", false) == 3
+}
+
 test "OSC moves a control by its name" {
     let d = deck_desk(["glow", "output"])
     d.act(.Deck { act: .AddBlank { kind: "xy" } })
@@ -267,8 +311,11 @@ test "VJ mode fits in the window while it is made, played and learned" {
     d.act(.Deck { act: .Unfold { node: glow } })
     let fader = add_led(mut d, glow, "amount")
     pictures(d)
-    d.act(.Deck { act: .Pick { id: .Some(fader) } })
-    pictures(d)
+    for id in [fader, d.graph.widgets[0].id] {
+        d.act(.Deck { act: .Pick { id: .Some(id) } })
+        d.act(.Deck { act: .TypeControl { up: false, text: "note 36" } })
+        pictures(d)
+    }
     d.act(.Deck { act: .Sweep })
     pictures(d)
     d.act(.Deck { act: .Edit { on: false } })

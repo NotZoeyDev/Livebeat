@@ -1,0 +1,131 @@
+/// The way back to MIDI controllers: the lights of pads, the rings around knobs and the motors of faders show how the
+/// controls of VJ mode stand, whoever moved them. Each goes only to the device that moves it, and only when it shows
+/// something else than it should.
+namespace livebeat
+
+/// What one MIDI control shows, as far as anyone here knows.
+pub struct Light {
+    pub id: u64
+    pub up: bool
+    pub key: str
+    pub device: str
+    /// Whether that stays where it is put, like a knob, and not only lights up.
+    priv stays: bool
+    priv heard: f32 = -1.0
+    priv heard_at: u64 = 0
+    priv presses: u32 = 0
+    /// What it shows now. None: that is not known.
+    priv shown: Option<u32> = .None
+    priv refused_at: Option<u64> = .None
+}
+
+/// So long after a knob or fader was moved by hand nothing is sent to it. A motor would pull at the hand, and a value
+/// that is on its way out is older than one on its way in.
+priv const HAND_NS: u64 = 300_000_000
+/// So long it waits before it asks again for a device that is not there.
+priv const AGAIN_NS: u64 = 1_000_000_000
+
+/// How many steps a MIDI control has. None for an OSC one.
+pub fn midi_steps(key: str) -> Option<u32> { if !key.starts_with("midi ") { .None } else if key.ends_with(" bend") { .Some(16383) } else { .Some(127) } }
+
+/// The message that puts a MIDI control at one of its steps: its status in the lowest byte, then its two numbers.
+pub fn midi_message(key: str, step: u32) -> Option<u32> {
+    let part = key.split(" ")
+    if part.len() < 3 || part[0] != "midi" { return .None }
+    let channel: Option<u32> = try std.num.parse_u32(part[1])
+    let .Some(c) = channel else { return .None }
+    if c < 1 || c > 16 { return .None }
+    if part[2] == "bend" { let all = std.num.min<u32>(step, 16383); return .Some(0xE0 | c - 1 | (all & 127) << 8 | (all >> 7) << 16) }
+    if part.len() != 4 { return .None }
+    let number: Option<u32> = try std.num.parse_u32(part[3])
+    let .Some(n) = number else { return .None }
+    if n > 127 { return .None }
+    let status: u32 = match part[2] { "note" => 0x90, "cc" => 0xB0, _ => return .None }
+    .Some(status | c - 1 | n << 8 | std.num.min<u32>(step, 127) << 16)
+}
+
+/// Whether a control goes by where it stands, and not by on and off.
+priv fn is_scale(w: Widget) -> bool { w.kind is "knob" | "fader" | "xy" || w.kind == "choice" }
+
+/// What a light makes of a frame: takes in what was heard from its control, and says whether it has to be told `want`.
+pub fn Light.look(mut l: Light, heard: f32, presses: u32, want: u32, now: u64) -> bool {
+    if heard != l.heard || presses != l.presses {
+        // Where it stood before it ever moved says nothing.
+        if l.heard >= 0.0 {
+            l.heard_at = now
+            // A knob stands where it was put. A pad may light up by itself while it is down, and go dark after.
+            l.shown = if l.stays && midi_steps(l.key) is .Some(steps) { .Some(std.f32.round(heard * steps.to_f32()).to_u32()) } else { .None }
+        }
+        l.heard = heard
+        l.presses = presses
+    }
+    if l.shown == .Some(want) { return false }
+    if l.stays && l.heard_at > 0 && now - l.heard_at < HAND_NS { return false }
+    !(l.refused_at is .Some(at) && now - at < AGAIN_NS)
+}
+
+/// Notes whether what was sent arrived.
+pub fn Light.told(mut l: Light, want: u32, arrived: bool, now: u64) {
+    l.shown = if arrived { .Some(want) } else { .None }
+    l.refused_at = if arrived { .None } else { .Some(now) }
+}
+
+/// What the MIDI control of a control on a page should show.
+pub fn Desk.step_for(d: Desk, w: Widget, n: DialNow, key: str, up: bool) -> u32 {
+    let value = n.goal[if up { 1u64 } else { 0 }]
+    if is_scale(w) && !(w.kind == "choice" && key.contains(" note ")) { return std.f32.round(value * (midi_steps(key) ?? 127).to_f32()).to_u32() }
+    let on = match w.kind { "switch" => value > 0.5, "pad" => value > 0.5 || d.is_lit(w), _ => n.heard[0] > 0.0 }
+    if on { w.light_on } else { w.light_off }
+}
+
+/// Brings the controllers up to how the controls stand.
+pub fn Desk.tend_lights(mut d: Desk) needs { Host, Renderer } {
+    let now = std.perf.now_ns()
+    let before: Vec<Light> = []
+    std.mem.swap(mut before, mut d.lights)
+    for n in d.dials {
+        let .Some(i) = d.graph.widget_at(n.id) else { continue }
+        for up in [false, true] {
+            let w = d.graph.widgets[i].clone()
+            let key = if up { w.control_up.clone() } else { w.control.clone() }
+            if !d.settings.midi_back || midi_steps(key) is .None { continue }
+            let old = before.find_index { l => l.id == n.id && l.up == up && l.key == key }
+            let heard = n.heard[if up { 1u64 } else { 0 }]
+            let light = if old is .Some(o) { before.swap_remove(o) ?? Light { id: 0, up, key: "", device: "", stays: false } } else { Light { id: n.id, up, key: key.clone(), device: if up { w.device_up.clone() } else { w.device.clone() }, stays: false } }
+            light.stays = is_scale(w) && !key.contains(" note ")
+            // Which device it is shows when it moves, and may be another one than last time.
+            if old is .None || heard != light.heard {
+                let device = device_of(key)
+                if !device.is_empty() && device != light.device {
+                    light.device = device.clone()
+                    light.shown = .None
+                    light.refused_at = .None
+                    if up { d.graph.widgets[i].device_up = device } else { d.graph.widgets[i].device = device }
+                    d.errands.save = true
+                }
+            }
+            let want = d.step_for(w, n, key, up)
+            if light.look(heard, n.presses, want, now) && !light.device.is_empty() && midi_message(key, want) is .Some(message) {
+                let arrived = Host.midi_send(light.device, message) == 1
+                light.told(want, arrived, now)
+            }
+            d.lights.push(move light)
+        }
+    }
+    // What is left belongs to no control any more.
+    darken(before)
+}
+
+/// Puts out the lights of pads. Knobs and faders stay where they are.
+priv fn darken(lights: [Light]) needs { Host } {
+    for l in lights { if !l.stays && !l.device.is_empty() && l.shown is .Some(step) && step != 0 && midi_message(l.key, 0) is .Some(message) { let _ = Host.midi_send(l.device, message) } }
+}
+
+/// Puts out all of them, for when the app goes.
+pub fn Desk.end_lights(mut d: Desk) needs { Host } {
+    darken(d.lights)
+    d.lights = []
+}
+
+/// After devices came or went nobody knows what they show.
+pub fn Desk.forget_lights(mut d: Desk) { for i in 0..d.lights.len() { d.lights[i].shown = .None; d.lights[i].refused_at = .None } }

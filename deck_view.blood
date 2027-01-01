@@ -84,6 +84,14 @@ priv fn draw_page_panel(d: Desk, mut v: ui.View<Msg>) {
         note(mut v, "add", "Tap a parameter on the left, and it gets a control.", t.muted)
         note(mut v, "change", "Tap a control to change it. Drag it to move it, and its corner to size it.", t.muted)
         note(mut v, "learn", "MIDI Learn gives your controller to all of them, one after the other.", t.muted)
+        v.col("lights", ui.Box { gap: 7.0, style: v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) }) }) { mut v =>
+            v.row("head", ui.Box { align: .Center }) { mut v =>
+                v.text("name", "Lights on your controller", v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) }))
+                v.space()
+                violet_button(mut v, "on", if d.settings.midi_back { "On" } else { "Off" }, d.settings.midi_back, .Deck { act: .Lights })
+            }
+            note(mut v, "what", "Pads light up and motor faders move with these controls.", t.muted)
+        }
     }
 }
 
@@ -103,7 +111,7 @@ priv fn paint_word(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, size:
 }
 
 /// Whether what a pad is for is so now.
-priv fn Desk.is_lit(d: Desk, w: Widget) -> bool {
+pub fn Desk.is_lit(d: Desk, w: Widget) -> bool {
     match w.does {
         "scene" => d.live == w.what
         "snapshot" => d.graph.snapshot_at(w.what) is .Some(i) && d.graph.snapshots[i].scene == d.live && d.graph.shows_snapshot(d.graph.snapshots[i])
@@ -308,6 +316,14 @@ priv fn draw_widget_panel(d: Desk, w: Widget, mut v: ui.View<Msg>) {
                 if !w.name.trim().is_empty() { note(mut v, "address", "Always there: /livebeat/vj/${osc_name(w.name).lower()}${if up { "/up" } else { "" }}", t.muted) }
                 if !up && !key.is_empty() && w.kind is "knob" | "fader" | "xy" {
                     violet_button(mut v, "pickup", "Wait until it passes this one", w.pickup, .Deck { act: .Pickup })
+                }
+                if d.settings.midi_back && w.kind is "pad" | "switch" && midi_steps(key) is .Some(_) {
+                    for on in [true, false] {
+                        let step = if on { w.light_on } else { w.light_off }
+                        note(mut v, if on { "light" } else { "dark" }, "Its light while ${if on { "on" } else { "off" }}: $step", t.muted)
+                        drag_bar(mut v, if on { "light bar" } else { "dark bar" }, if on { "Light while on" } else { "Light while off" }, step.to_f32() / 127.0, inner - 24.0) { r => .Deck { act: .Shine { on, step: r * 127.0 } } }
+                    }
+                    note(mut v, "colours", "On many controllers the number is the colour", t.muted)
                 }
             }
         }

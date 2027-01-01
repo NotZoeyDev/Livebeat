@@ -17,7 +17,7 @@
 enum { MAX_CONTROLS = 1024, KEY = 128, QUEUE = 256 };
 
 static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT; // guards the tables below
-static struct { char key[KEY]; float value, peak; } controls[MAX_CONTROLS];
+static struct { char key[KEY], from[KEY]; float value, peak; } controls[MAX_CONTROLS]; // `from` is the MIDI device
 static uint32_t control_count;
 static int touched = -1;
 static struct { char address[KEY]; float value; } queue[QUEUE]; // for the app itself, "/livebeat/..."
@@ -32,10 +32,14 @@ static int find(const char *key) {
     return (int)control_count++;
 }
 
-static void move(const char *key, float value) {
+static char sources[64][KEY]; // the names of the MIDI inputs
+
+// `source` is the place in `sources` from 1, or 0 for OSC.
+static void move(const char *key, float value, size_t source) {
     os_unfair_lock_lock(&lock);
     int i = find(key);
     if (i >= 0) {
+        if (source > 0) strcpy(controls[i].from, sources[source - 1]);
         controls[i].value = value;
         controls[i].peak = MAX(controls[i].peak, value);
         // Letting go of a pad is not touching it.
@@ -76,13 +80,21 @@ uint64_t viz_control_touched(uint8_t *out, size_t cap) {
     return len <= cap ? len : 0;
 }
 
+uint64_t viz_control_from(uint64_t place, uint8_t *out, size_t cap) {
+    os_unfair_lock_lock(&lock);
+    size_t len = place < control_count ? MIN(strlen(controls[place].from), cap) : 0;
+    memcpy(out, controls[place < control_count ? place : 0].from, len);
+    os_unfair_lock_unlock(&lock);
+    return len;
+}
+
 // --- MIDI ---------------------------------------------------------------------------------
 
 enum { MIDI_UNTRIED = 1, MIDI_READY = 0 }; // CoreMIDI's errors are all negative
 static MIDIClientRef client;
-static MIDIPortRef port;
+static MIDIPortRef port, back;
 
-static void hear_midi(uint32_t word) {
+static void hear_midi(uint32_t word, size_t source) {
     if (word >> 28 != 2) return; // only MIDI 1.0 channel messages, which the port asks for
     uint32_t status = word >> 20 & 0xF, channel = (word >> 16 & 0xF) + 1, a = word >> 8 & 0x7F, b = word & 0x7F;
     char key[KEY];
@@ -90,25 +102,42 @@ static void hear_midi(uint32_t word) {
         case 0x8:
         case 0x9:
             snprintf(key, sizeof key, "midi %u note %u", channel, a);
-            move(key, status == 0x9 ? b / 127.0f : 0.0f);
+            move(key, status == 0x9 ? b / 127.0f : 0.0f, source);
             break;
         case 0xB:
             snprintf(key, sizeof key, "midi %u cc %u", channel, a);
-            move(key, b / 127.0f);
+            move(key, b / 127.0f, source);
             break;
         case 0xE:
             snprintf(key, sizeof key, "midi %u bend", channel);
-            move(key, (float)(b << 7 | a) / 16383.0f);
+            move(key, (float)(b << 7 | a) / 16383.0f, source);
             break;
         default: break;
     }
 }
 
+// What people call a source or destination, empty when it does not say.
+static void name_of(MIDIEndpointRef endpoint, char name[KEY]) {
+    CFStringRef text = NULL;
+    name[0] = 0;
+    if (MIDIObjectGetStringProperty(endpoint, kMIDIPropertyDisplayName, &text) != noErr || !text) return;
+    if (!CFStringGetCString(text, name, KEY, kCFStringEncodingUTF8)) name[0] = 0;
+    CFRelease(text);
+}
+
 static void connect_sources(void) {
     for (ItemCount i = 0; i < MIDIGetNumberOfSources(); i++) {
         MIDIEndpointRef source = MIDIGetSource(i);
+        bool named = i < sizeof sources / sizeof *sources;
+        if (named) {
+            char name[KEY];
+            name_of(source, name);
+            os_unfair_lock_lock(&lock);
+            strcpy(sources[i], name);
+            os_unfair_lock_unlock(&lock);
+        }
         MIDIPortDisconnectSource(port, source); // once each, however often devices change
-        MIDIPortConnectSource(port, source, NULL);
+        MIDIPortConnectSource(port, source, (void *)(uintptr_t)(named ? i + 1 : 0));
     }
 }
 
@@ -126,12 +155,42 @@ static OSStatus open_midi(void) {
     status = MIDIInputPortCreateWithProtocol(client, CFSTR("In"), kMIDIProtocol_1_0, &port, ^(const MIDIEventList *list, void *from) {
         const MIDIEventPacket *packet = &list->packet[0];
         for (UInt32 p = 0; p < list->numPackets; p++) {
-            for (UInt32 w = 0; w < packet->wordCount; w++) hear_midi(packet->words[w]);
+            for (UInt32 w = 0; w < packet->wordCount; w++) hear_midi(packet->words[w], (size_t)(uintptr_t)from);
             packet = MIDIEventPacketNext(packet);
         }
     });
     if (status == noErr) connect_sources();
+    // Without it pads stay dark, and everything else works.
+    if (status == noErr && MIDIOutputPortCreate(client, CFSTR("Out"), &back) != noErr) back = 0;
     return status;
+}
+
+// Whether programs hear on this one what programs send to it.
+static bool is_loop(MIDIEntityRef entity) {
+    MIDIDeviceRef device = 0;
+    CFStringRef driver = NULL;
+    if (MIDIEntityGetDevice(entity, &device) != noErr || MIDIObjectGetStringProperty(device, kMIDIPropertyDriverOwner, &driver) != noErr || !driver) return false;
+    bool loops = CFStringFind(driver, CFSTR("IACDriver"), 0).location != kCFNotFound;
+    CFRelease(driver);
+    return loops;
+}
+
+// The way back to the device whose input has that name: the output beside the input, or else one of the same name, as
+// those of other apps are beside nothing.
+static MIDIEndpointRef way_back(const char *device) {
+    char name[KEY];
+    for (ItemCount i = 0; i < MIDIGetNumberOfSources(); i++) {
+        MIDIEntityRef entity = 0;
+        name_of(MIDIGetSource(i), name);
+        if (strcmp(name, device) != 0 || MIDIEndpointGetEntity(MIDIGetSource(i), &entity) != noErr || !entity) continue;
+        if (is_loop(entity)) return 0;
+        if (MIDIEntityGetNumberOfDestinations(entity) > 0) return MIDIEntityGetDestination(entity, 0);
+    }
+    for (ItemCount i = 0; i < MIDIGetNumberOfDestinations(); i++) {
+        name_of(MIDIGetDestination(i), name);
+        if (strcmp(name, device) == 0) return MIDIGetDestination(i);
+    }
+    return 0;
 }
 
 // The helper: takes hold of the system's MIDI service, says how that went, and lets go when its input closes.
@@ -207,6 +266,20 @@ uint64_t viz_midi_start(void) {
     return 0;
 }
 
+uint64_t viz_midi_send(const uint8_t *device, size_t device_len, uint32_t message) {
+    if (atomic_load(&midi_state) != MIDI_READY || !back || device_len == 0 || device_len >= KEY) return 0;
+    char name[KEY];
+    memcpy(name, device, device_len);
+    name[device_len] = 0;
+    MIDIEndpointRef to = way_back(name);
+    if (!to) return 0;
+    const MIDIMessage_32 word = MIDI1UPChannelVoiceMessage(0, message >> 4 & 0xF, message & 0xF, message >> 8 & 0x7F, message >> 16 & 0x7F);
+    MIDIEventList list;
+    MIDIEventPacket *packet = MIDIEventListInit(&list, kMIDIProtocol_1_0);
+    packet = MIDIEventListAdd(&list, sizeof list, packet, 0, 1, &word);
+    return packet && MIDISendEventList(back, to, &list) == noErr;
+}
+
 uint64_t viz_midi_inputs(uint8_t *out, size_t cap) {
     if (atomic_load(&midi_state) != MIDI_READY) return 0; // asking would wait for the service
     @autoreleasepool {
@@ -227,7 +300,7 @@ uint64_t viz_midi_inputs(uint8_t *out, size_t cap) {
 static void hear_osc(const char *address, float value) {
     if (strncmp(address, "/livebeat/", 10) != 0) {
         char key[KEY];
-        if (snprintf(key, sizeof key, "osc %s", address) < KEY) move(key, value);
+        if (snprintf(key, sizeof key, "osc %s", address) < KEY) move(key, value, 0);
         return;
     }
     os_unfair_lock_lock(&lock);
