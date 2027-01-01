@@ -66,6 +66,14 @@ priv fn faults(g: Graph, kinds: [Kind]) -> Vec<str> needs { std.sys.Fs } fails {
     }
     for s in g.scenes { if (!g.nodes.any { n => n.scene == s.id && n.kind == "output" }) { all.push("${s.name} has no output") } }
     for r in g.rules { if g.goal_name(r.to).is_empty() || (try g.parse(r.formula)) is .Err(_) { all.push("a rule leads nowhere") } }
+    // What is led has to have its control on a page, and the other way round.
+    for w in g.widgets {
+        if g.is_idle(w) { all.push("${w.name} does nothing") }
+        if !g.pages.any({ p => p.id == w.page }) || !g.has_room(w.page, w.id, w.x, w.y, w.w, w.h) { all.push("${w.name} has no place") }
+    }
+    let mended = g.clone()
+    mended.mend_deck()
+    if std.json.encode(mended) != std.json.encode(g) { all.push("something is led by a control that is not there") }
     // Connecting everything once more refuses what does not fit.
     let again = g.clone()
     again.cables.clear()

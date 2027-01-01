@@ -4,7 +4,7 @@ namespace livebeat
 
 priv const EXAMPLES: str = "examples"
 /// From the first thing to learn to all of it together, the order of the menu and of the table in `docs/guide.md`.
-pub const LESSONS: [str; 9] = ["First steps", "Dancing words", "Shapes in motion", "3D and tunnels", "Rooms in 3D", "Light and particles", "Picture effects", "Moving by numbers", "A whole show"]
+pub const LESSONS: [str; 10] = ["First steps", "Dancing words", "Shapes in motion", "3D and tunnels", "Rooms in 3D", "Light and particles", "Picture effects", "Moving by numbers", "VJ mode", "A whole show"]
 
 /// Their names in the order of [[LESSONS]], for the Examples menu. Any others follow by name.
 pub fn example_names() -> Vec<str> needs { std.sys.Fs } {

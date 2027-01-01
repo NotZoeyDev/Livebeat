@@ -1,0 +1,1850 @@
+{
+  "nodes": [
+    {
+      "id": 5,
+      "kind": "tunnel",
+      "x": 0.0,
+      "y": 0.0,
+      "scene": 0,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "rainbow",
+          "value": "0.2"
+        },
+        {
+          "name": "hue",
+          "value": "mix(0, 1, x)"
+        },
+        {
+          "name": "colour",
+          "value": "mix(0, 1, x)"
+        },
+        {
+          "name": "light",
+          "value": "mix(0, 1, x)"
+        },
+        {
+          "name": "twist",
+          "value": "mix(0, 1.5, x)"
+        },
+        {
+          "name": "bend",
+          "value": "mix(0, 2, x)"
+        },
+        {
+          "name": "sides",
+          "value": "mix(3, 9, x)"
+        },
+        {
+          "name": "rings",
+          "value": "mix(0.5, 5, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "hue",
+          "value": "vj 43"
+        },
+        {
+          "name": "colour",
+          "value": "vj 43 up"
+        },
+        {
+          "name": "light",
+          "value": "vj 43 third"
+        },
+        {
+          "name": "twist",
+          "value": "vj 47"
+        },
+        {
+          "name": "bend",
+          "value": "vj 48"
+        },
+        {
+          "name": "sides",
+          "value": "vj 49"
+        },
+        {
+          "name": "rings",
+          "value": "vj 50"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "kind": "3d shape",
+      "x": 0.0,
+      "y": 306.0,
+      "scene": 0,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "size",
+          "value": "0.9 + kick * 0.25"
+        },
+        {
+          "name": "distance",
+          "value": "8"
+        },
+        {
+          "name": "orbit",
+          "value": "beat / 32"
+        },
+        {
+          "name": "rainbow",
+          "value": "1"
+        },
+        {
+          "name": "tilt",
+          "value": "0.06"
+        },
+        {
+          "name": "copies",
+          "value": "mix(1, 31, x)"
+        },
+        {
+          "name": "spread",
+          "value": "mix(1, 6, x)"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "gem"
+        },
+        {
+          "name": "arrange",
+          "value": "ring"
+        },
+        {
+          "name": "look",
+          "value": "both"
+        }
+      ],
+      "controls": [
+        {
+          "name": "copies",
+          "value": "vj 51"
+        },
+        {
+          "name": "spread",
+          "value": "vj 52"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "kind": "layers",
+      "x": 210.0,
+      "y": 144.0,
+      "scene": 0,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 8,
+      "kind": "trails",
+      "x": 420.0,
+      "y": 144.0,
+      "scene": 0,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "mix(0, 0.95, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "amount",
+          "value": "vj 41"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "kind": "glitch",
+      "x": 630.0,
+      "y": 144.0,
+      "scene": 0,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "mix(0, 0.9, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "amount",
+          "value": "vj 44"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "kind": "rgb split",
+      "x": 840.0,
+      "y": 144.0,
+      "scene": 0,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "mix(0, 60, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "amount",
+          "value": "vj 45"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "kind": "kaleidoscope",
+      "x": 1050.0,
+      "y": 144.0,
+      "scene": 0,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "slices",
+          "value": "6"
+        },
+        {
+          "name": "skip",
+          "value": "mix(1, 0, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "skip",
+          "value": "vj 46"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "kind": "glow",
+      "x": 1260.0,
+      "y": 144.0,
+      "scene": 0,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "mix(0.3 + kick * 0.3, 2, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "amount",
+          "value": "vj 40"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "kind": "output",
+      "x": 1470.0,
+      "y": 144.0,
+      "scene": 0,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "brightness",
+          "value": "mix(0, 1, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "brightness",
+          "value": "vj 42"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "kind": "particles",
+      "x": 0.0,
+      "y": 0.0,
+      "scene": 3,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "hue",
+          "value": "mix(0, 1, x)"
+        },
+        {
+          "name": "colour",
+          "value": "mix(0, 1, x)"
+        },
+        {
+          "name": "light",
+          "value": "mix(0, 1, x)"
+        },
+        {
+          "name": "amount",
+          "value": "mix(0, 80, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "hue",
+          "value": "vj 43"
+        },
+        {
+          "name": "colour",
+          "value": "vj 43 up"
+        },
+        {
+          "name": "light",
+          "value": "vj 43 third"
+        },
+        {
+          "name": "amount",
+          "value": "vj 56"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "kind": "text",
+      "x": 0.0,
+      "y": 288.0,
+      "scene": 3,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "length",
+          "value": "4"
+        },
+        {
+          "name": "hue",
+          "value": "mix(0, 1, x)"
+        },
+        {
+          "name": "colour",
+          "value": "mix(0, 1, x)"
+        },
+        {
+          "name": "light",
+          "value": "mix(0, 1, x)"
+        },
+        {
+          "name": "x",
+          "value": "mix(-960, 960, x)"
+        },
+        {
+          "name": "y",
+          "value": "mix(-540, 540, x)"
+        },
+        {
+          "name": "size",
+          "value": "mix(100, 400, x) + kick * 20"
+        }
+      ],
+      "words": [
+        {
+          "name": "words",
+          "value": "YOUR NAME"
+        },
+        {
+          "name": "effect",
+        }
+      ],
+      "controls": [
+        {
+          "name": "hue",
+          "value": "vj 43"
+        },
+        {
+          "name": "colour",
+          "value": "vj 43 up"
+        },
+        {
+          "name": "light",
+          "value": "vj 43 third"
+        },
+        {
+          "name": "x",
+          "value": "vj 54"
+        },
+        {
+          "name": "y",
+          "value": "vj 54 up"
+        },
+        {
+          "name": "size",
+          "value": "vj 55"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "kind": "layers",
+      "x": 210.0,
+      "y": 135.0,
+      "scene": 3,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 17,
+      "kind": "trails",
+      "x": 420.0,
+      "y": 135.0,
+      "scene": 3,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "mix(0, 0.95, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "amount",
+          "value": "vj 41"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "kind": "glitch",
+      "x": 630.0,
+      "y": 135.0,
+      "scene": 3,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "mix(0, 0.9, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "amount",
+          "value": "vj 44"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "kind": "rgb split",
+      "x": 840.0,
+      "y": 135.0,
+      "scene": 3,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "mix(0, 60, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "amount",
+          "value": "vj 45"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "kind": "kaleidoscope",
+      "x": 1050.0,
+      "y": 135.0,
+      "scene": 3,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "slices",
+          "value": "6"
+        },
+        {
+          "name": "skip",
+          "value": "mix(1, 0, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "skip",
+          "value": "vj 46"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "kind": "glow",
+      "x": 1260.0,
+      "y": 135.0,
+      "scene": 3,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "mix(0.3 + kick * 0.3, 2, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "amount",
+          "value": "vj 40"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "kind": "output",
+      "x": 1470.0,
+      "y": 135.0,
+      "scene": 3,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "brightness",
+          "value": "mix(0, 1, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "brightness",
+          "value": "vj 42"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "kind": "spectrum",
+      "x": 0.0,
+      "y": 0.0,
+      "scene": 4,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "radius",
+          "value": "300"
+        },
+        {
+          "name": "bars",
+          "value": "64"
+        },
+        {
+          "name": "turn",
+          "value": "beat / 64"
+        },
+        {
+          "name": "rainbow",
+          "value": "0.3"
+        },
+        {
+          "name": "hue",
+          "value": "mix(0, 1, x)"
+        },
+        {
+          "name": "colour",
+          "value": "mix(0, 1, x)"
+        },
+        {
+          "name": "light",
+          "value": "mix(0, 1, x)"
+        },
+        {
+          "name": "height",
+          "value": "mix(60, 620, x)"
+        }
+      ],
+      "words": [
+        {
+          "name": "shape",
+          "value": "ring"
+        }
+      ],
+      "controls": [
+        {
+          "name": "hue",
+          "value": "vj 43"
+        },
+        {
+          "name": "colour",
+          "value": "vj 43 up"
+        },
+        {
+          "name": "light",
+          "value": "vj 43 third"
+        },
+        {
+          "name": "height",
+          "value": "vj 57"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "kind": "motion shapes",
+      "x": 0.0,
+      "y": 306.0,
+      "scene": 4,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "size",
+          "value": "1000"
+        },
+        {
+          "name": "beats",
+          "value": "8"
+        },
+        {
+          "name": "count",
+          "value": "6"
+        },
+        {
+          "name": "hue",
+          "value": "mix(0, 1, x)"
+        },
+        {
+          "name": "colour",
+          "value": "mix(0, 1, x)"
+        },
+        {
+          "name": "light",
+          "value": "mix(0, 1, x)"
+        }
+      ],
+      "words": [
+        {
+          "name": "design",
+          "value": "rings"
+        }
+      ],
+      "controls": [
+        {
+          "name": "hue",
+          "value": "vj 43"
+        },
+        {
+          "name": "colour",
+          "value": "vj 43 up"
+        },
+        {
+          "name": "light",
+          "value": "vj 43 third"
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "kind": "layers",
+      "x": 210.0,
+      "y": 144.0,
+      "scene": 4,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [],
+      "words": [],
+      "controls": []
+    },
+    {
+      "id": 26,
+      "kind": "trails",
+      "x": 420.0,
+      "y": 144.0,
+      "scene": 4,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "mix(0, 0.95, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "amount",
+          "value": "vj 41"
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "kind": "glitch",
+      "x": 630.0,
+      "y": 144.0,
+      "scene": 4,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "mix(0, 0.9, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "amount",
+          "value": "vj 44"
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "kind": "rgb split",
+      "x": 840.0,
+      "y": 144.0,
+      "scene": 4,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "mix(0, 60, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "amount",
+          "value": "vj 45"
+        }
+      ]
+    },
+    {
+      "id": 29,
+      "kind": "kaleidoscope",
+      "x": 1050.0,
+      "y": 144.0,
+      "scene": 4,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "slices",
+          "value": "6"
+        },
+        {
+          "name": "skip",
+          "value": "mix(1, 0, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "skip",
+          "value": "vj 46"
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "kind": "glow",
+      "x": 1260.0,
+      "y": 144.0,
+      "scene": 4,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "amount",
+          "value": "mix(0.3 + kick * 0.3, 2, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "amount",
+          "value": "vj 40"
+        }
+      ]
+    },
+    {
+      "id": 31,
+      "kind": "output",
+      "x": 1470.0,
+      "y": 144.0,
+      "scene": 4,
+      "group": 0,
+      "twin": 0,
+      "small": false,
+      "name": "",
+      "tint": "",
+      "knobs": [
+        {
+          "name": "brightness",
+          "value": "mix(0, 1, x)"
+        }
+      ],
+      "words": [],
+      "controls": [
+        {
+          "name": "brightness",
+          "value": "vj 42"
+        }
+      ]
+    }
+  ],
+  "cables": [
+    {
+      "from": 5,
+      "output": "drawing",
+      "to": 7,
+      "input": "1"
+    },
+    {
+      "from": 6,
+      "output": "drawing",
+      "to": 7,
+      "input": "2"
+    },
+    {
+      "from": 7,
+      "output": "drawing",
+      "to": 8,
+      "input": "drawing"
+    },
+    {
+      "from": 8,
+      "output": "drawing",
+      "to": 9,
+      "input": "drawing"
+    },
+    {
+      "from": 9,
+      "output": "drawing",
+      "to": 10,
+      "input": "drawing"
+    },
+    {
+      "from": 10,
+      "output": "drawing",
+      "to": 11,
+      "input": "drawing"
+    },
+    {
+      "from": 11,
+      "output": "drawing",
+      "to": 12,
+      "input": "drawing"
+    },
+    {
+      "from": 12,
+      "output": "drawing",
+      "to": 13,
+      "input": "drawing"
+    },
+    {
+      "from": 14,
+      "output": "drawing",
+      "to": 16,
+      "input": "1"
+    },
+    {
+      "from": 15,
+      "output": "drawing",
+      "to": 16,
+      "input": "2"
+    },
+    {
+      "from": 16,
+      "output": "drawing",
+      "to": 17,
+      "input": "drawing"
+    },
+    {
+      "from": 17,
+      "output": "drawing",
+      "to": 18,
+      "input": "drawing"
+    },
+    {
+      "from": 18,
+      "output": "drawing",
+      "to": 19,
+      "input": "drawing"
+    },
+    {
+      "from": 19,
+      "output": "drawing",
+      "to": 20,
+      "input": "drawing"
+    },
+    {
+      "from": 20,
+      "output": "drawing",
+      "to": 21,
+      "input": "drawing"
+    },
+    {
+      "from": 21,
+      "output": "drawing",
+      "to": 22,
+      "input": "drawing"
+    },
+    {
+      "from": 23,
+      "output": "drawing",
+      "to": 25,
+      "input": "1"
+    },
+    {
+      "from": 24,
+      "output": "drawing",
+      "to": 25,
+      "input": "2"
+    },
+    {
+      "from": 25,
+      "output": "drawing",
+      "to": 26,
+      "input": "drawing"
+    },
+    {
+      "from": 26,
+      "output": "drawing",
+      "to": 27,
+      "input": "drawing"
+    },
+    {
+      "from": 27,
+      "output": "drawing",
+      "to": 28,
+      "input": "drawing"
+    },
+    {
+      "from": 28,
+      "output": "drawing",
+      "to": 29,
+      "input": "drawing"
+    },
+    {
+      "from": 29,
+      "output": "drawing",
+      "to": 30,
+      "input": "drawing"
+    },
+    {
+      "from": 30,
+      "output": "drawing",
+      "to": 31,
+      "input": "drawing"
+    }
+  ],
+  "groups": [],
+  "frames": [
+    {
+      "id": 60,
+      "name": "Click VJ Mode at the top right to play this",
+      "x": 222.0,
+      "y": 16.0,
+      "w": 420.0,
+      "h": 90.0,
+      "scene": 0,
+      "group": 0,
+      "tint": "#a07bff"
+    }
+  ],
+  "next_id": 61,
+  "scenes": [
+    {
+      "id": 0,
+      "name": "Tunnel",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 3,
+      "name": "Words",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    },
+    {
+      "id": 4,
+      "name": "Bars",
+      "control": "",
+      "glide": 1.0,
+      "morph": "",
+      "morph_rests": false,
+      "morph_control": ""
+    }
+  ],
+  "scene": 0,
+  "transition": {
+    "style": "zoom",
+    "seconds": 0.8
+  },
+  "shared": [],
+  "snapshots": [],
+  "palette": {
+    "on": false,
+    "inks": []
+  },
+  "rules": [
+    {
+      "id": 32,
+      "scene": null,
+      "formula": "scene_beats >= 32",
+      "to": "next"
+    }
+  ],
+  "pages": [
+    {
+      "id": 33,
+      "name": "Show"
+    },
+    {
+      "id": 34,
+      "name": "Tunnel"
+    },
+    {
+      "id": 35,
+      "name": "Words and bars"
+    }
+  ],
+  "widgets": [
+    {
+      "id": 36,
+      "page": 33,
+      "kind": "pad",
+      "name": "Tunnel",
+      "tint": "#a07bff",
+      "x": 0,
+      "y": 0,
+      "w": 4,
+      "h": 2,
+      "value": 0.0,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.0,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "scene",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 37,
+      "page": 33,
+      "kind": "pad",
+      "name": "Words",
+      "tint": "#a07bff",
+      "x": 4,
+      "y": 0,
+      "w": 4,
+      "h": 2,
+      "value": 0.0,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.0,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "scene",
+      "what": 3,
+      "word": ""
+    },
+    {
+      "id": 38,
+      "page": 33,
+      "kind": "pad",
+      "name": "Bars",
+      "tint": "#a07bff",
+      "x": 8,
+      "y": 0,
+      "w": 4,
+      "h": 2,
+      "value": 0.0,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.0,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "scene",
+      "what": 4,
+      "word": ""
+    },
+    {
+      "id": 39,
+      "page": 33,
+      "kind": "pad",
+      "name": "Auto",
+      "tint": "#ffb020",
+      "x": 12,
+      "y": 0,
+      "w": 4,
+      "h": 2,
+      "value": 0.0,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.0,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "auto",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 40,
+      "page": 33,
+      "kind": "fader",
+      "name": "Glow",
+      "tint": "#a07bff",
+      "x": 0,
+      "y": 2,
+      "w": 2,
+      "h": 6,
+      "value": 0.0,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.0,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 41,
+      "page": 33,
+      "kind": "fader",
+      "name": "Trails",
+      "tint": "#22d3ee",
+      "x": 2,
+      "y": 2,
+      "w": 2,
+      "h": 6,
+      "value": 0.6,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.6,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 42,
+      "page": 33,
+      "kind": "fader",
+      "name": "Light",
+      "tint": "#ffffff",
+      "x": 4,
+      "y": 2,
+      "w": 2,
+      "h": 6,
+      "value": 1.0,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 1.0,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 43,
+      "page": 33,
+      "kind": "colour",
+      "name": "Colour of everything",
+      "tint": "",
+      "x": 6,
+      "y": 2,
+      "w": 10,
+      "h": 6,
+      "value": 0.82,
+      "up": 0.6,
+      "third": 0.7,
+      "home": 0.82,
+      "home_up": 0.6,
+      "home_third": 0.7,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 44,
+      "page": 33,
+      "kind": "pad",
+      "name": "Glitch",
+      "tint": "#ff5fb0",
+      "x": 0,
+      "y": 8,
+      "w": 5,
+      "h": 4,
+      "value": 0.0,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.0,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 45,
+      "page": 33,
+      "kind": "pad",
+      "name": "Split",
+      "tint": "#ff5fb0",
+      "x": 5,
+      "y": 8,
+      "w": 5,
+      "h": 4,
+      "value": 0.0,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.0,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 46,
+      "page": 33,
+      "kind": "switch",
+      "name": "Kaleidoscope",
+      "tint": "#22d3ee",
+      "x": 10,
+      "y": 8,
+      "w": 6,
+      "h": 4,
+      "value": 0.0,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.0,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 47,
+      "page": 34,
+      "kind": "knob",
+      "name": "Twist",
+      "tint": "#22d3ee",
+      "x": 0,
+      "y": 0,
+      "w": 4,
+      "h": 4,
+      "value": 0.3,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.3,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 48,
+      "page": 34,
+      "kind": "knob",
+      "name": "Bend",
+      "tint": "#22d3ee",
+      "x": 4,
+      "y": 0,
+      "w": 4,
+      "h": 4,
+      "value": 0.4,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.4,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 49,
+      "page": 34,
+      "kind": "knob",
+      "name": "Corners",
+      "tint": "#22d3ee",
+      "x": 8,
+      "y": 0,
+      "w": 4,
+      "h": 4,
+      "value": 0.5,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.5,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 50,
+      "page": 34,
+      "kind": "knob",
+      "name": "Lines",
+      "tint": "#22d3ee",
+      "x": 12,
+      "y": 0,
+      "w": 4,
+      "h": 4,
+      "value": 0.25,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.25,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 51,
+      "page": 34,
+      "kind": "fader",
+      "name": "Gems",
+      "tint": "#ffb020",
+      "x": 0,
+      "y": 4,
+      "w": 8,
+      "h": 4,
+      "value": 0.2,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.2,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 52,
+      "page": 34,
+      "kind": "fader",
+      "name": "Ring of gems",
+      "tint": "#ffb020",
+      "x": 8,
+      "y": 4,
+      "w": 8,
+      "h": 4,
+      "value": 0.4,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.4,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 53,
+      "page": 34,
+      "kind": "choice",
+      "name": "Look of the gems",
+      "tint": "#ffb020",
+      "x": 0,
+      "y": 8,
+      "w": 16,
+      "h": 4,
+      "value": 0.0,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.0,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "choose",
+      "what": 6,
+      "word": "look"
+    },
+    {
+      "id": 54,
+      "page": 35,
+      "kind": "xy",
+      "name": "Place of the words",
+      "tint": "#a07bff",
+      "x": 0,
+      "y": 0,
+      "w": 8,
+      "h": 7,
+      "value": 0.5,
+      "up": 0.5,
+      "third": 0.0,
+      "home": 0.5,
+      "home_up": 0.5,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 55,
+      "page": 35,
+      "kind": "knob",
+      "name": "Words",
+      "tint": "#a07bff",
+      "x": 8,
+      "y": 0,
+      "w": 4,
+      "h": 4,
+      "up": 0.0,
+      "third": 0.0,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 56,
+      "page": 35,
+      "kind": "knob",
+      "name": "Sparks",
+      "tint": "#22d3ee",
+      "x": 12,
+      "y": 0,
+      "w": 4,
+      "h": 4,
+      "up": 0.0,
+      "third": 0.0,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 57,
+      "page": 35,
+      "kind": "fader",
+      "name": "Bars",
+      "tint": "#ff5fb0",
+      "x": 8,
+      "y": 4,
+      "w": 8,
+      "h": 3,
+      "value": 0.5,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.5,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "",
+      "what": 0,
+      "word": ""
+    },
+    {
+      "id": 58,
+      "page": 35,
+      "kind": "choice",
+      "name": "Words come by",
+      "tint": "#a07bff",
+      "x": 0,
+      "y": 7,
+      "w": 16,
+      "h": 2,
+      "value": 0.0,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.0,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "choose",
+      "what": 15,
+      "word": "effect"
+    },
+    {
+      "id": 59,
+      "page": 35,
+      "kind": "choice",
+      "name": "Around the bars",
+      "tint": "#ff5fb0",
+      "x": 0,
+      "y": 9,
+      "w": 16,
+      "h": 3,
+      "value": 0.0,
+      "up": 0.0,
+      "third": 0.0,
+      "home": 0.0,
+      "home_up": 0.0,
+      "home_third": 0.0,
+      "control": "",
+      "control_up": "",
+      "control_third": "",
+      "device": "",
+      "device_up": "",
+      "device_third": "",
+      "light_on": 127,
+      "light_off": 0,
+      "glide": 0.0,
+      "pickup": false,
+      "does": "choose",
+      "what": 24,
+      "word": "design"
+    }
+  ],
+  "auto": false
+}

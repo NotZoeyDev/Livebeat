@@ -55,6 +55,7 @@ The **Examples** menu has ready-made projects. Play some music, open one and cli
 | **Light and particles** | Sparks, a logo made of them, rays, two kinds of feedback, and a kaleidoscope |
 | **Picture effects** | The same picture through seven looks, such as halftone, letters and an old TV, and a shader to change. The picture is a group; double-click it to look inside |
 | **Moving by numbers** | The four waves of an LFO, a drum machine, a curve you draw, and random surprises |
+| **VJ mode** | Three scenes to play by hand, with three pages of pads, faders, knobs, and one colour for everything. Click **VJ Mode** at the top, or press Ctrl+J |
 | **A whole show** | Five scenes that change by themselves with the music, a title that flies between them, one palette, a shared value and a morph on the build-up |
 
 An example opens as a copy among your own projects, so you cannot break it. Pick it again after you changed something, and you get a fresh one beside yours.
