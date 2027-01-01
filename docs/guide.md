@@ -63,15 +63,15 @@ An example opens as a copy among your own projects, so you cannot break it. Pick
 
 ![The Livebeat window, with numbers on its parts](images/guide/window.png)
 
-1. **Sound and output.** What Livebeat listens to, and how large and smooth the picture is. Below are your MIDI devices and the OSC port. See [Playing live](live.md).
+1. **Sound and output.** What Livebeat listens to, and how large and smooth the picture is. Below are sending over NDI, your MIDI devices and the OSC port. See [Playing live](live.md).
 2. **The node list.** Click one to add it. **Yours** are nodes written in code, and **Reusable** are groups you saved.
-3. **Scenes.** Each has its own nodes. Click one to show it.
+3. **Scenes.** Each has its own nodes. Click one to show it. **VJ Mode** beside them swaps the canvas for [pads, knobs and faders](live.md#vj-mode).
 4. **The canvas,** where you place and connect nodes.
 5. **The picture,** just as the audience sees it. Click it to open it in its own window. Below it is how many frames a second you get, and how many were missed.
 6. **The meters.** How loud the music is, how fast, and what is happening in it. If these do not move, Livebeat hears nothing.
 7. **The settings** of what you selected. With nothing selected, they are about the scene and the project.
 
-The pictures here are from Windows. On a Mac, the File, Edit, Scenes, View and Examples menus are in the menu bar at the top of the screen. On Linux they are at the top of the window, with the recent projects right in the File menu.
+This picture is from a Mac, and most others here are from Windows. The File, Edit, Scenes, View and Examples menus are in the menu bar at the top of the screen on a Mac. On Windows and Linux they are at the top of the window, on Linux with the recent projects right in the File menu.
 
 The list on the left has every node. Type in **Search nodes** to find one by its name or by what it does, such as `blur` or `letters`. A bar beside a list shows there is more; scroll, or drag it.
 
