@@ -34,7 +34,7 @@ scripts/linux.sh blood build livebeat.main -o target/Livebeat
 ./target/Livebeat
 ```
 
-The app itself runs outside of the container. It needs what [the guide](guide.md#setting-up-linux) says, and the [Blood toolchain](https://github.com/anomalyco/blood) to build the nodes in `nodes/`.
+The app itself runs outside of the container. It needs [what every Linux needs for it](setup.md#on-linux), and the [Blood toolchain](https://github.com/anomalyco/blood) to build the nodes in `nodes/`.
 
 ### Without a container
 
@@ -56,6 +56,6 @@ blood build livebeat.main -o target/Livebeat
 
 `scripts/package.sh` packs Livebeat for the system you run it on, into `target/dist`.
 
-- **On a Mac** it makes a `.dmg` for Apple silicon and macOS 15 or newer. The app in it is not signed with an Apple developer account, so everyone who downloads it has to [allow it once](guide.md#open-it-the-first-time).
+- **On a Mac** it makes a `.dmg` for Apple silicon and macOS 15 or newer. The app in it is not signed with an Apple developer account, so everyone who downloads it has to [allow it once](setup.md#open-it-the-first-time).
 - **On Windows** run it in Git Bash, or run `powershell -ExecutionPolicy Bypass -File scripts/package.ps1`. It makes an installer that needs no administrator, and a zip to unpack anywhere.
 - **On Linux** it makes an AppImage, in the container, so that it also starts on systems older than yours. With `--here` it uses your own tools instead.

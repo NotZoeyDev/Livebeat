@@ -30,21 +30,20 @@ Livebeat is an app for Mac, Windows and Linux I made to play visuals along with 
 
 Get it from the **[latest release](https://github.com/NotZoeyDev/Livebeat/releases/latest)**:
 
-<table>
-  <tr><th width="400" align="left">System</th><th width="800" align="left">Download</th></tr>
-  <tr><td><b>Windows</b></td><td><code>Livebeat-x.x.x-setup.exe</code></td></tr>
-  <tr><td><b>Windows, portable</b></td><td><code>Livebeat-x.x.x-portable.zip</code></td></tr>
-  <tr><td><b>Mac</b></td><td><code>Livebeat-x.x.x-arm64.dmg</code></td></tr>
-  <tr><td><b>Linux</b></td><td><code>Livebeat-x.x.x-x86_64.AppImage</code></td></tr>
-</table>
+| System | Download | Needs |
+|---|---|---|
+| **Windows** | `Livebeat-x.x.x-setup.exe`, or `-portable.zip` to unpack anywhere | Windows 10 or 11, 64-bit |
+| **Mac** | `Livebeat-x.x.x-arm64.dmg` | Apple silicon, macOS 15 or newer |
+| **Linux** | `Livebeat-x.x.x-x86_64.AppImage` | PipeWire, and a graphics driver with Vulkan 1.3 |
 
-The Mac version needs Apple silicon and macOS 15 or newer. The Linux version needs PipeWire and a graphics driver with Vulkan 1.3, which any system from 2024 on has: [Setting up Linux](docs/guide.md#setting-up-linux).
+On a Mac or Linux, [Setting up Livebeat](docs/setup.md) helps with the first start. Then open something from the **Examples** menu and change it.
 
-macOS asks a few things the first time. [Setting up a Mac](docs/guide.md#setting-up-a-mac) shows what to answer.
+## Learn more
 
-New to it? Open something from the **Examples** menu and change it. [Using Livebeat](docs/guide.md) takes you from an empty window to a whole show, and the [node reference](docs/nodes.md) tells what every block does.
-
-Want to build it yourself? See [Building Livebeat](docs/building.md).
+- **[Using Livebeat](docs/guide.md):** from an empty window to a whole show
+- **[Playing live](docs/live.md):** VJ mode, MIDI, OSC, projectors, OBS and NDI
+- **[Node reference](docs/nodes.md):** what every block does, and all formulas
+- **[Building Livebeat](docs/building.md):** for working on the app itself
 
 <p align="center">
   <br>

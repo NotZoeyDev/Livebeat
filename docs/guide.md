@@ -2,8 +2,6 @@
 
 Livebeat listens to music and turns it into a moving picture. You decide what that picture is by placing **nodes** and joining them with **cables**. No code needed.
 
-- [Setting up a Mac](#setting-up-a-mac)
-- [Setting up Linux](#setting-up-linux)
 - [Your first show](#your-first-show)
 - [Examples to play with](#examples-to-play-with)
 - [The window](#the-window)
@@ -11,65 +9,21 @@ Livebeat listens to music and turns it into a moving picture. You decide what th
 - [Making things move](#making-things-move)
 - [Scenes](#scenes)
 - [Groups and reusable nodes](#groups-and-reusable-nodes)
-- [VJ mode](#vj-mode)
-- [Showing it to people](#showing-it-to-people)
-- [MIDI and OSC](#midi-and-osc)
 - [Projects and files](#projects-and-files)
 - [Keys](#keys)
 - [When something is wrong](#when-something-is-wrong)
 
-What every node does is in the [node reference](nodes.md).
+**More pages:** [Playing live](live.md) has VJ mode, MIDI, OSC, projectors, OBS and NDI. The [node reference](nodes.md) says what every node does.
 
 On a Mac, press Command where this guide says Ctrl.
 
 ## Setting up a Mac
 
-On Windows and Linux you can skip this. A Mac needs three things once.
-
-### Open it the first time
-
-1. Open the `.dmg` and drag Livebeat into **Applications**.
-2. Open Livebeat. macOS stops it, because the app is not signed. Close that message.
-3. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. The button is only there for about an hour after you tried to open the app.
-
-After an update, macOS may ask all this again.
-
-### Let it hear your music
-
-Pick **What this Mac plays** under **Listening to**, which is there from the start. Livebeat then hears all other apps, whichever speakers or headphones you use. macOS asks whether Livebeat may record the sound of your Mac: click **Allow**.
-
-Is the music a file on your computer? Click **Audio in**, choose **File** and pick it. See [Playing a song](nodes.md#playing-a-song).
-
-Does the music come in through an audio interface, a mixer or a microphone? Pick that device under **Listening to**.
-
-Virtual cables such as [BlackHole](https://existential.audio/blackhole/) are in the list too. You only need one to hear a single app, or to [play filtered music on](nodes.md#playing-it-on).
-
-### Allow sound and the camera
-
-macOS asks once for the sound of your Mac, once for the microphone and once for the camera, each when you first use it. It calls every sound input a microphone, audio interfaces too. Click **Allow**, or Livebeat hears or sees nothing.
-
-If you said no, switch Livebeat on in **System Settings > Privacy & Security** and start it again. What your Mac plays is under **Screen & System Audio Recording**, the others are under **Microphone** and **Camera**.
+macOS has to let Livebeat start and hear your music. [Setting up Livebeat](setup.md#on-a-mac) shows what to answer.
 
 ## Setting up Linux
 
-The AppImage is the whole app in one file. Allow it to run, then open it:
-
-```sh
-chmod +x Livebeat-*-x86_64.AppImage
-./Livebeat-*-x86_64.AppImage
-```
-
-It needs:
-
-- a system about as new as Ubuntu 24.04, Debian 13 or Fedora 40, on a processor from 2013 or later
-- **PipeWire** with WirePlumber, which is where sound, cameras and other apps' pictures come from. Most desktops have it already
-- a graphics driver with **Vulkan 1.3**. On Debian and Ubuntu that is `mesa-vulkan-drivers` for AMD and Intel, or NVIDIA's own driver
-
-If it says that FUSE is missing, start it with `--appimage-extract-and-run` behind its name.
-
-There is nothing to set up for sound: Livebeat hears what your PC plays. To listen to something else, pick it under **Listening to**. Each output is there too, marked **(what it plays)**.
-
-Wayland shows the right icon only for apps in the menu. To put Livebeat there, use a tool such as Gear Lever or AppImageLauncher.
+What your system needs is in [Setting up Livebeat](setup.md#on-linux).
 
 ## Your first show
 
@@ -109,7 +63,7 @@ An example opens as a copy among your own projects, so you cannot break it. Pick
 
 ![The Livebeat window, with numbers on its parts](images/guide/window.png)
 
-1. **Sound and output.** What Livebeat listens to, and how large and smooth the picture is. Below are your MIDI devices and the OSC port.
+1. **Sound and output.** What Livebeat listens to, and how large and smooth the picture is. Below are your MIDI devices and the OSC port. See [Playing live](live.md).
 2. **The node list.** Click one to add it. **Yours** are nodes written in code, and **Reusable** are groups you saved.
 3. **Scenes.** Each has its own nodes. Click one to show it.
 4. **The canvas,** where you place and connect nodes.
@@ -170,6 +124,28 @@ Drawings go in on the left of a node and come out on the right. One output can f
 - **Try without a node** by selecting it and clicking **Skip**. What comes in goes straight through.
 - **Order matters.** Trails before Glow is not the same as Glow before Trails. Try both.
 
+### Adding and swapping nodes
+
+| To | Do this |
+|---|---|
+| Add a node | Click it in the list, or drag it from there onto the canvas |
+| Add one right where the mouse is | Press Space or double-click the empty canvas, type a few letters of its name and press Enter |
+| Add what goes on from a node | Drag a cable onto the empty canvas and choose from the menu. Dragged from an input, it has what can go in there |
+| Put a node into a cable | Right-click the cable, or drag a node from the list onto it. It lights up when the node fits |
+| Find what suits an input | Right-click its dot: **Follow Kick** or an **LFO** for a number, shapes, lights and cameras for a 3D scene |
+| See what another node does in its place | Right-click the node and take **Replace With** |
+| Take a node out of a chain | Delete it, and its neighbours are connected again. **Take Out of the Chain** in its right-click menu does the same and keeps the node |
+| Rename a node | Press F2. An empty name gives it back the one of its kind |
+| Place a node freely | Hold Alt (Option on a Mac) while you drag. Otherwise it lines up with those around it |
+
+![The menu of a cable, with nodes to put into it](images/guide/insert.png)
+
+The menu of a cable has what goes well there: for a kick an **Envelope**, for words **Animate** or **Draw on**, for a finished picture **Trails** or **Colour**. **Insert Something Else** and **Add Something Else...** list all that fits.
+
+**Trying several:** these lists stay open, so click one node after the other, or type to search. Each try starts from what you had. **As it was** goes back to that, and **Done** or a click beside the list keeps what you see. Undo takes back all of it at once. With **Replace With**, cables, controls and all knobs both nodes have stay as they are.
+
+A node that is on the canvas already also goes into a cable you drag it onto, but only if it is not connected to a chain yet. So arranging nodes never changes how they are connected.
+
 ## Making things move
 
 Click a node to see its knobs. Each has a slider and a box:
@@ -193,6 +169,12 @@ In a formula, `x` is what comes in through the cable. You do not even need a cab
 | `mix(0.2, 0.9, breakdown)` | One value normally, another in a breakdown |
 | `every(4)` | A flash every 4 beats |
 
+All the names and functions are in the [node reference](nodes.md#formulas).
+
+> **Tip:** take movement from `beat` rather than `time`. Then it stays in step with the music, whatever its tempo.
+
+### Copying and resetting values
+
 **Right-click** a value for a menu to copy, paste or reset it. For X, Y and Z and the like, the same menu has all three at once. A right click on a node, or on its name in the panel, has more:
 
 - **Copy Values** takes everything that is set on it, and **Paste Values** puts that into another node, or into all that are selected. It goes by the names of the knobs, so the nodes need not be of the same kind. A knob with a cable or MIDI control is left out on both sides.
@@ -200,10 +182,6 @@ In a formula, `x` is what comes in through the cable. You do not even need a cab
 - **Open Documentation** shows what the node does, in your browser. Nodes in the list on the left have this in their menu too.
 
 Most other things have such a menu as well: the empty canvas, dots with a cable, the tabs of the scenes, snapshots, shared values, your palettes, the live picture and whatever stands in a 3D room. With nodes selected, the one of the empty canvas is for all of them.
-
-All the names and functions are in the [node reference](nodes.md#formulas).
-
-> **Tip:** take movement from `beat` rather than `time`. Then it stays in step with the music, whatever its tempo.
 
 ### Shared values
 
@@ -259,32 +237,6 @@ Turn on **Cue** under the live picture. Now a scene you click opens only for you
 
 ![One scene is live while another is prepared in the cue](images/guide/cue.png)
 
-## Trying things out
-
-![The menu of a cable, with nodes to put into it](images/guide/insert.png)
-
-**Right-click a cable** to put a node into it. The menu has what goes well there: for a kick an **Envelope**, for words **Animate** or **Draw on**, for a finished picture **Trails** or **Colour**. **Insert Something Else** has everything that fits. The nodes after it move aside. You can also **drag a node from the list** onto a cable; the cable lights up when it fits. Let go anywhere else on the canvas, and it lands right there.
-
-**Right-click the dot of an input** for what suits it: for a number **Follow Kick** or an **LFO**, for **Position** its **3D position**, for a 3D scene shapes, lights and cameras. **Add Something Else...** lists all that fit.
-
-**Drag a node on the canvas** onto a cable to put it in there. This only happens with nodes that are not connected to a chain yet, so arranging nodes never changes how they are connected.
-
-**Rename a node** with F2 or **Rename...** in its right-click menu. An empty name gives it back the one of its kind.
-
-**Nodes line up** with those around them as you drag, and with the other end of their cables. Hold Alt (Option on a Mac) to move them freely.
-
-**Press Space or double-click empty canvas** to add a node right there: type a few letters of its name and press Enter.
-
-**While you drag a cable,** the dots that take it light up and the others fade.
-
-**Delete a node** in a chain, and the nodes on both sides are connected again. **Take Out of the Chain**, in its right-click menu, does the same and keeps the node.
-
-**Drag a cable onto empty canvas** for a menu of nodes that go on from there, or into there if you drag from an input. The new node lands where you let go. A cable you pull off a dot is still just unplugged.
-
-**Right-click a node** and take **Replace With** to see what another one does in its place. Cables, controls and all knobs both have stay as they are.
-
-Both lists stay open while you try, so click one after the other, or type to search. Each try starts from what you had, **As it was** goes back to that, and **Done** or a click beside the list keeps what you see. Undo takes back all of it at once.
-
 ## Groups and reusable nodes
 
 When the canvas gets full, select some nodes and press **Ctrl+G**. They become one node.
@@ -296,90 +248,6 @@ When the canvas gets full, select some nodes and press **Ctrl+G**. They become o
 - To add an effect at its end, open the group, connect the effect, and click **Make it the group's output** in the effect's panel.
 
 **Make reusable** puts the group in the node list of every project. All its copies stay linked: change one, click **Save for all**, and the others get the new version. Other projects get it when you open them. The knobs a group shows are not touched, so every copy keeps its own values. **Unlink** a copy that must stay as it is.
-
-## VJ mode
-
-The canvas is for building a show, **VJ mode** for playing it. Click **VJ Mode** at the top, or press **Ctrl+J**, and pages of large pads, switches, knobs and faders take the place of the canvas. You make them yourself, and they work by mouse, touchscreen, MIDI and OSC.
-
-### Make your controls
-
-1. Click a node on the left, then the parameter you want. It gets a control that fits: a fader for an amount, a switch for turning a node on and off, a pad for a trigger, buttons for a list of choices.
-2. Drag the control where you want it, and its bottom right corner to make it larger.
-3. Click **Play**, or press **Ctrl+E**.
-
-**Or start with one made for this scene** does all that for you on an empty page. **Show** in the list on the left has what belongs to the whole show: scenes, snapshots and the morph between them, shared values, automatic scenes and going live. **+** beside the pages makes another page.
-
-Nothing jumps when a control gets a parameter. A fixed value keeps its place, and the control covers the whole range. A knob that moves with the music goes on like that with the control at 0, and goes to the far end at 1.
-
-Click a control to change it on the right:
-
-- **Pad, Switch, Knob, Fader, XY pad:** what it is. A pad counts while you hold it, a switch until you press it again.
-- **MIDI or OSC:** see below.
-- **Glide:** how long it takes to get there, for slow changes with a quick move.
-- **What it moves:** from where to where, for each parameter. **+ Another parameter** lets one control move several, also in other scenes. **Let go** leaves a parameter as it is now.
-
-### Play
-
-| | |
-|---|---|
-| Touch or click a fader or XY pad | It goes there |
-| Drag a knob up or right, down or left | More, less |
-| Shift+drag | Finely |
-| Scroll over a knob or fader | A little more or less |
-| Double-click | Back to where it was when you made it |
-
-Livebeat feels one finger at a time. For several at once, use a MIDI controller beside it. **Only the Canvas** in the View menu hides the right side too, for the most room.
-
-### Add your MIDI controller
-
-Click **MIDI Learn**, click the first control, and move a knob, fader or pad on your controller. It goes on to the next control by itself, so you can go through your controller from left to right. Click **MIDI Learn** again when you are done. For a single one, select it and click **Learn**, or type it, such as `cc 74`, `note 36`, `midi 2 cc 74` or `/1/fader1`.
-
-With **Wait until it passes this one**, a knob or fader on your controller does nothing until it is where the one on the screen stands. That avoids jumps after you moved that one by hand.
-
-**Your controller shows what is on.** Pads light up for the scene on screen and for switches that are on, and motor faders and the lights around knobs follow when you move a control on the screen. There is nothing to set up: a pad gets its light once you have moved it in Livebeat. On many controllers the number a pad is sent is its colour, so with the control selected, drag **Its light while on** and **Its light while off** until you like them. Some controllers only take lights from programs in a mode of their own, often called programmer, user or external LED mode.
-
-If a controller does odd things with this, or you learned a control from another program that sends back all it gets, switch off **Lights on your controller**. It is on the right in VJ mode while no control is selected.
-
-On the canvas, **Add to VJ Mode** in the menu of a right click on a value makes a control for it.
-
-## Showing it to people
-
-**On a projector or second screen:** click the picture on the top right. It opens in its own window. Drag that to the other screen and double-click it to fill the screen. Esc makes it small again.
-
-If your own screen goes black on a Mac when you do this, turn on **Displays have separate Spaces** in **System Settings > Desktop & Dock**, then log out and in again.
-
-**In OBS or other visuals software:** Livebeat always sends its picture as **Visuals**, through Spout on Windows, Syphon on a Mac and PipeWire on Linux. OBS needs a plugin for Spout. On a Mac it needs none: add a **Syphon Client** source and choose **Visuals**. On Linux it needs none either: add a **Video Capture Device (PipeWire)** source, choose **Visuals** and then a **Video Format**, any of them. After another size or frame rate in Livebeat, choose the format again. Livebeat looks like a camera there, so browsers and video calls that use PipeWire for cameras can show it too. Livebeat can receive as well, with the **Spout in**, **Syphon in** or **PipeWire in** node.
-
-**On another computer:** click **Send over NDI®** under **Output** on the left. Your picture then shows up as **Visuals** in every program on the same network that takes [NDI®](https://ndi.video), such as OBS with its NDI plugin, vMix, Resolume or NDI Studio Monitor. The other way around, the **NDI in** node shows what another computer, a phone or a network camera sends, with its transparency. Both bring [sound](#sound-over-ndi) along.
-
-#### Sound over NDI
-
-What Livebeat hears goes out with your picture, in stereo and in time with it. Filters that you hear are in it; **Level** is only for your own speakers, so the others get the full sound even at 0. Click **With what it hears** under **Send over NDI®** to send the picture alone. Do that if Livebeat listens to a microphone that nobody else should hear.
-
-The sound of an **NDI in** works like [that of a video](nodes.md#the-sound-of-a-video): click **React to its sound**.
-
-NDI needs a small free program on your computer, which does not come with Livebeat. If it is missing, **Download it** appears right there; install it, and Livebeat finds it without a restart. Use a network cable if you can: full HD takes around 130 megabits a second, and 4K around 250. macOS asks once whether Livebeat may use your local network, and Windows whether it may pass the firewall.
-
-NDI® is a registered trademark of Vizrt NDI AB.
-
-**Size and speed:** pick them under **Output** on the left. 1920 x 1080 at 60 FPS suits most screens. If frames are missed, choose a smaller size, or lower **Resolution** on Shader nodes.
-
-## MIDI and OSC
-
-**MIDI:** plug in your controller and it shows up under **Controls**. Click **Learn** on any knob, then move a knob or fader on the controller. **Learn** in the Scene panel does the same for a pad that shows that scene.
-
-**OSC:** messages arrive on port 8000. Every knob has an address. The bottom of a node's settings shows the one of its first knob, and the others work the same way:
-
-| Address | What it does |
-|---|---|
-| `/livebeat/glow/amount` | Sets that knob on all Glow nodes, 0 to 1 over its range |
-| `/livebeat/glow-7/amount` | Only on the Glow with that number |
-| `/livebeat/scene/crystal_tunnel` | Shows that scene |
-| `/livebeat/shared/main_hue` | Sets a shared value |
-| `/livebeat/auto` | Turns automatic scenes on with 1 and off with 0 |
-| `/livebeat/vj/glow_amount` | Moves the control of that name in VJ mode, 0 to 1. An XY pad has a second address that ends in `/up` |
-
-A knob that follows a cable or a MIDI control does not listen to OSC until you unplug it.
 
 ## Projects and files
 
@@ -399,7 +267,7 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 
 ## Keys
 
-| Key | |
+| Key | What it does |
 |---|---|
 | Ctrl+1 to Ctrl+9 | Show that scene |
 | Ctrl+Enter | Take the cue live |
@@ -429,16 +297,7 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 
 ## When something is wrong
 
-**The meters do not move.** Livebeat hears nothing. Check **Listening to**. On a Mac, also check in **System Settings > Privacy & Security** that Livebeat is on. Start it again after you change this.
-
-- For **What this Mac plays**, look under **Screen & System Audio Recording**.
-- For anything else, look under **Microphone**.
-
-**The camera stays black on a Mac.** Click the Camera node to see why. Livebeat has to be on in **System Settings > Privacy & Security > Camera**, and another app may be holding the camera.
-
-**On Linux it says that PipeWire does not answer.** `systemctl --user status pipewire wireplumber` tells whether both run. If sound works in other apps without them, your system uses PulseAudio or JACK alone, which Livebeat cannot hear.
-
-**On Linux it does not start, or says that no card has a driver for Vulkan 1.3.** Install the Vulkan driver of your graphics card. `vulkaninfo --summary` lists what there is.
+**The meters do not move.** Livebeat hears nothing. Check **Listening to**. On a Mac, also check [what it is allowed to hear](setup.md#when-it-does-not-work).
 
 **It says "No beat yet".** It needs a few seconds of music with a clear beat.
 
@@ -449,3 +308,5 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 **Frames are missed.** The number turns yellow when it happens. Lower the size or the FPS on the left, or take out effects: each one works on the whole picture. Blurs, shaders and lots of particles cost the most.
 
 **A formula turns red.** It has a mistake, and the text below says what. Until you fix it, the last good one keeps running.
+
+Livebeat does not start, or the camera stays black? See [Setting up Livebeat](setup.md#when-it-does-not-work).

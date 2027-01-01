@@ -1,16 +1,18 @@
 # Node reference
 
-What every built-in node does, and what formulas can use. New to Livebeat? Start with [the guide](guide.md).
+What every built-in node does, and what formulas can use. New to Livebeat? Start with [the guide](guide.md). In the app, right-click a node and take **Open Documentation** to get to its part of this page.
 
-- [Sound](#sound)
-- [Numbers](#numbers)
-- [Media](#media)
-- [Draw](#draw)
-- [3D](#3d)
-- [Arrange](#arrange)
-- [Effects](#effects)
-- [Output](#output)
-- [Formulas](#formulas)
+| Part | In more detail |
+|---|---|
+| **[Sound](#sound)** | [Playing a song](#playing-a-song), [Several at once](#several-at-once), [Filtering the sound](#filtering-the-sound), [Playing it on](#playing-it-on) |
+| **[Numbers](#numbers)** | [Variables](#variables), [Sequencer](#sequencer), [Curve](#curve), [Taking texts apart](#taking-texts-apart), [Script](#script) |
+| **[Media](#media)** | [Files that change](#files-that-change), [Folders](#folders), [Playing videos](#playing-videos) |
+| **[Draw](#draw)** | [Words that take turns](#words-that-take-turns), [Fonts](#fonts), [Strings](#strings), [Drawn line](#drawn-line) |
+| **[3D](#3d)** | [3D scenes](#3d-scenes), [Lights and materials](#lights-and-materials), [Models that move](#models-that-move), [Pictures in a room](#pictures-in-a-room), [Movements from other files](#movements-from-other-files), [Several materials on one model](#several-materials-on-one-model), [Changing shapes](#changing-shapes), [3D text](#3d-text), [A landscape without end](#a-landscape-without-end), [Your own surfaces](#your-own-surfaces) |
+| **[Arrange](#arrange)** | [Where things are](#where-things-are), [Animate](#animate), [Colour, layout and echo](#colour-layout-and-echo), [Shatter](#shatter), [Draw on](#draw-on), [Push](#push), [Follow path](#follow-path), [Morph shapes](#morph-shapes), [Physics](#physics), [Hero](#hero) |
+| **[Effects](#effects)** | [Feedback](#feedback) |
+| **[Output](#output)** |  |
+| **[Formulas](#formulas)** |  |
 
 Click a node in the app to see all its knobs, each with a line on what it does. Many react to the music from the start: Glow, for example, shines brighter on the kick.
 
@@ -133,6 +135,8 @@ Click it and give it a name, such as "Mood". Any formula in the same scene can n
 
 ![A colour variable that turns a shape and a text pink on the snare](images/guide/variable.png)
 
+#### Conditions
+
 Without a condition it has its **normal value**. Add as many as 15 conditions, with **On a drop**, **In a breakdown** or **On a kick** to start from:
 
 - **When** compares something with a number: a sound, the time in the scene, another variable, a shared value, or **X** and **Y**, which are its cables. **Every** is true at every so many beats. Click the first button to choose, and the second for **is over**, **is under** or **is**.
@@ -142,9 +146,11 @@ Without a condition it has its **normal value**. Add as many as 15 conditions, w
 
 If several count at once, the first one from the top wins, before those with **From then on**. The value of a number variable is a formula too, and **Glide** says how many seconds it takes to get to a new one. The second output, **Condition**, is the number of the condition that counts now, or 0. For all but number variables, that is also what its name says in formulas.
 
-A text can also be the path of a [file](#files-that-change). To let a text change, click a **Text** or **3D text** and then **Change them on conditions**, or drag a cable from its **Words** onto the empty canvas. The effect of the Text plays with every change. All the texts are made ready before the show needs them. In 3D every different text counts as one model.
+#### Texts, colours and pictures
 
-For a **colour**, type one as on the web, such as `#ff2d95`, or drag **Hue**, **Colour** and **Light**. Click any node with a colour and then **Change its colour on conditions**, or connect the variable to the **Full colour** of as many nodes as you like. It takes the place of their own **Hue**, **Colour** and **Light**, which come back when you unplug it. **Glide** is how many seconds it takes from one colour to the next, and **Shift** turns it around the colour wheel, such as `beat / 32`. With a [palette](guide.md) on, its hue picks one of those five colours, as for every other node.
+A **text** can also be the path of a [file](#files-that-change). To let a text change, click a **Text** or **3D text** and then **Change them on conditions**, or drag a cable from its **Words** onto the empty canvas. The effect of the Text plays with every change. All the texts are made ready before the show needs them. In 3D every different text counts as one model.
+
+For a **colour**, type one as on the web, such as `#ff2d95`, or drag **Hue**, **Colour** and **Light**. Click any node with a colour and then **Change its colour on conditions**, or connect the variable to the **Full colour** of as many nodes as you like. It takes the place of their own **Hue**, **Colour** and **Light**, which come back when you unplug it. **Glide** is how many seconds it takes from one colour to the next, and **Shift** turns it around the colour wheel, such as `beat / 32`. With a [palette](guide.md#one-palette-for-everything) on, its hue picks one of those five colours, as for every other node.
 
 For a **picture**, click an **Image** and then **Change it on conditions**, or connect the variable to its **Picture**. A condition without a picture shows nothing. **Fade** is how many seconds it takes to go over to the next one. A project can have 32 different pictures loaded.
 
@@ -232,14 +238,16 @@ PowerShell reaches all of .NET, and C functions with `Add-Type`.
 | **Image** | A picture from a file. See-through PNGs stay see-through |
 | **Image folder** | The pictures of a folder one after another, by beats, seconds or hits |
 | **Video** | A video to play, pause, seek and repeat, and its sound for the visuals. See [Playing videos](#playing-videos) |
-| **Camera** | What a camera sees. It stays on as long as the project has this node |
+| **Camera** | What a camera sees. It stays on as long as the project has this node. A Mac needs [your permission](setup.md#allow-sound-and-the-camera) |
 | **Spout in** (Windows), **Syphon in** (Mac), **PipeWire in** (Linux) | The live picture of another app |
-| **NDI in** | A live picture from the network, such as from another computer or a camera, sent over [NDI®](https://ndi.video), and [its sound](#the-sound-of-a-video). See [Showing it to people](guide.md#showing-it-to-people) |
+| **NDI in** | A live picture from the network, such as from another computer or a camera, sent over [NDI®](https://ndi.video), and [its sound](#the-sound-of-a-video). See [NDI](live.md#on-another-computer-over-ndi) |
 | **Shader** | A GLSL picture from Shadertoy or GLSL Sandbox, from a file. Lower **Resolution** when it is too heavy |
 
 Shaders can hear the music: `iChannel0` holds the spectrum and the waveform, as on Shadertoy. Cable a drawing in, and it holds that instead. With a drawing and a [Sound](#for-one-node-only) connected, the sound is in `iChannel1`.
 
 Videos play in the formats your system knows. On a Mac that includes ProRes, on Windows it does not. On Linux, Livebeat brings its own decoders: H.264, HEVC, VP9, AV1, ProRes, DNxHD, HAP and most others. They run on the processor, so prefer 1080p over 4K there.
+
+Pictures can be PNG, JPEG, WebP, GIF, BMP or TIFF. HEIC photos from iPhones open on a Mac and on Windows, but not on Linux.
 
 ### Files that change
 
@@ -305,6 +313,8 @@ Click the node for **Pause** and a bar to drag the video along. All of it can mo
 | **Start**, **End** | The part that plays, from 0 to 1. Good for a short loop out of a long video |
 | **Speed** | Under 0 it plays backwards |
 
+Most videos are made to run forwards. Backwards, and in many jumps, they show fewer pictures a second. Short videos, or ones saved with every frame as a keyframe, do it best.
+
 #### The sound of a video
 
 Click **React to its sound** on a Video, or drag from its yellow **Sound** to an Audio in, an Audio filter, a Spectrum, a Waveform, Strings or a Shader. The sound follows the picture: it pauses with it, jumps with it, and gets higher when it plays faster. Backwards it is silent.
@@ -314,12 +324,6 @@ Click **React to its sound** on a Video, or drag from its yellow **Sound** to an
 - A **Camera** has no sound of its own. Pick its microphone as the **Device** of an Audio in. **Syphon**, **Spout** and **PipeWire** pictures come without sound as well.
 - An **NDI in** has a **Sound** as well, which works the same. It comes live, so it cannot pause or jump.
 - Up to 8 videos and NDI sources can be heard. A video without sound says so.
-
-Most videos are made to run forwards. Backwards, and in many jumps, they show fewer pictures a second. Short videos, or ones saved with every frame as a keyframe, do it best.
-
-Pictures can be PNG, JPEG, WebP, GIF, BMP or TIFF. HEIC photos from iPhones open on a Mac and on Windows, but not on Linux.
-
-On a Mac, the camera needs [your permission](guide.md#allow-the-microphone-and-the-camera).
 
 ## Draw
 
@@ -402,13 +406,17 @@ Cable a drawing into a 3D shape, 3D model or Tunnel and it goes on the faces, th
 
 A 3D shape or 3D model has two outputs. **Drawing** is a picture of just that one. **Object** is the thing itself, for a **3D scene**, which puts up to 64 of them into one room and takes one picture of all.
 
+#### Place and size
+
 **X**, **Y** and **Z** say where it is, and **Size** how large. **Width**, **Height** and **Depth** stretch it on top of that, so a cube can be a wall or a pillar. The **Depth** of a 3D text is how thick its letters are.
 
 The panel has these as three lines with a field for each value, which takes numbers and formulas: **Position** (X, Y, Z), **Stretch** (Width, Height, Depth) and **Rotation** (Spin, Tumble, Lean). To move them with cables, sliders, MIDI or OSC, click **Its own node**: a **3D position**, **3D stretch** or **3D rotation** then has them, one by one. A 3D transform has the same three. Cameras and lights have a position, and a light also a **Target**, where it shines to. Connect one 3D position to a thing and to the target of a light, and the light follows it.
 
 **Merge it back** undoes that: the values, cables and controls go back into the thing, and the extra node is gone, unless something else is connected to it.
 
-To keep all that apart from the thing itself, click **Place it with a 3D transform**, or connect a **3D transform** to its **Transform**. Those knobs then move over and nothing looks different. Whatever moves or turns things in the room below works on the transform. One transform on several things puts them all in the same place.
+To keep all that apart from the thing itself, click **Place it with a 3D transform**, or connect a **3D transform** to its **Transform**. Those knobs then move over and nothing looks different. Whatever you move or turn [by hand](#arranging-the-room-by-hand) works on the transform. One transform on several things puts them all in the same place.
+
+#### Arranging the room by hand
 
 Double-click the 3D scene, or click **Arrange in 3D**, to see the room from the outside:
 
@@ -420,6 +428,8 @@ Double-click the 3D scene, or click **Arrange in 3D**, to see the room from the 
 - **Through the camera** shows the room as the picture has it.
 
 What you drag are the knobs of that node. Type a formula into one, such as `sin(beat / 4) * 3`, and it moves by itself. If you then drag it, it goes on moving from there: the formula becomes `sin(beat / 4) * 3 + 1.5`. Only a knob with a cable or control stays as it is. Cameras and lights only move; what a camera looks at are its own knobs.
+
+#### Cameras
 
 Without a camera, the scene uses its own **Orbit**, **Tilt**, **Distance** and **Lens**. **Give the camera its own node** in its panel moves these into a **3D camera**, connected to the input **Main camera**, and **Merge it back** there brings them back. The camera can then have a **3D position** of its own as well. It also has more:
 
@@ -443,6 +453,8 @@ Without any, 3D things have a simple light of their own. Connect a **3D light** 
 | **Spot** | A cone, as open as **Width** and with an edge as soft as **Softness** |
 
 The first sun or spot throws shadows, unless you switch its **Shadow** off. To see them, add a 3D shape and make it a **Floor**. **Ambient** in the scene is how bright the rest is. Let **Strength** follow the music, such as `1 + kick * 3`. In the view of the scene, drag a light like anything else; the line shows where it points.
+
+#### Materials
 
 A **3D material** goes into the **Material** of a 3D shape or 3D model, and many can share one:
 
@@ -515,7 +527,7 @@ Connect a **3D deform** to the **Deform** of a 3D shape, model, text or picture.
 | **Morph** | Turns it into the 3D object connected to **Into**, triangle by triangle |
 
 - **Into** takes any 3D shape, model or text, also a dancing one. It need not be in the scene itself. The colours stay those of the first.
-- Take [snapshots](guide.md) of the scene with different knobs, and its **Morph** goes from one form to the next.
+- Take [snapshots](guide.md#snapshots) of the scene with different knobs, and its **Morph** goes from one form to the next.
 - **Lines** set to **Every triangle** shows the whole mesh, if the **Look** of the object is **Lines** or **Both**.
 - A model bends only as finely as it was made. Shapes and texts are cut into small triangles for it.
 
@@ -758,7 +770,7 @@ A full background covers what is fed back, so put it behind with a Layers after 
 
 ## Output
 
-**Output** sends the picture to the preview, its own window, and Spout, Syphon or PipeWire. Every scene has one. Its **Brightness** is handy for fading to black by hand.
+**Output** sends the picture to the preview, its own window, and Spout, Syphon or PipeWire, and over NDI if you switch that on. See [Playing live](live.md). Every scene has one. Its **Brightness** is handy for fading to black by hand.
 
 ## Formulas
 

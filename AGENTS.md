@@ -6,6 +6,8 @@ This is a Blood package: `package.blood`, and the sources in `src/`, with the te
 - `src/builtin/`: what single built-in nodes do
 - `src/tools/`: previews, the probe, building nodes, and what agents use
 
+The docs for users are `docs/setup.md` (the first start), `docs/guide.md` (making a show), `docs/live.md` (playing it: VJ mode, MIDI, OSC, NDI) and `docs/nodes.md` (every node, and formulas). Released apps open `docs/nodes.md` at its headings (`docs_of` in `popups.blood`), so those keep their names and that page stays one.
+
 Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics.
 Run `blood check` and `blood test` after edits (both auto-sync disk).
 Run `scripts/vendor.sh` (on Windows `scripts/vendor.ps1`) once after cloning: it builds the pinned GLSL translator the package links, and Spout on Windows.
