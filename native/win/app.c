@@ -175,7 +175,7 @@ static void cover_line(HWND window) {
 }
 
 // The letters the menus open by, with Alt.
-static bool opens_menu(WPARAM letter) { return letter && letter < 128 && strchr("fesvx", tolower((int)letter)); }
+static bool opens_menu(WPARAM letter) { return letter && letter < 128 && strchr("fensvx", tolower((int)letter)); }
 
 static LRESULT CALLBACK with_menu(HWND window, UINT message, WPARAM w, LPARAM l) {
     if (message == WM_KEYDOWN && !(l & 1 << 30)) { // once, however long it is held
@@ -253,31 +253,31 @@ void viz_menu_state(uint64_t off, uint64_t on) {
 // The keys are only written here: those of files and scenes are in `shortcut`, the others in `draw_desk`.
 void viz_menu_make(void) {
     static const MenuLine file[] = {
-        {VIZ_MENU_NEW, L"&New Project…\tCtrl+N"}, {VIZ_MENU_OPEN, L"&Open…\tCtrl+O"}, {0},
+        {VIZ_MENU_NEW, L"&New Project…\tCtrl+N"}, {VIZ_MENU_OPEN, L"&Open…\tCtrl+O"},
         {VIZ_MENU_SAVE, L"&Save\tCtrl+S"}, {VIZ_MENU_SAVE_AS, L"Save &As…\tCtrl+Shift+S"}, {0},
-        {VIZ_MENU_SETTINGS, L"Se&ttings…\tCtrl+,"}, {0},
-        {VIZ_MENU_EXIT, L"E&xit\tAlt+F4"},
+        {VIZ_MENU_SETTINGS, L"Se&ttings…\tCtrl+,"}, {VIZ_MENU_HELP, L"Short&cuts\tF1"}, {VIZ_MENU_EXIT, L"E&xit\tAlt+F4"},
     };
     static const MenuLine edit[] = {
         {VIZ_MENU_UNDO, L"&Undo\tCtrl+Z"}, {VIZ_MENU_REDO, L"&Redo\tCtrl+Shift+Z"}, {0},
         {VIZ_MENU_CUT, L"Cu&t\tCtrl+X"}, {VIZ_MENU_COPY, L"&Copy\tCtrl+C"}, {VIZ_MENU_PASTE, L"&Paste\tCtrl+V"},
-        {VIZ_MENU_DUPLICATE, L"&Duplicate\tCtrl+D"}, {VIZ_MENU_DELETE, L"De&lete\tDel"}, {VIZ_MENU_SELECT_ALL, L"Select &All\tCtrl+A"}, {0},
-        {VIZ_MENU_GROUP, L"&Group\tCtrl+G"}, {VIZ_MENU_UNGROUP, L"U&ngroup\tCtrl+Shift+G"}, {VIZ_MENU_FRAME, L"&Frame\tCtrl+R"}, {VIZ_MENU_SKIP, L"&Skip\tCtrl+B"},
+        {VIZ_MENU_DUPLICATE, L"&Duplicate\tCtrl+D"}, {VIZ_MENU_DELETE, L"De&lete\tDel"}, {VIZ_MENU_SELECT_ALL, L"Select &All\tCtrl+A"},
+    };
+    static const MenuLine nodes[] = {
+        {VIZ_MENU_GROUP, L"&Group\tCtrl+G"}, {VIZ_MENU_UNGROUP, L"U&ngroup\tCtrl+Shift+G"}, {VIZ_MENU_FRAME, L"&Frame\tCtrl+R"}, {VIZ_MENU_SKIP, L"&Skip\tCtrl+B"}, {0},
+        {VIZ_MENU_TIDY, L"&Tidy Up\tCtrl+L"}, {VIZ_MENU_TIDY_SELECTION, L"Tidy Up S&election\tCtrl+Shift+L"},
+        {VIZ_MENU_MINIMIZE, L"&Minimize Selection\tCtrl+E"}, {VIZ_MENU_EXPAND, L"E&xpand Selection\tCtrl+Shift+E"},
+        {VIZ_MENU_MINIMIZE_ALL, L"Minimize &All"}, {VIZ_MENU_EXPAND_ALL, L"Expan&d All"}, {0},
+        {VIZ_MENU_RELOAD, L"&Reload Nodes"},
     };
     static const MenuLine scenes[] = {
-        {VIZ_MENU_NEW_SCENE, L"&New Scene\tCtrl+T"}, {VIZ_MENU_COPY_SCENE, L"D&uplicate Scene"}, {VIZ_MENU_DELETE_SCENE, L"&Delete Scene\tCtrl+W"}, {0},
+        {VIZ_MENU_NEW_SCENE, L"&New Scene\tCtrl+T"}, {VIZ_MENU_COPY_SCENE, L"D&uplicate Scene"}, {VIZ_MENU_DELETE_SCENE, L"&Delete Scene\tCtrl+W"},
         {VIZ_MENU_SCENE_LEFT, L"Move &Left"}, {VIZ_MENU_SCENE_RIGHT, L"Move &Right"}, {0},
-        {VIZ_MENU_CUE, L"C&ue"}, {VIZ_MENU_GO_LIVE, L"&Go Live\tCtrl+Enter"}, {VIZ_MENU_AUTO, L"Change &Automatically"},
+        {VIZ_MENU_CUE, L"&Cue"}, {VIZ_MENU_GO_LIVE, L"&Go Live\tCtrl+Enter"}, {VIZ_MENU_AUTO, L"Change &Automatically"},
     };
     static const MenuLine view[] = {
         {VIZ_MENU_VJ, L"&VJ Mode\tCtrl+J"}, {VIZ_MENU_PREVIEW, L"Open &Preview"}, {VIZ_MENU_FULL_SCREEN, L"&Full Screen\tF11"}, {0},
         {VIZ_MENU_LEFT_BAR, L"&Left Side Bar"}, {VIZ_MENU_RIGHT_BAR, L"Ri&ght Side Bar"}, {VIZ_MENU_ONLY_CANVAS, L"Only the &Canvas\tCtrl+Shift+F"}, {0},
-        {VIZ_MENU_ZOOM_IN, L"Zoom &In\tCtrl+="}, {VIZ_MENU_ZOOM_OUT, L"Zoom &Out\tCtrl+-"}, {VIZ_MENU_FIT, L"Fit &Everything\tCtrl+0"}, {0},
-        {VIZ_MENU_TIDY, L"&Tidy Up\tCtrl+L"}, {VIZ_MENU_TIDY_SELECTION, L"Tidy Up &Selection\tCtrl+Shift+L"}, {0},
-        {VIZ_MENU_MINIMIZE, L"&Minimize Selection\tCtrl+E"}, {VIZ_MENU_EXPAND, L"E&xpand Selection\tCtrl+Shift+E"},
-        {VIZ_MENU_MINIMIZE_ALL, L"Minimize &All"}, {VIZ_MENU_EXPAND_ALL, L"Expan&d All"}, {0},
-        {VIZ_MENU_RELOAD, L"&Reload Nodes"}, {0},
-        {VIZ_MENU_HELP, L"S&hortcuts\tF1"},
+        {VIZ_MENU_ZOOM_IN, L"Zoom &In\tCtrl+="}, {VIZ_MENU_ZOOM_OUT, L"Zoom &Out\tCtrl+-"}, {VIZ_MENU_FIT, L"Fit &Everything\tCtrl+0"},
     };
     HWND window = app_window();
     if (bar || !window) return;
@@ -286,6 +286,7 @@ void viz_menu_make(void) {
     recents = CreatePopupMenu();
     InsertMenuW(add_menu(L"&File", file, COUNT(file)), 2, MF_BYPOSITION | MF_POPUP, (UINT_PTR)recents, L"Open &Recent");
     add_menu(L"&Edit", edit, COUNT(edit));
+    add_menu(L"&Nodes", nodes, COUNT(nodes));
     add_menu(L"&Scenes", scenes, COUNT(scenes));
     add_menu(L"&View", view, COUNT(view));
     examples = add_menu(L"E&xamples", NULL, 0);

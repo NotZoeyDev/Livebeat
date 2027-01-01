@@ -21,12 +21,14 @@ static uint64_t picked, off, on; // main thread only, like the menus themselves
 }
 @end
 
-static NSMenuItem *add(NSMenu *menu, NSString *title, NSInteger tag, NSString *key) {
-    NSMenuItem *item = [menu addItemWithTitle:title action:@selector(pick:) keyEquivalent:key];
+static NSMenuItem *put(NSMenu *menu, NSInteger place, NSString *title, NSInteger tag, NSString *key) {
+    NSMenuItem *item = [menu insertItemWithTitle:title action:@selector(pick:) keyEquivalent:key atIndex:place];
     item.target = owner;
     item.tag = tag;
     return item;
 }
+
+static NSMenuItem *add(NSMenu *menu, NSString *title, NSInteger tag, NSString *key) { return put(menu, menu.numberOfItems, title, tag, key); }
 
 static void add_shifted(NSMenu *menu, NSString *title, NSInteger tag, NSString *key) {
     add(menu, title, tag, key).keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
@@ -50,13 +52,12 @@ void viz_menu_make(void) {
     @autoreleasepool {
         if (owner || !NSApp.mainMenu) return;
         owner = [VizMenus new];
-        // At the top of the app's own, where every Mac app has it. `ui` puts no About there.
+        // At the top of the app's own, where every Mac app has its settings. `ui` puts no About there.
         NSMenu *app = NSApp.mainMenu.itemArray.firstObject.submenu;
         if (app) {
-            NSMenuItem *settings = add(app, @"Settings…", VIZ_MENU_SETTINGS, @",");
-            [app removeItem:settings];
-            [app insertItem:settings atIndex:0];
-            [app insertItem:NSMenuItem.separatorItem atIndex:1];
+            put(app, 0, @"Settings…", VIZ_MENU_SETTINGS, @",");
+            put(app, 1, @"Shortcuts", VIZ_MENU_HELP, @"");
+            [app insertItem:NSMenuItem.separatorItem atIndex:2];
         }
         // Right after the app's own.
         NSMenu *file = menu_named(@"File", 1);
@@ -64,37 +65,43 @@ void viz_menu_make(void) {
         add(file, @"Open…", VIZ_MENU_OPEN, @"o");
         recents = [[NSMenu alloc] initWithTitle:@"Open Recent"];
         [file addItemWithTitle:@"Open Recent" action:nil keyEquivalent:@""].submenu = recents;
-        [file addItem:NSMenuItem.separatorItem];
         add(file, @"Save", VIZ_MENU_SAVE, @"s");
         add_shifted(file, @"Save As…", VIZ_MENU_SAVE_AS, @"s");
-        // `ui` has Undo, Redo, Cut, Copy, Paste and Select All in this one. Delete goes without its key, which text
-        // fields need.
+        // `ui` has Undo, Redo, Cut, Copy, Paste and Select All in this one, and macOS adds its own at the end. These two go
+        // in between. Delete goes without its key, which text fields need.
         NSMenu *edit = menu_named(@"Edit", 2);
-        [edit addItem:NSMenuItem.separatorItem];
-        add(edit, @"Duplicate", VIZ_MENU_DUPLICATE, @"d");
-        add(edit, @"Delete", VIZ_MENU_DELETE, @"");
-        [edit addItem:NSMenuItem.separatorItem];
-        add(edit, @"Group", VIZ_MENU_GROUP, @"g");
-        add_shifted(edit, @"Ungroup", VIZ_MENU_UNGROUP, @"g");
-        add(edit, @"Frame", VIZ_MENU_FRAME, @"r");
-        add(edit, @"Skip", VIZ_MENU_SKIP, @"b");
-        NSMenu *scenes = menu_named(@"Scenes", 3);
+        const NSInteger all = [edit indexOfItemWithTarget:nil andAction:@selector(selectAll:)], place = all < 0 ? edit.numberOfItems : all;
+        put(edit, place, @"Duplicate", VIZ_MENU_DUPLICATE, @"d");
+        put(edit, place + 1, @"Delete", VIZ_MENU_DELETE, @"");
+        NSMenu *nodes = menu_named(@"Nodes", 3);
+        add(nodes, @"Group", VIZ_MENU_GROUP, @"g");
+        add_shifted(nodes, @"Ungroup", VIZ_MENU_UNGROUP, @"g");
+        add(nodes, @"Frame", VIZ_MENU_FRAME, @"r");
+        add(nodes, @"Skip", VIZ_MENU_SKIP, @"b");
+        [nodes addItem:NSMenuItem.separatorItem];
+        add(nodes, @"Tidy Up", VIZ_MENU_TIDY, @"l");
+        add_shifted(nodes, @"Tidy Up Selection", VIZ_MENU_TIDY_SELECTION, @"l");
+        add(nodes, @"Minimize Selection", VIZ_MENU_MINIMIZE, @"e");
+        add_shifted(nodes, @"Expand Selection", VIZ_MENU_EXPAND, @"e");
+        add(nodes, @"Minimize All", VIZ_MENU_MINIMIZE_ALL, @"");
+        add(nodes, @"Expand All", VIZ_MENU_EXPAND_ALL, @"");
+        [nodes addItem:NSMenuItem.separatorItem];
+        add(nodes, @"Reload Nodes", VIZ_MENU_RELOAD, @"");
+        NSMenu *scenes = menu_named(@"Scenes", 4);
         add(scenes, @"New Scene", VIZ_MENU_NEW_SCENE, @"t");
         add(scenes, @"Duplicate Scene", VIZ_MENU_COPY_SCENE, @"");
         // Free for this because the window opens as `tabbed`, which moves closing it to Shift-Command-W.
         add(scenes, @"Delete Scene", VIZ_MENU_DELETE_SCENE, @"w");
-        [scenes addItem:NSMenuItem.separatorItem];
         add(scenes, @"Move Left", VIZ_MENU_SCENE_LEFT, @"");
         add(scenes, @"Move Right", VIZ_MENU_SCENE_RIGHT, @"");
         [scenes addItem:NSMenuItem.separatorItem];
         add(scenes, @"Cue", VIZ_MENU_CUE, @"");
         add(scenes, @"Go Live", VIZ_MENU_GO_LIVE, @"\r");
         add(scenes, @"Change Automatically", VIZ_MENU_AUTO, @"");
-        // This one has full screen from `ui`.
-        NSMenu *view = menu_named(@"View", 4);
-        [view addItem:NSMenuItem.separatorItem];
-        add(view, @"VJ Mode", VIZ_MENU_VJ, @"j");
-        add(view, @"Open Preview", VIZ_MENU_PREVIEW, @"");
+        // This one has full screen from `ui`, which goes with the first two.
+        NSMenu *view = menu_named(@"View", 5);
+        put(view, 0, @"VJ Mode", VIZ_MENU_VJ, @"j");
+        put(view, 1, @"Open Preview", VIZ_MENU_PREVIEW, @"");
         [view addItem:NSMenuItem.separatorItem];
         add(view, @"Left Side Bar", VIZ_MENU_LEFT_BAR, @"");
         add(view, @"Right Side Bar", VIZ_MENU_RIGHT_BAR, @"");
@@ -103,19 +110,7 @@ void viz_menu_make(void) {
         add(view, @"Zoom In", VIZ_MENU_ZOOM_IN, @"=");
         add(view, @"Zoom Out", VIZ_MENU_ZOOM_OUT, @"-");
         add(view, @"Fit Everything", VIZ_MENU_FIT, @"0");
-        [view addItem:NSMenuItem.separatorItem];
-        add(view, @"Tidy Up", VIZ_MENU_TIDY, @"l");
-        add_shifted(view, @"Tidy Up Selection", VIZ_MENU_TIDY_SELECTION, @"l");
-        [view addItem:NSMenuItem.separatorItem];
-        add(view, @"Minimize Selection", VIZ_MENU_MINIMIZE, @"e");
-        add_shifted(view, @"Expand Selection", VIZ_MENU_EXPAND, @"e");
-        add(view, @"Minimize All", VIZ_MENU_MINIMIZE_ALL, @"");
-        add(view, @"Expand All", VIZ_MENU_EXPAND_ALL, @"");
-        [view addItem:NSMenuItem.separatorItem];
-        add(view, @"Reload Nodes", VIZ_MENU_RELOAD, @"");
-        [view addItem:NSMenuItem.separatorItem];
-        add(view, @"Shortcuts", VIZ_MENU_HELP, @"");
-        examples = menu_named(@"Examples", 5);
+        examples = menu_named(@"Examples", 6);
         viz_menu_recent(NULL, 0);
     }
 }

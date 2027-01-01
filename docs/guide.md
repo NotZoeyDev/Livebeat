@@ -74,7 +74,7 @@ An example opens as a copy among your own projects, so you cannot break it. Pick
 
 **Settings** at its right end, or **Ctrl+,**, has all of these in one place. They are for every project. See [Playing live](live.md).
 
-The pictures here are from a Mac. The File, Edit, Scenes, View and Examples menus are in the menu bar at the top of the screen on a Mac. On Windows and Linux they are at the top of the window, on Linux with the recent projects right in the File menu.
+The pictures here are from a Mac. The File, Edit, Nodes, Scenes, View and Examples menus are in the menu bar at the top of the screen on a Mac. On Windows and Linux they are at the top of the window, on Linux with the recent projects right in the File menu.
 
 The list on the left has every node. Type in **Search nodes** to find one by its name or by what it does, such as `blur` or `letters`. A bar beside a list shows there is more; scroll, or drag it.
 
@@ -87,7 +87,7 @@ The list on the left has every node. Type in **Search nodes** to find one by its
 | See everything | Click **Fit** |
 | Select several nodes | Drag a box around them, or click with Shift |
 | Hide what a node or group does not use | Click the **-** at its top right, and the **+** to see everything again |
-| Do that for many | Select them, or none for all, and press Ctrl+E, or use the **View** menu |
+| Do that for many | Select them, or none for all, and press Ctrl+E, or use the **Nodes** menu |
 | Put the nodes in order | Press Ctrl+L, or right-click the canvas and take **Tidy Up**. Ctrl+Shift+L only moves what is selected |
 
 A minimized node or group still takes cables: hold one over it, and it opens to let you choose where it goes.

@@ -3,29 +3,36 @@
 namespace livebeat
 
 /// One item: its number, its name and its shortcut. Number 0 is a line between the others.
-priv const FILE_MENU: [(u64, str, str); 9] = [(1, "New Project...", "Ctrl+N"), (2, "Open...", "Ctrl+O"), (0, "", ""), (3, "Save", "Ctrl+S"), (4, "Save As...", "Ctrl+Shift+S"), (0, "", ""), (44, "Settings...", "Ctrl+,"), (0, "", ""), (6, "Quit", "Ctrl+Q")]
-priv const EDIT_MENU: [(u64, str, str); 14] = [
-    (7, "Undo", "Ctrl+Z"), (8, "Redo", "Ctrl+Shift+Z"), (0, "", ""), (9, "Cut", "Ctrl+X"), (10, "Copy", "Ctrl+C"), (11, "Paste", "Ctrl+V"), (12, "Duplicate", "Ctrl+D")
-    (13, "Delete", "Del"), (14, "Select All", "Ctrl+A"), (0, "", ""), (15, "Group", "Ctrl+G"), (16, "Ungroup", "Ctrl+Shift+G"), (42, "Frame", "Ctrl+R"), (17, "Skip", "Ctrl+B")
+priv const FILE_MENU: [(u64, str, str); 8] = [
+    (1, "New Project...", "Ctrl+N"), (2, "Open...", "Ctrl+O"), (3, "Save", "Ctrl+S"), (4, "Save As...", "Ctrl+Shift+S"), (0, "", "")
+    (44, "Settings...", "Ctrl+,"), (41, "Shortcuts", "F1"), (6, "Quit", "Ctrl+Q")
 ]
-priv const SCENES_MENU: [(u64, str, str); 10] = [
-    (18, "New Scene", "Ctrl+T"), (19, "Duplicate Scene", ""), (20, "Delete Scene", "Ctrl+W"), (0, "", ""), (21, "Move Left", ""), (22, "Move Right", ""), (0, "", "")
+priv const EDIT_MENU: [(u64, str, str); 9] = [
+    (7, "Undo", "Ctrl+Z"), (8, "Redo", "Ctrl+Shift+Z"), (0, "", "")
+    (9, "Cut", "Ctrl+X"), (10, "Copy", "Ctrl+C"), (11, "Paste", "Ctrl+V"), (12, "Duplicate", "Ctrl+D"), (13, "Delete", "Del"), (14, "Select All", "Ctrl+A")
+]
+priv const NODES_MENU: [(u64, str, str); 13] = [
+    (15, "Group", "Ctrl+G"), (16, "Ungroup", "Ctrl+Shift+G"), (42, "Frame", "Ctrl+R"), (17, "Skip", "Ctrl+B"), (0, "", "")
+    (32, "Tidy Up", "Ctrl+L"), (33, "Tidy Up Selection", "Ctrl+Shift+L")
+    (34, "Minimize Selection", "Ctrl+E"), (35, "Expand Selection", "Ctrl+Shift+E"), (36, "Minimize All", ""), (37, "Expand All", ""), (0, "", "")
+    (31, "Reload Nodes", "")
+]
+priv const SCENES_MENU: [(u64, str, str); 9] = [
+    (18, "New Scene", "Ctrl+T"), (19, "Duplicate Scene", ""), (20, "Delete Scene", "Ctrl+W"), (21, "Move Left", ""), (22, "Move Right", ""), (0, "", "")
     (23, "Cue", ""), (24, "Go Live", "Ctrl+Enter"), (25, "Change Automatically", "")
 ]
-priv const VIEW_MENU: [(u64, str, str); 23] = [
+priv const VIEW_MENU: [(u64, str, str); 11] = [
     (43, "VJ Mode", "Ctrl+J"), (26, "Open Preview", ""), (27, "Full Screen", "F11"), (0, "", "")
     (38, "Left Side Bar", ""), (39, "Right Side Bar", ""), (40, "Only the Canvas", "Ctrl+Shift+F"), (0, "", "")
-    (28, "Zoom In", "Ctrl+="), (29, "Zoom Out", "Ctrl+-"), (30, "Fit Everything", "Ctrl+0"), (0, "", "")
-    (32, "Tidy Up", "Ctrl+L"), (33, "Tidy Up Selection", "Ctrl+Shift+L"), (0, "", "")
-    (34, "Minimize Selection", "Ctrl+E"), (35, "Expand Selection", "Ctrl+Shift+E"), (36, "Minimize All", ""), (37, "Expand All", ""), (0, "", "")
-    (31, "Reload Nodes", ""), (0, "", ""), (41, "Shortcuts", "F1")
+    (28, "Zoom In", "Ctrl+="), (29, "Zoom Out", "Ctrl+-"), (30, "Fit Everything", "Ctrl+0")
 ]
-pub const MENUS: [str; 5] = ["File", "Edit", "Scenes", "View", "Examples"]
+pub const MENUS: [str; 6] = ["File", "Edit", "Nodes", "Scenes", "View", "Examples"]
 
 pub const MENU_EXIT: u64 = 6
 pub const MENU_FULL_SCREEN: u64 = 27
 priv const MENU_CLEAR: u64 = 5
 priv const MENU_PREVIEW: u64 = 26
+priv const MENU_SETTINGS: u64 = 44
 pub const MENU_RECENT: u64 = 100
 pub const MENU_EXAMPLE: u64 = 200
 /// From here on it is a key typed in the output's window, `VIZ_MENU_KEY` in `native/viz.h`.
@@ -43,8 +50,8 @@ pub fn Desk.menu_items(d: Desk, which: u64) -> Vec<(u64, str, str)> {
     match which {
         0 => {
             for (item, name, keys) in FILE_MENU {
-                // Before the line over the last item.
-                if item == MENU_EXIT && !d.settings.recent.is_empty() {
+                // Between the files and the rest.
+                if item == MENU_SETTINGS && !d.settings.recent.is_empty() {
                     for i in 0..d.settings.recent.len() { all.push((MENU_RECENT + i, recent_name(d.settings.recent, i), "")) }
                     all.push((MENU_CLEAR, "Clear Recent Projects", ""))
                     all.push((0, "", ""))
@@ -53,8 +60,9 @@ pub fn Desk.menu_items(d: Desk, which: u64) -> Vec<(u64, str, str)> {
             }
         }
         1 => { for (item, name, keys) in EDIT_MENU { all.push((item, name.clone(), keys.clone())) } }
-        2 => { for (item, name, keys) in SCENES_MENU { all.push((item, name.clone(), keys.clone())) } }
-        4 => { for i in 0..d.examples.len() { all.push((MENU_EXAMPLE + i, d.examples[i].clone(), "")) } }
+        2 => { for (item, name, keys) in NODES_MENU { all.push((item, name.clone(), keys.clone())) } }
+        3 => { for (item, name, keys) in SCENES_MENU { all.push((item, name.clone(), keys.clone())) } }
+        5 => { for i in 0..d.examples.len() { all.push((MENU_EXAMPLE + i, d.examples[i].clone(), "")) } }
         _ => { for (item, name, keys) in VIEW_MENU { all.push((item, if item == MENU_PREVIEW && d.screen { "Close Preview" } else { name.clone() }, keys.clone())) } }
     }
     all

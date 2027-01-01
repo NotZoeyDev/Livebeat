@@ -1,0 +1,24 @@
+namespace livebeat
+
+test "every item is in the menus once, and lines only stand between items" {
+    for recent in [false, true] {
+        let d = desk_with(["shape"])
+        d.settings.recent = if recent { ["projects/A.json", "projects/B.json"] } else { [] }
+        let times: Vec<u64> = Vec.filled(64, 0u64)
+        for which in 0..MENUS.len {
+            let items = d.menu_items(which)
+            for i in 0..items.len() {
+                let item = items[i].0
+                if item == 0 { assert i > 0 && i + 1 < items.len() && items[i + 1].0 != 0 }
+                if item < 64 { times[item] += 1 }
+            }
+        }
+        for item in 1u64..45 { assert times[item] == (if item == 5 && !recent { 0u64 } else { 1 }) }
+    }
+}
+
+test "the recent projects stand between the files and the settings" {
+    let d = desk_with(["shape"])
+    d.settings.recent = ["projects/A.json"]
+    assert [i.0 for i in d.menu_items(0)] == [1u64, 2, 3, 4, 0, MENU_RECENT, 5, 0, 44, 41, MENU_EXIT]
+}
