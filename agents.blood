@@ -35,6 +35,8 @@ pub struct Change {
     pub label: str = ""
     pub x: Option<f32> = .None
     pub y: Option<f32> = .None
+    pub width: Option<f32> = .None
+    pub height: Option<f32> = .None
     pub knob: str = ""
     /// Nothing puts back the formula the knob starts with.
     pub formula: Option<str> = .None
@@ -82,6 +84,14 @@ priv fn Desk.meant_group(d: Desk, who: std.json.Value, labels: [(str, u64)]) -> 
     if number is .Some(id) { d.graph.group_at(id) } else { .None }
 }
 
+/// The same for a frame.
+priv fn Desk.meant_frame(d: Desk, who: std.json.Value, labels: [(str, u64)]) -> Option<u64> {
+    let name = who.as_str() ?? (if who.as_u64() is .Some(n) { "$n" } else { "" })
+    for (label, id) in labels { if label == name { return d.graph.frame_at(id) } }
+    let number: Option<u64> = try std.num.parse_u64(name.replace("#", ""))
+    if number is .Some(id) { d.graph.frame_at(id) } else { .None }
+}
+
 /// The input meant when none is named: the only drawing a node takes.
 priv fn input_of(g: Graph, kind: Kind, id: u64, input: str) -> str fails { GraphError } {
     if !input.is_empty() {
@@ -125,6 +135,32 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
             if d.inside != 0 && d.graph.group_at(d.inside) is .None { d.look_at(d.graph.scene, 0) }
             if !c.label.is_empty() { labels.retain { l => l.0 != c.label }; labels.push((c.label.clone(), id)) }
         }
+        "frame" => {
+            let id: u64 = 0
+            if c.nodes.is_empty() {
+                let (.Some(x), .Some(y), .Some(w), .Some(h)) = (c.x, c.y, c.width, c.height) else { fail GraphError { message: "a frame needs nodes to go around, or x, y, width and height" } }
+                let scene = if c.scene.is_null() { d.graph.scene } else { d.meant_scene(c.scene, labels)? }
+                id = d.graph.add_frame(x, y, w, h, scene, 0)
+            } else {
+                let (ids, homes): (Vec<u64>, Vec<(u64, u64)>) = ([], [])
+                for n in c.nodes {
+                    let (one, home) = if d.meant_group(n, labels) is .Some(q) { (d.graph.groups[q].id, (d.graph.groups[q].scene, 0u64)) }
+                        else if d.meant_frame(n, labels) is .Some(f) { (d.graph.frames[f].id, (d.graph.frames[f].scene, d.graph.frames[f].group)) }
+                        else { let i = d.meant(n, labels)?; (d.graph.nodes[i].id, (d.graph.nodes[i].scene, d.graph.nodes[i].group)) }
+                    ids.push(one)
+                    homes.push(home)
+                }
+                if homes.any({ o => o != homes[0] }) { refuse("they are in different scenes or groups")? }
+                id = d.frame_around(ids) ?? 0
+            }
+            if d.graph.frame_at(id) is .Some(f) { d.graph.frames[f].name = c.text.trim().replace("\n", " ") }
+            if !c.label.is_empty() { labels.retain { l => l.0 != c.label }; labels.push((c.label.clone(), id)) }
+        }
+        "colour" => {
+            let .Some(tint) = tint_called(c.text) else { fail GraphError { message: "\"${c.text}\" is no colour; use ${std.text.join([t.0.lower() for t in TINTS], ", ")}, a web colour such as #ff2d95, or none" } }
+            let id = if d.meant_group(c.node, labels) is .Some(q) { d.graph.groups[q].id } else if d.meant_frame(c.node, labels) is .Some(f) { d.graph.frames[f].id } else { d.graph.nodes[d.meant(c.node, labels)?].id }
+            d.graph.set_tint(id, tint)
+        }
         "ungroup" => {
             let .Some(q) = d.meant_group(c.node, labels) else { fail GraphError { message: "it does not say which group" } }
             let id = d.graph.groups[q].id
@@ -145,6 +181,7 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
                 for m in d.graph.members(d.graph.groups[q].id) { d.graph.remove(m) }
                 return
             }
+            if d.meant_frame(c.node, labels) is .Some(f) { let id = d.graph.frames[f].id; d.graph.frames.retain { o => o.id != id }; return }
             let i = d.meant(c.node, labels)?
             let id = d.graph.nodes[i].id
             d.graph.remove(id)
@@ -156,6 +193,11 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
                 d.graph.groups[q].y = y
                 return
             }
+            if d.meant_frame(c.node, labels) is .Some(f) {
+                let all = d.inside_of(f)
+                all.push(d.graph.frames[f].id)
+                return d.graph.shift(all, x - d.graph.frames[f].x, y - d.graph.frames[f].y)
+            }
             let i = d.meant(c.node, labels)?
             d.graph.nodes[i].x = x
             d.graph.nodes[i].y = y
@@ -163,6 +205,7 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
         "rename" => {
             let name = c.text.trim().replace("\n", " ")
             if d.meant_group(c.node, labels) is .Some(q) { if name.is_empty() { refuse("a group needs a name")? }; d.graph.groups[q].name = name; return }
+            if d.meant_frame(c.node, labels) is .Some(f) { d.graph.frames[f].name = name; return }
             let i = d.meant(c.node, labels)?
             d.graph.nodes[i].name = name.clone()
             d.graph.name_variables()
@@ -325,7 +368,7 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
             if c.text != "on" && c.text != "off" { refuse("auto takes the text on or off")? }
             d.graph.auto = c.text == "on"
         }
-        _ => refuse("\"${c.action}\" is not an action; use add, remove, move, rename, knob, word, connect, disconnect, group, ungroup, show_on_group, hide_on_group, add_scene, scene, remove_scene, shared, remove_shared, rule, remove_rule, transition, snapshot, recall, remove_snapshot, morph, palette or auto")?
+        _ => refuse("\"${c.action}\" is not an action; use add, remove, move, rename, knob, word, connect, disconnect, group, ungroup, frame, colour, show_on_group, hide_on_group, add_scene, scene, remove_scene, shared, remove_shared, rule, remove_rule, transition, snapshot, recall, remove_snapshot, morph, palette or auto")?
     }
 }
 
@@ -346,7 +389,7 @@ pub fn Desk.edit(mut d: Desk, changes: [Change], about: str) -> Vec<(str, u64)> 
     d.scripting = 0
     if d.inside != 0 && d.graph.group_at(d.inside) is .None { d.look_at(d.graph.scene, 0) }
     // What the user holds or types into may just have gone, or been folded away.
-    let still = [id for id in d.selected if d.graph.group_at(id) is .Some(_) || (d.graph.at(id) is .Some(i) && d.is_here(d.graph.nodes[i]))]
+    let still = [id for id in d.selected if d.graph.group_at(id) is .Some(_) || d.graph.frame_at(id) is .Some(_) || (d.graph.at(id) is .Some(i) && d.is_here(d.graph.nodes[i]))]
     if still.len() != d.selected.len() { d.grab = .Nothing }
     d.select(move still)
     d.changed("")
@@ -390,12 +433,16 @@ pub fn Desk.describe(d: Desk) -> str {
 /// The nodes of one scene.
 priv fn Desk.describe_scene(d: Desk, scene: u64) -> str {
     let out = ""
+    for i in 0..d.graph.frames.len() {
+        let f = d.graph.frames[i]
+        if f.scene == scene { out = "$out\n#${f.id} FRAME \"${f.name}\"${if f.tint.is_empty() { "" } else { " coloured ${f.tint}" }}${if f.group == 0 { "" } else { " in group #${f.group}" }} at ${short(f.x, 0)}, ${short(f.y, 0)}, ${short(f.w, 0)} by ${short(f.h, 0)}, around ${std.text.join(["#$id" for id in d.inside_of(i)], ", ")}\n" }
+    }
     for q in d.graph.groups {
-        if q.scene == scene { out = "$out\n#${q.id} GROUP \"${q.name}\"${if source_of(d.saved, q) is .Some(s) { " (a copy of the reusable node \"${d.saved[s].name}\")" } else { "" }} at ${short(q.x, 0)}, ${short(q.y, 0)}, holds ${std.text.join(["#$m" for m in d.graph.members(q.id)], ", ")}${if q.inputs.is_empty() { "" } else { "; shows ${std.text.join(["#${p.node} ${p.name}" for p in q.inputs], ", ")}" }}\n" }
+        if q.scene == scene { out = "$out\n#${q.id} GROUP \"${q.name}\"${if source_of(d.saved, q) is .Some(s) { " (a copy of the reusable node \"${d.saved[s].name}\")" } else { "" }}${if q.tint.is_empty() { "" } else { " coloured ${q.tint}" }} at ${short(q.x, 0)}, ${short(q.y, 0)}, holds ${std.text.join(["#$m" for m in d.graph.members(q.id)], ", ")}${if q.inputs.is_empty() { "" } else { "; shows ${std.text.join(["#${p.node} ${p.name}" for p in q.inputs], ", ")}" }}\n" }
     }
     for n in d.graph.nodes {
         if n.scene != scene { continue }
-        out = "$out\n#${n.id} ${n.kind}${if n.name.is_empty() { "" } else { " called \"${n.name}\"" }} at ${short(n.x, 0)}, ${short(n.y, 0)}${if d.skipped.contains(n.id) { " (skipped now)" } else { "" }}${if n.group == 0 { "" } else { " in group #${n.group}" }}\n"
+        out = "$out\n#${n.id} ${n.kind}${if n.name.is_empty() { "" } else { " called \"${n.name}\"" }}${if n.tint.is_empty() { "" } else { " coloured ${n.tint}" }} at ${short(n.x, 0)}, ${short(n.y, 0)}${if d.skipped.contains(n.id) { " (skipped now)" } else { "" }}${if n.group == 0 { "" } else { " in group #${n.group}" }}\n"
         for c in d.graph.cables {
             if c.to == n.id { out = "$out  ${c.input} <- #${c.from} ${c.output}\n" }
         }

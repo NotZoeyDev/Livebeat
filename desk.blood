@@ -160,6 +160,12 @@ pub enum Msg {
     /// Folds the selected nodes into a group, or unfolds the selected group.
     Fold
     Unfold
+    /// Puts a frame around what is selected, or waits for one to be drawn.
+    FrameIt
+    /// Selects what lies in a frame in its place.
+    SelectInside { id: u64 }
+    /// Gives what is selected a colour, or none.
+    Tint { text: str }
     OpenGroup { id: u64 }
     CloseGroup
     /// These change the selected group.
@@ -333,6 +339,10 @@ pub enum Grab {
     Nodes { id: u64, x: f32, y: f32, moved: bool, more: bool }
     /// A box being drawn from `x0`, `y0`. `had` was selected before it.
     Box { x0: f32, y0: f32, x: f32, y: f32, had: Vec<u64> }
+    /// A frame being drawn from `x0`, `y0`.
+    Framing { x0: f32, y0: f32, x: f32, y: f32 }
+    /// The edges of a frame: left, top, right and bottom.
+    Edge { id: u64, sides: [bool; 4], x: f32, y: f32, moved: bool }
     /// A cable from an output to the pointer. `old` is the cable it was picked up from.
     Loose { from: u64, output: str, old: Option<Cable>, x: f32, y: f32 }
     /// A cable from an input, looking for an output.
@@ -447,6 +457,10 @@ pub struct Desk {
     /// How far the nodes in hand are off the mouse to line up with others, and the lines that show with which: from
     /// one end to the other, on the canvas.
     pub slip: [f32; 2] = [0.0; 2]
+    /// All that moves with what is in hand: what is selected, and what lies in the frames among that.
+    pub carried: Vec<u64> = []
+    /// Whether the next drag on the canvas draws a frame.
+    pub framing: bool = false
     pub guides: Vec<[f32; 4]> = []
     pub mouse: [f32; 2] = [0.0; 2]
     /// The cable the node being moved would go into.
@@ -941,6 +955,7 @@ pub fn Desk.look_at(mut d: Desk, scene: u64, group: u64) {
     }
     d.select([])
     d.grab = .Nothing
+    d.framing = false
     d.notice = ""
     d.step = ""
 }
@@ -985,10 +1000,16 @@ priv fn Desk.step_to(mut d: Desk, move graph: Graph) {
 priv fn Desk.put_part(mut d: Desk, part: Part, dx: f32, dy: f32) {
     let plain = part.clone()
     if d.inside != 0 { plain.loosen() }
+    let first = d.graph.next_id
     let ids = d.graph.put_down(plain, d.project, d.graph.scene, dx, dy)
-    if ids.is_empty() { d.notice = "A scene has one Output"; return }
+    if ids.is_empty() && plain.frames.is_empty() { d.notice = "A scene has one Output"; return }
     if d.inside != 0 { for id in ids { if d.graph.at(id) is .Some(i) && d.graph.nodes[i].kind != "output" { d.graph.nodes[i].group = d.inside } } }
     let shown = d.standing_for(ids)
+    for f in 0..d.graph.frames.len() {
+        if d.graph.frames[f].id < first || d.graph.frames[f].group != 0 { continue }
+        d.graph.frames[f].group = d.inside
+        shown.push(d.graph.frames[f].id)
+    }
     d.select(move shown)
     d.changed("")
 }
@@ -1032,6 +1053,7 @@ priv fn Desk.restore(mut d: Desk, move graph: Graph) {
     d.draft = .None
     d.learning = .None
     d.grab = .Nothing
+    d.framing = false
     d.scripting = 0
     d.notice = ""
     d.step = ""
@@ -1192,12 +1214,14 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             if d.selected.len() != 1 { return }
             let id = d.selected[0]
             for c in d.cards() { if c.id == id { return d.answer(.OpenPopup { on: .RenameNode { id }, x: d.canvas_left() + c.x * d.zoom + d.pan_x, y: TOP + STRIP + c.y * d.zoom + d.pan_y - 6.0 }) } }
+            if d.graph.frame_at(id) is .Some(q) { let f = d.graph.frames[q]; return d.answer(.OpenPopup { on: .RenameNode { id }, x: d.canvas_left() + f.x * d.zoom + d.pan_x, y: TOP + STRIP + f.y * d.zoom + d.pan_y - 6.0 }) }
         }
         .NameNode { id, text } => {
             d.popup = move popup
             let name = text.replace("\n", " ")
             if d.graph.at(id) is .Some(i) { d.graph.nodes[i].name = name.clone(); d.graph.name_variable(id, name) }
             else if d.graph.group_at(id) is .Some(q) { d.graph.groups[q].name = name }
+            else if d.graph.frame_at(id) is .Some(f) { d.graph.frames[f].name = name }
             d.changed("name of $id")
         }
         .Help => d.help = !d.help
@@ -1240,7 +1264,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         }
         .OpenPopup { on, x, y } => {
             // What the menu is for is what is selected.
-            if on is .Node { id } && !d.selected.contains(id) { d.select([id]) }
+            if on is .Node { id } | .Frame { id } && !d.selected.contains(id) { d.select([id]) }
             if on is .Rename { .. } | .RenameNode { .. } { d.editing = .Some(Editing { field: rename_field(), there: false }) }
             d.popup = .Some(Popup { on: on.clone(), x, y })
         }
@@ -1344,11 +1368,26 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         .Delete => {
             if d.selected.is_empty() { return }
             for id in d.picked() { d.graph.take_out(d.kinds, id); d.graph.remove(id) }
+            // What lies in a frame stays.
+            d.graph.frames.retain { f => !d.selected.contains(f.id) }
             d.select([])
             d.changed("")
         }
         .TakeOut { node } => { d.graph.take_out(d.kinds, node); d.draft = .None; d.changed("") }
-        .SelectAll => { let all = [c.id for c in d.cards()]; d.select(move all) }
+        .SelectAll => { let all = [c.id for c in d.cards()]; for f in d.frames_here() { all.push(d.graph.frames[f].id) }; d.select(move all) }
+        .FrameIt => {
+            d.notice = ""
+            if d.framing { d.framing = false; return }
+            if d.selected.is_empty() { d.framing = true; d.notice = "Drag over the canvas to draw the frame"; return }
+            let ids = d.selected.clone()
+            if d.frame_around(ids) is .Some(id) { d.named_frame(id) }
+        }
+        .SelectInside { id } => { if d.graph.frame_at(id) is .Some(f) { let all = d.inside_of(f); d.select(move all) } }
+        .Tint { text } => {
+            if d.selected.is_empty() { return }
+            for id in d.selected { d.graph.set_tint(id, text) }
+            d.changed("")
+        }
         .Next => d.errands.next = d.only()
         .RunScript { node } => d.errands.next = .Some(node)
         .WriteScript { node } => d.scripting = node
@@ -1360,7 +1399,15 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         }
         .Seek { share } => { if d.only() is .Some(id) { d.errands.seek = .Some((id, share)) } }
         .Press { x, y, more, twice } => {
+            if d.framing {
+                d.framing = false
+                d.notice = ""
+                d.step = ""
+                d.grab = .Framing { x0: x, y0: y, x, y }
+                return
+            }
             if d.press_minimize(x, y) { return }
+            if twice && !more && d.hit(x, y) is .Nothing && d.frame_hit(x, y) is .Some((id, sides)) && sides == [false; 4] { d.grab = .Nothing; d.select([id]); return d.answer(.RenameIt) }
             if twice && d.hit(x, y) is .Body { id, .. } && d.graph.group_at(id) is .Some(_) { return d.open_group(id) }
             if twice && d.hit(x, y) is .Body { id, .. } && d.graph.at(id) is .Some(i) && d.graph.nodes[i].kind == "drawn line" {
                 d.select([id])
@@ -1372,7 +1419,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             if twice && d.settings.hide_right && d.hit(x, y) is .Body { id, .. } { d.select([id]); d.grab = .Nothing; d.floating = true; return }
             if d.hit(x, y) is .Nothing {
                 d.floating = false
-                if twice && !more { return d.open_quick(x, y) }
+                if twice && !more && d.frame_hit(x, y) is .None { return d.open_quick(x, y) }
             }
             d.press(x, y, more)
         }
@@ -1391,7 +1438,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
                 d.right_at = .None
                 d.grab = .Nothing
                 let wire: Option<Cable> = if d.hit(x0, y0) is .Nothing { d.cable_at(x0, y0) } else { .None }
-                let on: MenuOn = if wire is .Some(cable) { .Wire { cable } } else { match d.hit(x0, y0) { .Body { id, .. } => .Node { id }, .Input { id, name } => .Dot { node: id, input: name }, .Output { .. } => { if d.card_at(x0, y0) is .Some(id) { .Node { id } } else { .Canvas } }, .Nothing => .Canvas } }
+                let on: MenuOn = if wire is .Some(cable) { .Wire { cable } } else { match d.hit(x0, y0) { .Body { id, .. } => .Node { id }, .Input { id, name } => .Dot { node: id, input: name }, .Output { .. } => { if d.card_at(x0, y0) is .Some(id) { .Node { id } } else { .Canvas } }, .Nothing => { if d.frame_hit(x0, y0) is .Some((id, _)) { .Frame { id } } else { .Canvas } } } }
                 return d.answer(.OpenPopup { on, x: left + x0, y: top + y0 })
             }
             d.release(x, y)
@@ -1412,17 +1459,18 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
                 d.changed("")
             }
         }
-        .Copy => { if !d.selected.is_empty() { d.errands.copy = .Some(std.json.encode(d.graph.part_of(d.picked(), d.project))) } }
+        .Copy => { if !d.selected.is_empty() { d.errands.copy = .Some(std.json.encode(d.part_now())) } }
         .Cut => {
             if d.selected.is_empty() { return }
-            d.errands.copy = .Some(std.json.encode(d.graph.part_of(d.picked(), d.project)))
+            d.errands.copy = .Some(std.json.encode(d.part_now()))
+            let all = d.with_contents(d.selected)
+            d.select(move all)
             d.answer(.Delete)
         }
         .Paste { w, h } => d.errands.paste = .Some((w, h))
         .Duplicate => {
             if d.selected.is_empty() { return }
-            let part = d.graph.part_of(d.picked(), d.project)
-            d.put_part(part, 24.0, 24.0)
+            d.put_part(d.part_now(), 24.0, 24.0)
         }
         .Fold => d.fold_selected()
         .Unfold => {
@@ -2326,11 +2374,39 @@ priv fn Desk.type_formula(mut d: Desk, node: u64, knob: str, move text: str) {
     } else { d.draft = .Some(Draft { node: id, knob: knob.clone(), text: move text, problem }) }
 }
 
+/// Selects a new frame and asks for its name.
+priv fn Desk.named_frame(mut d: Desk, id: u64) {
+    d.select([id])
+    d.changed("")
+    d.answer(.RenameIt)
+}
+
+/// Selects what the pointer takes, unless it is already, and says whether there is something to drag then.
+priv fn Desk.take_up(mut d: Desk, id: u64, more: bool) -> bool {
+    if more && d.selected.contains(id) {
+        let rest = [s for s in d.selected if s != id]
+        d.select(move rest)
+        return false
+    }
+    if !d.selected.contains(id) {
+        let ids = if more { d.selected.clone() } else { [] }
+        ids.push(id)
+        d.select(move ids)
+    }
+    d.carried = d.with_contents(d.selected)
+    true
+}
+
 priv fn Desk.press(mut d: Desk, x: f32, y: f32, more: bool) {
     d.notice = ""
     d.step = ""
     match d.hit(x, y) {
         .Nothing => {
+            if d.frame_hit(x, y) is .Some((id, sides)) {
+                if !d.take_up(id, more) { return }
+                d.grab = if sides == [false; 4] { .Nodes { id, x, y, moved: false, more } } else { .Edge { id, sides, x, y, moved: false } }
+                return
+            }
             if !more { d.select([]) }
             d.grab = .Box { x0: x, y0: y, x, y, had: d.selected.clone() }
         }
@@ -2342,15 +2418,7 @@ priv fn Desk.press(mut d: Desk, x: f32, y: f32, more: bool) {
             }
         }
         .Body { id, row: _ } => {
-            if more && d.selected.contains(id) {
-                let rest = [s for s in d.selected if s != id]
-                return d.select(move rest)
-            }
-            if !d.selected.contains(id) {
-                let ids = if more { d.selected.clone() } else { [] }
-                ids.push(id)
-                d.select(move ids)
-            }
+            if !d.take_up(id, more) { return }
             d.grab = .Nodes { id, x, y, moved: false, more }
             if d.graph.group_at(id) is .Some(q) { for j in q + 1..d.graph.groups.len() { d.graph.groups.swap(j - 1, j) } }
             let .Some(i) = d.graph.at(id) else { return }
@@ -2369,15 +2437,7 @@ priv fn Desk.drag(mut d: Desk, x: f32, y: f32) {
             // A click is allowed to tremble.
             if !moved && dx.abs() < 3.0 && dy.abs() < 3.0 { return }
             let (over, down) = d.lined_up(id, dx / d.zoom, dy / d.zoom)
-            for s in d.selected {
-                if d.graph.at(s) is .Some(i) {
-                    d.graph.nodes[i].x += over
-                    d.graph.nodes[i].y += down
-                } else if d.graph.group_at(s) is .Some(q) {
-                    d.graph.groups[q].x += over
-                    d.graph.groups[q].y += down
-                }
-            }
+            d.graph.shift(d.carried, over, down)
             d.edited = .Some("move")
             d.errands.save = true
             d.grab = .Nodes { id, x, y, moved: true, more }
@@ -2388,6 +2448,14 @@ priv fn Desk.drag(mut d: Desk, x: f32, y: f32) {
             for id in d.nodes_in(std.f32.min(x0, x), std.f32.min(y0, y), std.f32.max(x0, x), std.f32.max(y0, y)) { if !ids.contains(id) { ids.push(id) } }
             d.grab = .Box { x0, y0, x, y, had: had.clone() }
             d.select(move ids)
+        }
+        .Framing { x0, y0, .. } => d.grab = .Framing { x0, y0, x, y }
+        .Edge { id, sides, x: from_x, y: from_y, moved } => {
+            if !moved && (x - from_x).abs() < 3.0 && (y - from_y).abs() < 3.0 { return }
+            d.stretch_frame(id, sides, x, y)
+            d.edited = .Some("move")
+            d.errands.save = true
+            d.grab = .Edge { id, sides, x, y, moved: true }
         }
         .Loose { from, output, old, x: _, y: _ } => d.grab = .Loose { from, output: output.clone(), old: old.clone(), x, y }
         .Seeking { to, input, x: _, y: _ } => d.grab = .Seeking { to, input: input.clone(), x, y }
@@ -2415,6 +2483,12 @@ priv fn Desk.release(mut d: Desk, x: f32, y: f32) {
     d.slip = [0.0; 2]
     let grab: Grab = .Nothing
     std.mem.swap(mut grab, mut d.grab)
+    if grab is .Framing { x0, y0, .. } {
+        // A click is no frame.
+        if (x - x0).abs() < 20.0 || (y - y0).abs() < 20.0 { return }
+        let id = d.graph.add_frame((std.f32.min(x0, x) - d.pan_x) / d.zoom, (std.f32.min(y0, y) - d.pan_y) / d.zoom, (x - x0).abs() / d.zoom, (y - y0).abs() / d.zoom, d.graph.scene, d.inside)
+        return d.named_frame(id)
+    }
     // A plain click on one of several selected nodes picks just that one.
     if grab is .Nodes { id, moved: false, more: false, .. } { return d.select([id]) }
     let onto: Option<Cable> = .None
@@ -2532,6 +2606,7 @@ pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
         39 => .Some(.Sides { left: !d.settings.hide_left, right: d.settings.hide_right })
         40 => .Some(d.only_canvas())
         41 => .Some(.Help)
+        42 => .Some(.FrameIt)
         _ => if item >= MENU_EXAMPLE && item - MENU_EXAMPLE < d.examples.len() { .Some(.OpenExample { name: d.examples[item - MENU_EXAMPLE].clone() }) }
             else if item >= MENU_RECENT && item - MENU_RECENT < d.settings.recent.len() { .Some(.OpenRecent { path: d.settings.recent[item - MENU_RECENT].clone() }) }
             else { .None }

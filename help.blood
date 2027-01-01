@@ -2,13 +2,14 @@
 namespace livebeat
 
 /// The two columns, each line with the part it belongs to, the key or gesture, and what it does.
-priv const HELP: [[(str, str, str); 20]; 2] = [
+priv const HELP: [[(str, str, str); 21]; 2] = [
     [
         ("Nodes", "Space", "Add a node at the mouse"), ("Nodes", "F2", "Rename")
         ("Nodes", "Delete", "Delete, and connect its neighbours"), ("Nodes", "Ctrl+D", "Duplicate")
         ("Nodes", "Ctrl+X, C, V", "Cut, copy, paste"), ("Nodes", "Ctrl+Shift+C, V", "Copy and paste values")
         ("Nodes", "Ctrl+B", "Skip, or take in again"), ("Nodes", "Ctrl+E", "Minimize, with Shift expand")
         ("Nodes", "Ctrl+G", "Group, with Shift ungroup"), ("Nodes", "Ctrl+A", "Select all")
+        ("Nodes", "Ctrl+R", "Put a frame around, or draw one")
         ("View", "Ctrl+L", "Tidy up, with Shift the selection"), ("View", "Ctrl+=, -, 0", "Zoom in, out, fit everything")
         ("View", "Ctrl+Shift+F", "Only the canvas"), ("View", "F1", "This list")
         ("Scenes", "Ctrl+1 to 9", "Show that scene"), ("Scenes", "Ctrl+T, W", "New scene, delete scene")
@@ -23,6 +24,7 @@ priv const HELP: [[(str, str, str); 20]; 2] = [
         ("On nodes", "Drag onto a cable", "Put it in there"), ("On nodes", "Double-click", "Open a group or 3D scene")
         ("Cables", "Drag from a dot", "Connect"), ("Cables", "Drop on nothing", "Add a node that fits")
         ("Cables", "Pull off an input", "Unplug"), ("Cables", "Right-click", "Insert a node")
+        ("Frames", "Drag name or edge", "Move with all in it, or size")
         ("Values", "Drag a number", "Change it"), ("Values", "Shift, Alt", "Faster, finer")
         ("Values", "Right-click", "Copy, paste, reset, learn"), ("Scene tabs", "Drag", "Change their order")
         ("Scene tabs", "Right-click", "Rename, duplicate, and more"), ("Scene tabs", "Middle-click", "Delete")
@@ -65,7 +67,7 @@ pub fn draw_help(d: Desk, mut v: ui.View<Msg>) {
 priv fn draw_help_side(side: u64, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let part = ""
-    for i in 0u64..20 {
+    for i in 0u64..21 {
         let (about, keys, what) = HELP[side][i]
         if about != part {
             part = about.clone()

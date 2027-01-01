@@ -21,6 +21,8 @@ pub struct Node {
     pub small: bool = false
     /// What someone calls it, empty for the name of its kind.
     pub name: str = ""
+    /// Its colour on the canvas as a web colour, empty for none.
+    pub tint: str = ""
     /// Formulas that differ from the kind's own.
     pub knobs: Vec<Setting> = []
     pub words: Vec<Setting> = []
@@ -52,7 +54,8 @@ pub struct Graph {
     pub nodes: Vec<Node> = []
     pub cables: Vec<Cable> = []
     pub groups: Vec<Group> = []
-    /// Nodes, scenes and groups draw their ids from it.
+    pub frames: Vec<Frame> = []
+    /// Nodes, scenes, groups and frames draw their ids from it.
     pub next_id: u64 = 1
     /// Never empty. A file from before there were scenes is all in one.
     pub scenes: Vec<Scene> = [Scene { id: 0, name: "Scene 1" }]
@@ -81,6 +84,7 @@ pub struct Part {
     /// The Audio in nodes its cables come from that did not come along.
     pub ears: Vec<u64> = []
     pub groups: Vec<Group> = []
+    pub frames: Vec<Frame> = []
     /// The shared values its formulas read.
     pub shared: Vec<Shared> = []
     /// Of a reusable node: what links to it go by, the first id no node of it ever had, and which of the
@@ -622,6 +626,7 @@ pub fn Graph.copy_scene(mut g: Graph, from: u64, name: str) -> u64 {
     let id = g.add_scene(name)
     let all = [n.id for n in g.nodes if n.scene == from]
     let part = g.part_of(all, "")
+    for f in g.frames { if f.scene == from && f.group == 0 { part.frames.push(f.clone()) } }
     let copies = g.put_down(part, "", id, 0.0, 0.0)
     // All of them come along, in the same order.
     g.copy_snapshots(from, id, [(part.nodes[i].id, copies[i]) for i in 0..std.num.min<u64>(part.nodes.len(), copies.len())])
@@ -646,6 +651,7 @@ pub fn Graph.remove_scene(mut g: Graph, id: u64) {
     if g.scenes.len() == 1 { return }
     let all = [n.id for n in g.nodes if n.scene == id]
     for n in all { g.remove(n) }
+    g.frames.retain { f => f.scene != id }
     g.scenes.retain { s => s.id != id }
     g.drop_rules(id)
     if g.scene == id { g.scene = g.scenes[std.num.min<u64>(i, g.scenes.len() - 1)].id }
@@ -654,6 +660,7 @@ pub fn Graph.remove_scene(mut g: Graph, id: u64) {
 pub const AUDIO_IN: str = "audio in"
 priv const PART: str = "nodes"
 
+/// Nodes as a part, with the frames in groups that come along.
 pub fn Graph.part_of(g: Graph, ids: [u64], project: str) -> Part {
     let part = Part { livebeat: PART, project: project.clone(), nodes: [], cables: [] }
     for n in g.nodes { if has(ids, n.id) { part.nodes.push(n.clone()) } }
@@ -666,6 +673,7 @@ pub fn Graph.part_of(g: Graph, ids: [u64], project: str) -> Part {
     // A group comes along as a whole or not at all.
     for q in g.groups { if (g.members(q.id).all { m => has(ids, m) }) { part.groups.push(q.clone()) } }
     for i in 0..part.nodes.len() { if (!part.groups.any { q => q.id == part.nodes[i].group }) { part.nodes[i].group = 0 } }
+    for f in g.frames { if f.group != 0 && part.groups.any({ q => q.id == f.group }) { part.frames.push(f.clone()) } }
     part
 }
 
@@ -678,7 +686,7 @@ priv fn has(ids: [u64], id: u64) -> bool {
 pub fn Part.read(text: str) -> Option<Part> {
     let read: Option<Part> = try std.json.decode<Part>(text)
     let .Some(part) = read else { return .None }
-    if part.livebeat != PART || part.nodes.is_empty() { return .None }
+    if part.livebeat != PART || part.nodes.is_empty() && part.frames.is_empty() { return .None }
     part.update_inputs()
     .Some(part)
 }
@@ -695,7 +703,7 @@ priv fn Part.update_inputs(mut p: Part) {
     if same { let print = p.print(); p.groups[0].print = print }
 }
 
-/// Puts copies of a part's nodes in a scene, moved by `dx`, `dy`, and returns their ids. Cables from
+/// Puts copies of a part's nodes, groups and frames in a scene, moved by `dx`, `dy`, and returns the nodes' ids. Cables from
 /// nodes that did not come along stay where their node is in the scene too; those from Audio in go
 /// to the scene's own. A second Output would fight with the first, so that one is left out.
 pub fn Graph.put_down(mut g: Graph, part: Part, project: str, scene: u64, dx: f32, dy: f32) -> Vec<u64> {
@@ -720,12 +728,14 @@ pub fn Graph.put_down(mut g: Graph, part: Part, project: str, scene: u64, dx: f3
         if from is .Some(id) { g.cables.push(Cable { from: id, output: c.output.clone(), to, input: c.input.clone() }) }
         else { g.unplug(to, c.input) }
     }
+    for f in part.frames { if (!part.groups.any { q => q.id == f.group }) { g.frames.push(Frame { id: g.next_id, scene, group: 0, x: f.x + dx, y: f.y + dy, ..f.clone() }); g.next_id += 1 } }
     for q in part.groups {
         let id = g.next_id
         g.next_id += 1
         let made = Group { id, scene, x: q.x + dx, y: q.y + dy, inputs: moved(q.inputs, ids), outputs: moved(q.outputs, ids), words: moved(q.words, ids), ..q.clone() }
         g.groups.push(move made)
         for (was, now) in ids { if g.at(now) is .Some(i) && (part.nodes.any { n => n.id == was && n.group == q.id }) { g.nodes[i].group = id } }
+        for f in part.frames { if f.group == q.id { g.frames.push(Frame { id: g.next_id, scene, group: id, ..f.clone() }); g.next_id += 1 } }
     }
     [id for (_, id) in ids]
 }
@@ -770,6 +780,7 @@ pub fn Graph.load(path: str) -> Graph needs { std.sys.Fs } fails { GraphError, s
     if g.scenes.is_empty() { g.scenes.push(Scene { id: 0, name: "Scene 1" }) }
     for s in g.scenes { g.next_id = std.num.max<u64>(g.next_id, s.id + 1) }
     for q in g.groups { g.next_id = std.num.max<u64>(g.next_id, q.id + 1) }
+    for f in g.frames { g.next_id = std.num.max<u64>(g.next_id, f.id + 1) }
     for s in g.shared { g.next_id = std.num.max<u64>(g.next_id, s.id + 1) }
     for r in g.rules { g.next_id = std.num.max<u64>(g.next_id, r.id + 1) }
     for s in g.snapshots { g.next_id = std.num.max<u64>(g.next_id, s.id + 1) }
@@ -777,6 +788,7 @@ pub fn Graph.load(path: str) -> Graph needs { std.sys.Fs } fails { GraphError, s
     if g.rules.len() > MOST_RULES { g.rules.truncate(MOST_RULES) }
     if g.scene_at(g.scene) is .None { g.scene = g.scenes[0].id }
     for i in 0..g.nodes.len() { if g.scene_at(g.nodes[i].scene) is .None { g.nodes[i].scene = g.scenes[0].id } }
+    for f in 0..g.frames.len() { if g.scene_at(g.frames[f].scene) is .None { g.frames[f].scene = g.scenes[0].id } }
     g.split_movements()
     g.update_inputs()
     g.mend()

@@ -260,7 +260,7 @@ void viz_menu_make(void) {
         {VIZ_MENU_UNDO, L"&Undo\tCtrl+Z"}, {VIZ_MENU_REDO, L"&Redo\tCtrl+Shift+Z"}, {0},
         {VIZ_MENU_CUT, L"Cu&t\tCtrl+X"}, {VIZ_MENU_COPY, L"&Copy\tCtrl+C"}, {VIZ_MENU_PASTE, L"&Paste\tCtrl+V"},
         {VIZ_MENU_DUPLICATE, L"&Duplicate\tCtrl+D"}, {VIZ_MENU_DELETE, L"De&lete\tDel"}, {VIZ_MENU_SELECT_ALL, L"Select &All\tCtrl+A"}, {0},
-        {VIZ_MENU_GROUP, L"&Group\tCtrl+G"}, {VIZ_MENU_UNGROUP, L"U&ngroup\tCtrl+Shift+G"}, {VIZ_MENU_SKIP, L"&Skip\tCtrl+B"},
+        {VIZ_MENU_GROUP, L"&Group\tCtrl+G"}, {VIZ_MENU_UNGROUP, L"U&ngroup\tCtrl+Shift+G"}, {VIZ_MENU_FRAME, L"&Frame\tCtrl+R"}, {VIZ_MENU_SKIP, L"&Skip\tCtrl+B"},
     };
     static const MenuLine scenes[] = {
         {VIZ_MENU_NEW_SCENE, L"&New Scene\tCtrl+T"}, {VIZ_MENU_COPY_SCENE, L"D&uplicate Scene"}, {VIZ_MENU_DELETE_SCENE, L"&Delete Scene\tCtrl+W"}, {0},

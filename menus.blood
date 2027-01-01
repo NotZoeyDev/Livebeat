@@ -4,9 +4,9 @@ namespace livebeat
 
 /// One item: its number, its name and its shortcut. Number 0 is a line between the others.
 priv const FILE_MENU: [(u64, str, str); 7] = [(1, "New Project...", "Ctrl+N"), (2, "Open...", "Ctrl+O"), (0, "", ""), (3, "Save", "Ctrl+S"), (4, "Save As...", "Ctrl+Shift+S"), (0, "", ""), (6, "Quit", "Ctrl+Q")]
-priv const EDIT_MENU: [(u64, str, str); 13] = [
+priv const EDIT_MENU: [(u64, str, str); 14] = [
     (7, "Undo", "Ctrl+Z"), (8, "Redo", "Ctrl+Shift+Z"), (0, "", ""), (9, "Cut", "Ctrl+X"), (10, "Copy", "Ctrl+C"), (11, "Paste", "Ctrl+V"), (12, "Duplicate", "Ctrl+D")
-    (13, "Delete", "Del"), (14, "Select All", "Ctrl+A"), (0, "", ""), (15, "Group", "Ctrl+G"), (16, "Ungroup", "Ctrl+Shift+G"), (17, "Skip", "Ctrl+B")
+    (13, "Delete", "Del"), (14, "Select All", "Ctrl+A"), (0, "", ""), (15, "Group", "Ctrl+G"), (16, "Ungroup", "Ctrl+Shift+G"), (42, "Frame", "Ctrl+R"), (17, "Skip", "Ctrl+B")
 ]
 priv const SCENES_MENU: [(u64, str, str); 10] = [
     (18, "New Scene", "Ctrl+T"), (19, "Duplicate Scene", ""), (20, "Delete Scene", "Ctrl+W"), (0, "", ""), (21, "Move Left", ""), (22, "Move Right", ""), (0, "", "")

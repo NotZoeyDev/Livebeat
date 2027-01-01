@@ -54,11 +54,12 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 100 }, cmd, .Duplicate)
     v.key(.Char { ch: 103 }, cmd, .Fold)
     v.key(.Char { ch: 103 }, shift, .Unfold)
+    v.key(.Char { ch: 114 }, cmd, .FrameIt)
     let bare = d.popup is .None && d.menu_open is .None
     if bare && !d.help && d.grab is .Nothing && d.open_room() is .None && d.large_sketch() is .None { v.key(.Space, ui.Mods {}, .QuickAdd { w: middle.w, h: middle.h }) }
     v.key(.F { n: 1 }, ui.Mods {}, .Help)
     if bare && !d.help { v.key(.F { n: 2 }, ui.Mods {}, .RenameIt) }
-    if d.help { v.key(.Escape, ui.Mods {}, .Help) } else if d.popup is .Some(_) { v.key(.Escape, ui.Mods {}, .ClosePopup) } else if d.has_floating() { v.key(.Escape, ui.Mods {}, .HideSettings) } else if d.large_sketch() is .Some(_) { v.key(.Escape, ui.Mods {}, .SketchLarge) } else if d.open_room() is .Some(i) { v.key(.Escape, ui.Mods {}, .OpenRoom { node: d.graph.nodes[i].id }) } else if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
+    if d.help { v.key(.Escape, ui.Mods {}, .Help) } else if d.popup is .Some(_) { v.key(.Escape, ui.Mods {}, .ClosePopup) } else if d.framing { v.key(.Escape, ui.Mods {}, .FrameIt) } else if d.has_floating() { v.key(.Escape, ui.Mods {}, .HideSettings) } else if d.large_sketch() is .Some(_) { v.key(.Escape, ui.Mods {}, .SketchLarge) } else if d.open_room() is .Some(i) { v.key(.Escape, ui.Mods {}, .OpenRoom { node: d.graph.nodes[i].id }) } else if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
     for i in 0u32..9 { v.key(.Char { ch: 49 + i }, cmd, .ShowPlace { place: i.to_u64() }) }
     v.key(.Enter, cmd, .GoLive)
     // As in other programs for 3D.
@@ -102,7 +103,10 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
 /// How the pointer looks. The hand points at what a click does something to; it is open over what can be dragged and
 /// closed while it drags. A number that can be dragged has arrows to both sides.
 @derive(Copy, Eq)
-pub enum Look { Arrow, Beam, Hand, Open, Closed, Sideways }
+pub enum Look { Arrow, Beam, Hand, Open, Closed, Sideways, Upright }
+
+/// What shows over the edges of a frame, or over its head without any.
+priv fn look_of(sides: [bool; 4]) -> Look { if sides[0] || sides[2] { .Sideways } else if sides[1] || sides[3] { .Upright } else { .Open } }
 
 /// Whether the keys go to a text field.
 pub fn is_typing(scene: ui.Scene<Msg>) -> bool {
@@ -114,7 +118,8 @@ pub fn is_typing(scene: ui.Scene<Msg>) -> bool {
 pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
     match d.grab {
         .Nothing => ()
-        .Box { .. } => return .Arrow
+        .Box { .. } | .Framing { .. } => return .Arrow
+        .Edge { sides, .. } => return look_of(sides)
         _ => return .Closed
     }
     if d.pull is .Some(_) { return .Sideways }
@@ -133,7 +138,9 @@ pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
     let canvas = middle.child("canvas")
     if on == canvas {
         let .Some(at) = scene.rect_of(canvas) else { return .Arrow }
-        return if d.hit(scene.eph.pointer_x - at.x, scene.eph.pointer_y - at.y) is .Nothing { .Arrow } else { .Open }
+        let (x, y) = (scene.eph.pointer_x - at.x, scene.eph.pointer_y - at.y)
+        if d.framing { return .Arrow }
+        return if !(d.hit(x, y) is .Nothing) { .Open } else if d.frame_hit(x, y) is .Some((_, sides)) { look_of(sides) } else { .Arrow }
     }
     if scene.slab.v.fields.any({ f => f.id == on }) { .Beam } else { .Hand }
 }
@@ -142,7 +149,7 @@ pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
 /// there.
 priv fn show_look(mut window: ui.Window, look: Look) needs { Host, ui.WindowHost } {
     if std.os.target() is .MacOs { Host.show_hand(match look { .Open => 1, .Closed => 2, _ => 0 }) }
-    let _ = window.set_cursor(match look { .Beam => .Text, .Hand => .Pointer, .Sideways => .ResizeEW, _ => .Default })
+    let _ = window.set_cursor(match look { .Beam => .Text, .Hand => .Pointer, .Sideways => .ResizeEW, .Upright => .ResizeNS, _ => .Default })
 }
 
 priv fn note(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
@@ -603,7 +610,7 @@ priv fn draw_floating(d: Desk, mut v: ui.View<Msg>, middle: ui.Size) {
     let size = v.vp()
     let (wide, room) = (RIGHT + 12.0 + BAR_W, middle.h - 16.0)
     let knobs: u64 = if d.selected.len() > 1 { 0 } else if d.selected_node() is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.knobs.len() + k.words.len() + k.numbers.len() / 4 } else { 5 }
-    let high = std.f32.min(if d.selected.len() > 1 { 84.0 } else { 150.0 + knobs.to_f32() * 110.0 }, std.f32.min(room, 640.0))
+    let high = std.f32.min(if d.selected.len() > 1 { 116.0 } else { 150.0 + knobs.to_f32() * 110.0 }, std.f32.min(room, 640.0))
     let (left, top) = (d.canvas_left(), TOP + STRIP)
     let (x, y) = (left + middle.w - wide - 8.0, top + 8.0)
     if d.open_room() is .None && d.large_sketch() is .None {
@@ -657,8 +664,11 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             ui.kit.button(mut v, "skip", "Skip", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Skip)
             ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Delete)
         }
+        let first = d.graph.tint_at(d.selected[0])
+        draw_tints(if d.selected.all({ id => d.graph.tint_at(id) == first }) { first } else { "several" }, mut v)
         return
     }
+    if d.selected_frame() is .Some(f) { return draw_frame_panel(d, d.graph.frames[f], mut v) }
     if d.selected_group() is .Some(q) { return draw_group(d, d.graph.groups[q], mut v) }
     let .Some(i) = d.selected_node() else {
         v.col("panels", ui.Box { gap: 6.0 }) { mut v =>
@@ -678,6 +688,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Delete)
     }
     right_click(mut v, v.scope_id().child("node"), .Node { id: n.id })
+    draw_tints(n.tint, mut v)
     scrolled(mut v, "settings", 10.0) { mut v =>
         let trouble = d.trouble_with(n.id)
         if !trouble.is_empty() {
@@ -1421,6 +1432,7 @@ priv fn draw_group(d: Desk, g: Group, mut v: ui.View<Msg>) {
         ui.kit.button(mut v, "unfold", "Ungroup", ghost, .Dark, .Unfold)
         ui.kit.button(mut v, "delete", "Delete", ghost, .Dark, .Delete)
     }
+    draw_tints(g.tint, mut v)
     scrolled(mut v, "group settings", 10.0) { mut v =>
         let look = field_style(mut v, false)
         v.field("group ${g.id}", "Name of the group", g.name, .{ style: look }) { move text => .NameGroup { text: move text } }

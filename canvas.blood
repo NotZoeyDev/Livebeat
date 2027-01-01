@@ -302,7 +302,7 @@ pub fn Desk.lined_up(mut d: Desk, id: u64, dx: f32, dy: f32) -> (f32, f32) {
     let (near_x, near_y) = (SNAP / d.zoom, SNAP / d.zoom)
     let (guide_x, guide_y): (Option<[f32; 4]>, Option<[f32; 4]>) = (.None, .None)
     for c in cards {
-        if d.selected.contains(c.id) { continue }
+        if d.carried.contains(c.id) { continue }
         let tall = c.face.height()
         // Only with those around it, or it would stick to something everywhere.
         if (c.x - x).abs() < near_x && y < c.y + tall + 400.0 && c.y < y + high + 400.0 {
@@ -320,7 +320,7 @@ pub fn Desk.lined_up(mut d: Desk, id: u64, dx: f32, dy: f32) -> (f32, f32) {
         let (from, to) = (d.card_of(cards, c.from), d.card_of(cards, c.to))
         if from == to || from != .Some(m) && to != .Some(m) { continue }
         let other = if from == .Some(m) { to } else { from }
-        if other is .None || other is .Some(o) && d.selected.contains(cards[o].id) { continue }
+        if other is .None || other is .Some(o) && d.carried.contains(cards[o].id) { continue }
         // Where the two dots are with the mouse alone.
         let off = (if from == .Some(m) { b.1 - a.1 } else { a.1 - b.1 }) / d.zoom - down
         if off.abs() < near_y {
@@ -335,11 +335,15 @@ pub fn Desk.lined_up(mut d: Desk, id: u64, dx: f32, dy: f32) -> (f32, f32) {
     (over + d.slip[0], down + d.slip[1])
 }
 
-/// Puts what is selected in order, or `all`, which then fills a `w` by `h` canvas.
+/// Puts what is selected in order, or `all`, which then fills a `w` by `h` canvas. What lies in a frame stays in it, and
+/// the frame fits itself around that.
 pub fn Desk.tidy(mut d: Desk, w: f32, h: f32, all: bool) {
-    let some = !all
-    let cards = d.cards()
-    if some { cards.retain { c => d.selected.contains(c.id) } }
+    let (cards, frames) = (d.cards(), d.frames_here())
+    if !all {
+        let some = d.with_contents(d.selected)
+        cards.retain { c => some.contains(c.id) }
+        frames.retain { f => some.contains(d.graph.frames[f].id) }
+    }
     if cards.is_empty() { return }
     let links: Vec<Wired> = []
     for c in d.graph.cables {
@@ -352,13 +356,23 @@ pub fn Desk.tidy(mut d: Desk, w: f32, h: f32, all: bool) {
     }
     let (left, top) = (cards[0].x, cards[0].y)
     for c in cards { left = std.f32.min(left, c.x); top = std.f32.min(top, c.y) }
-    let places = in_columns([c.face.height() for c in cards], links, w - 48.0, h - 48.0)
+    for f in frames { left = std.f32.min(left, d.graph.frames[f].x); top = std.f32.min(top, d.graph.frames[f].y) }
+    let places = [(c.x, c.y) for c in cards]
+    let areas = [d.graph.frames[f].area() for f in frames]
+    let _ = in_frames([c.face.height() for c in cards], links, [n for n in 0..cards.len()], [n for n in 0..frames.len()], mut places, mut areas, w - 48.0, h - 48.0)
+    for n in 0..frames.len() {
+        let f = frames[n]
+        d.graph.frames[f].x = left + areas[n][0]
+        d.graph.frames[f].y = top + areas[n][1]
+        d.graph.frames[f].w = areas[n][2]
+        d.graph.frames[f].h = areas[n][3]
+    }
     for n in 0..cards.len() {
         let (x, y) = (left + places[n].0, top + places[n].1)
         if cards[n].is_group { d.graph.groups[cards[n].place].x = x; d.graph.groups[cards[n].place].y = y }
         else { d.graph.nodes[cards[n].place].x = x; d.graph.nodes[cards[n].place].y = y }
     }
-    if !some { d.fit(w, h) }
+    if all { d.fit(w, h) }
     d.changed("")
 }
 
@@ -369,12 +383,17 @@ priv fn Desk.card_of(d: Desk, cards: Vec<Card>, node: u64) -> Option<u64> {
     if id == 0 { .None } else { cards.find_index { c => c.id == id } }
 }
 
-/// The nodes and groups touching a box given in points on the canvas.
+/// The nodes and groups touching a box given in points on the canvas, and the frames all of which is in it.
 pub fn Desk.nodes_in(d: Desk, left: f32, top: f32, right: f32, bottom: f32) -> Vec<u64> {
     let ids: Vec<u64> = []
     for c in d.cards() {
         let (x, y) = (c.x * d.zoom + d.pan_x, c.y * d.zoom + d.pan_y)
         if x < right && x + NODE_W * d.zoom > left && y < bottom && y + c.face.height() * d.zoom > top { ids.push(c.id) }
+    }
+    for q in d.frames_here() {
+        let f = d.graph.frames[q]
+        let (x, y) = (f.x * d.zoom + d.pan_x, f.y * d.zoom + d.pan_y)
+        if x >= left && y >= top && x + f.w * d.zoom <= right && y + f.h * d.zoom <= bottom { ids.push(f.id) }
     }
     ids
 }
@@ -387,7 +406,7 @@ pub fn Desk.zoom_by(mut d: Desk, by: f32, x: f32, y: f32) {
 }
 
 /// Whether nothing is on the canvas.
-pub fn Desk.is_bare(d: Desk) -> bool { !d.graph.nodes.any { n => n.scene == d.graph.scene } }
+pub fn Desk.is_bare(d: Desk) -> bool { !d.graph.nodes.any({ n => n.scene == d.graph.scene }) && !d.graph.frames.any({ f => f.scene == d.graph.scene }) }
 
 /// Centres all that is on the canvas in a `w` by `h` canvas, smaller if it must be but never enlarged.
 pub fn Desk.fit(mut d: Desk, w: f32, h: f32) {
@@ -398,6 +417,13 @@ pub fn Desk.fit(mut d: Desk, w: f32, h: f32) {
         top = std.f32.min(top, c.y)
         right = std.f32.max(right, c.x + NODE_W)
         bottom = std.f32.max(bottom, c.y + c.face.height())
+    }
+    for q in d.frames_here() {
+        let f = d.graph.frames[q]
+        left = std.f32.min(left, f.x)
+        top = std.f32.min(top, f.y)
+        right = std.f32.max(right, f.x + f.w)
+        bottom = std.f32.max(bottom, f.y + f.h)
     }
     d.zoom = std.f32.clamp(std.f32.min((w - 48.0) / (right - left), (h - 48.0) / (bottom - top)), ZOOM_MIN, 1.0)
     d.pan_x = (w - (left + right) * d.zoom) * 0.5
@@ -622,6 +648,7 @@ priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
     let t = ui.Theme.dark()
     let floor = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.bg, t.surface, 0.45)), radius: 10.0, clip_children: true, border_w: 1.0, border: .Some(t.border) })
     v.stack("canvas", ui.Box { w: .Fill, h: .Fill, style: floor }) { mut v =>
+        for q in d.frames_here() { draw_frame(d, q, size, mut v) }
         let lines = d.cable_lines()
         for part in 0..(lines.len() + CABLES_EACH - 1) / CABLES_EACH {
             v.canvas("cables $part", ANY_WINDOW) { mut c, _ =>
@@ -654,7 +681,7 @@ priv fn draw_canvas(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
                 }
             }
         }
-        if d.grab is .Box { x0, y0, x, y, .. } {
+        if d.grab is .Box { x0, y0, x, y, .. } | .Framing { x0, y0, x, y } {
             v.stack("box", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.decorative()
                 let at = ui.Rect.new(std.f32.min(x0, x), std.f32.min(y0, y), (x - x0).abs(), (y - y0).abs())
@@ -730,7 +757,8 @@ priv fn draw_card(d: Desk, card: Card, held: Option<HeldEnd>, mut v: ui.View<Msg
     let wrong = members.any { m => !d.trouble_with(m).is_empty() }
     let name = if card.is_group { d.graph.groups[card.place].name.clone() } else { d.graph.nodes[card.place].called() }
     let waiting = !card.is_group && d.building.contains(d.graph.nodes[card.place].kind)
-    let edge = if wrong { red() } else if chosen && d.landing_on is .Some(_) { t.text } else if chosen { violet() } else { t.border }
+    let tint: Option<ui.Color> = if tint_rgb(if card.is_group { d.graph.groups[card.place].tint } else { d.graph.nodes[card.place].tint }) is .Some(rgb) { .Some(ui.Color.from_rgb(rgb, 1.0)) } else { .None }
+    let edge = if wrong { red() } else if chosen && d.landing_on is .Some(_) { t.text } else if chosen { violet() } else if tint is .Some(c) { ui.Color.over_srgb(t.border, c, 0.55) } else { t.border }
     let small = ui.Font.sized(11.0 * z, ui.FACE_REGULAR)
     let shown = d.showing.find_index { s => s.0 == card.id }
     v.stack_at("node", card.id, ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -740,6 +768,13 @@ priv fn draw_card(d: Desk, card: Card, held: Option<HeldEnd>, mut v: ui.View<Msg
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + 5.0 * z, y + 5.0 * z, NODE_W * z, f.height() * z), fill: t.surface, radius: 8.0 * z, border_w: 1.0, border_color: edge })
         }
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, NODE_W * z, f.height() * z), fill: t.surface, radius: 8.0 * z, border_w: if chosen || wrong { 2.0 } else { 1.0 }, border_color: edge })
+        if tint is .Some(c) {
+            // Its head, round at the top only.
+            let (ink, rim) = (ui.Color.over_srgb(t.surface, c, 0.42), if chosen || wrong { 2.0f32 } else { 1.0 })
+            let (wide, half) = (NODE_W * z - rim * 2.0, HEADER * z * 0.5)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + rim, y + rim, wide, HEADER * z - rim), fill: ink, radius: std.f32.max(8.0 * z - rim, 0.0) })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + rim, y + half, wide, half), fill: ink })
+        }
         // The input a Switch shows now.
         if shown is .Some(s) {
             let at = ui.Rect.new(x + 7.0 * z, y + (row_y(d.showing[s].1) - 8.0) * z, 60.0 * z, 16.0 * z)
@@ -748,7 +783,7 @@ priv fn draw_card(d: Desk, card: Card, held: Option<HeldEnd>, mut v: ui.View<Msg
         let title = ui.PaintText { at: ui.Rect.new(x + 11.0 * z, y + 6.0 * z, (NODE_W - 32.0) * z, 16.0 * z), color: if out { t.subtle } else { t.text }, font: ui.Font.sized(12.5 * z, ui.FACE_SEMIBOLD) }
         let _ = v.paint_text(if waiting { "$name..." } else if out { "$name (skipped)" } else { name }, title)
         if d.can_minimize(card) {
-            let ink = t.muted
+            let ink = if tint is .None { t.muted } else { t.text }
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + (NODE_W - 17.0) * z, y + (HEADER * 0.5 - 0.75) * z, 9.0 * z, 1.5 * z), fill: ink })
             if d.is_small(card) && d.opened != card.id { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + (NODE_W - 13.25) * z, y + (HEADER * 0.5 - 4.5) * z, 1.5 * z, 9.0 * z), fill: ink }) }
         }

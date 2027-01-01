@@ -359,7 +359,8 @@ pub fn Desk.forget_saved(mut d: Desk, name: str) needs { std.sys.Fs } {
 pub fn Desk.add_saved(mut d: Desk, name: str) {
     let .Some(s) = d.saved.find_index { s => s.name == name } else { return }
     let part = d.saved[s].part.clone()
-    if d.inside != 0 { part.loosen() }
+    // Each of its nodes gets a place of its own in a group, where its frames would be around nothing.
+    if d.inside != 0 { part.loosen(); part.frames.clear() }
     // From no project here, so only its own cables and those from Audio in come along.
     let ids = d.graph.put_down(part, LIBRARY, d.graph.scene, 0.0, 0.0)
     if d.inside == 0 {

@@ -1,0 +1,231 @@
+/// Colours and frames, by hand on the canvas.
+namespace livebeat
+
+/// Three shapes in a row, 1, 2 and 3, and a glow 4 that takes the second.
+priv fn row() -> Desk {
+    let g = Graph {}
+    for kind in ["shape", "shape", "shape", "glow"] { let _ = g.add(kind, 40.0 + 200.0 * g.nodes.len().to_f32(), 100.0) }
+    g.cables = [Cable { from: 2, output: DRAWING.clone(), to: 4, input: DRAWING.clone() }]
+    Desk.new(Settings {}, move g, "graph.json")
+}
+
+/// The first two in a frame, 5, with a name.
+priv fn framed() -> Desk {
+    let d = row()
+    d.select([1, 2])
+    d.act(.FrameIt)
+    d.act(.NameNode { id: 5, text: "Backdrop" })
+    d.act(.ClosePopup)
+    d
+}
+
+priv fn drag_over(mut d: Desk, a: (f32, f32), b: (f32, f32)) {
+    d.act(.Press { x: a.0, y: a.1 })
+    d.act(.Drag { x: (a.0 + b.0) * 0.5, y: (a.1 + b.1) * 0.5 })
+    d.act(.Drag { x: b.0, y: b.1 })
+    d.act(.Release { x: b.0, y: b.1 })
+}
+
+/// Where the name of a frame is on the canvas.
+priv fn head_of(d: Desk, id: u64) -> (f32, f32) {
+    let f = d.graph.frames[d.graph.frame_at(id) ?? 0]
+    ((f.x + 60.0) * d.zoom + d.pan_x, f.y * d.zoom + d.pan_y + 12.0)
+}
+
+test "a frame goes around what is selected, asks for a name, and carries what is in it" {
+    let d = row()
+    d.select([1, 2])
+    d.act(.FrameIt)
+    assert d.graph.frames.len() == 1 && d.selected == [5] && d.popup is .Some(p) && p.on is .RenameNode { id: 5 }
+    d.act(.NameNode { id: 5, text: "Backdrop" })
+    assert d.graph.frames[0].name == "Backdrop" && d.popup is .Some(_)
+    d.act(.ClosePopup)
+    assert d.inside_of(0) == [1, 2]
+    let at = head_of(d, 5)
+    d.select([])
+    drag_over(mut d, at, (at.0 + 30.0, at.1 + 50.0))
+    assert spot_of(d, 1) == (70.0, 150.0) && spot_of(d, 2) == (270.0, 150.0) && spot_of(d, 3) == (440.0, 100.0)
+    assert d.graph.cables.len() == 1
+    d.act(.Undo)
+    assert spot_of(d, 1) == (40.0, 100.0) && d.graph.frames[0].x == 20.0
+}
+
+test "a frame can be drawn, a click draws none, and the key again or Esc gives up" {
+    let d = row()
+    d.act(.FrameIt)
+    assert d.framing && !d.notice.is_empty()
+    d.act(.FrameIt)
+    assert !d.framing && d.notice.is_empty()
+    d.act(.FrameIt)
+    d.act(.Press { x: 30.0, y: 400.0 })
+    d.act(.Release { x: 33.0, y: 402.0 })
+    assert d.graph.frames.is_empty() && !d.framing && d.past.is_empty()
+    // Also over nodes, and from its end to its beginning.
+    d.act(.FrameIt)
+    drag_over(mut d, (600.0, 500.0), (430.0, 90.0))
+    assert d.graph.frames.len() == 1 && d.graph.frames[0].x == 430.0 && d.graph.frames[0].h == 410.0 && d.selected == [5] && spot_of(d, 3) == (440.0, 100.0)
+}
+
+test "the edges of a frame size it, never to nothing, and its middle is canvas" {
+    let d = framed()
+    let f = d.graph.frames[0].clone()
+    drag_over(mut d, (f.x + f.w, f.y + 60.0), (f.x + f.w + 80.0, f.y + 60.0))
+    assert d.graph.frames[0].w == f.w + 80.0 && d.graph.frames[0].x == f.x && spot_of(d, 1) == (40.0, 100.0)
+    drag_over(mut d, (f.x, f.y + 60.0), (f.x + 2000.0, f.y + 60.0))
+    assert d.graph.frames[0].w >= 100.0 && d.graph.frames[0].x + d.graph.frames[0].w == f.x + f.w + 80.0
+    d.act(.Undo)
+    d.act(.Undo)
+    assert d.graph.frames[0].w == f.w && d.graph.frames[0].x == f.x
+    // Between the two nodes in it.
+    d.act(.Press { x: f.x + 20.0 + NODE_W + 25.0, y: f.y + 80.0 })
+    assert d.grab is .Box { .. } && d.selected.is_empty()
+    d.act(.LetGo)
+    assert d.hit(100.0, 110.0) is .Body { .. }
+}
+
+test "copies of a frame bring what is in it, deleting it leaves that, and cutting does not" {
+    let d = framed()
+    d.select([5])
+    d.act(.Duplicate)
+    assert d.graph.frames.len() == 2 && d.graph.nodes.len() == 6 && d.graph.frames[1].name == "Backdrop" && d.selected.len() == 3
+    assert d.inside_of(1).len() >= 2
+    d.act(.Undo)
+    d.select([5])
+    d.act(.Delete)
+    assert d.graph.frames.is_empty() && d.graph.nodes.len() == 4 && d.graph.cables.len() == 1
+    d.act(.Undo)
+    d.select([5])
+    d.act(.Cut)
+    assert d.graph.frames.is_empty() && d.graph.nodes.len() == 2
+    let text = d.errands.copy.clone() ?? ""
+    d.paste(text, 1400.0, 800.0)
+    assert d.graph.frames.len() == 1 && d.graph.nodes.len() == 4
+    // One around nothing can be copied as well.
+    d.select([])
+    d.act(.FrameIt)
+    drag_over(mut d, (100.0, 500.0), (400.0, 700.0))
+    d.act(.Copy)
+    let empty = d.errands.copy.clone() ?? ""
+    d.paste(empty, 1400.0, 800.0)
+    assert d.graph.frames.len() == 3 && d.graph.nodes.len() == 4
+}
+
+test "a frame is folded with what is in it, comes back out, and goes with its group" {
+    let d = framed()
+    d.select([5])
+    d.act(.Fold)
+    let group = d.selected[0]
+    assert d.graph.members(group) == [1, 2] && d.graph.frames[0].group == group && d.frames_here().is_empty()
+    d.act(.OpenGroup { id: group })
+    assert d.frames_here() == [0] && d.inside_of(0) == [1, 2]
+    // A copy of the whole group has one of its own.
+    d.act(.CloseGroup)
+    d.act(.Duplicate)
+    assert d.graph.frames.len() == 2 && d.graph.frames[1].group != group && d.graph.frames[1].group != 0
+    d.act(.Delete)
+    assert d.graph.frames.len() == 1
+    d.select([group])
+    d.act(.Unfold)
+    assert d.graph.frames[0].group == 0 && d.inside_of(0) == [1, 2]
+}
+
+test "scenes keep their own frames, and a file brings them and the colours back" {
+    provide { std.sys.MemFs } {
+        let d = framed()
+        d.select([1, 5])
+        d.act(.Tint { text: "#4f9cf0" })
+        assert d.graph.tint_at(1) == "#4f9cf0" && d.graph.tint_at(5) == "#4f9cf0" && d.graph.tint_at(2).is_empty()
+        let two = d.graph.copy_scene(0, "Two")
+        assert d.graph.frames.len() == 2 && d.graph.frames[1].scene == two && d.graph.frames[1].tint == "#4f9cf0"
+        d.graph.save("show.json")?
+        let g = Graph.load("show.json")?
+        assert g.frames.len() == 2 && g.frames[0].name == "Backdrop" && g.tint_at(1) == "#4f9cf0" && g.next_id == d.graph.next_id
+        g.remove_scene(two)
+        assert g.frames.len() == 1
+        // A file from before there were any.
+        std.sys.write_text("old.json", r#"{"nodes":[{"id":1,"kind":"shape","x":0,"y":0}],"cables":[],"next_id":2}"#)?
+        let old = Graph.load("old.json")?
+        assert old.frames.is_empty() && old.nodes[0].tint.is_empty()
+    }
+}
+
+test "tidying keeps nodes in their frames and others out, also with one frame in another" {
+    let d = framed()
+    d.select([5, 3])
+    d.act(.FrameIt)
+    let outer = d.selected[0]
+    d.act(.ClosePopup)
+    let (a, b) = (d.graph.frame_at(5) ?? 9, d.graph.frame_at(outer) ?? 9)
+    assert d.inside_of(b) == [1, 2, 3, 5]
+    d.act(.Tidy { w: 1200.0, h: 700.0, all: true })
+    assert d.inside_of(a) == [1, 2] && d.inside_of(b) == [1, 2, 3, 5]
+    // Nothing touches anything it is not in.
+    let all: Vec<[f32; 4]> = []
+    for c in d.cards() { all.push([c.x, c.y, NODE_W, c.face.height()]) }
+    for i in 0..all.len() { for j in 0..i { assert all[i][0] >= all[j][0] + all[j][2] || all[j][0] >= all[i][0] + all[i][2] || all[i][1] >= all[j][1] + all[j][3] || all[j][1] >= all[i][1] + all[i][3] } }
+    let (f, glow) = (d.graph.frames[b].clone(), spot_of(d, 4))
+    assert glow.0 >= f.x + f.w || glow.0 + NODE_W <= f.x || glow.1 >= f.y + f.h
+    for c in d.cards() { if c.id != 4 { assert c.x >= f.x && c.y >= f.y && c.x + NODE_W <= f.x + f.w && c.y + c.face.height() <= f.y + f.h } }
+}
+
+test "the small frame in a large one is the one to take, and from afar too" {
+    let d = framed()
+    d.select([5, 3])
+    d.act(.FrameIt)
+    d.act(.ClosePopup)
+    let small = head_of(d, 5)
+    assert d.frame_hit(small.0, small.1) is .Some((5, sides)) && sides == [false; 4]
+    d.act(.Zoom { by: 0.3, x: 0.0, y: 0.0 })
+    let far = head_of(d, 5)
+    assert d.frame_hit(far.0, far.1) is .Some((5, _))
+}
+
+test "right-clicking and double-clicking a frame is for the frame" {
+    let d = framed()
+    d.select([])
+    let at = head_of(d, 5)
+    d.act(.RightPress { x: at.0, y: at.1, left: 0.0, top: 0.0 })
+    d.act(.Release { x: at.0, y: at.1 })
+    assert d.popup is .Some(p) && p.on is .Frame { id: 5 } && d.selected == [5]
+    let items = d.popup_items(.Frame { id: 5 }, 1000.0, 700.0)
+    let .Some(i) = items.find_index { o => o.name == "Colour..." } else { assert false; return }
+    if items[i].msg is .Some(msg) { d.act(msg.clone()) }
+    assert d.popup is .Some(q) && q.on is .Tints && d.popup_items(.Tints, 0.0, 0.0).len() == TINTS.len + 1
+    d.act(.Tint { text: TINTS[0].1.clone() })
+    assert d.graph.frames[0].tint == TINTS[0].1 && d.popup is .None
+    d.act(.Press { x: at.0, y: at.1, twice: true })
+    assert d.popup is .Some(r) && r.on is .RenameNode { id: 5 } && d.grab is .Nothing
+}
+
+test "an agent frames and colours nodes, and is told of both" {
+    let d = row()
+    let (one, three) = (std.json.decode<std.json.Value>("1")?, std.json.decode<std.json.Value>("3")?)
+    let change = std.json.decode<Change>(r#"{"action":"frame","nodes":[1,2],"text":"Backdrop","label":"f"}"#)?
+    let tint = std.json.decode<Change>(r##"{"action":"colour","node":"f","text":"Blue"}"##)?
+    let _ = d.edit([move change, move tint, Change { action: "colour", node: move three, text: "#FF2D95" }], "")?
+    assert d.graph.frames[0].tint == "#4f9cf0" && d.graph.tint_at(3) == "#ff2d95"
+    let told = d.describe()
+    assert told.contains("FRAME \"Backdrop\" coloured #4f9cf0") && told.contains("around #1, #2") && told.contains("shape coloured #ff2d95")
+    let refused = try { let _ = d.edit([Change { action: "colour", node: move one, text: "bluish" }], "")?; false } catch { GraphError { message } => message.contains("bluish") }
+    assert refused
+    let move_it = std.json.decode<Change>(r#"{"action":"move","node":5,"x":20,"y":258}"#)?
+    let _ = d.edit([move move_it], "")?
+    assert spot_of(d, 1) == (40.0, 300.0) && spot_of(d, 3) == (440.0, 100.0)
+}
+
+test "the window lays out with colours and frames, whatever is selected" {
+    let d = framed()
+    for id in [1u64, 2, 5] { d.graph.set_tint(id, TINTS[id].1) }
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let choices: Vec<Vec<u64>> = [[1], [5], [1, 2], [1, 5]]
+    for ids in choices {
+        d.select(ids.clone())
+        for on in [MenuOn.Canvas, MenuOn.Tints, MenuOn.RenameNode { id: 5 }] {
+            d.popup = .Some(Popup { on: on.clone(), x: 300.0, y: 300.0 })
+            scene.invalidate()
+            let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+            assert ui.lint_layout(scene, ui.LayoutLintConfig {}).is_empty()
+        }
+    }
+}

@@ -16,6 +16,8 @@ pub struct Group {
     pub scene: u64 = 0
     /// Whether the canvas only shows what is connected to it.
     pub small: bool = false
+    /// Its colour on the canvas, as in [[Node]].
+    pub tint: str = ""
     /// The drawings it takes and the knobs it shows, all of which take cables.
     pub inputs: Vec<Port> = []
     pub outputs: Vec<Port> = []
@@ -52,6 +54,9 @@ pub fn Graph.mend(mut g: Graph) {
     }
     let used = [n.group for n in g.nodes]
     g.groups.retain { q => used.contains(q.id) }
+    // What is framed in a group goes with it.
+    let homes = [(q.id, q.scene) for q in g.groups]
+    g.frames.retain { f => f.group == 0 || homes.contains((f.group, f.scene)) }
     // Only the first of two copies in a group is the one its file means.
     let twins: Vec<(u64, u64)> = []
     for i in 0..g.nodes.len() {
@@ -97,6 +102,9 @@ pub fn Graph.fold(mut g: Graph, kinds: [Kind], ids: [u64], name: str) -> u64 fai
     }
     g.next_id += 1
     for i in 0..g.nodes.len() { if inside.contains(g.nodes[i].id) { g.nodes[i].group = id } }
+    // The frames of a group that melted come along.
+    let left = [n.group for n in g.nodes]
+    for f in 0..g.frames.len() { if g.frames[f].group != 0 && !left.contains(g.frames[f].group) { g.frames[f].group = id } }
     // What nothing takes yet is what the group is for.
     let leaves = g.cables.any { c => inside.contains(c.from) && !inside.contains(c.to) }
     if !leaves {
@@ -124,6 +132,7 @@ pub fn Graph.unfold(mut g: Graph, id: u64) -> Vec<u64> {
         g.nodes[i].y += dy
         g.nodes[i].group = 0
     }
+    for f in 0..g.frames.len() { if g.frames[f].group == id { g.frames[f].x += dx; g.frames[f].y += dy; g.frames[f].group = 0 } }
     g.mend()
     ids
 }
@@ -153,19 +162,24 @@ pub fn Graph.shows(g: Graph, node: u64, name: str, is_word: bool) -> bool {
 pub fn Part.loosen(mut p: Part) {
     p.groups.clear()
     for i in 0..p.nodes.len() { p.nodes[i].group = 0; p.nodes[i].twin = 0 }
+    for f in 0..p.frames.len() { p.frames[f].group = 0 }
 }
 
-/// Where the nodes and folded groups of a part are.
+/// Where the nodes, folded groups and frames of a part are.
 pub fn Part.places(p: Part) -> Vec<(f32, f32)> {
     let all = [(n.x, n.y) for n in p.nodes if n.group == 0]
     for q in p.groups { all.push((q.x, q.y)) }
+    for f in p.frames { if f.group == 0 { all.push((f.x, f.y)) } }
     all
 }
 
 // ── On the canvas ──
 
 /// The nodes that are selected, those in selected groups included.
-pub fn Desk.picked(d: Desk) -> Vec<u64> { [n.id for n in d.graph.nodes if d.selected.contains(n.id) || (n.group != 0 && n.group != d.inside && d.selected.contains(n.group))] }
+pub fn Desk.picked(d: Desk) -> Vec<u64> { d.nodes_of(d.selected) }
+
+/// The nodes among these, those in the groups among them included.
+pub fn Desk.nodes_of(d: Desk, ids: Vec<u64>) -> Vec<u64> { [n.id for n in d.graph.nodes if ids.contains(n.id) || (n.group != 0 && n.group != d.inside && ids.contains(n.group))] }
 
 /// What stands for these nodes on the canvas: a node itself, or the folded group it is in.
 pub fn Desk.standing_for(d: Desk, ids: [u64]) -> Vec<u64> {
@@ -178,8 +192,8 @@ pub fn Desk.standing_for(d: Desk, ids: [u64]) -> Vec<u64> {
     all
 }
 
-/// Whether a node or group is there.
-pub fn Desk.exists(d: Desk, id: u64) -> bool { d.graph.at(id) is .Some(_) || d.graph.group_at(id) is .Some(_) }
+/// Whether a node, group or frame is there.
+pub fn Desk.exists(d: Desk, id: u64) -> bool { d.graph.at(id) is .Some(_) || d.graph.group_at(id) is .Some(_) || d.graph.frame_at(id) is .Some(_) }
 
 /// The selected group when it is the only thing selected.
 pub fn Desk.selected_group(d: Desk) -> Option<u64> { if d.only() is .Some(id) { d.graph.group_at(id) } else { .None } }
@@ -187,9 +201,11 @@ pub fn Desk.selected_group(d: Desk) -> Option<u64> { if d.only() is .Some(id) { 
 pub fn Desk.fold_selected(mut d: Desk) {
     if d.selected.is_empty() { return }
     if d.inside != 0 { d.notice = "A group cannot hold another group"; return }
-    let ids = d.picked()
+    // A frame is folded with what lies in it.
+    let all = d.with_contents(d.selected)
     let name = "Group ${d.graph.groups.len() + 1}"
-    let id = d.graph.fold(d.kinds, ids, name) catch { GraphError { message } => { d.notice = sentence(message); return } }
+    let id = d.graph.fold(d.kinds, d.nodes_of(all), name) catch { GraphError { message } => { d.notice = sentence(message); return } }
+    for f in 0..d.graph.frames.len() { if all.contains(d.graph.frames[f].id) { d.graph.frames[f].group = id } }
     d.select([id])
     d.changed("")
 }

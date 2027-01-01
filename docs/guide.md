@@ -134,6 +134,25 @@ The list on the left has every node. Type in **Search nodes** to find one by its
 
 A minimized node or group still takes cables: hold one over it, and it opens to let you choose where it goes.
 
+### Colours and frames
+
+To find your way in a large project, give nodes a colour or put a frame with a name behind them. Neither changes the picture.
+
+- **Colour a node:** click it and pick one of the dots in its panel, or right-click it and take **Colour**. This also works for groups, for frames and for several at once.
+- **Frame some nodes:** select them and press **Ctrl+R**, then type what they do.
+- **Draw a frame:** with nothing selected, press **Ctrl+R** and drag over the canvas.
+
+| To | Do this |
+|---|---|
+| Move a frame with all that is in it | Drag its name |
+| Make it larger or smaller | Drag its edges |
+| Rename it | Double-click its name |
+| Put a node in or take it out | Drag the node there. Whatever has its middle in the frame is in it |
+| Copy it with all that is in it | Ctrl+C or Ctrl+D |
+| Remove it and keep the nodes | Delete |
+
+**Tidy Up** keeps nodes in their frames and fits the frames around them.
+
 ## Nodes and cables
 
 The colour of a dot says what goes through it. Two kinds matter most:
@@ -336,11 +355,12 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 | Ctrl+E, Ctrl+Shift+E | Minimize, expand: what is selected, or everything |
 | Ctrl+L, Ctrl+Shift+L | Tidy up everything, tidy up what is selected |
 | Ctrl+G, Ctrl+Shift+G | Group, ungroup |
+| Ctrl+R | Put a frame around what is selected, or draw one |
 | Ctrl+=, Ctrl+-, Ctrl+0 | Zoom in, zoom out, show everything |
 | Ctrl+N, Ctrl+O | New project, open a project |
 | Ctrl+S, Ctrl+Shift+S | Save, save as |
 | F1 | Show all of these, and what the mouse can do |
-| F2 | Rename a node or group |
+| F2 | Rename a node, group or frame |
 | Space | Add a node where the mouse is |
 | Ctrl+Shift+F | Hide both side bars, show them again. **View** has each on its own. Without the right one, double-click a node for its settings |
 | F11 (Windows, Linux), Control+Command+F (Mac) | Full screen |

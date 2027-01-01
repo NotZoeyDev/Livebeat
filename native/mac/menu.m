@@ -68,6 +68,7 @@ void viz_menu_make(void) {
         [edit addItem:NSMenuItem.separatorItem];
         add(edit, @"Group", VIZ_MENU_GROUP, @"g");
         add_shifted(edit, @"Ungroup", VIZ_MENU_UNGROUP, @"g");
+        add(edit, @"Frame", VIZ_MENU_FRAME, @"r");
         add(edit, @"Skip", VIZ_MENU_SKIP, @"b");
         NSMenu *scenes = menu_named(@"Scenes", 3);
         add(scenes, @"New Scene", VIZ_MENU_NEW_SCENE, @"t");
