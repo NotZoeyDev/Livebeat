@@ -2,9 +2,10 @@
 /// the middle whatever a knob goes from and to. Places, sizes and turns go by what they count themselves, such as 45°.
 namespace livebeat
 
-/// What has the steps: a knob, the three of a line such as Position, or a control of VJ mode.
+/// What has the steps: a knob, the three of a line such as Position, a control of VJ mode, a shared value, or the morph of
+/// a scene.
 @derive(Eq)
-pub enum StepOf { Knob { node: u64, knob: str }, Trio { node: u64, trio: u64 }, Control { id: u64 } }
+pub enum StepOf { Knob { node: u64, knob: str }, Trio { node: u64, trio: u64 }, Control { id: u64 }, Shared { id: u64 }, Morph { scene: u64 } }
 
 /// What they are counted in. Where something is and how it is turned has no whole way worth a share of.
 @derive(Copy, Eq)
@@ -39,7 +40,7 @@ pub fn steps_now(n: Node, k: KnobKind) -> f32 { if measure_of(k) == .Share { ste
 /// The same in what it counts itself, for what is moved in the room of a 3D scene.
 pub fn Desk.grid_at(d: Desk, node: u64, knob: str) -> f32 { if d.graph.at(node) is .Some(i) { grid_of(d.graph.nodes[i], knob) } else { 0.0 } }
 
-priv fn StepOf.draft(of: StepOf) -> (u64, str) { match of { .Knob { node, knob } => (node, "step $knob"), .Trio { node, trio } => (node, "steps ${TRIOS[std.num.min<u64>(trio, TRIOS.len - 1)]}"), .Control { id } => (id, "step") } }
+priv fn StepOf.draft(of: StepOf) -> (u64, str) { match of { .Knob { node, knob } => (node, "step $knob"), .Trio { node, trio } => (node, "steps ${TRIOS[std.num.min<u64>(trio, TRIOS.len - 1)]}"), .Control { id } => (id, "step"), .Shared { id } => (id, "shared step"), .Morph { scene } => (scene, "morph step") } }
 
 priv fn Desk.step_knob(mut d: Desk, node: u64, knob: str, step: f32) {
     let .Some(k) = d.knob_of(node, knob) else { return }
@@ -60,7 +61,7 @@ priv fn Desk.measured(d: Desk, of: StepOf) -> Measure {
     match of {
         .Knob { node, knob } => if d.knob_of(node, knob) is .Some(k) { measure_of(k) } else { .Share }
         .Trio { node, trio } => { let free = d.trio_free(node, trio); if !free.is_empty() && d.knob_of(node, free[0]) is .Some(k) { measure_of(k) } else { .Share } }
-        .Control { .. } => .Share
+        .Control { .. } | .Shared { .. } | .Morph { .. } => .Share
     }
 }
 
@@ -69,6 +70,16 @@ pub fn Desk.set_step(mut d: Desk, of: StepOf, step: f32) {
     match of {
         .Knob { node, knob } => d.step_knob(node, knob, to)
         .Trio { node, trio } => { for name in d.trio_free(node, trio) { d.step_knob(node, name, to) } }
+        .Shared { id } => {
+            let .Some(i) = d.graph.shared_at(id) else { return }
+            d.graph.shared[i].step = std.f32.min(to, 1.0)
+            if to > 0.0 && is_plain(d.graph.shared[i].formula) is .Some(now) { d.graph.shared[i].formula = slid(now, d.graph.shared[i].step) }
+        }
+        .Morph { scene } => {
+            let .Some(i) = d.graph.scene_at(scene) else { return }
+            d.graph.scenes[i].morph_step = std.f32.min(to, 1.0)
+            if to > 0.0 && is_plain(d.graph.scenes[i].morph) is .Some(now) { d.graph.scenes[i].morph = slid(now, d.graph.scenes[i].morph_step) }
+        }
         .Control { id } => {
             let .Some(i) = d.graph.widget_at(id) else { return }
             d.graph.widgets[i].step = std.f32.min(to, 1.0)

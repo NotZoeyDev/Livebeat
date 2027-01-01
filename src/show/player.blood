@@ -117,14 +117,14 @@ pub struct Cue {
 pub struct Pad { priv id: u64, priv scene: u64, priv place: u64, priv over: f32, priv down: bool }
 
 /// Where between its snapshots a scene is.
-pub struct Morph { priv scene: u64, priv formula: Formula, priv place: Option<u64>, priv value: f32 }
+pub struct Morph { priv scene: u64, priv formula: Formula, priv place: Option<u64>, priv step: f32, priv value: f32 }
 
 /// How long something lasts already: when it started, in the music's seconds and beats.
 @derive(Copy)
 priv struct Since { time: f32 = 0.0, beat: f32 = 0.0 }
 
 /// A shared value, ready to run.
-pub struct Common { priv id: u64, priv formula: Formula, priv place: Option<u64> }
+pub struct Common { priv id: u64, priv formula: Formula, priv place: Option<u64>, priv step: f32 }
 
 @derive(Copy, Eq)
 priv enum Goal { Next, Any, Back, Scene { id: u64 } }
@@ -507,7 +507,7 @@ pub fn commons_of(g: Graph) -> Vec<Common> needs { Renderer } {
     let all: Vec<Common> = []
     for s in g.shared {
         let place = if s.control.is_empty() { NONE } else { Renderer.control(s.control) }
-        all.push(Common { id: s.id, formula: g.parse(s.formula) ?? Formula.zero(), place: if place < CONTROLS { .Some(place) } else { .None } })
+        all.push(Common { id: s.id, formula: g.parse(s.formula) ?? Formula.zero(), place: if place < CONTROLS { .Some(place) } else { .None }, step: if vj_of(s.control) is .None { s.step } else { 0.0 } })
     }
     all
 }
@@ -528,7 +528,7 @@ pub fn morphs_of(g: Graph) -> Vec<Morph> needs { Renderer } {
     for s in g.scenes {
         if !s.morphs() { continue }
         let place = if s.morph_control.is_empty() { NONE } else { Renderer.control(s.morph_control) }
-        all.push(Morph { scene: s.id, formula: g.parse(s.morph) ?? Formula.zero(), place: if place < CONTROLS { .Some(place) } else { .None }, value: 0.0 })
+        all.push(Morph { scene: s.id, formula: g.parse(s.morph) ?? Formula.zero(), place: if place < CONTROLS { .Some(place) } else { .None }, step: if vj_of(s.morph_control) is .None { s.morph_step } else { 0.0 }, value: 0.0 })
     }
     all
 }
@@ -826,7 +826,7 @@ priv fn look_around(mut s: Player, signals: [f32; 70], seconds: f32) {
     }
     let heard = signals
     for i in 0..s.morphs.len() {
-        heard[X] = if s.morphs[i].place is .Some(place) { s.controls[place] } else { 0.0 }
+        heard[X] = if s.morphs[i].place is .Some(place) { if s.morphs[i].step > 0.0 { on_step(s.controls[place], s.morphs[i].step) } else { s.controls[place] } } else { 0.0 }
         let value = s.morphs[i].formula.value(heard, seconds)
         s.morphs[i].value = if value.is_finite() { std.f32.clamp(value, 0.0, 1.0) } else { 0.0 }
     }
@@ -1015,7 +1015,7 @@ priv fn follow_rules(mut s: Player, signals: [f32; 70], now: Since, seconds: f32
 priv fn share(mut s: Player, mut signals: [f32; 70], seconds: f32) {
     for i in 0..s.commons.len() { signals[SHARED + i] = s.shared[i] }
     for i in 0..s.commons.len() {
-        signals[X] = if s.commons[i].place is .Some(place) { s.controls[place] } else { 0.0 }
+        signals[X] = if s.commons[i].place is .Some(place) { if s.commons[i].step > 0.0 { on_step(s.controls[place], s.commons[i].step) } else { s.controls[place] } } else { 0.0 }
         let value = s.commons[i].formula.value(signals, seconds)
         s.shared[i] = if value.is_finite() { value } else { 0.0 }
         signals[SHARED + i] = s.shared[i]

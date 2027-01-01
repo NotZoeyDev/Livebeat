@@ -160,6 +160,8 @@ Click a node to see its knobs. Each has a slider and a box:
 
 **Steps** makes a slider snap. Choose how far apart they are, such as 10% or 25%, or type your own, such as 12.5%. 50% is the middle, whatever the knob goes from and to. Dragging snaps, and so does a MIDI or OSC control on the knob; typing still goes anywhere, and formulas and cables move as smoothly as before.
 
+[Shared values](#shared-values) and the [morph](#snapshots) have **Steps** as well. For the morph, **One step for each snapshot** makes it stop right on them.
+
 Lines such as **Position**, **Stretch**, **Rotation** and **Dimensions** have **Steps** for all their numbers at once. Turns go in degrees, such as 15° or 45°, and places and sizes in what they count: points of the picture in 2D, units of the room in 3D. The handles in the view of a [3D scene](nodes.md#arranging-the-room-by-hand) snap to them too.
 
 In a formula, `x` is what comes in through the cable. You do not even need a cable, because formulas can hear the music by name:

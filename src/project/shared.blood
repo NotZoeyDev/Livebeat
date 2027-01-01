@@ -10,6 +10,8 @@ pub struct Shared {
     pub name: str
     pub formula: str = "0.5"
     pub control: str = ""
+    /// The step its slider and control snap to, as a share of the way from 0 to 1, 0 for none.
+    pub step: f32 = 0.0
 }
 
 /// Moves the show on when its formula rises over half.

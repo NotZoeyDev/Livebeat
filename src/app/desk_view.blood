@@ -1137,6 +1137,14 @@ priv fn draw_smoothing(d: Desk, n: Node, k: KnobKind, formula: str, mut v: ui.Vi
     }
 }
 
+/// The button for the steps of a shared value or the morph, and the steps below it while it is open.
+priv fn draw_own_steps(d: Desk, of: StepOf, now: f32, can: bool, mut v: ui.View<Msg>) {
+    // A formula goes its own way, and a control of VJ mode has steps of its own.
+    if !can { return }
+    v.row("own steps", ui.Box { align: .Center }) { mut v => v.space(); steps_button(d, of, .Share, now, mut v) }
+    if d.steps_open == .Some(of.clone()) { draw_snaps(d, of, .Share, now, mut v) }
+}
+
 /// How a formula moves with one of the shared values there are.
 priv fn Desk.moves(d: Desk, formula: str) -> Option<Moves> {
     if moves_of(formula) is .Some(m) && (d.graph.shared.any { s => s.name == m.by }) { .Some(m.clone()) } else { .None }
@@ -1669,12 +1677,16 @@ priv fn draw_snapshots(d: Desk, mut v: ui.View<Msg>) {
             note(mut v, "what", "One fader or formula goes through all of them, top to bottom", t.muted)
             if !s.morphs() { return }
             let (text, problem) = d.typed(s.id, "morph", s.morph)
-            if is_number(text) { drag_bar(mut v, "level", "Morph", d.morph, inner) { r => .TypeMorph { text: short(std.f32.clamp(r, 0.0, 1.0), 3) } } }
+            if is_number(text) { drag_bar(mut v, "level", "Morph", d.morph, inner) { r => .TypeMorph { text: if s.morph_step > 0.0 { slid(r, s.morph_step) } else { short(std.f32.clamp(r, 0.0, 1.0), 3) } } } }
             else { v.col("level", ui.Box { h: .Fixed { pt: 18.0 }, justify: .Center }) { mut v => bar(mut v, "bar", d.morph, inner, 6.0, cyan()) } }
             if !s.morph_control.is_empty() { note(mut v, "control", "x is ${control_label(s.morph_control)}", cyan()) }
             let look = field_style(mut v, !problem.is_empty())
             v.field("morph ${s.id}", "Formula of the morph", text, .{ style: look }) { move text => .TypeMorph { text: move text } }
             if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
+            draw_own_steps(d, .Morph { scene: s.id }, s.morph_step, is_number(text) || !s.morph_control.is_empty() && vj_of(s.morph_control) is .None, mut v)
+            // So that it always stands on one of them.
+            let each = 1.0 / (all.len() - 1).to_f32()
+            if d.steps_open == .Some(StepOf.Morph { scene: s.id }) { violet_button(mut v, "each", "One step for each snapshot", (s.morph_step - each).abs() < 0.0002, .SetStep { of: .Morph { scene: s.id }, step: each }) }
             note(mut v, "lead", "While it is on, it leads the knobs and not you", t.muted)
         }
     }
@@ -1862,12 +1874,13 @@ priv fn draw_shared(d: Desk, mut v: ui.View<Msg>) {
                 v.field("shared name ${s.id}", "Name of the shared value", name, .{ style: look }) { move text => .NameShared { id: s.id, text: move text } }
                 if !wrong.is_empty() { note(mut v, "name problem", sentence(wrong), red()) }
                 let (text, problem) = d.typed(s.id, "formula", s.formula)
-                if is_number(text) { drag_bar(mut v, "level", s.name, d.shared[i], inner) { r => .TypeShared { id: s.id, text: short(std.f32.clamp(r, 0.0, 1.0), 2) } } }
+                if is_number(text) { drag_bar(mut v, "level", s.name, d.shared[i], inner) { r => .TypeShared { id: s.id, text: slid(r, s.step) } } }
                 else { v.col("level", ui.Box { h: .Fixed { pt: 18.0 }, justify: .Center }) { mut v => bar(mut v, "bar", d.shared[i], inner, 6.0, cyan()) } }
                 if !s.control.is_empty() { note(mut v, "control", "x is ${control_label(s.control)}", cyan()) }
                 let look = field_style(mut v, !problem.is_empty())
                 v.field("shared formula ${s.id}", "Formula of ${s.name}", text, .{ style: look }) { move text => .TypeShared { id: s.id, text: move text } }
                 if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
+                draw_own_steps(d, .Shared { id: s.id }, s.step, is_number(text) || !s.control.is_empty() && vj_of(s.control) is .None, mut v)
                 for n in d.graph.nodes {
                     let .Some(kind) = kind_named(d.kinds, n.kind) else { continue }
                     for k in kind.knobs {

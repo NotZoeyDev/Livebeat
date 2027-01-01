@@ -50,6 +50,8 @@ pub struct Scene {
     pub morph: str = ""
     pub morph_rests: bool = false
     pub morph_control: str = ""
+    /// The step its slider and control snap to, 0 for none.
+    pub morph_step: f32 = 0.0
 }
 
 @derive(std.Json)
@@ -202,6 +204,9 @@ pub fn on_step(value: f32, step: f32) -> f32 {
     if at - down < up - at { down } else { up }
 }
 
+/// What a slider from 0 to 1 writes down.
+pub fn slid(value: f32, step: f32) -> str { short(on_step(value, step), if step > 0.0 { 4 } else { 2 }) }
+
 /// Where a knob lands by hand, for a place in its range: on one of its steps if it has any.
 pub fn stepped(n: Node, k: KnobKind, value: f32) -> str {
     let (step, by, span) = (step_of(n, k.name), grid_of(n, k.name), k.high - k.low)
@@ -352,7 +357,7 @@ pub fn Graph.receive(mut g: Graph, kinds: [Kind], address: str, value: f32) -> b
     if part.len() != 4 { return false }
     if part[2] == "shared" {
         let .Some(i) = g.shared.find_index { s => s.name == part[3] } else { return false }
-        let formula = short(std.f32.clamp(value, 0.0, 1.0), 2)
+        let formula = slid(value, g.shared[i].step)
         if !g.shared[i].control.is_empty() || g.shared[i].formula == formula { return false }
         g.shared[i].formula = formula
         return true
@@ -374,7 +379,8 @@ pub fn Graph.receive(mut g: Graph, kinds: [Kind], address: str, value: f32) -> b
         let id = g.nodes[i].id
         if g.cable_into(id, part[3]) is .Some(_) || control_of(g.nodes[i], part[3]) is .Some(_) { continue }
         let range = kind.knobs[k].clone()
-        let formula = hand_set(range, range.low + (range.high - range.low) * std.f32.clamp(value, 0.0, 1.0))
+        let to = range.low + (range.high - range.low) * std.f32.clamp(value, 0.0, 1.0)
+        let formula = if setting_in(g.nodes[i].steps, part[3]) is .Some(_) { stepped(g.nodes[i], range, to) } else { hand_set(range, to) }
         if formula_of(g.nodes[i], range) == formula { continue }
         g.set_knob(id, part[3], .Some(formula))
         changed = true
@@ -683,6 +689,7 @@ pub fn Graph.copy_scene(mut g: Graph, from: u64, name: str) -> u64 {
         g.scenes[b].morph = g.scenes[a].morph.clone()
         g.scenes[b].morph_rests = g.scenes[a].morph_rests
         g.scenes[b].morph_control = g.scenes[a].morph_control.clone()
+        g.scenes[b].morph_step = g.scenes[a].morph_step
     }
     let own = [r.clone() for r in g.rules if r.scene == .Some(from)]
     for r in own {
