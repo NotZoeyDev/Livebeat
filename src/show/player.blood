@@ -47,7 +47,7 @@ priv const LONGEST_REST: u64 = 3600
 
 /// Where a knob's `x` comes from: a number of an earlier step, or a MIDI or OSC control.
 @derive(Copy)
-priv enum Wire { Number { step: u64, number: u64 }, Control { place: u64 } }
+priv enum Wire { Number { step: u64, number: u64 }, Control { place: u64, step: f32 } }
 
 /// Room for the values of all controls, `MAX_CONTROLS` in `native/mac/control.m` and its twins.
 priv const CONTROLS: u64 = 1024
@@ -414,7 +414,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
             } }
             s.formulas.push(move formula)
             s.wires.push(match control_of(n, k.name) {
-                .Some(key) => { let place = Renderer.control(key); if place < CONTROLS { .Some(Wire.Control { place }) } else { .None } }
+                .Some(key) => { let place = Renderer.control(key); if place < CONTROLS { .Some(Wire.Control { place, step: if vj_of(key) is .None { step_of(n, k.name) } else { 0.0 } }) } else { .None } }
                 .None => wire_into(g, kinds, steps, id, k.name)
             })
         }
@@ -1164,7 +1164,7 @@ priv fn run_numbers(mut s: Player, i: u64, music: stage.Music, signals: [f32; 70
     for k in 0..s.steps[i].values.len() {
         heard[X] = match s.steps[i].wires[k] {
             .Some(.Number { step, number }) => s.steps[step].numbers[number]
-            .Some(.Control { place }) => s.controls[place]
+            .Some(.Control { place, step }) => if step > 0.0 { on_step(s.controls[place], step) } else { s.controls[place] }
             .None => 0.0
         }
         let (low, high) = (s.steps[i].lows[k], s.steps[i].highs[k])

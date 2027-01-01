@@ -230,6 +230,7 @@ pub fn Graph.renew(mut g: Graph, group: u64, part: Part) {
                 if p.node != n.id || !was.inputs.contains(Port { node: id, name: p.name.clone() }) { continue }
                 put_setting(mut made.knobs, p.name, setting_in(old[o].knobs, p.name))
                 put_setting(mut made.controls, p.name, setting_in(old[o].controls, p.name))
+                put_setting(mut made.steps, p.name, setting_in(old[o].steps, p.name))
             }
             for p in part.groups[0].words {
                 if p.node == n.id && was.words.contains(Port { node: id, name: p.name.clone() }) { put_setting(mut made.words, p.name, setting_in(old[o].words, p.name)) }

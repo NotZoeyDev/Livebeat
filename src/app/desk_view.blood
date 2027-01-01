@@ -1122,6 +1122,7 @@ priv fn draw_smoothing(d: Desk, n: Node, k: KnobKind, formula: str, mut v: ui.Vi
             }
         }
         v.space()
+        if is_number(formula) && k.name != SKIP && k.high - k.low < 5000.0 { steps_button(d, .Knob { node: n.id, knob: k.name.clone() }, step_of(n, k.name), mut v) }
         if d.moves(formula) is .None { violet_button(mut v, "moves", "Move with", d.moves_open is .Some(open) && open.0 == n.id && open.1 == k.name, .OpenMoves { node: n.id, knob: k.name.clone() }) }
     }
     if d.moves(formula) is .Some(m) { draw_moves(n, k, m, "Moves with ${m.by}", mut v); return }
@@ -1960,6 +1961,8 @@ priv fn draw_knob(d: Desk, n: Node, k: KnobKind, name: str, value: f32, mut v: u
             v.row("control", ui.Box { align: .Center }) { mut v =>
                 note(mut v, "from", "x is ${control_label(key)}", cyan())
                 v.space()
+                // One of VJ mode has its own.
+                if vj_of(key) is .None { steps_button(d, .Knob { node: n.id, knob: k.name.clone() }, step_of(n, k.name), mut v) }
                 ui.kit.button(mut v, "unplug", "Unplug", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Unplug { input: k.name.clone(), node: n.id })
             }
         }
@@ -1967,6 +1970,8 @@ priv fn draw_knob(d: Desk, n: Node, k: KnobKind, name: str, value: f32, mut v: u
         number_field(d, n, k, typed, look, mut v)
         if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
         else { draw_smoothing(d, n, k, typed, mut v) }
+        let steps = StepOf.Knob { node: n.id, knob: k.name.clone() }
+        if d.steps_open == .Some(steps.clone()) { draw_snaps(d, steps, step_of(n, k.name), mut v) }
     }
     right_click(mut v, v.scope_id().child("knob ${n.id} ${k.name}"), .Value { node: n.id, knob: k.name.clone() })
 }

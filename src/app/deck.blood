@@ -41,6 +41,8 @@ pub struct Widget {
     pub light_off: u32 = 0
     /// The seconds it takes from one end to the other.
     pub glide: f32 = 0.0
+    /// The step it snaps to as a share of the way, 0 for none.
+    pub step: f32 = 0.0
     /// Whether a MIDI or OSC control only takes hold once it passes where this stands.
     pub pickup: bool = false
     /// What a press does besides, one of [[DEEDS]], and to which scene, snapshot or node, and which setting of that.
@@ -51,6 +53,10 @@ pub struct Widget {
 
 /// The most values a control has.
 pub const LANES: u64 = 3
+
+/// Whether it slides, and so can snap to steps.
+pub fn Widget.slides(w: Widget) -> bool { w.kind is "knob" | "fader" | "xy" | "colour" }
+pub fn Widget.step_now(w: Widget) -> f32 { if w.slides() { w.step } else { 0.0 } }
 
 /// How many it has.
 pub fn Widget.lanes(w: Widget) -> u64 { match w.kind { "colour" => 3, "xy" => 2, _ => 1 } }
@@ -315,6 +321,7 @@ pub struct Dial {
     /// Whether that is a pad, which counts however softly it is hit.
     priv hits: [bool; 3]
     priv glide: f32
+    priv step: f32 = 0.0
     priv pickup: bool
     pub goal: [f32; 3]
     pub now: [f32; 3]
@@ -345,7 +352,7 @@ pub fn dials_of(g: Graph) -> Vec<Dial> needs { Renderer } {
             if !key.is_empty() { from[a] = Renderer.control(key); hits[a] = key.contains(" note ") }
         }
         let now = [if feel == .Hold { 0.0f32 } else { w.value }, w.up, w.third]
-        all.push(Dial { id: w.id, feel, places, from, hits, glide: w.glide, pickup: w.pickup, goal: now, now })
+        all.push(Dial { id: w.id, feel, places, from, hits, glide: w.glide, step: w.step_now(), pickup: w.pickup, goal: now, now })
     }
     all
 }
@@ -380,7 +387,8 @@ pub fn Player.touch(mut s: Player, t: Touch) {
             s.dials[i].held = down
             continue
         }
-        s.dials[i].goal[a] = value
+        // What only says where it stands stays there until it is moved.
+        s.dials[i].goal[a] = if t.jump { value } else { on_step(value, s.dials[i].step) }
         if t.jump { s.dials[i].now[a] = value }
     }
 }
@@ -406,7 +414,7 @@ priv fn turn_dials(mut s: Player, seconds: f32) {
                 .Step if d.hits[a] => ()
                 .Step | .Slide => {
                     if d.pickup && !d.caught[a] { d.caught[a] = (value - d.goal[a]).abs() < 0.02 || (was - d.goal[a]) * (value - d.goal[a]) <= 0.0 } else { d.caught[a] = true }
-                    if d.caught[a] { d.goal[a] = value; d.moves = d.moves.wrapping_add(1) }
+                    if d.caught[a] { d.goal[a] = on_step(value, d.step); d.moves = d.moves.wrapping_add(1) }
                 }
             }
         }
@@ -595,7 +603,7 @@ priv fn Desk.turn_widget(mut d: Desk, i: u64, lane: u64, value: f32) {
     let w = d.graph.widgets[i]
     // What of a colour moves by itself is not for the hand.
     if w.kind == "colour" && !d.graph.is_idle(w) && d.graph.moved_by(w.id, lane).is_empty() { return }
-    let to = std.f32.clamp(value, 0.0, 1.0)
+    let to = on_step(value, w.step_now())
     d.graph.widgets[i].put(lane, to)
     d.say_touch(d.graph.widgets[i].id, lane, to, false)
     d.errands.save = true
@@ -900,7 +908,8 @@ priv fn Desk.deck_drag(mut d: Desk, x: f32, y: f32, w: f32, h: f32, fine: bool) 
         }
         .Turn { id, x: from_x, y: from_y, value, hues } => {
             let .Some(i) = d.graph.widget_at(id) else { return }
-            if d.graph.widgets[i].kind != "knob" && !fine { d.slide_to(i, x, y, w, h, hues); d.vj_grab = .Turn { id, x, y, value: d.graph.widgets[i].value, hues }; return }
+            // Steps are far apart, so there is no going finely between them on a field.
+            if d.graph.widgets[i].kind != "knob" && (!fine || d.graph.widgets[i].step > 0.0 && d.graph.widgets[i].kind != "fader") { d.slide_to(i, x, y, w, h, hues); d.vj_grab = .Turn { id, x, y, value: d.graph.widgets[i].value, hues }; return }
             // Up and to the right is more, whatever it is turned with.
             let slow: f32 = if fine { 0.15 } else { 1.0 }
             let to = value + (x - from_x + from_y - y) / 220.0 * slow
@@ -1014,7 +1023,15 @@ pub fn Desk.deck_act(mut d: Desk, move act: DeckAct) {
         .Roll { x, y, w, h, by } => {
             if !d.is_playing() { return }
             let .Some(i) = d.widget_under(x, y, w, h) else { return }
-            if d.graph.widgets[i].kind is "knob" | "fader" { d.turn_widget(i, 0, d.graph.widgets[i].value - by * 0.002) }
+            if d.graph.widgets[i].kind is "knob" | "fader" {
+                // A wheel goes on from where it was between two steps.
+                let o = d.graph.widgets[i].clone()
+                let from = if d.vj_rolls == o.id && on_step(d.vj_rolled, o.step_now()) == o.value { d.vj_rolled } else { o.value }
+                let to = std.f32.clamp(from - by * 0.002, 0.0, 1.0)
+                d.vj_rolls = o.id
+                d.vj_rolled = to
+                d.turn_widget(i, 0, to)
+            }
         }
         .Delete => {
             let .Some(i) = d.picked_widget() else { return }

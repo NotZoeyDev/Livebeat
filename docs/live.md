@@ -35,6 +35,7 @@ Click a control to change it on the right:
 - **Pad, Switch, Knob, Fader, XY pad:** what it is. A pad counts while you hold it, a switch until you press it again.
 - **MIDI or OSC:** see [MIDI controllers](#midi-controllers) and [OSC](#osc).
 - **Glide:** how long it takes to get there, for slow changes with a quick move.
+- **Steps:** makes a knob, fader, XY pad or colour snap, such as to every 10%, by hand as well as by MIDI and OSC. Small marks show where. With **Glide** it moves softly from one step to the next.
 - **What it moves:** from where to where, for each parameter. **+ Another parameter** lets one control move several, also in other scenes. **Let go** leaves a parameter as it is now.
 
 **Colour** is the [colour picker](guide.md#picking-a-colour) to play live: drag in the field for how vivid and how light it is, and in the bar for the hue. **+ Another colour** lets one lead several nodes, which then all have that colour. What of a colour moves by a formula or cable goes on doing that.

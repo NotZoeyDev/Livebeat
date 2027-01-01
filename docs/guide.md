@@ -158,6 +158,8 @@ Click a node to see its knobs. Each has a slider and a box:
 - **Type a formula** into the box, and the knob moves by itself.
 - **Reset** brings back what it had at first.
 
+**Steps** makes a slider snap. Choose how far apart they are, such as 10% or 25%, or type your own, such as 12.5%. 50% is the middle, whatever the knob goes from and to. Dragging snaps, and so does a MIDI or OSC control on the knob; typing still goes anywhere, and formulas and cables move as smoothly as before.
+
 In a formula, `x` is what comes in through the cable. You do not even need a cable, because formulas can hear the music by name:
 
 | Formula | What it does |

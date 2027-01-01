@@ -1,0 +1,60 @@
+/// Steps that sliders and the controls of VJ mode snap to, such as every 10%. They are shares of the whole way, so 50% is
+/// the middle whatever a knob goes from and to.
+namespace livebeat
+
+/// What has the steps.
+@derive(Eq)
+pub enum StepOf { Knob { node: u64, knob: str }, Control { id: u64 } }
+
+priv const USUAL: [f32; 6] = [0.0, 0.05, 0.1, 0.2, 0.25, 0.5]
+
+pub fn step_text(step: f32) -> str { if step > 0.0 { "${short(step * 100.0, 2)}%" } else { "Off" } }
+
+priv fn StepOf.draft(of: StepOf) -> (u64, str) { match of { .Knob { node, knob } => (node, "step $knob"), .Control { id } => (id, "step") } }
+
+pub fn Desk.set_step(mut d: Desk, of: StepOf, step: f32) {
+    let to = std.f32.clamp(step, 0.0, 1.0)
+    match of {
+        .Knob { node, knob } => {
+            let .Some(k) = d.knob_of(node, knob) else { return }
+            d.graph.set_step(node, knob, to)
+            // A number goes to the next one right away, so that it is seen what they do.
+            if to > 0.0 && d.graph.at(node) is .Some(i) && is_plain(formula_of(d.graph.nodes[i], k)) is .Some(now) { d.graph.set_knob(node, knob, .Some(stepped(d.graph.nodes[i], k, now))) }
+        }
+        .Control { id } => {
+            let .Some(i) = d.graph.widget_at(id) else { return }
+            d.graph.widgets[i].step = to
+            let w = d.graph.widgets[i].clone()
+            if to > 0.0 { for lane in 0..w.lanes() { d.graph.widgets[i].put(lane, on_step(w.at(lane), to)); d.say_touch(id, lane, on_step(w.at(lane), to), false) } }
+        }
+    }
+    d.changed("")
+}
+
+/// The same for one that is typed, as 12.5% or 12.5.
+pub fn Desk.type_step(mut d: Desk, of: StepOf, text: str) {
+    let (id, what) = of.draft()
+    let read: Option<f64> = try std.num.parse_f64(text.replace("%", "").trim())
+    let share = if read is .Some(x) && x.is_finite() && x >= 1.0 && x <= 100.0 { x.to_f32() / 100.0 } else { 0.0 }
+    let none = text.trim().is_empty()
+    if !d.is_right(id, what, text, if share > 0.0 || none { "" } else { "write it from 1% to 100%" }) { return }
+    d.set_step(of, share)
+}
+
+/// The steps to choose from, and a field for any other.
+pub fn draw_snaps(d: Desk, of: StepOf, now: f32, mut v: ui.View<Msg>) {
+    let wide = (RIGHT - 24.0 - 30.0) / 6.0
+    v.row("steps", ui.Box { gap: 6.0 }) { mut v =>
+        for i in 0..USUAL.len { chip(mut v, "step $i", step_text(USUAL[i]), (USUAL[i] - now).abs() < 0.0005, wide, .SetStep { of: of.clone(), step: USUAL[i] }) }
+    }
+    let (id, what) = of.draft()
+    let (typed, problem) = d.typed(id, what, if USUAL.any({ u => (u - now).abs() < 0.0005 }) { "" } else { step_text(now) })
+    let look = field_style(mut v, !problem.is_empty())
+    v.field("step $id $what", "Or your own, such as 12.5%", typed, .{ style: look }) { move text => .TypeStep { of: of.clone(), text: move text } }
+    if !problem.is_empty() { note(mut v, "step problem", sentence(problem), red()) }
+}
+
+/// Opens them, and says which they are.
+pub fn steps_button(d: Desk, of: StepOf, now: f32, mut v: ui.View<Msg>) {
+    violet_button(mut v, "steps button", if now > 0.0 { "Steps ${step_text(now)}" } else { "Steps" }, now > 0.0 || d.steps_open == .Some(of.clone()), .OpenSteps { of: of.clone() })
+}

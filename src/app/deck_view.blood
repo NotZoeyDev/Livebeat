@@ -168,11 +168,20 @@ priv fn draw_widget(d: Desk, w: Widget, at: [f32; 4], mut v: ui.View<Msg>) {
                 }
                 let _ = v.paint_rect(ui.PaintRect { at: back, fill: t.border, radius: 5.0 })
                 let _ = v.paint_rect(ui.PaintRect { at: fill, fill: ink, radius: 5.0 })
+                // Where it snaps to.
+                for m in marks_of(w) {
+                    let at = if upright { ui.Rect.new(back.x + 14.0, track[1] + track[3] * (1.0 - m) - 0.5, 7.0, 1.0) } else { ui.Rect.new(track[0] + track[2] * m - 0.5, back.y + 14.0, 1.0, 7.0) }
+                    let _ = v.paint_rect(ui.PaintRect { at, fill: t.muted })
+                }
                 let _ = v.paint_rect(ui.PaintRect { at: thumb, fill: t.text, radius: 5.0 })
             }
             if w.kind == "xy" {
                 let (px, py) = (track[0] + track[2] * now[0], track[1] + track[3] * (1.0 - now[1]))
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(track[0], track[1], track[2], track[3]), fill: ui.Color.over_srgb(t.surface, ink, 0.10), radius: 6.0, border_w: 1.0, border_color: t.border })
+                for m in marks_of(w) {
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(track[0] + track[2] * m, track[1], 1.0, track[3]), fill: t.text.with_alpha(0.08) })
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(track[0], track[1] + track[3] * (1.0 - m), track[2], 1.0), fill: t.text.with_alpha(0.08) })
+                }
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(px, track[1], 1.0, track[3]), fill: ink.with_alpha(0.4) })
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(track[0], py, track[2], 1.0), fill: ink.with_alpha(0.4) })
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(px - 11.0, py - 11.0, 22.0, 22.0), fill: ink, radius: 11.0, border_w: 2.0, border_color: t.text })
@@ -200,6 +209,15 @@ priv fn draw_colour(d: Desk, w: Widget, at: [f32; 4], mut v: ui.View<Msg>) {
     }
 }
 
+/// The places a control snaps to, from 0 to 1. None when they are too close to tell apart.
+priv fn marks_of(w: Widget) -> Vec<f32> {
+    let step = w.step_now()
+    if step < 0.045 { return [] }
+    let all = [step * i.to_f32() for i in 0u64..(1.0 / step + 0.0001).to_u64() + 1]
+    if all[all.len() - 1] < 0.999 { all.push(1.0) }
+    all
+}
+
 /// What moves a control from outside, on a strip over its top, while that is learned or the control is selected.
 priv fn draw_source(d: Desk, w: Widget, at: [f32; 4], mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
@@ -222,6 +240,10 @@ priv fn draw_arc(d: Desk, w: Widget, at: [f32; 4], mut c: ui.canvas.Ctx) {
     let width = std.f32.clamp(radius * 0.2, 4.0, 10.0)
     c.arc(middle, radius, from, from + sweep, ui.canvas.StrokeStyle { width, ink: t.border })
     if now > 0.002 { c.arc(middle, radius, from, from + sweep * now, ui.canvas.StrokeStyle { width, ink: w.ink() }) }
+    for m in marks_of(w) {
+        let (up, along) = std.f32.sin_cos(from + sweep * m)
+        c.line(ui.canvas.Pt.new(middle.x + along * (radius + width * 0.5 + 2.0), middle.y + up * (radius + width * 0.5 + 2.0)), ui.canvas.Pt.new(middle.x + along * (radius + width * 0.5 + 6.0), middle.y + up * (radius + width * 0.5 + 6.0)), ui.canvas.StrokeStyle { width: 1.0, ink: t.muted })
+    }
     let (sn, cs) = std.f32.sin_cos(from + sweep * now)
     let (near, far) = (radius * 0.3, radius - width)
     c.line(ui.canvas.Pt.new(middle.x + cs * near, middle.y + sn * near), ui.canvas.Pt.new(middle.x + cs * far, middle.y + sn * far), ui.canvas.StrokeStyle { width: 3.0, ink: t.text })
@@ -354,6 +376,16 @@ priv fn draw_widget_panel(d: Desk, w: Widget, mut v: ui.View<Msg>) {
                 }
                 // Short ones need the finer steps.
                 drag_bar(mut v, "level", "Glide", std.f32.sqrt(w.glide / LONGEST_GLIDE), inner) { r => .Deck { act: .Glide { seconds: LONGEST_GLIDE * r * r } } }
+            }
+            if w.slides() {
+                v.col("step", ui.Box { gap: 7.0, style: card }) { mut v =>
+                    v.row("head", ui.Box { align: .Center }) { mut v =>
+                        v.text("name", "Steps", bold)
+                        v.space()
+                        note(mut v, "value", if w.step > 0.0 { "Every ${step_text(w.step)}" } else { "None" }, t.text)
+                    }
+                    draw_snaps(d, .Control { id: w.id }, w.step, mut v)
+                }
             }
             ui.kit.section_heading(mut v, "moves", "What it moves", .Dark)
             for lane in 0..w.lanes() { for (node, knob) in d.graph.moved_by(w.id, lane) { draw_led(d, node, knob, card, bold, mut v) } }

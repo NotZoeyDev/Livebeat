@@ -43,6 +43,10 @@ pub enum Msg {
     PaletteOn
     /// Opens one colour of the palette to change it.
     PickInk { place: u64 }
+    /// The steps a slider or a control of VJ mode snaps to: shows them, and sets how far they are apart, 0 for none.
+    OpenSteps { of: StepOf }
+    SetStep { of: StepOf, step: f32 }
+    TypeStep { of: StepOf, text: str }
     /// The colour picker: opens it or closes it, and what was picked or typed there.
     OpenInk { of: InkOf }
     PickInkOf { of: InkOf, ink: Ink }
@@ -477,6 +481,9 @@ pub struct Desk {
     pub vj_open: u64 = 0
     pub vj_adding: bool = false
     pub vj_grab: DeckGrab = .Nothing
+    /// Which control the wheel turns, and how far it is without its steps.
+    pub vj_rolls: u64 = 0
+    pub vj_rolled: f32 = 0.0
     /// Learning MIDI for one control after the other, and whether it went on to one by itself.
     pub vj_sweep: bool = false
     pub vj_goes_on: bool = false
@@ -527,6 +534,8 @@ pub struct Desk {
     pub learning: Option<Learner> = .None
     /// Which of [[PANELS]] shows while no node is selected.
     pub panel: u64 = 0
+    /// Whose steps are shown.
+    pub steps_open: Option<StepOf> = .None
     /// Whose colour picker is open.
     pub ink_open: Option<InkOf> = .None
     /// The rule whose list of places to go is open, 0 for none.
@@ -1905,7 +1914,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         .Maths { knob, text, node } => d.type_formula(node, knob, move text)
         .Slide { knob, value, node } => {
             if d.knob_of(node, knob) is .Some(k) {
-                d.type_formula(node, knob, hand_set(k, k.landed(value, false)))
+                if d.graph.at(d.meaning(node) ?? 0) is .Some(i) { d.type_formula(node, knob, stepped(d.graph.nodes[i], k, value)) }
             }
         }
         .Reset { knob, node } => {
@@ -1978,6 +1987,9 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.changed("")
         }
         .PickInk { place } => { d.ink = place; d.draft = .None }
+        .OpenSteps { of } => d.steps_open = if d.steps_open == .Some(of.clone()) { .None } else { .Some(of) }
+        .SetStep { of, step } => { d.draft = .None; d.set_step(of, step) }
+        .TypeStep { of, text } => d.type_step(of, text)
         .OpenInk { of } => d.ink_open = if d.ink_open == .Some(of.clone()) { .None } else { .Some(of) }
         .PickInkOf { of, ink } => d.pick_ink(of, ink)
         .TypeInk { of, text } => d.type_ink(of, text)
@@ -2365,7 +2377,7 @@ priv fn Desk.pull_to(mut d: Desk, x: f32, speed: f32) {
     let step = std.f32.max(pull_step(low, high, p.value), kind.knobs[at].step * 0.125) * speed
     let value = std.f32.clamp(p.value + (x - p.x) * step, low, high)
     d.pull = .Some(NumberPull { node, knob: knob.clone(), field, start, x, value, moved: true })
-    let shown = short(kind.knobs[at].landed(value, speed < 1.0), if step < 0.01 || kind.knobs[at].step > 0.0 { 3 } else { 2 })
+    let shown = if step_of(d.graph.nodes[i], knob) > 0.0 { stepped(d.graph.nodes[i], kind.knobs[at], value) } else { short(kind.knobs[at].landed(value, speed < 1.0), if step < 0.01 || kind.knobs[at].step > 0.0 { 3 } else { 2 }) }
     d.type_formula(node, knob, shown)
 }
 

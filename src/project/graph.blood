@@ -28,6 +28,8 @@ pub struct Node {
     pub words: Vec<Setting> = []
     /// MIDI or OSC controls that act as the cable of a knob, by the knob's name.
     pub controls: Vec<Setting> = []
+    /// The steps knobs go in when they are dragged or moved by MIDI or OSC, by the knob's name, as a share of the range.
+    pub steps: Vec<Setting> = []
 }
 
 @derive(std.Json, Eq)
@@ -168,6 +170,31 @@ pub fn Graph.set_word(mut g: Graph, id: u64, word: str, value: str) {
     put_setting(mut g.nodes[i].words, word, .Some(value.clone()))
     // Lines would hide the colours and pictures such a model comes with.
     if g.nodes[i].kind == MODEL_NODE && word == "file" && brings_colours(value) && setting_in(g.nodes[i].words, "look") is .None { put_setting(mut g.nodes[i].words, "look", .Some("solid")) }
+}
+
+/// The step a knob goes in as a share of its range, 0 for none.
+pub fn step_of(n: Node, knob: str) -> f32 {
+    let read: Option<f64> = if setting_in(n.steps, knob) is .Some(text) { try std.num.parse_f64(text) } else { .None }
+    if read is .Some(x) && x.is_finite() { std.f32.clamp(x.to_f32(), 0.0, 1.0) } else { 0.0 }
+}
+
+pub fn Graph.set_step(mut g: Graph, id: u64, knob: str, step: f32) { if g.at(id) is .Some(i) { put_setting(mut g.nodes[i].steps, knob, if step > 0.0 { .Some(short(step, 4)) } else { .None }) } }
+
+/// The step next to a value from 0 to 1. The far end is always one, also where the steps do not come out even.
+pub fn on_step(value: f32, step: f32) -> f32 {
+    let at = std.f32.clamp(value, 0.0, 1.0)
+    if step <= 0.0 { return at }
+    let down = std.f32.min(std.f32.floor(at / step + 0.0001) * step, 1.0)
+    let up = std.f32.min(down + step, 1.0)
+    if at - down < up - at { down } else { up }
+}
+
+/// Where a knob lands by hand, for a place in its range: on one of its steps if it has any.
+pub fn stepped(n: Node, k: KnobKind, value: f32) -> str {
+    let (step, span) = (step_of(n, k.name), k.high - k.low)
+    if step <= 0.0 || span <= 0.0 || span >= 5000.0 { return hand_set(k, k.landed(value, false)) }
+    let to = k.low + span * on_step((value - k.low) / span, step)
+    if k.whole { hand_set(k, to) } else { short(to, 4) }
 }
 
 /// The formula of a knob: the one set, or the kind's own.

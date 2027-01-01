@@ -1,0 +1,118 @@
+/// Steps: what sliders and the controls of VJ mode snap to.
+namespace livebeat
+
+priv fn size_of(d: Desk) -> str { setting_in(d.graph.nodes[0].knobs, "size") ?? "" }
+
+test "a value lands on the step next to it, and the far end is always one" {
+    for (value, step, want) in [(0.53f32, 0.1f32, 0.5f32), (0.56, 0.1, 0.6), (0.6, 0.1, 0.6), (0.04, 0.1, 0.0), (1.0, 0.1, 1.0), (0.62, 0.25, 0.5), (0.63, 0.25, 0.75), (0.33, 0.0, 0.33), (0.93, 0.3, 0.9), (0.96, 0.3, 1.0), (1.4, 0.3, 1.0), (0.4, 1.0, 0.0), (0.6, 1.0, 1.0)] { assert close(on_step(value, step), want) }
+}
+
+test "the slider and the number of a knob snap to its steps, and typing goes anywhere" {
+    let d = desk_with(["shape"])
+    let id = d.graph.nodes[0].id
+    let k = d.knob_of(id, "size") ?? d.kinds[0].knobs[0].clone()
+    d.act(.SetStep { of: .Knob { node: id, knob: "size" }, step: 0.1 })
+    d.act(.Slide { knob: "size", value: k.low + (k.high - k.low) * 0.53, node: id })
+    assert size_of(d) == short(k.low + (k.high - k.low) * 0.5, 4)
+    d.act(.Slide { knob: "size", value: k.low + (k.high - k.low) * 0.56, node: id })
+    assert size_of(d) == short(k.low + (k.high - k.low) * 0.6, 4)
+    d.act(.Maths { knob: "size", text: "123.4", node: id })
+    assert size_of(d) == "123.4"
+    // Little by little the number gets to the next step as well.
+    d.act(.PullNumber { node: id, knob: "size", field: ui.key("x"), x: 0.0 })
+    let seen: Vec<str> = []
+    for i in 1u64..400 { d.act(.PullTo { x: i.to_f32(), speed: 1.0 }); if size_of(d) != "123.4" && !seen.contains(size_of(d)) { seen.push(size_of(d)) } }
+    d.act(.DropNumber)
+    assert seen.len() > 1
+    for s in seen { let x = std.num.parse_f64(s)?; let share = (x.to_f32() - k.low) / (k.high - k.low); assert close(share, on_step(share, 0.1)) }
+    // One of its own, one that makes no sense, and none.
+    d.act(.TypeStep { of: .Knob { node: id, knob: "size" }, text: "12.5%" })
+    assert close(step_of(d.graph.nodes[0], "size"), 0.125)
+    d.act(.TypeStep { of: .Knob { node: id, knob: "size" }, text: "many" })
+    assert close(step_of(d.graph.nodes[0], "size"), 0.125) && d.draft is .Some(_)
+    d.act(.SetStep { of: .Knob { node: id, knob: "size" }, step: 0.0 })
+    assert d.graph.nodes[0].steps.is_empty() && d.draft is .None
+}
+
+test "the controls of VJ mode snap by mouse, wheel, MIDI and OSC" {
+    provide { std.sys.MemFs, Renderer } {
+        let d = desk_with(["glow", "output"])
+        d.deck_act(.Open)
+        d.act(.Deck { act: .AddKnob { node: d.graph.nodes[0].id, knob: "amount" } })
+        let id = d.graph.widgets[0].id
+        d.act(.Deck { act: .TypeControl { lane: 0, text: "cc 7" } })
+        d.act(.SetStep { of: .Control { id }, step: 0.1 })
+        d.act(.Deck { act: .Edit { on: false } })
+        let (w, h) = (1600.0f32, 1200.0f32)
+        let track = widget_track(widget_box(d.graph.widgets[0], w, h))
+        for (y, want) in [(0.47f32, 0.5f32), (0.58, 0.6), (0.99, 1.0)] {
+            d.act(.Deck { act: .Press { x: track[0] + 5.0, y: track[1] + track[3] * (1.0 - y), w, h, twice: false } })
+            d.act(.Deck { act: .Up })
+            assert close(d.graph.widgets[0].value, want)
+        }
+        // A trackpad comes in small bits, which add up.
+        for _ in 0u64..30 { d.act(.Deck { act: .Roll { x: track[0] + 5.0, y: track[1] + 5.0, w, h, by: 5.0 } }) }
+        assert close(d.graph.widgets[0].value, 0.7)
+        let p = Player.new()
+        p.set_dials(dials_of(d.graph), true)
+        let (from, to) = (Renderer.control("midi 1 cc 7"), Renderer.control(vj_key(id, 0)))
+        p.controls[from] = 0.1
+        turn_dials(mut p, 0.1)
+        p.controls[from] = 0.34
+        turn_dials(mut p, 0.1)
+        assert close(p.controls[to], 0.3)
+        p.touch(Touch { id, lane: 0, value: 0.77, jump: false })
+        turn_dials(mut p, 0.1)
+        assert close(p.controls[to], 0.8)
+        // What slides not has none.
+        d.graph.widgets[0].kind = "switch"
+        assert d.graph.widgets[0].step_now() == 0.0
+    }
+}
+
+test "MIDI on a knob itself snaps too, and steps are kept in the file" {
+    provide { std.sys.MemFs, Renderer } {
+        let d = desk_with(["glow", "output"])
+        let id = d.graph.nodes[0].id
+        d.graph.set_knob(id, "amount", .Some("x"))
+        put_setting(mut d.graph.nodes[0].controls, "amount", .Some("midi 1 cc 9"))
+        d.graph.set_step(id, "amount", 0.25)
+        d.graph.save("steps.json")?
+        let g = Graph.load("steps.json")?
+        assert close(step_of(g.nodes[0], "amount"), 0.25)
+        let (steps, _) = prepare(g, d.kinds)
+        let p = Player.new()
+        p.cut_to(g.scene)
+        p.adopt(move steps)
+        p.controls[Renderer.control("midi 1 cc 9")] = 0.6
+        let at = p.step_of(id) ?? 0
+        run_numbers(mut p, at, stage.Music {}, signals_of(stage.Music {}), 1.0)
+        let k = (kind_named(d.kinds, "glow") ?? d.kinds[0].clone()).knob_at("amount") ?? 0
+        assert close(p.steps[at].values[k], 0.5)
+    }
+}
+
+test "steps lay out without faults, on a knob and on every control" {
+    let d = desk_with(["shape", "glow", "output"])
+    let id = d.graph.nodes[1].id
+    d.graph.set_knob(id, "amount", .Some("0.4"))
+    d.select([id])
+    d.act(.SetStep { of: .Knob { node: id, knob: "amount" }, step: 0.125 })
+    d.act(.OpenSteps { of: .Knob { node: id, knob: "amount" } })
+    let scene = ui.Scene.open<Msg>(4096, 1480.0, 1400.0)
+    let shell = ui.FakeShell {}
+    let kinds: Vec<str> = ["knob", "fader", "xy", "colour"]
+    for turn in 0u64..7 {
+        if turn == 1 { d.act(.TypeStep { of: .Knob { node: id, knob: "amount" }, text: "many" }) }
+        if turn == 2 { d.act(.SetStep { of: .Knob { node: id, knob: "amount" }, step: 0.1 }); d.select([]); d.deck_act(.Open) }
+        if turn > 2 {
+            d.act(.Deck { act: .AddBlank { kind: kinds[turn - 3].clone() } })
+            d.act(.SetStep { of: .Control { id: d.vj_widget ?? 0 }, step: [0.1f32, 0.3, 0.25, 0.2][turn - 3] })
+        }
+        scene.invalidate()
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+        if findings.len() > 0 { provide { std.sys.SystemStdio } { for f in findings { std.sys.Stdio.eprintln("$turn: ${f.detail} ${f.rect.x} ${f.rect.y} ${f.rect.w} ${f.rect.h} ${f.measured}") } } }
+        assert findings.is_empty()
+    }
+}
