@@ -376,7 +376,9 @@ static void read_osc(const uint8_t *data, size_t len, int depth) {
 
 uint64_t viz_osc_start(uint32_t number) {
     static dispatch_source_t source;
-    if (source) return 1;
+    static dispatch_queue_t queue;
+    static uint32_t bound;
+    if (source && bound == number) return 1;
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in at = {.sin_family = AF_INET, .sin_port = htons((uint16_t)number), .sin_addr.s_addr = INADDR_ANY};
     if (fd < 0 || number > 65535 || bind(fd, (struct sockaddr *)&at, sizeof at) != 0) {
@@ -384,7 +386,12 @@ uint64_t viz_osc_start(uint32_t number) {
         if (fd >= 0) close(fd);
         return 0;
     }
-    source = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0));
+    // One after the other, also while the port before is still being left.
+    if (!queue) queue = dispatch_queue_create("livebeat osc", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+    if (source) dispatch_source_cancel(source);
+    bound = number;
+    source = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0, queue);
+    dispatch_source_set_cancel_handler(source, ^{ close(fd); });
     dispatch_source_set_event_handler(source, ^{
         static uint8_t packet[65536];
         ssize_t len;

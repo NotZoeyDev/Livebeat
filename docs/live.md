@@ -16,7 +16,7 @@ On a Mac, press Command where this page says Ctrl.
 
 The canvas is for building a show, **VJ mode** for playing it. Click **VJ Mode** at the top, or press **Ctrl+J**, and pages of large pads, switches, knobs and faders take the place of the canvas. You make them yourself, and they work by mouse, touchscreen, MIDI and OSC.
 
-![A page with pads for scenes, faders, knobs, a colour and switches, beside the live picture](images/guide/vj-mode.png)
+![A page with pads for scenes and effects, faders, a colour and a switch, beside the live picture](images/guide/vj-mode.png)
 
 ### Make your controls
 
@@ -54,7 +54,7 @@ Livebeat feels one finger at a time. For several at once, use a MIDI controller 
 
 ## MIDI controllers
 
-Plug in your controller, and it shows up under **Controls** on the left.
+Plug in your controller, and it shows up in the bar at the bottom of the window.
 
 - **For one knob of a node:** click **Learn** on it, then move a knob or fader on the controller.
 - **For a scene:** click an empty spot on the canvas, then **Learn** in the **Scene** panel, and hit a pad. It then shows that scene.
@@ -68,11 +68,11 @@ With **Wait until it passes this one**, a knob or fader on your controller does 
 
 Your controller shows what is on. Pads light up for the scene on screen and for switches that are on, and motor faders and the lights around knobs follow when you move a control on the screen. There is nothing to set up: a pad gets its light once you have moved it in Livebeat. On many controllers the number a pad is sent is its colour, so with the control selected, drag **Its light while on** and **Its light while off** until you like them. Some controllers only take lights from programs in a mode of their own, often called programmer, user or external LED mode.
 
-If a controller does odd things with this, or you learned a control from another program that sends back all it gets, switch off **Lights on your controller**. It is on the right in VJ mode while no control is selected.
+If a controller does odd things with this, or you learned a control from another program that sends back all it gets, switch off **Lights on your controller**. It is in the bar at the bottom: click your controller there.
 
 ## OSC
 
-Messages arrive on port 8000. Every knob has an address. The bottom of a node's settings shows the one of its first knob, and the others work the same way:
+Messages arrive on port 8000. If another program needs that one, click the port in the bar at the bottom and type another. Every knob has an address. The bottom of a node's settings shows the one of its first knob, and the others work the same way:
 
 | Address | What it does |
 |---|---|
@@ -107,7 +107,7 @@ To receive the picture of another app, add the **Spout in**, **Syphon in** or **
 
 ## On another computer, over NDI
 
-Click **Send over NDI®** under **Output** on the left. Your picture then shows up as **Visuals** in every program on the same network that takes [NDI®](https://ndi.video), such as OBS with its NDI plugin, vMix, Resolume or NDI Studio Monitor.
+Click **Send over NDI®** under **Output**: click the size of the picture in the bar at the bottom. Your picture then shows up as **Visuals** in every program on the same network that takes [NDI®](https://ndi.video), such as OBS with its NDI plugin, vMix, Resolume or NDI Studio Monitor.
 
 **What you need:** a small free program from the makers of NDI, which does not come with Livebeat. If it is missing, **Download it** appears right there; install it, and Livebeat finds it without a restart. macOS asks once whether Livebeat may use your local network, and Windows whether it may pass the firewall. Use a network cable if you can: full HD takes around 130 megabits a second, and 4K around 250.
 
@@ -119,4 +119,4 @@ NDI® is a registered trademark of Vizrt NDI AB.
 
 ## Size and speed
 
-Pick both under **Output** on the left. 1920 x 1080 at 60 FPS suits most screens. If frames are missed, choose a smaller size, or lower **Resolution** on Shader nodes.
+Click the size of the picture in the bar at the bottom to change both. 1920 x 1080 at 60 FPS suits most screens. If frames are missed, choose a smaller size, or lower **Resolution** on Shader nodes.

@@ -330,12 +330,17 @@ static void read_osc(const uint8_t *data, size_t len, int depth) {
     if (isfinite(value)) hear_osc((const char *)data, value);
 }
 
+static _Atomic(SOCKET) osc_at = INVALID_SOCKET; // where OSC comes in, and the thread closes the one before
+
 static void run_osc(void *context) {
+    (void)context;
     SetThreadDescription(GetCurrentThread(), L"livebeat osc");
-    const SOCKET from = (SOCKET)context;
+    SOCKET from = atomic_load(&osc_at);
     static uint8_t packet[65536];
     for (;;) {
-        const int len = recv(from, (char *)packet, sizeof packet, 0);
+        const SOCKET now = atomic_load(&osc_at);
+        if (now != from) closesocket(from), from = now;
+        const int len = recv(from, (char *)packet, sizeof packet, 0); // comes back now and then, see viz_osc_start
         if (len > 0) read_osc(packet, (size_t)len, 0);
         else if (len < 0 && WSAGetLastError() == WSAENOTSOCK) return;
     }
@@ -343,20 +348,30 @@ static void run_osc(void *context) {
 
 uint64_t viz_osc_start(uint32_t number) {
     static bool started;
-    if (started) return 1;
+    static uint32_t bound;
+    if (started && bound == number) return 1;
     WSADATA about;
     const int refused = WSAStartup(MAKEWORD(2, 2), &about);
     const SOCKET at = refused ? INVALID_SOCKET : socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     struct sockaddr_in place = {.sin_family = AF_INET, .sin_port = htons((uint16_t)number), .sin_addr.s_addr = INADDR_ANY};
     BOOL alone = TRUE, no_resets = FALSE;
-    DWORD unused;
+    DWORD unused, wait = 250;
     if (at != INVALID_SOCKET) {
+        setsockopt(at, SOL_SOCKET, SO_RCVTIMEO, (const char *)&wait, sizeof wait);
         setsockopt(at, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&alone, sizeof alone);
         WSAIoctl(at, _WSAIOW(IOC_VENDOR, 12), &no_resets, sizeof no_resets, NULL, 0, &unused, NULL, NULL); // SIO_UDP_CONNRESET
     }
-    if (at == INVALID_SOCKET || number > 65535 || bind(at, (struct sockaddr *)&place, sizeof place) != 0 || _beginthread(run_osc, 0, (void *)at) == (uintptr_t)-1) {
+    if (at == INVALID_SOCKET || number > 65535 || bind(at, (struct sockaddr *)&place, sizeof place) != 0) {
         viz_fail("could not listen for OSC on port %u: %s", number, what_failed(HRESULT_FROM_WIN32((DWORD)WSAGetLastError())));
         if (at != INVALID_SOCKET) closesocket(at);
+        return 0;
+    }
+    atomic_store(&osc_at, at);
+    bound = number;
+    if (started) return 1;
+    if (_beginthread(run_osc, 0, NULL) == (uintptr_t)-1) {
+        viz_fail("could not listen for OSC");
+        closesocket(at);
         return 0;
     }
     return started = true;

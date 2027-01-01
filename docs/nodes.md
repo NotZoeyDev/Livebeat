@@ -48,7 +48,7 @@ Every node except Audio in and Output also has **Skip**, the dot on its header. 
 
 An Audio in can hear something else than what is picked under **Listening to**. Click it and choose under **From**:
 
-- **App input** is what is picked under **Listening to**.
+- **App input** is what is picked under **Listening to**, in the bar at the bottom.
 - **Device** is another input, only for this scene.
 - **File** is an audio file. Livebeat plays it through your speakers and moves the visuals with it, so you need no other player. MP3, M4A, WAV and FLAC work everywhere, AIFF on macOS and Linux, and OGG and Opus on Linux.
 

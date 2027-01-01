@@ -167,6 +167,7 @@ uint64_t viz_midi_start(void);
 // What this program does as `hold-midi`, the helper that viz_midi_start sends ahead.
 void viz_midi_hold(void);
 uint64_t viz_midi_inputs(uint8_t *out, size_t cap);
+// Listens on this port, and no longer on another one from before. While it is taken the one before goes on.
 uint64_t viz_osc_start(uint32_t port);
 // Takes one message sent to "/livebeat/...": copies the address, writes the number, returns the
 // address's length, 0 when there is none.
@@ -328,7 +329,7 @@ enum {
     VIZ_MENU_CUE, VIZ_MENU_GO_LIVE, VIZ_MENU_AUTO,
     VIZ_MENU_PREVIEW, VIZ_MENU_FULL_SCREEN, VIZ_MENU_ZOOM_IN, VIZ_MENU_ZOOM_OUT, VIZ_MENU_FIT, VIZ_MENU_RELOAD,
     VIZ_MENU_TIDY, VIZ_MENU_TIDY_SELECTION, VIZ_MENU_MINIMIZE, VIZ_MENU_EXPAND, VIZ_MENU_MINIMIZE_ALL, VIZ_MENU_EXPAND_ALL,
-    VIZ_MENU_LEFT_BAR, VIZ_MENU_RIGHT_BAR, VIZ_MENU_ONLY_CANVAS, VIZ_MENU_HELP, VIZ_MENU_FRAME, VIZ_MENU_VJ,
+    VIZ_MENU_LEFT_BAR, VIZ_MENU_RIGHT_BAR, VIZ_MENU_ONLY_CANVAS, VIZ_MENU_HELP, VIZ_MENU_FRAME, VIZ_MENU_VJ, VIZ_MENU_SETTINGS,
     VIZ_MENU_COUNT, VIZ_MENU_RECENT = 100, VIZ_MENU_EXAMPLE = 200,
 };
 _Static_assert(VIZ_MENU_COUNT <= 64, "viz_menu_state has a bit for each");

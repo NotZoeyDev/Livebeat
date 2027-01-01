@@ -2,7 +2,7 @@
 namespace livebeat
 
 /// The two columns, each line with the part it belongs to, the key or gesture, and what it does.
-priv const HELP: [[(str, str, str); 23]; 2] = [
+priv const HELP: [[(str, str, str); 24]; 2] = [
     [
         ("Nodes", "Space", "Add a node at the mouse"), ("Nodes", "F2", "Rename")
         ("Nodes", "Delete", "Delete, and connect its neighbours"), ("Nodes", "Ctrl+D", "Duplicate")
@@ -11,7 +11,7 @@ priv const HELP: [[(str, str, str); 23]; 2] = [
         ("Nodes", "Ctrl+G", "Group, with Shift ungroup"), ("Nodes", "Ctrl+A", "Select all")
         ("Nodes", "Ctrl+R", "Put a frame around, or draw one")
         ("View", "Ctrl+L", "Tidy up, with Shift the selection"), ("View", "Ctrl+=, -, 0", "Zoom in, out, fit everything")
-        ("View", "Ctrl+Shift+F", "Only the canvas"), ("View", "F1", "This list")
+        ("View", "Ctrl+Shift+F", "Only the canvas"), ("View", "F1", "This list"), ("View", "Ctrl+,", "Settings")
         ("VJ mode", "Ctrl+J", "Open and close it"), ("VJ mode", "Ctrl+E", "Edit its controls, or play")
         ("Scenes", "Ctrl+1 to 9", "Show that scene"), ("Scenes", "Ctrl+T, W", "New scene, delete scene")
         ("Scenes", "Ctrl+Enter", "Take the cue live"), ("Project", "Ctrl+Z", "Undo, with Shift redo")
@@ -29,7 +29,7 @@ priv const HELP: [[(str, str, str); 23]; 2] = [
         ("Values", "Drag a number", "Change it"), ("Values", "Shift, Alt", "Faster, finer")
         ("Values", "Right-click", "Copy, paste, reset, learn"), ("Scene tabs", "Drag", "Change their order")
         ("Scene tabs", "Right-click", "Rename, duplicate, and more"), ("Scene tabs", "Middle-click", "Delete")
-        ("VJ mode", "Double-click", "Put a control back"), ("VJ mode", "Shift+drag", "Turn it finely")
+        ("VJ mode", "Double-click", "Put a control back"), ("VJ mode", "Shift+drag", "Turn it finely"), ("Bottom bar", "Click", "Sound, output and controls")
     ]
 ]
 
@@ -71,7 +71,7 @@ pub fn draw_help(d: Desk, mut v: ui.View<Msg>) {
 priv fn draw_help_side(side: u64, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let part = ""
-    for i in 0u64..23 {
+    for i in 0u64..24 {
         let (about, keys, what) = HELP[side][i]
         if about != part {
             part = about.clone()

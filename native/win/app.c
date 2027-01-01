@@ -113,6 +113,7 @@ static uint64_t shortcut(WPARAM key) {
     case 'O': return VIZ_MENU_OPEN;
     case 'T': return VIZ_MENU_NEW_SCENE;
     case 'W': return VIZ_MENU_DELETE_SCENE;
+    case VK_OEM_COMMA: return VIZ_MENU_SETTINGS;
     default: return 0;
     }
 }
@@ -254,6 +255,7 @@ void viz_menu_make(void) {
     static const MenuLine file[] = {
         {VIZ_MENU_NEW, L"&New Project…\tCtrl+N"}, {VIZ_MENU_OPEN, L"&Open…\tCtrl+O"}, {0},
         {VIZ_MENU_SAVE, L"&Save\tCtrl+S"}, {VIZ_MENU_SAVE_AS, L"Save &As…\tCtrl+Shift+S"}, {0},
+        {VIZ_MENU_SETTINGS, L"Se&ttings…\tCtrl+,"}, {0},
         {VIZ_MENU_EXIT, L"E&xit\tAlt+F4"},
     };
     static const MenuLine edit[] = {

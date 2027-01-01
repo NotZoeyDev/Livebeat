@@ -11,6 +11,9 @@ priv const BAR_W: f32 = 16.0
 /// have a bar of their own, and on Linux the menus are here.
 priv const TOP: f32 = if ON_WINDOWS { GAP } else if ON_LINUX { MENU_BAR } else { 36.0 }
 
+/// The bar along the bottom, with the room around it.
+priv const FOOT: f32 = 38.0
+
 /// The row of scenes over the canvas, with its scrollbar or empty room under it.
 priv const STRIP: f32 = 42.0
 
@@ -35,9 +38,9 @@ pub fn Desk.hides_right(d: Desk) -> bool { d.settings.hide_right && !(d.vj && d.
 priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let size = v.vp()
-    let middle = ui.Size { w: std.f32.max(size.w - d.canvas_left() - d.right_room(), 320.0), h: std.f32.max(size.h - TOP - STRIP - GAP, 320.0) }
+    let middle = ui.Size { w: std.f32.max(size.w - d.canvas_left() - d.right_room(), 320.0), h: std.f32.max(size.h - TOP - STRIP - FOOT, 320.0) }
     // The scrollbars stand in the gaps right of the lists, the last one in the edge of the window.
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets { top: TOP, right: if d.hides_right() { GAP } else { 0.0 }, ..ui.Insets.all(GAP) } })
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets { top: TOP, bottom: FOOT, right: if d.hides_right() { GAP } else { 0.0 }, ..ui.Insets.all(GAP) } })
     v.key(.Backspace, ui.Mods {}, .Delete)
     v.key(.Delete, ui.Mods {}, .Delete)
     let cmd = ui.Mods { cmd: true }
@@ -60,11 +63,12 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 103 }, shift, .Unfold)
     v.key(.Char { ch: 114 }, cmd, .FrameIt)
     v.key(.Char { ch: 106 }, cmd, .Deck { act: .Open })
-    let bare = d.popup is .None && d.menu_open is .None
+    let bare = d.popup is .None && d.menu_open is .None && d.foot is .None && !d.settings_open
     if bare && !d.help && !d.vj && d.grab is .Nothing && d.open_room() is .None && d.large_sketch() is .None { v.key(.Space, ui.Mods {}, .QuickAdd { w: middle.w, h: middle.h }) }
     v.key(.F { n: 1 }, ui.Mods {}, .Help)
+    v.key(.Char { ch: 44 }, cmd, .OpenSettings)
     if bare && !d.help { v.key(.F { n: 2 }, ui.Mods {}, .RenameIt) }
-    if d.help { v.key(.Escape, ui.Mods {}, .Help) } else if d.popup is .Some(_) { v.key(.Escape, ui.Mods {}, .ClosePopup) } else if d.vj { v.key(.Escape, ui.Mods {}, .Deck { act: .Back }) } else if d.framing { v.key(.Escape, ui.Mods {}, .FrameIt) } else if d.has_floating() { v.key(.Escape, ui.Mods {}, .HideSettings) } else if d.large_sketch() is .Some(_) { v.key(.Escape, ui.Mods {}, .SketchLarge) } else if d.open_room() is .Some(i) { v.key(.Escape, ui.Mods {}, .OpenRoom { node: d.graph.nodes[i].id }) } else if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
+    if d.help { v.key(.Escape, ui.Mods {}, .Help) } else if d.settings_open { v.key(.Escape, ui.Mods {}, .OpenSettings) } else if d.foot is .Some(part) { v.key(.Escape, ui.Mods {}, .OpenFoot { part }) } else if d.popup is .Some(_) { v.key(.Escape, ui.Mods {}, .ClosePopup) } else if d.vj { v.key(.Escape, ui.Mods {}, .Deck { act: .Back }) } else if d.framing { v.key(.Escape, ui.Mods {}, .FrameIt) } else if d.has_floating() { v.key(.Escape, ui.Mods {}, .HideSettings) } else if d.large_sketch() is .Some(_) { v.key(.Escape, ui.Mods {}, .SketchLarge) } else if d.open_room() is .Some(i) { v.key(.Escape, ui.Mods {}, .OpenRoom { node: d.graph.nodes[i].id }) } else if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
     for i in 0u32..9 { v.key(.Char { ch: 49 + i }, cmd, .ShowPlace { place: i.to_u64() }) }
     v.key(.Enter, cmd, .GoLive)
     // As in other programs for 3D.
@@ -79,9 +83,6 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
             v.col("left", ui.Box { w: .Fixed { pt: LEFT }, h: .Fill, gap: 18.0 }) { mut v =>
                 draw_project(d, mut v)
                 if d.vj { draw_parameters(d, mut v); return }
-                draw_input(d, mut v)
-                draw_format(d, mut v)
-                draw_controls(d, mut v)
                 draw_library(d, mut v)
             }
             draw_scrollbar(d, 0, mut v)
@@ -99,10 +100,12 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
         }
         draw_scrollbar(d, 1, mut v)
     }
+    draw_foot(d, mut v)
     draw_floating(d, mut v, middle)
     if ON_LINUX { draw_menus(d, mut v) }
     draw_popup(d, mut v, middle.w, middle.h)
     draw_carried(d, mut v)
+    draw_settings(d, mut v)
     draw_help(d, mut v)
 }
 
@@ -138,7 +141,7 @@ pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
         if x >= 0.0 && x <= box.w && y >= 0.0 && y <= box.h { return .Beam }
     }
     if d.over_number is .Some(id) && id == on { return .Sideways }
-    if d.plain.contains(on) || on == ui.key("popup").child("beside") || on == ui.key("help").child("beside") { return .Arrow }
+    if d.plain.contains(on) || on == ui.key("popup").child("beside") || on == ui.key("help").child("beside") || on == ui.key("foot panel").child("beside") || on == ui.key("all settings").child("beside") { return .Arrow }
     let middle = ui.key("root").child("middle")
     // The canvas and the row of scenes take the mouse as well, but as a floor under their buttons.
     if on.is_none() || on == middle.child("scenes").child("tabs") { return .Arrow }
@@ -211,16 +214,20 @@ priv fn drop_down(mut v: ui.View<Msg>, key: str, otherwise: str, options: [str],
             pad: ui.Insets.all(4.0), radius: 6.0, border_w: 1.0, border: .Some(edge), bg: .Some(t.surface)
             shadow_blur: 10.0, shadow_dy: 4.0, shadow_alpha: 0.22, overlay: true, blocks_input: false
         })
-        v.col("menu", ui.Box { h: .Hug, gap: 2.0, style: floor }) { mut v =>
-            for i in 0..options.len() {
-                let on = selected is .Some(at) && at == i
-                v.row_ix(i, ui.Box { h: .Fixed { pt: 28.0 } }) { mut v =>
-                    let look = v.style(ui.Style {
-                        font: ui.Font.sized(13.0, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }), pad: ui.Insets.xy(8.0, 5.0), radius: 4.0
-                        bg: .Some(if on { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), color: .Some(t.text)
-                    })
-                    v.button_box("item", options[i], .Fill, .Fill, look, pick(i))
-                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        // A long one scrolls, as it has to fit into the window.
+        let tall = std.f32.min(options.len().to_f32() * 30.0 + 6.0, 250.0)
+        v.stack("menu", ui.Box { h: .Fixed { pt: tall }, style: floor }) { mut v =>
+            scrolled(mut v, "options", 2.0) { mut v =>
+                for i in 0..options.len() {
+                    let on = selected is .Some(at) && at == i
+                    v.row_ix(i, ui.Box { h: .Fixed { pt: 28.0 } }) { mut v =>
+                        let look = v.style(ui.Style {
+                            font: ui.Font.sized(13.0, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }), pad: ui.Insets.xy(8.0, 5.0), radius: 4.0
+                            bg: .Some(if on { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), color: .Some(t.text)
+                        })
+                        v.button_box("item", options[i], .Fill, .Fill, look, pick(i))
+                        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
                 }
             }
         }
@@ -418,7 +425,7 @@ priv fn drag_out(d: Desk, mut v: ui.View<Msg>, name: str, saved: bool) {
             // A click is allowed to tremble.
             if ev.dx.abs() < 6.0 && ev.dy.abs() < 6.0 { return .None }
             let (x, y) = (ev.x - (LEFT + GAP + BAR_W), ev.y - (TOP + STRIP))
-            .Some(.CarryKind { name: name.clone(), saved, left: ev.x, top: ev.y, x, y, over: x > 0.0 && y > 0.0 && ev.x < size.w - right && ev.y < size.h - GAP })
+            .Some(.CarryKind { name: name.clone(), saved, left: ev.x, top: ev.y, x, y, over: x > 0.0 && y > 0.0 && ev.x < size.w - right && ev.y < size.h - FOOT })
         }
         .End => .Some(.DropKind)
         .Cancel => .Some(.LeaveKind)
@@ -471,59 +478,12 @@ priv fn draw_project(d: Desk, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn draw_input(d: Desk, mut v: ui.View<Msg>) {
-    let selected = d.inputs.find_index { n => n == d.settings.input }
-    v.col("input", ui.Box { gap: 6.0 }) { mut v =>
-        ui.kit.section_heading(mut v, "title", "Listening to", .Dark)
-        drop_down(mut v, "device", d.settings.input, d.inputs, selected, d.inputs_open, .ToggleInputs) { i => .PickInput { input: i } }
-        if d.graph.at(d.tuned.node) is .Some(i) && says_sound(d.graph.nodes[i]) && d.tuned.trouble.is_empty() { note(mut v, "instead", "${d.graph.scene_name(d.graph.nodes[i].scene)} hears ${d.tuned.heard_name(d.graph)} instead", cyan()) }
-        if !d.tuned.problem.is_empty() { note(mut v, "problem", sentence(d.tuned.problem), red()) }
-    }
-}
-
-/// How large the output is and how often it changes.
-priv fn draw_format(d: Desk, mut v: ui.View<Msg>) {
-    let heights = ["${width_of(h)} x $h${if h == 2160 { " (4K)" } else { "" }}" for h in HEIGHTS]
-    let rates = ["$r FPS" for r in RATES]
-    let (height, rate) = (HEIGHTS.find_index { h => h == d.settings.height }, RATES.find_index { r => r == d.settings.fps })
-    v.col("format", ui.Box { gap: 6.0 }) { mut v =>
-        ui.kit.section_heading(mut v, "title", "Output", .Dark)
-        drop_down(mut v, "height", "", heights, height, d.heights_open, .ToggleHeights) { i => .PickHeight { place: i } }
-        drop_down(mut v, "rate", "", rates, rate, d.rates_open, .ToggleRates) { i => .PickRate { place: i } }
-        if d.too_large { note(mut v, "problem", "Not enough GPU memory for this size", red()) }
-        violet_button(mut v, "ndi", if d.settings.ndi && d.ndi_problem.is_empty() { "Sending over NDI®" } else { "Send over NDI®" }, d.settings.ndi, .Ndi)
-        if d.settings.ndi {
-            violet_button(mut v, "ndi sound", if d.settings.ndi_sound { "With what it hears" } else { "Without sound" }, d.settings.ndi_sound, .NdiSound)
-            v.row("ndi more", ui.Box { align: .Center }) { mut v =>
-                if d.ndi_problem.is_empty() { note(mut v, "watching", match d.ndi_watching { 0 => "No receiver yet", 1 => "1 receiver", n => "$n receivers" }, ui.Theme.dark().muted) }
-                else { violet_button(mut v, "get", "Download it", false, .GetNdi) }
-                v.space()
-                ui.kit.button(mut v, "about ndi", "ndi.video", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .AboutNdi)
-            }
-            if !d.ndi_problem.is_empty() { note(mut v, "ndi problem", sentence(d.ndi_problem), red()) }
-        }
-    }
-}
-
 /// What the makers of NDI ask for where it is used.
 pub const NDI_MARK: str = "NDI® is a registered trademark of Vizrt NDI AB."
 
 priv fn draw_ndi_mark(mut v: ui.View<Msg>) {
     note(mut v, "mark", NDI_MARK, ui.Theme.dark().subtle)
     ui.kit.button(mut v, "about ndi", "ndi.video", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .AboutNdi)
-}
-
-/// Where MIDI and OSC come in.
-priv fn draw_controls(d: Desk, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    v.col("controls", ui.Box { gap: 4.0 }) { mut v =>
-        ui.kit.section_heading(mut v, "title", "Controls", .Dark)
-        note(mut v, "midi", if d.midi.is_empty() { "No MIDI device" } else { std.text.join(d.midi, ", ") }, if d.midi.is_empty() { t.muted } else { t.text })
-        note(mut v, "osc", "OSC on port ${d.settings.osc_port}", t.muted)
-        if !d.control_problem.is_empty() { note(mut v, "problem", sentence(d.control_problem), red()) }
-        if !d.agent_problem.is_empty() { note(mut v, "no agents", sentence(d.agent_problem), red()) }
-        if !d.told.is_empty() && std.perf.now_ns() - d.told_at < TOLD_NS { note(mut v, "agent", "Agent: ${d.told}", violet()) }
-    }
 }
 
 /// What the audience sees; a click opens its own window or closes it.

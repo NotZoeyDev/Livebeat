@@ -1,0 +1,202 @@
+/// The bar along the bottom: what is heard, where the picture goes, and what controls the show. It is there in VJ mode
+/// and without the side bars as well. Each part opens a small panel over it, and Settings has all of them in one place.
+namespace livebeat
+
+@derive(Copy, Eq)
+pub enum FootPart { Sound, Output, Controls }
+
+priv const FOOT_PARTS: [FootPart; 3] = [.Sound, .Output, .Controls]
+priv const PANEL_W: f32 = 320.0
+priv const SETTINGS_W: f32 = 460.0
+
+/// A long name as far as there is room for it.
+priv fn cut_short(text: str, most: u64) -> str {
+    let all = signs_of(text)
+    if all.len() <= most { return text.clone() }
+    "${spelled(all[0..most]).trim()}…"
+}
+
+/// What a part says about how things stand, and whether something is wrong there.
+pub fn Desk.foot_text(d: Desk, part: FootPart) -> (str, bool) {
+    match part {
+        .Sound => {
+            let own = d.graph.at(d.tuned.node) is .Some(i) && says_sound(d.graph.nodes[i]) && d.tuned.trouble.is_empty()
+            (cut_short(if own { d.tuned.heard_name(d.graph) } else { d.settings.input }, 30), !d.tuned.problem.is_empty())
+        }
+        .Output => {
+            let ndi = if !d.settings.ndi { "" } else if !d.ndi_problem.is_empty() { ", no NDI®" } else if d.ndi_watching == 0 { ", NDI®" } else { ", NDI® to ${d.ndi_watching}" }
+            ("${d.settings.height}p, ${d.settings.fps} FPS$ndi", d.too_large || d.settings.ndi && !d.ndi_problem.is_empty())
+        }
+        .Controls => (if d.midi.is_empty() { "No MIDI, OSC ${d.settings.osc_port}" } else if d.midi.len() == 1 { "${cut_short(d.midi[0], 20)}, OSC ${d.settings.osc_port}" } else { "${d.midi.len()} MIDI devices, OSC ${d.settings.osc_port}" }, !d.control_problem.is_empty() || !d.agent_problem.is_empty())
+    }
+}
+
+/// How wide each part is, so its panel stands right over it.
+priv fn part_width(all: f32) -> f32 { std.f32.min((all - 2.0 * GAP - 100.0) / 3.0, 250.0) }
+
+pub fn draw_foot(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let size = v.vp()
+    let wide = part_width(size.w)
+    v.stack("foot", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.col("down", ui.Box { w: .Fixed { pt: size.w }, h: .Hug }) { mut v =>
+            v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: size.h - FOOT })
+            v.row("bar", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: FOOT }, align: .Center, style: v.style(ui.Style { pad: ui.Insets { left: GAP, top: 0.0, right: GAP, bottom: 0.0 } }) }) { mut v =>
+                for part in FOOT_PARTS { draw_part(d, part, wide, mut v) }
+                v.space()
+                if !d.told.is_empty() && std.perf.now_ns() - d.told_at < TOLD_NS && size.w > 1250.0 { note(mut v, "agent", "Agent: ${cut_short(d.told, 44)}", violet()); v.spacer("after agent", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 }) }
+                foot_button(mut v, "settings", "Settings", d.settings_open, t.text, .Hug, .OpenSettings)
+            }
+        }
+    }
+    let .Some(part) = d.foot else { return }
+    let place = match part { .Sound => 0.0f32, .Output => 1.0, .Controls => 2.0 }
+    // The bar stays free, so a click there goes from one panel to the next.
+    let high = size.h - FOOT
+    v.stack("foot panel", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: high }, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("beside", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: high }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_click(.OpenFoot { part })
+        v.row("across", ui.Box { w: .Hug, h: .Fixed { pt: high }, align: .End }) { mut v =>
+            v.spacer("left", .Fixed { pt: GAP + wide * place }, .Fixed { pt: 1.0 })
+            let look = v.style(ui.Style { bg: .Some(t.bg), border: .Some(t.border), border_w: 1.0, radius: 10.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.3 })
+            v.stack("panel", ui.Box { w: .Fixed { pt: PANEL_W }, h: .Hug }) { mut v =>
+                draw_floor(mut v, look)
+                v.col("inside", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: v.style(ui.Style { pad: ui.Insets.all(14.0) }) }) { mut v =>
+                    match part { .Sound => draw_input(d, mut v), .Output => draw_format(d, mut v), .Controls => draw_controls(d, mut v) }
+                }
+            }
+        }
+    }
+}
+
+/// What a panel stands on. It takes the clicks between its parts, which would otherwise be beside it and close it.
+priv fn draw_floor(mut v: ui.View<Msg>, look: ui.StyleId) {
+    let floor = v.scope_id().child("floor")
+    v.rect("floor", ui.Box { w: .Fill, h: .Fill, style: look })
+    v.on_input { move ev => match ev.kind { .Cancel => .Pass, _ => .Send(.OverPlain { over: floor }) } }
+}
+
+priv fn foot_button(mut v: ui.View<Msg>, key: str, text: str, on: bool, color: ui.Color, wide: ui.Sizing, move msg: Msg) {
+    let t = ui.Theme.dark()
+    let look = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 5.0), radius: 6.0, bg: .Some(if on { t.surface } else { ui.Color.clear() }), hover_bg: .Some(t.surface), color: .Some(color), clip_children: true
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+    })
+    v.button_box(key, text, wide, .Fixed { pt: 26.0 }, look, move msg)
+}
+
+priv fn draw_part(d: Desk, part: FootPart, wide: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let (text, wrong) = d.foot_text(part)
+    let lit = match part { .Sound => d.music.volume > 0.02, .Output => d.settings.ndi && d.ndi_watching > 0, .Controls => !d.midi.is_empty() }
+    v.row(match part { .Sound => "sound", .Output => "output", .Controls => "controls" }, ui.Box { w: .Fixed { pt: wide }, align: .Center, gap: 2.0 }) { mut v =>
+        v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(if wrong { red() } else if lit { green() } else { t.border }), radius: 3.5 }) })
+        foot_button(mut v, "open", text, d.foot == .Some(part), if wrong { red() } else { t.text }, .Fixed { pt: wide - 17.0 }, .OpenFoot { part })
+        v.describe_click_label("${match part { .Sound => "Sound", .Output => "Output", .Controls => "Controls" }}: $text")
+    }
+}
+
+// ── What the panels and Settings share ──
+
+priv fn draw_input(d: Desk, mut v: ui.View<Msg>) {
+    let selected = d.inputs.find_index { n => n == d.settings.input }
+    let names = [cut_short(n, 34) for n in d.inputs]
+    v.col("input", ui.Box { gap: 6.0 }) { mut v =>
+        ui.kit.section_heading(mut v, "title", "Listening to", .Dark)
+        drop_down(mut v, "device", cut_short(d.settings.input, 34), names, selected, d.inputs_open, .ToggleInputs) { i => .PickInput { input: i } }
+        if d.graph.at(d.tuned.node) is .Some(i) && says_sound(d.graph.nodes[i]) && d.tuned.trouble.is_empty() { note(mut v, "instead", "${d.graph.scene_name(d.graph.nodes[i].scene)} hears ${d.tuned.heard_name(d.graph)} instead", cyan()) }
+        if !d.tuned.problem.is_empty() { note(mut v, "problem", sentence(d.tuned.problem), red()) }
+    }
+}
+
+/// How large the output is and how often it changes, and NDI.
+priv fn draw_format(d: Desk, mut v: ui.View<Msg>) {
+    let heights = ["${width_of(h)} x $h${if h == 2160 { " (4K)" } else { "" }}" for h in HEIGHTS]
+    let rates = ["$r FPS" for r in RATES]
+    let (height, rate) = (HEIGHTS.find_index { h => h == d.settings.height }, RATES.find_index { r => r == d.settings.fps })
+    v.col("format", ui.Box { gap: 6.0 }) { mut v =>
+        ui.kit.section_heading(mut v, "title", "Output", .Dark)
+        drop_down(mut v, "height", "", heights, height, d.heights_open, .ToggleHeights) { i => .PickHeight { place: i } }
+        drop_down(mut v, "rate", "", rates, rate, d.rates_open, .ToggleRates) { i => .PickRate { place: i } }
+        if d.too_large { note(mut v, "problem", "Not enough GPU memory for this size", red()) }
+        v.row("ndi row", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            violet_button(mut v, "ndi", if d.settings.ndi && d.ndi_problem.is_empty() { "Sending over NDI®" } else { "Send over NDI®" }, d.settings.ndi, .Ndi)
+            if d.settings.ndi { violet_button(mut v, "ndi sound", if d.settings.ndi_sound { "With what it hears" } else { "Without sound" }, d.settings.ndi_sound, .NdiSound) }
+        }
+        if d.settings.ndi {
+            v.row("ndi more", ui.Box { align: .Center }) { mut v =>
+                if d.ndi_problem.is_empty() { note(mut v, "watching", match d.ndi_watching { 0 => "No receiver yet", 1 => "1 receiver", n => "$n receivers" }, ui.Theme.dark().muted) }
+                else { violet_button(mut v, "get", "Download it", false, .GetNdi) }
+                v.space()
+                ui.kit.button(mut v, "about ndi", "ndi.video", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .AboutNdi)
+            }
+            if !d.ndi_problem.is_empty() { note(mut v, "ndi problem", sentence(d.ndi_problem), red()) }
+        }
+    }
+}
+
+/// Where MIDI and OSC come in, and what goes back to controllers.
+priv fn draw_controls(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("controls", ui.Box { gap: 6.0 }) { mut v =>
+        ui.kit.section_heading(mut v, "title", "Controls", .Dark)
+        if d.midi.is_empty() { note(mut v, "midi", "No MIDI device. Plug one in, and it shows up here", t.muted) }
+        for i in 0..d.midi.len() { note(mut v, "midi $i", d.midi[i], t.text) }
+        v.row("lights", ui.Box { align: .Center }) { mut v =>
+            note(mut v, "name", "Lights on your controller", t.muted)
+            v.space()
+            violet_button(mut v, "on", if d.settings.midi_back { "On" } else { "Off" }, d.settings.midi_back, .Deck { act: .Lights })
+        }
+        note(mut v, "what", "Pads light up and motor faders move with VJ mode", t.subtle)
+        v.row("osc", ui.Box { align: .Center }) { mut v =>
+            note(mut v, "name", "OSC arrives on port", t.muted)
+            v.space()
+            let (text, problem) = d.typed(0, "osc port", "${d.settings.osc_port}")
+            v.col("port", ui.Box { w: .Fixed { pt: 90.0 } }) { mut v =>
+                let look = field_style(mut v, !problem.is_empty())
+                v.field("osc port", "8000", text, .{ style: look }) { move new => .TypePort { text: move new } }
+            }
+        }
+        let (_, problem) = d.typed(0, "osc port", "")
+        if !problem.is_empty() { note(mut v, "port problem", sentence(problem), red()) }
+        if !d.control_problem.is_empty() { note(mut v, "problem", sentence(d.control_problem), red()) }
+        if !d.agent_problem.is_empty() { note(mut v, "no agents", sentence(d.agent_problem), red()) }
+    }
+}
+
+/// Everything there is to set for the whole app, over the window.
+pub fn draw_settings(d: Desk, mut v: ui.View<Msg>) {
+    if !d.settings_open { return }
+    let t = ui.Theme.dark()
+    let size = v.vp()
+    let (wide, high) = (std.f32.min(SETTINGS_W, size.w - 24.0), std.f32.min(520.0, size.h - 24.0))
+    v.stack("all settings", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("beside", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.45)) }) })
+        v.on_click(.OpenSettings)
+        v.col("down", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: (size.h - high) * 0.5 })
+            v.row("across", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                v.spacer("left", .Fixed { pt: (size.w - wide) * 0.5 }, .Fixed { pt: 1.0 })
+                v.stack("panel", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high } }) { mut v =>
+                    draw_floor(mut v, v.style(ui.Style { bg: .Some(t.bg), border: .Some(t.border), border_w: 1.0, radius: 10.0 }))
+                    v.col("inside", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.all(20.0) }) }) { mut v =>
+                        v.row("head", ui.Box { align: .Center }) { mut v =>
+                            v.text("title", "Settings", v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) }))
+                            v.space()
+                            ui.kit.button(mut v, "done", "Done", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .OpenSettings)
+                        }
+                        scrolled(mut v, "all", 22.0) { mut v =>
+                            draw_input(d, mut v)
+                            draw_format(d, mut v)
+                            draw_controls(d, mut v)
+                            v.col("about", ui.Box { gap: 4.0 }) { mut v =>
+                                note(mut v, "version", "Livebeat $VERSION. These settings are for every project", t.muted)
+                                note(mut v, "mark", NDI_MARK, t.subtle)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -22,7 +22,7 @@ After an update, macOS may ask all this again.
 
 ### Let it hear your music
 
-Pick **What this Mac plays** under **Listening to**, which is there from the start. Livebeat then hears all other apps, whichever speakers or headphones you use. macOS asks whether Livebeat may record the sound of your Mac: click **Allow**.
+Pick **What this Mac plays** under **Listening to**, which is there from the start: click the sound at the bottom left of the window. Livebeat then hears all other apps, whichever speakers or headphones you use. macOS asks whether Livebeat may record the sound of your Mac: click **Allow**.
 
 Is the music a file on your computer? Click **Audio in**, choose **File** and pick it. See [Playing a song](nodes.md#playing-a-song).
 
@@ -53,7 +53,7 @@ It needs:
 
 If it says that FUSE is missing, start it with `--appimage-extract-and-run` behind its name.
 
-There is nothing to set up for sound: Livebeat hears what your PC plays. To listen to something else, pick it under **Listening to**. Each output is there too, marked **(what it plays)**.
+There is nothing to set up for sound: Livebeat hears what your PC plays. To listen to something else, click the sound at the bottom left of the window and pick it under **Listening to**. Each output is there too, marked **(what it plays)**.
 
 Wayland shows the right icon only for apps in the menu. To put Livebeat there, use a tool such as Gear Lever or AppImageLauncher.
 

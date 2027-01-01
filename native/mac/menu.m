@@ -50,6 +50,14 @@ void viz_menu_make(void) {
     @autoreleasepool {
         if (owner || !NSApp.mainMenu) return;
         owner = [VizMenus new];
+        // At the top of the app's own, where every Mac app has it. `ui` puts no About there.
+        NSMenu *app = NSApp.mainMenu.itemArray.firstObject.submenu;
+        if (app) {
+            NSMenuItem *settings = add(app, @"Settings…", VIZ_MENU_SETTINGS, @",");
+            [app removeItem:settings];
+            [app insertItem:settings atIndex:0];
+            [app insertItem:NSMenuItem.separatorItem atIndex:1];
+        }
         // Right after the app's own.
         NSMenu *file = menu_named(@"File", 1);
         add(file, @"New Project…", VIZ_MENU_NEW, @"n");

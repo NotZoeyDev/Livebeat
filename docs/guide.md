@@ -27,7 +27,7 @@ What your system needs is in [Setting up Livebeat](setup.md#on-linux).
 
 ## Your first show
 
-1. **Play some music.** Livebeat hears what your computer plays. What it listens to is under **Listening to**, top left. The meters on the right should move.
+1. **Play some music.** Livebeat hears what your computer plays. What it listens to is at the bottom left; click it to pick something else. The meters on the right should move.
 2. **Start fresh** with **File > New Project** and give it a name. You get two nodes: **Audio in**, which is the music, and **Output**, which is the picture.
 3. **Add a shape:** scroll the list on the left to **Draw** and click **Shape**. Drag it by its name to where you want it.
 4. **Connect it:** drag from the purple **Drawing** dot of the Shape to the **Drawing** dot of the Output. The shape shows up in the picture.
@@ -64,13 +64,15 @@ An example opens as a copy among your own projects, so you cannot break it. Pick
 
 ![The Livebeat window, with numbers on its parts](images/guide/window.png)
 
-1. **Sound and output.** What Livebeat listens to, and how large and smooth the picture is. Below are sending over NDI, your MIDI devices and the OSC port. See [Playing live](live.md).
-2. **The node list.** Click one to add it. **Yours** are nodes written in code, and **Reusable** are groups you saved.
-3. **Scenes.** Each has its own nodes. Click one to show it. **VJ Mode** beside them swaps the canvas for [pads, knobs and faders](live.md#vj-mode).
-4. **The canvas,** where you place and connect nodes.
-5. **The picture,** just as the audience sees it. Click it to open it in its own window. Below it is how many frames a second you get, and how many were missed.
-6. **The meters.** How loud the music is, how fast, and what is happening in it. If these do not move, Livebeat hears nothing.
-7. **The settings** of what you selected. With nothing selected, they are about the scene and the project.
+1. **The node list.** Click one to add it. **Yours** are nodes written in code, and **Reusable** are groups you saved.
+2. **Scenes.** Each has its own nodes. Click one to show it. **VJ Mode** beside them swaps the canvas for [pads, knobs and faders](live.md#vj-mode).
+3. **The canvas,** where you place and connect nodes.
+4. **The picture,** just as the audience sees it. Click it to open it in its own window. Below it is how many frames a second you get, and how many were missed.
+5. **The meters.** How loud the music is, how fast, and what is happening in it. If these do not move, Livebeat hears nothing.
+6. **The settings** of what you selected. With nothing selected, they are about the scene and the project.
+7. **The bar at the bottom** says what Livebeat listens to, how large and smooth the picture is, and what controls the show. Click one to change it. What is wrong turns red. The bar stays in VJ mode and without the side bars.
+
+**Settings** at its right end, or **Ctrl+,**, has all of these in one place. They are for every project. See [Playing live](live.md).
 
 The pictures here are from a Mac. The File, Edit, Scenes, View and Examples menus are in the menu bar at the top of the screen on a Mac. On Windows and Linux they are at the top of the window, on Linux with the recent projects right in the File menu.
 
@@ -307,6 +309,7 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 | Ctrl+N, Ctrl+O | New project, open a project |
 | Ctrl+S, Ctrl+Shift+S | Save, save as |
 | F1 | Show all of these, and what the mouse can do |
+| Ctrl+, | Settings: sound, output and controls |
 | F2 | Rename a node, group or frame |
 | Space | Add a node where the mouse is |
 | Ctrl+Shift+F | Hide both side bars, show them again. **View** has each on its own. Without the right one, double-click a node for its settings |
@@ -316,7 +319,7 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 
 ## When something is wrong
 
-**The meters do not move.** Livebeat hears nothing. Check **Listening to**. On a Mac, also check [what it is allowed to hear](setup.md#when-it-does-not-work).
+**The meters do not move.** Livebeat hears nothing. Click the sound at the bottom left and check **Listening to**. On a Mac, also check [what it is allowed to hear](setup.md#when-it-does-not-work).
 
 **It says "No beat yet".** It needs a few seconds of music with a clear beat.
 
@@ -324,7 +327,7 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 
 **A node has a red frame.** Click it, and its panel says why. Most often a file is missing.
 
-**Frames are missed.** The number turns yellow when it happens. Lower the size or the FPS on the left, or take out effects: each one works on the whole picture. Blurs, shaders and lots of particles cost the most.
+**Frames are missed.** The number turns yellow when it happens. Lower the size or the FPS under **Output** in the bar at the bottom, or take out effects: each one works on the whole picture. Blurs, shaders and lots of particles cost the most.
 
 **A formula turns red.** It has a mistake, and the text below says what. Until you fix it, the last good one keeps running.
 

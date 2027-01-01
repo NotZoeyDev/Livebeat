@@ -3,12 +3,14 @@
 // the keys and the reading of OSC the same in all.
 #include "linux.h"
 
+#include <stdatomic.h>
 #include <alsa/asoundlib.h>
 #include <errno.h>
 #include <math.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 enum { MAX_CONTROLS = 1024, KEY = 128, QUEUE = 256 };
@@ -358,12 +360,17 @@ static void read_osc(const uint8_t *data, size_t len, int depth) {
     if (isfinite(value)) hear_osc((const char *)data, value);
 }
 
+static atomic_int osc_at = -1; // where OSC comes in, and the thread closes the one before
+
 static void *run_osc(void *context) {
+    (void)context;
     name_thread("livebeat osc");
-    const int from = (int)(intptr_t)context;
+    int from = atomic_load(&osc_at);
     static uint8_t packet[65536];
     for (;;) {
-        const ssize_t len = recv(from, packet, sizeof packet, 0);
+        const int now = atomic_load(&osc_at);
+        if (now != from) close(from), from = now;
+        const ssize_t len = recv(from, packet, sizeof packet, 0); // comes back now and then, see viz_osc_start
         if (len > 0) read_osc(packet, (size_t)len, 0);
         else if (len < 0 && errno == EBADF) return NULL;
     }
@@ -371,13 +378,23 @@ static void *run_osc(void *context) {
 
 uint64_t viz_osc_start(uint32_t number) {
     static bool started;
-    if (started) return 1;
+    static uint32_t bound;
+    if (started && bound == number) return 1;
     const int at = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     const struct sockaddr_in place = {.sin_family = AF_INET, .sin_port = htons((uint16_t)number), .sin_addr.s_addr = htonl(INADDR_ANY)};
-    pthread_t thread;
-    if (at < 0 || number > 65535 || bind(at, (const struct sockaddr *)&place, sizeof place) != 0 || pthread_create(&thread, NULL, run_osc, (void *)(intptr_t)at) != 0) {
+    if (at >= 0) setsockopt(at, SOL_SOCKET, SO_RCVTIMEO, &(struct timeval){.tv_usec = 250000}, sizeof(struct timeval));
+    if (at < 0 || number > 65535 || bind(at, (const struct sockaddr *)&place, sizeof place) != 0) {
         viz_fail("could not listen for OSC on port %u: %s", number, number > 65535 ? "there is no such port" : strerror(errno));
         if (at >= 0) close(at);
+        return 0;
+    }
+    atomic_store(&osc_at, at);
+    bound = number;
+    if (started) return 1;
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, run_osc, NULL) != 0) {
+        viz_fail("could not listen for OSC");
+        close(at);
         return 0;
     }
     pthread_detach(thread);

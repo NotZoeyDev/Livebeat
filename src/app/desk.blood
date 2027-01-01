@@ -43,6 +43,10 @@ pub enum Msg {
     PaletteOn
     /// Opens one colour of the palette to change it.
     PickInk { place: u64 }
+    /// Opens or closes a panel of the bar at the bottom, and all settings.
+    OpenFoot { part: FootPart }
+    OpenSettings
+    TypePort { text: str }
     /// The steps a slider or a control of VJ mode snaps to: shows them, and sets how far they are apart, 0 for none.
     OpenSteps { of: StepOf }
     SetStep { of: StepOf, step: f32 }
@@ -534,6 +538,9 @@ pub struct Desk {
     pub learning: Option<Learner> = .None
     /// Which of [[PANELS]] shows while no node is selected.
     pub panel: u64 = 0
+    /// Which panel of the bar at the bottom is open, and whether all settings are.
+    pub foot: Option<FootPart> = .None
+    pub settings_open: bool = false
     /// Whose steps are shown.
     pub steps_open: Option<StepOf> = .None
     /// Whose colour picker is open.
@@ -1987,6 +1994,23 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.changed("")
         }
         .PickInk { place } => { d.ink = place; d.draft = .None }
+        .OpenFoot { part } => {
+            d.foot = if d.foot == .Some(part) { .None } else { .Some(part) }
+            d.draft = .None
+            if part == .Sound { d.errands.rescan = true }
+        }
+        .OpenSettings => {
+            d.settings_open = !d.settings_open
+            d.foot = .None
+            d.help = false
+            d.draft = .None
+            d.errands.rescan = true
+        }
+        .TypePort { text } => {
+            let port: Option<u32> = try std.num.parse_u32(text.trim())
+            let fits = port is .Some(n) && n >= 1024 && n <= 65535
+            if d.is_right(0, "osc port", text, if fits { "" } else { "write a number from 1024 to 65535" }) && port is .Some(n) { d.settings.osc_port = n; d.errands.save = true }
+        }
         .OpenSteps { of } => d.steps_open = if d.steps_open == .Some(of.clone()) { .None } else { .Some(of) }
         .SetStep { of, step } => { d.draft = .None; d.set_step(of, step) }
         .TypeStep { of, text } => d.type_step(of, text)
@@ -2717,6 +2741,7 @@ pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
         41 => .Some(.Help)
         42 => .Some(.FrameIt)
         43 => .Some(.Deck { act: .Open })
+        44 => .Some(.OpenSettings)
         _ => if item >= MENU_EXAMPLE && item - MENU_EXAMPLE < d.examples.len() { .Some(.OpenExample { name: d.examples[item - MENU_EXAMPLE].clone() }) }
             else if item >= MENU_RECENT && item - MENU_RECENT < d.settings.recent.len() { .Some(.OpenRecent { path: d.settings.recent[item - MENU_RECENT].clone() }) }
             else { .None }

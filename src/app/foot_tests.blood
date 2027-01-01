@@ -1,0 +1,150 @@
+namespace livebeat
+
+priv fn foot_window(d: Desk, w: f32, h: f32) -> ui.Scene<Msg> {
+    let scene = ui.Scene.open<Msg>(4096, w, h)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    scene
+}
+
+priv fn foot_part(name: str) -> ui.Id { ui.key("foot").child("down").child("bar").child(name) }
+
+priv fn foot_redraw(d: Desk, mut scene: ui.Scene<Msg>) {
+    let shell = ui.FakeShell {}
+    scene.invalidate()
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+}
+
+priv fn foot_click(mut d: Desk, mut scene: ui.Scene<Msg>, x: f32, y: f32) {
+    foot_redraw(d, mut scene)
+    scene.input_with(mut d, .Down { x, y }, draw_desk, on_message)
+    scene.input_with(mut d, .Up { x, y }, draw_desk, on_message)
+    foot_redraw(d, mut scene)
+}
+
+priv fn foot_press(mut d: Desk, mut scene: ui.Scene<Msg>, id: ui.Id) {
+    let r = scene.rect_of(id) ?? ui.Rect.zero()
+    assert r.w > 0.0
+    foot_click(mut d, mut scene, r.x + r.w * 0.5, r.y + r.h * 0.5)
+}
+
+test "the bar at the bottom is there in VJ mode and without side bars, under the canvas" {
+    for (vj, hidden) in [(false, false), (false, true), (true, false)] {
+        for (w, h) in [(1480.0f32, 860.0f32), (1080.0, 700.0)] {
+            let d = desk_with(["shape", "output"])
+            d.settings.hide_left = hidden
+            d.settings.hide_right = hidden
+            if vj { d.act(.Deck { act: .Open }) }
+            let scene = foot_window(d, w, h)
+            let last = 0.0f32
+            for name in ["sound", "output", "controls", "settings"] {
+                let r = scene.rect_of(foot_part(name)) ?? ui.Rect.zero()
+                assert r.w > 0.0 && r.x >= last && r.x + r.w <= w && r.y >= h - FOOT && r.y + r.h <= h
+                last = r.x + r.w
+            }
+            assert ui.lint_layout(scene, ui.LayoutLintConfig {}).is_empty()
+        }
+    }
+}
+
+test "each part opens its panel right over it, and another click, a click beside it or Escape closes it" {
+    let d = desk_with(["shape", "output"])
+    let scene = foot_window(d, 1480.0, 860.0)
+    let inside = ui.key("foot panel").child("across").child("panel")
+    for (name, part) in [("sound", FootPart.Sound), ("output", FootPart.Output), ("controls", FootPart.Controls)] {
+        // From one straight to the next.
+        foot_press(mut d, mut scene, foot_part(name).child("open"))
+        assert d.foot == .Some(part)
+        let (panel, place) = (scene.rect_of(inside) ?? ui.Rect.zero(), scene.rect_of(foot_part(name)) ?? ui.Rect.zero())
+        assert panel.h > 0.0 && (panel.x - place.x).abs() < 1.0 && (panel.y + panel.h - (860.0 - FOOT)).abs() < 1.0
+        // On the panel itself nothing closes it.
+        foot_click(mut d, mut scene, panel.x + 4.0, panel.y + 4.0)
+        assert d.foot == .Some(part)
+    }
+    foot_press(mut d, mut scene, foot_part("controls").child("open"))
+    assert d.foot is .None
+    foot_press(mut d, mut scene, foot_part("output").child("open"))
+    foot_click(mut d, mut scene, 1200.0, 300.0)
+    assert d.foot is .None
+    foot_press(mut d, mut scene, foot_part("sound").child("open"))
+    scene.input_with(mut d, .Key { key: .Escape, mods: ui.Mods {} }, draw_desk, on_message)
+    assert d.foot is .None
+}
+
+test "Settings opens with its button and its keys, and closes with Escape and a click beside it" {
+    let d = desk_with(["shape", "output"])
+    let scene = foot_window(d, 1480.0, 860.0)
+    d.act(.OpenFoot { part: .Sound })
+    foot_press(mut d, mut scene, foot_part("settings"))
+    assert d.settings_open && d.foot is .None
+    scene.input_with(mut d, .Key { key: .Escape, mods: ui.Mods {} }, draw_desk, on_message)
+    assert !d.settings_open
+    for open in [true, false] {
+        scene.input_with(mut d, .Key { key: .Char { ch: 44 }, mods: if std.os.target() is .MacOs { ui.Mods { cmd: true } } else { ui.Mods { ctrl: true } } }, draw_desk, on_message)
+        assert d.settings_open == open
+    }
+    assert d.menu_message(44) is .Some(.OpenSettings)
+    d.act(.OpenSettings)
+    // Between its parts nothing closes it.
+    foot_click(mut d, mut scene, 740.0, 178.0)
+    assert d.settings_open
+    foot_click(mut d, mut scene, 60.0, 300.0)
+    assert !d.settings_open
+}
+
+test "every panel fits into small windows, with long lists and with all that can go wrong" {
+    for (w, h) in [(1480.0f32, 860.0f32), (1080.0, 700.0)] {
+        for wrong in [false, true] {
+            for open in 0u64..7 {
+                let d = desk_with(["shape", "output"])
+                d.inputs = ["A rather long name of a sound device, number $i" for i in 0u64..20]
+                d.settings.input = d.inputs[3].clone()
+                d.midi = if wrong { ["Launchkey Mini MK3 with a long name MIDI Port", "APC Key 25"] } else { [] }
+                d.settings.ndi = wrong
+                if wrong {
+                    d.tuned.problem = "the device is gone"
+                    d.ndi_problem = "NDI is not installed"
+                    d.too_large = true
+                    d.control_problem = "could not listen for OSC on port 8000: Address already in use"
+                    d.agent_problem = "another Livebeat has the agents"
+                }
+                match open { 0 | 1 => d.act(.OpenFoot { part: .Sound }), 2 | 3 | 4 => d.act(.OpenFoot { part: .Output }), 5 => d.act(.OpenFoot { part: .Controls }), _ => d.act(.OpenSettings) }
+                match open { 1 => d.act(.ToggleInputs), 3 => d.act(.ToggleHeights), 4 => d.act(.ToggleRates), _ => () }
+                let scene = foot_window(d, w, h)
+                if open < 6 { assert (scene.rect_of(ui.key("foot panel").child("across").child("panel")) ?? ui.Rect.zero()).y >= 0.0 }
+                assert ui.lint_layout(scene, ui.LayoutLintConfig {}).is_empty()
+                for part in FOOT_PARTS { assert d.foot_text(part).1 == wrong }
+            }
+        }
+    }
+}
+
+test "the bar says how things stand" {
+    let d = desk_with(["shape", "output"])
+    d.settings.input = "What this Mac plays"
+    d.settings.ndi = false
+    assert d.foot_text(.Sound).0 == "What this Mac plays" && d.foot_text(.Output).0 == "1080p, 60 FPS" && d.foot_text(.Controls).0 == "No MIDI, OSC 8000"
+    d.settings.ndi = true
+    d.ndi_watching = 2
+    d.midi = ["APC Key 25"]
+    assert d.foot_text(.Output).0 == "1080p, 60 FPS, NDI® to 2" && d.foot_text(.Controls).0 == "APC Key 25, OSC 8000"
+    d.settings.input = "Ein Gerät mit einem sehr langen Namen"
+    assert d.foot_text(.Sound).0 == "Ein Gerät mit einem sehr lange…"
+}
+
+test "only a port that can be used for OSC is taken, and it is remembered" {
+    let d = desk_with(["shape"])
+    for wrong in ["", "80", "1023", "65536", "99999999999999", "-9000", "nine", "9000.5"] {
+        d.act(.TypePort { text: wrong.clone() })
+        assert d.settings.osc_port == 8000 && !d.errands.save && d.typed(0, "osc port", "8000").0 == wrong && !d.typed(0, "osc port", "8000").1.is_empty()
+    }
+    for (text, port) in [(" 9000 ", 9000u32), ("1024", 1024), ("65535", 65535)] {
+        d.errands.save = false
+        d.act(.TypePort { text: text.clone() })
+        assert d.settings.osc_port == port && d.errands.save && d.draft is .None
+    }
+    provide { std.sys.MemFs } {
+        d.settings.save()?
+        assert Settings.load().osc_port == 65535
+    }
+}

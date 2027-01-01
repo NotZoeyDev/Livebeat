@@ -478,7 +478,7 @@ test "a resize moves everything at once, without drawing anew" {
         assert kind is .Relayout
         let root = ui.key("root")
         let (canvas, right) = (scene.rect_of(root.child("middle").child("canvas")) ?? ui.Rect.zero(), scene.rect_of(root.child("right")) ?? ui.Rect.zero())
-        assert (canvas.w - (w - LEFT - RIGHT - 2.0 * GAP - 2.0 * BAR_W)).abs() < 1.0 && (canvas.h - (h - TOP - STRIP - GAP)).abs() < 1.0
+        assert (canvas.w - (w - LEFT - RIGHT - 2.0 * GAP - 2.0 * BAR_W)).abs() < 1.0 && (canvas.h - (h - TOP - STRIP - FOOT)).abs() < 1.0
         assert (right.x + right.w - (w - BAR_W)).abs() < 1.0
     }
 }

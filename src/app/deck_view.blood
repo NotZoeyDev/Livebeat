@@ -85,14 +85,6 @@ priv fn draw_page_panel(d: Desk, mut v: ui.View<Msg>) {
         note(mut v, "add", "Tap a parameter on the left, and it gets a control.", t.muted)
         note(mut v, "change", "Tap a control to change it. Drag it to move it, and its corner to size it.", t.muted)
         note(mut v, "learn", "MIDI Learn gives your controller to all of them, one after the other.", t.muted)
-        v.col("lights", ui.Box { gap: 7.0, style: v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) }) }) { mut v =>
-            v.row("head", ui.Box { align: .Center }) { mut v =>
-                v.text("name", "Lights on your controller", v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) }))
-                v.space()
-                violet_button(mut v, "on", if d.settings.midi_back { "On" } else { "Off" }, d.settings.midi_back, .Deck { act: .Lights })
-            }
-            note(mut v, "what", "Pads light up and motor faders move with these controls.", t.muted)
-        }
     }
 }
 

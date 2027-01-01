@@ -22,6 +22,7 @@ The app runs on macOS, on Windows, where the program is `target/Livebeat.exe` an
 - Projects are the same on all: the node for other apps' pictures is `syphon in` in every file and only its label says Spout or PipeWire.
 - On Windows and Linux the picture reaches the window through memory (`viz_preview_pixels`), because `ui` can only bind outside textures on macOS.
 - On Windows the menu bar needs `CreateWindowExW` to go through `win/app.c`, because `ui` asks for a window that Windows cannot paint one on.
+- The bar at the bottom, its panels and Settings are in `foot_view.blood`. What is set for the whole app goes into both by the same function.
 - On Linux the output is a PipeWire node of the class `Video/Source`, which others take for a camera (`linux/share.c`). All of PipeWire goes through `linux/pipe.c`; its callbacks come with its lock held, and the render thread only takes that for moments. SDL lives on a thread of its own in `linux/window.c`.
 - No system draws menus on Linux, so `menus.blood` does. A new item needs its place there, in `mac/menu.m` and in `win/app.c`.
 - `examples/*.json` are the projects of the Examples menu, by their file names and in the order of `LESSONS` in `examples.blood`, where a new one needs its place. They come with every packed app, and open as copies in `projects/` (`examples.blood`). Files they use have to be in Git under `examples/` or `images/`, and they need no camera, font or node of one computer. `./target/Livebeat preview "examples/NAME.json" /tmp/pictures scene=NAME` shows a scene.
