@@ -25,15 +25,19 @@ priv fn sand() -> ui.Color { ui.Color.from_rgb(0xf2e2a0, 1.0) }
 priv fn amber() -> ui.Color { ui.Color.from_rgb(0xe0ae57, 1.0) }
 
 /// Where the canvas begins, and how much is right of it: each side bar with its scrollbar, or just the edge.
-pub fn Desk.canvas_left(d: Desk) -> f32 { if d.settings.hide_left { GAP } else { LEFT + GAP + BAR_W } }
-pub fn Desk.right_room(d: Desk) -> f32 { if d.settings.hide_right { GAP } else { RIGHT + GAP + BAR_W } }
+pub fn Desk.canvas_left(d: Desk) -> f32 { if d.hides_left() { GAP } else { LEFT + GAP + BAR_W } }
+pub fn Desk.right_room(d: Desk) -> f32 { if d.hides_right() { GAP } else { RIGHT + GAP + BAR_W } }
+
+/// Making controls needs both side bars, and playing with them needs room.
+pub fn Desk.hides_left(d: Desk) -> bool { if d.vj { !d.vj_edit } else { d.settings.hide_left } }
+pub fn Desk.hides_right(d: Desk) -> bool { d.settings.hide_right && !(d.vj && d.vj_edit) }
 
 priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let size = v.vp()
     let middle = ui.Size { w: std.f32.max(size.w - d.canvas_left() - d.right_room(), 320.0), h: std.f32.max(size.h - TOP - STRIP - GAP, 320.0) }
     // The scrollbars stand in the gaps right of the lists, the last one in the edge of the window.
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets { top: TOP, right: if d.settings.hide_right { GAP } else { 0.0 }, ..ui.Insets.all(GAP) } })
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets { top: TOP, right: if d.hides_right() { GAP } else { 0.0 }, ..ui.Insets.all(GAP) } })
     v.key(.Backspace, ui.Mods {}, .Delete)
     v.key(.Delete, ui.Mods {}, .Delete)
     let cmd = ui.Mods { cmd: true }
@@ -55,11 +59,12 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 103 }, cmd, .Fold)
     v.key(.Char { ch: 103 }, shift, .Unfold)
     v.key(.Char { ch: 114 }, cmd, .FrameIt)
+    v.key(.Char { ch: 106 }, cmd, .Deck { act: .Open })
     let bare = d.popup is .None && d.menu_open is .None
-    if bare && !d.help && d.grab is .Nothing && d.open_room() is .None && d.large_sketch() is .None { v.key(.Space, ui.Mods {}, .QuickAdd { w: middle.w, h: middle.h }) }
+    if bare && !d.help && !d.vj && d.grab is .Nothing && d.open_room() is .None && d.large_sketch() is .None { v.key(.Space, ui.Mods {}, .QuickAdd { w: middle.w, h: middle.h }) }
     v.key(.F { n: 1 }, ui.Mods {}, .Help)
     if bare && !d.help { v.key(.F { n: 2 }, ui.Mods {}, .RenameIt) }
-    if d.help { v.key(.Escape, ui.Mods {}, .Help) } else if d.popup is .Some(_) { v.key(.Escape, ui.Mods {}, .ClosePopup) } else if d.framing { v.key(.Escape, ui.Mods {}, .FrameIt) } else if d.has_floating() { v.key(.Escape, ui.Mods {}, .HideSettings) } else if d.large_sketch() is .Some(_) { v.key(.Escape, ui.Mods {}, .SketchLarge) } else if d.open_room() is .Some(i) { v.key(.Escape, ui.Mods {}, .OpenRoom { node: d.graph.nodes[i].id }) } else if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
+    if d.help { v.key(.Escape, ui.Mods {}, .Help) } else if d.popup is .Some(_) { v.key(.Escape, ui.Mods {}, .ClosePopup) } else if d.vj { v.key(.Escape, ui.Mods {}, .Deck { act: .Back }) } else if d.framing { v.key(.Escape, ui.Mods {}, .FrameIt) } else if d.has_floating() { v.key(.Escape, ui.Mods {}, .HideSettings) } else if d.large_sketch() is .Some(_) { v.key(.Escape, ui.Mods {}, .SketchLarge) } else if d.open_room() is .Some(i) { v.key(.Escape, ui.Mods {}, .OpenRoom { node: d.graph.nodes[i].id }) } else if d.inside != 0 { v.key(.Escape, ui.Mods {}, .CloseGroup) }
     for i in 0u32..9 { v.key(.Char { ch: 49 + i }, cmd, .ShowPlace { place: i.to_u64() }) }
     v.key(.Enter, cmd, .GoLive)
     // As in other programs for 3D.
@@ -70,9 +75,10 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 45 }, cmd, .Zoom { by: 0.8, x, y })
     v.key(.Char { ch: 48 }, cmd, .Fit { w: middle.w, h: middle.h })
     v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        if !d.settings.hide_left {
+        if !d.hides_left() {
             v.col("left", ui.Box { w: .Fixed { pt: LEFT }, h: .Fill, gap: 18.0 }) { mut v =>
                 draw_project(d, mut v)
+                if d.vj { draw_parameters(d, mut v); return }
                 draw_input(d, mut v)
                 draw_format(d, mut v)
                 draw_controls(d, mut v)
@@ -82,14 +88,14 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
         }
         v.col("middle", ui.Box { h: .Fill }) { mut v =>
             draw_scenes(d, mut v, middle.w)
-            if d.large_sketch() is .Some(i) { draw_large_sketch(d, d.graph.nodes[i], mut v, middle) } else if d.open_room() is .Some(_) { draw_room(d, d.room, mut v, middle) } else { draw_canvas(d, mut v, middle) }
+            if d.vj { draw_deck(d, mut v, middle) } else if d.large_sketch() is .Some(i) { draw_large_sketch(d, d.graph.nodes[i], mut v, middle) } else if d.open_room() is .Some(_) { draw_room(d, d.room, mut v, middle) } else { draw_canvas(d, mut v, middle) }
         }
-        if d.settings.hide_right { return }
+        if d.hides_right() { return }
         v.spacer("between", .Fixed { pt: GAP }, .Fill)
         v.col("right", ui.Box { w: .Fixed { pt: RIGHT }, h: .Fill, gap: 10.0 }) { mut v =>
             draw_picture(d, mut v, RIGHT)
             draw_sound(d, mut v, RIGHT)
-            draw_inspector(d, mut v)
+            if d.picked_widget() is .Some(i) { draw_widget_panel(d, d.graph.widgets[i], mut v) } else if d.vj && d.vj_edit { draw_page_panel(d, mut v) } else { draw_inspector(d, mut v) }
         }
         draw_scrollbar(d, 1, mut v)
     }
@@ -124,6 +130,7 @@ pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
     }
     if d.pull is .Some(_) { return .Sideways }
     if d.carry is .Some(_) { return .Closed }
+    if d.vj_grab is .Move { .. } | .Size { .. } | .Turn { .. } { return .Closed }
     let on = scene.hovered()
     // Right after the click, before the mouse moves again and finds what is under it.
     if d.editing is .Some(e) && scene.rect_of(e.field) is .Some(box) {
@@ -135,6 +142,13 @@ pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
     let middle = ui.key("root").child("middle")
     // The canvas and the row of scenes take the mouse as well, but as a floor under their buttons.
     if on.is_none() || on == middle.child("scenes").child("tabs") { return .Arrow }
+    let page = middle.child("deck").child("page")
+    if on == page {
+        let .Some(at) = scene.rect_of(page) else { return .Arrow }
+        let (x, y) = (scene.eph.pointer_x - at.x, scene.eph.pointer_y - at.y)
+        let .Some(i) = d.widget_under(x, y, at.w, at.h) else { return .Arrow }
+        return if d.vj_sweep || d.is_playing() && d.graph.widgets[i].kind is "pad" | "switch" | "choice" { .Hand } else { .Open }
+    }
     let canvas = middle.child("canvas")
     if on == canvas {
         let .Some(at) = scene.rect_of(canvas) else { return .Arrow }
@@ -428,6 +442,7 @@ pub fn label(name: str) -> str {
 /// `midi 1 cc 74` as people read it.
 pub fn control_label(key: str) -> str {
     if key.starts_with("osc ") { return "OSC ${key[4..key.len()]}" }
+    if key.starts_with("vj ") { return "a control in VJ mode" }
     let part = key.split(" ")
     if part.len() < 3 { return key.clone() }
     let what = if part[2] == "cc" { "CC" } else { part[2].clone() }
@@ -1535,7 +1550,7 @@ priv fn draw_scene(d: Desk, mut v: ui.View<Msg>) {
             note(mut v, "osc", "OSC: /livebeat/scene/${osc_name(s.name).lower()}", t.muted)
             if i < 9 { note(mut v, "key", "Key: $COMMAND ${i + 1}", t.muted) }
         }
-        note(mut v, "none", "Click a node to change it. Drag from dot to dot to connect.", t.muted)
+        note(mut v, "none", if d.vj { "Nodes are on the canvas, one press on VJ Mode away." } else { "Click a node to change it. Drag from dot to dot to connect." }, t.muted)
     }
 }
 
@@ -1734,7 +1749,7 @@ priv fn draw_transition(d: Desk, mut v: ui.View<Msg>) {
 priv const RULES: [(str, str); 3] = [("Every 32 beats", "scene_beats >= 32"), ("On a drop", "drop > 0.5"), ("In a breakdown", "breakdown > 0.5")]
 
 /// What is typed in a field of a shared value or rule, and what is wrong with it.
-priv fn Desk.typed(d: Desk, id: u64, what: str, saved: str) -> (str, str) {
+pub fn Desk.typed(d: Desk, id: u64, what: str, saved: str) -> (str, str) {
     if d.draft is .Some(draft) && draft.node == id && draft.knob == what { return (draft.text.clone(), draft.problem.clone()) }
     (saved.clone(), if what == "formula" { d.formula_problem(saved) } else { "" })
 }

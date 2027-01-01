@@ -166,6 +166,8 @@ pub enum Msg {
     SelectInside { id: u64 }
     /// Gives what is selected a colour, or none.
     Tint { text: str }
+    /// Something in VJ mode, which is in `deck.blood`.
+    Deck { act: DeckAct }
     OpenGroup { id: u64 }
     CloseGroup
     /// These change the selected group.
@@ -355,7 +357,7 @@ pub enum Ask { Nothing, New, Open, SaveAs }
 
 /// What waits for a MIDI or OSC control to move.
 @derive(Eq)
-pub enum Learner { Knob { node: u64, knob: str }, Scene { scene: u64 }, Shared { id: u64 }, Snapshot { id: u64 }, Morph { scene: u64 } }
+pub enum Learner { Knob { node: u64, knob: str }, Widget { id: u64, up: bool }, Scene { scene: u64 }, Shared { id: u64 }, Snapshot { id: u64 }, Morph { scene: u64 } }
 
 /// A dragged tab: where the mouse is along the row, how wide that is, and when it last scrolled.
 @derive(Copy)
@@ -459,6 +461,20 @@ pub struct Desk {
     pub slip: [f32; 2] = [0.0; 2]
     /// All that moves with what is in hand: what is selected, and what lies in the frames among that.
     pub carried: Vec<u64> = []
+    /// VJ mode: whether it is on, and whether its controls are moved about and not played; the page and the selected
+    /// control, the node whose parameters show, and whether the next one goes to that control.
+    pub vj: bool = false
+    pub vj_edit: bool = true
+    pub vj_page: u64 = 0
+    pub vj_widget: Option<u64> = .None
+    pub vj_open: u64 = 0
+    pub vj_adding: bool = false
+    pub vj_grab: DeckGrab = .Nothing
+    /// Learning MIDI for one control after the other, and whether it went on to one by itself.
+    pub vj_sweep: bool = false
+    pub vj_goes_on: bool = false
+    /// What the player did with the controls last.
+    pub dials: Vec<DialNow> = []
     /// Whether the next drag on the canvas draws a frame.
     pub framing: bool = false
     pub guides: Vec<[f32; 4]> = []
@@ -562,7 +578,7 @@ pub struct Desk {
     priv counted_at: u64 = 0
 }
 
-pub struct Errands { pub put: Option<(u64, str)> = .None, pub link: Option<str> = .None, pub open: Option<str> = .None, pub example: Option<str> = .None, pub menu: bool = false, pub close_scene: Option<u64> = .None, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub allow: bool = false, pub run: Option<u64> = .None, pub scroll: Option<(u64, f32)> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
+pub struct Errands { pub touches: Vec<Touch> = [], pub stands: Vec<(u64, bool, str)> = [], pub put: Option<(u64, str)> = .None, pub link: Option<str> = .None, pub open: Option<str> = .None, pub example: Option<str> = .None, pub menu: bool = false, pub close_scene: Option<u64> = .None, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub allow: bool = false, pub run: Option<u64> = .None, pub scroll: Option<(u64, f32)> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
 
 pub fn Desk.new(move settings: Settings, move graph: Graph, project: str) -> Desk {
     let live = graph.scene
@@ -599,6 +615,12 @@ pub fn Desk.cue(d: Desk) -> Option<u64> { if d.graph.scene != d.live { .Some(d.g
 
 /// Does what the last actions left to do.
 pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } {
+    // First, so a knob that gets a control finds it where it should stand.
+    if !d.errands.stands.is_empty() { d.stand_dials(e) }
+    if !d.errands.touches.is_empty() {
+        e.player.with { mut p => for t in d.errands.touches { p.touch(t) } }
+        d.errands.touches.clear()
+    }
     if d.errands.ask != .Nothing {
         let ask = d.errands.ask
         d.errands.ask = .Nothing
@@ -790,8 +812,14 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs 
     if on_screen != d.live && !d.errands.show && !d.errands.fresh && d.graph.scene_at(on_screen) is .Some(_) { d.went_live(on_screen) }
     // OSC changes scenes on screen, not on the canvas.
     let canvas = d.graph.scene
+    let stood = [(w.id, w.value, w.up) for w in d.graph.widgets]
     d.graph.scene = d.live
     let received = receive_osc(mut d.graph, d.kinds)
+    for i in 0..stood.len() {
+        let w = d.graph.widgets[i].clone()
+        if w.value != stood[i].1 { d.say_touch(w.id, false, w.value, false); d.errands.save = true }
+        if w.up != stood[i].2 { d.say_touch(w.id, true, w.up, false); d.errands.save = true }
+    }
     let wanted_live = d.graph.scene
     d.graph.scene = canvas
     if received {
@@ -801,6 +829,12 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs 
         // A fader on a phone is not something to undo, but it is saved like any other change.
         d.errands.prepare = true
         d.errands.save = true
+    }
+    // After the canvas has its scene back, as a press can show another one. Those of another project are still the old
+    // one's until its nodes are ready.
+    if !d.errands.fresh {
+        let dials = e.player.with { mut p => p.dials_now() }
+        d.follow_dials(dials)
     }
     if !d.errands.show {
         let cue = d.cue()
@@ -1046,7 +1080,9 @@ priv fn Desk.restore(mut d: Desk, move graph: Graph) {
         d.live = graph.scene
         d.errands.show = true
     }
+    d.keep_dials(mut graph)
     d.graph = move graph
+    d.vj_grab = .Nothing
     if d.inside != 0 && d.graph.group_at(d.inside) is .None { d.look_at(d.graph.scene, 0) }
     let still = [id for id in d.selected if d.exists(id)]
     d.selected = move still
@@ -1071,6 +1107,12 @@ pub fn Desk.turn_to(mut d: Desk, ask: Ask, path: str) needs { std.sys.Fs } {
                 std.sys.IoError { kind, .. } => { d.project_problem = "could not open $path: $kind"; return },
             }
         }
+        // Controls of both can have the same numbers.
+        d.graph.widgets = []
+        d.dials = []
+        d.errands.touches = []
+        d.rest_deck()
+        d.vj_widget = .None
         d.restore(move graph)
         d.own_picked = .None
         d.sketch_large = false
@@ -1184,6 +1226,16 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         }
         _ => ()
     }
+    // In VJ mode these are for its controls, or for nothing: what they change cannot be seen.
+    if d.vj {
+        match msg {
+            .Delete => return d.deck_act(.Delete)
+            .Duplicate => return d.deck_act(.Duplicate)
+            .Shrink { .. } => return d.deck_act(.Edit { on: !d.vj_edit })
+            .SelectAll | .Skip | .Fold | .Unfold | .FrameIt | .Copy | .Cut | .Paste { .. } | .CopyValues { .. } | .PasteValues { .. } | .Tidy { .. } | .Zoom { .. } | .Fit { .. } | .QuickAdd { .. } | .RenameIt => return
+            _ => ()
+        }
+    }
     let (inputs_open, goals_open, heights_open, rates_open, menu_open) = (d.inputs_open, d.goals_open, d.heights_open, d.rates_open, d.menu_open)
     d.menu_open = .None
     d.heights_open = false
@@ -1200,6 +1252,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         .LeaveKind => d.carry = .None
         .Inject { cable, kind } => { if d.inject(cable, kind) is .Some(id) { d.select([id]); d.changed("") } }
         .AddBefore { node, kind, input, place } => { if d.add_into(node, input, kind, place) is .Some(id) { d.select([id]); d.changed("") } }
+        .Deck { act } => d.deck_act(move act)
         .ShowSettings => d.floating = true
         .HideSettings => d.floating = false
         .QuickAdd { w, h } => {
@@ -1779,6 +1832,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             std.mem.swap(mut waiting, mut d.learning)
             match waiting {
                 .Some(.Knob { node, knob }) => d.graph.learn(d.kinds, node, knob, key)
+                .Some(.Widget { id, up }) => { if !d.learn_widget(id, up, key) { return } }
                 .Some(.Scene { scene }) => {
                     // One press shows one scene.
                     for i in 0..d.graph.scenes.len() {
@@ -2147,7 +2201,7 @@ priv fn Desk.bend(mut d: Desk, node: u64, points: Vec<CurvePoint>) {
 }
 
 /// Waits for a control to move, or no longer when it did already.
-priv fn Desk.wait_for(mut d: Desk, move who: Learner) {
+pub fn Desk.wait_for(mut d: Desk, move who: Learner) {
     d.learning = if d.learning == .Some(who.clone()) { .None } else { .Some(who) }
     d.errands.learn = true
 }
@@ -2205,7 +2259,7 @@ pub fn Desk.select(mut d: Desk, move ids: Vec<u64>) {
     d.selected = move ids
 }
 
-priv fn Desk.knob_of(d: Desk, node: u64, name: str) -> Option<KnobKind> {
+pub fn Desk.knob_of(d: Desk, node: u64, name: str) -> Option<KnobKind> {
     let .Some(i) = d.graph.at(d.meaning(node) ?? 0) else { return .None }
     let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return .None }
     let .Some(k) = kind.knob_at(name) else { return .None }
@@ -2255,7 +2309,7 @@ priv fn Desk.type_case(mut d: Desk, node: u64, at: u64, what: str, typed: str) {
 }
 
 /// Whether something typed for a shared value or rule can be taken; if not, it stays a draft.
-priv fn Desk.is_right(mut d: Desk, id: u64, what: str, text: str, problem: str) -> bool {
+pub fn Desk.is_right(mut d: Desk, id: u64, what: str, text: str, problem: str) -> bool {
     d.draft = if problem.is_empty() { .None } else { .Some(Draft { node: id, knob: what.clone(), text: text.clone(), problem: problem.clone() }) }
     problem.is_empty()
 }
@@ -2364,7 +2418,7 @@ pub fn Desk.mind_editing(mut d: Desk, focused: ui.Id) {
     if focused == e.field { d.editing = .Some(Editing { there: true, ..e }) } else if e.there { d.editing = .None }
 }
 
-priv fn Desk.type_formula(mut d: Desk, node: u64, knob: str, move text: str) {
+pub fn Desk.type_formula(mut d: Desk, node: u64, knob: str, move text: str) {
     let .Some(id) = d.meaning(node) else { return }
     let problem = d.formula_problem_in(d.scene_of(node), text)
     if problem.is_empty() {
@@ -2568,8 +2622,14 @@ pub fn Desk.menu_state(d: Desk, typing: bool) -> (u64, u64) {
         (18, scenes >= MOST_SCENES), (19, scenes >= MOST_SCENES), (20, scenes == 1), (21, i == 0), (22, i + 1 == scenes), (24, d.cue() is .None)
         (32, d.is_bare()), (33, d.selected.len() < 2), (34, !shrinks.0), (35, !shrinks.1), (36, !shrinks.2), (37, !shrinks.3)
     ] { if dead { off |= 1u64 << item } }
+    if d.vj {
+        // What is only for the canvas, and the texts of a field keep theirs.
+        for item in [15u64, 16, 17, 28, 29, 30, 32, 33, 34, 35, 36, 37, 42] { off |= 1u64 << item }
+        if !typing { for item in [9u64, 10, 11, 14] { off |= 1u64 << item } }
+        for item in [12u64, 13] { if d.picked_widget() is .Some(_) { off &= ~(1u64 << item) } else if item == 12 || !typing { off |= 1u64 << item } }
+    }
     let on: u64 = 0
-    for (item, lit) in [(23u64, d.cueing), (25, d.graph.auto), (26, d.screen), (38, !d.settings.hide_left), (39, !d.settings.hide_right), (40, d.settings.hide_left && d.settings.hide_right), (41, d.help)] { if lit { on |= 1u64 << item } }
+    for (item, lit) in [(23u64, d.cueing), (25, d.graph.auto), (26, d.screen), (38, !d.settings.hide_left), (39, !d.settings.hide_right), (40, d.settings.hide_left && d.settings.hide_right), (41, d.help), (43, d.vj)] { if lit { on |= 1u64 << item } }
     (off, on)
 }
 
@@ -2607,6 +2667,7 @@ pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
         40 => .Some(d.only_canvas())
         41 => .Some(.Help)
         42 => .Some(.FrameIt)
+        43 => .Some(.Deck { act: .Open })
         _ => if item >= MENU_EXAMPLE && item - MENU_EXAMPLE < d.examples.len() { .Some(.OpenExample { name: d.examples[item - MENU_EXAMPLE].clone() }) }
             else if item >= MENU_RECENT && item - MENU_RECENT < d.settings.recent.len() { .Some(.OpenRecent { path: d.settings.recent[item - MENU_RECENT].clone() }) }
             else { .None }

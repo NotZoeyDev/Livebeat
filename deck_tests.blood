@@ -1,0 +1,291 @@
+/// VJ mode: controls on pages, what they lead, and how they are played by hand, MIDI and OSC.
+namespace livebeat
+
+priv fn deck_desk(kinds: [str]) -> Desk {
+    let d = desk_with(kinds)
+    d.deck_act(.Open)
+    d
+}
+
+priv fn add_led(mut d: Desk, node: u64, knob: str) -> u64 { d.act(.Deck { act: .Pick { id: .None } }); d.act(.Deck { act: .AddKnob { node, knob: knob.clone() } }); d.vj_widget ?? 0 }
+priv fn id_of(d: Desk, kind: str) -> u64 { for n in d.graph.nodes { if n.kind == kind { return n.id } }; 0 }
+priv fn formula_for(d: Desk, node: u64, knob: str) -> str { setting_in(d.graph.nodes[d.graph.at(node) ?? 0].knobs, knob) ?? "" }
+
+test "a knob gets a control that stands where it is, and has it back as it was left" {
+    let d = deck_desk(["glow", "output"])
+    let glow = id_of(d, "glow")
+    d.graph.set_knob(glow, "amount", .Some("0.4"))
+    let k = d.knob_of(glow, "amount") ?? KnobKind { name: "", start: "", low: 0.0, high: 1.0, about: "" }
+    let id = add_led(mut d, glow, "amount")
+    let w = d.graph.widgets[d.graph.widget_at(id) ?? 0]
+    assert w.kind == "fader" && w.name == "Glow Amount" && d.graph.pages.len() == 1
+    assert moves_of(formula_for(d, glow, "amount")) is .Some(m) && m.by == "x" && moved_to(m, w.value) is .Some(now) && (now - 0.4).abs() < 0.001 && moved_to(m, 1.0) == .Some(k.high)
+    // Once more only finds it.
+    assert add_led(mut d, glow, "amount") == id && d.graph.widgets.len() == 1
+    d.graph.widgets[0].value = 0.5
+    d.act(.Delete)
+    let half: Option<f64> = try std.num.parse_f64(formula_for(d, glow, "amount"))
+    assert d.graph.widgets.is_empty() && half is .Some(n) && (n.to_f32() - (k.low + k.high) * 0.5).abs() < 0.001 && d.graph.nodes.all({ n => n.controls.is_empty() })
+    d.act(.Undo)
+    assert d.graph.widgets.len() == 1 && d.graph.moved_by(id, false) == [(glow, "amount")]
+}
+
+test "music goes on under a control at 0, comes back when it lets go, and a MIDI knob moves the control from then on" {
+    let d = deck_desk(["glow", "blur", "output"])
+    let (glow, blur) = (id_of(d, "glow"), id_of(d, "blur"))
+    d.graph.set_knob(glow, "amount", .Some("lows * 0.5"))
+    d.graph.learn(d.kinds, blur, "amount", "midi 1 cc 7")
+    let id = add_led(mut d, glow, "amount")
+    assert moves_of(formula_for(d, glow, "amount")) is .Some(m) && m.from == "lows * 0.5" && d.graph.widgets[0].value == 0.0
+    d.act(.Deck { act: .LetGo { node: glow, knob: "amount" } })
+    assert formula_for(d, glow, "amount") == "lows * 0.5" && d.graph.is_idle(d.graph.widgets[0])
+    // The selected one has nothing now, so the next parameter goes to it.
+    d.act(.Deck { act: .AddKnob { node: blur, knob: "amount" } })
+    assert d.graph.widgets.len() == 1 && d.graph.moved_by(id, false) == [(blur, "amount")] && d.graph.widgets[0].control == "midi 1 cc 7"
+    // And another one with it.
+    d.act(.Deck { act: .Adding })
+    d.act(.Deck { act: .AddKnob { node: glow, knob: "amount" } })
+    assert d.graph.widgets.len() == 1 && d.graph.moved_by(id, false).len() == 2
+}
+
+test "controls find free places, go to another page when one is full, and never lie on each other" {
+    let g = Graph.blank()
+    for _ in 0u64..50 { let _ = g.add_widget("pad", 0, 2, 2) }
+    assert g.widgets.len() == 50 && g.pages.len() == 2
+    for w in g.widgets { assert g.has_room(w.page, w.id, w.x, w.y, w.w, w.h) }
+    let d = deck_desk(["glow", "output"])
+    for _ in 0u64..2 { d.act(.Deck { act: .AddBlank { kind: "pad" } }) }
+    let (w, h) = (1600.0f32, 1200.0f32)
+    // The first is at the top left and the second right of it. Dragged onto that it stays, and past it it goes.
+    d.act(.Deck { act: .Press { x: 100.0, y: 100.0, w, h, twice: false } })
+    d.act(.Deck { act: .Drag { x: 250.0, y: 100.0, w, h, fine: false } })
+    assert d.graph.widgets[0].x == 0
+    d.act(.Deck { act: .Drag { x: 700.0, y: 300.0, w, h, fine: false } })
+    d.act(.Deck { act: .Up })
+    assert d.graph.widgets[0].x == 6 && d.graph.widgets[0].y == 2
+    // By its corner it gets larger, and no larger than the page.
+    d.act(.Deck { act: .Press { x: 790.0, y: 390.0, w, h, twice: false } })
+    d.act(.Deck { act: .Drag { x: 9000.0, y: 590.0, w, h, fine: false } })
+    d.act(.Deck { act: .Up })
+    assert d.graph.widgets[0].w == 10 && d.graph.widgets[0].h == 4
+    d.act(.Undo)
+    assert d.graph.widgets[0].w == 2 && d.graph.widgets[0].h == 2
+}
+
+test "typed MIDI and OSC controls" {
+    assert control_typed("cc 74") == .Some("midi 1 cc 74") && control_typed("  MIDI 10 Note 36 ") == .Some("midi 10 note 36") && control_typed("/1/fader1") == .Some("osc /1/fader1") && control_typed("midi 2 bend") == .Some("midi 2 bend")
+    for wrong in ["", "cc", "cc 128", "midi 17 cc 1", "midi 0 cc 1", "fader", "/", "/a b", "midi"] { assert control_typed(wrong) is .None }
+    assert vj_of("vj 12") == .Some((12, false)) && vj_of("vj 12 up") == .Some((12, true)) && vj_of("midi 1 cc 2") is .None && vj_of("vj x") is .None
+}
+
+test "learning goes from one control to the next, and the one still moving does not take it" {
+    let d = deck_desk(["glow", "output"])
+    for _ in 0u64..3 { d.act(.Deck { act: .AddBlank { kind: "knob" } }) }
+    let (w, h) = (1600.0f32, 1200.0f32)
+    d.act(.Deck { act: .Sweep })
+    d.act(.Deck { act: .Press { x: 100.0, y: 100.0, w, h, twice: false } })
+    d.act(.Learned { key: "midi 1 cc 1" })
+    d.act(.Learned { key: "midi 1 cc 1" })
+    d.act(.Learned { key: "midi 1 cc 2" })
+    assert [o.control.clone() for o in d.graph.widgets] == ["midi 1 cc 1", "midi 1 cc 2", ""]
+    // Picked by hand it takes one that another had.
+    d.act(.Deck { act: .Press { x: 500.0, y: 100.0, w, h, twice: false } })
+    d.act(.Learned { key: "midi 1 cc 1" })
+    assert [o.control.clone() for o in d.graph.widgets] == ["", "midi 1 cc 2", "midi 1 cc 1"] && !d.vj_sweep && d.learning is .None
+}
+
+test "what a control leads goes with it: nodes, other projects, library and snapshots" {
+    let d = deck_desk(["glow", "output"])
+    let glow = id_of(d, "glow")
+    d.graph.set_knob(glow, "amount", .Some("0.4"))
+    let id = add_led(mut d, glow, "amount")
+    d.act(.Deck { act: .AddDeed { does: "next", what: glow } })
+    let shot = d.graph.take_snapshot(d.graph.scene, "one")
+    // Elsewhere there is no such control, here a copy follows the same one.
+    let part = d.graph.part_of([glow], "a")
+    let other = Graph.blank()
+    let there = other.put_down(part, "b", other.scene, 0.0, 0.0)
+    assert other.at(there[0]) is .Some(i) && other.nodes[i].controls.is_empty() && !other.reads_x(setting_in(other.nodes[i].knobs, "amount") ?? "x")
+    let here = d.graph.put_down(part, "a", d.graph.scene, 0.0, 0.0)
+    assert d.graph.moved_by(id, false).len() == 2
+    d.graph.recall(shot)
+    assert d.graph.moved_by(id, false).contains((glow, "amount"))
+    d.graph.drop_widget(id)
+    assert !d.graph.reads_x(formula_for(d, glow, "amount"))
+    d.graph.recall(shot)
+    assert !d.graph.reads_x(formula_for(d, glow, "amount"))
+    // A press for a node that is gone does nothing any more.
+    d.deck_act(.Open)
+    d.select([glow])
+    d.act(.Delete)
+    assert d.graph.at(glow) is .None && d.graph.widgets.all({ w => w.does.is_empty() }) && d.graph.at(here[0]) is .Some(_)
+}
+
+priv fn dial(id: u64, feel: Feel) -> Dial { Dial { id, feel, places: [id, NONE], from: [id + 100, NONE], hits: [false; 2], glide: 0.0, pickup: false, goal: [0.0; 2], now: [0.0; 2] } }
+
+test "pads, switches and faders follow the screen and MIDI" {
+    let p = Player.new()
+    p.set_dials([dial(1, .Hold), dial(2, .Flip), dial(3, .Slide), Dial { pickup: true, ..dial(4, .Slide) }, Dial { glide: 1.0, ..dial(5, .Slide) }], true)
+    turn_dials(mut p, 0.1)
+    // A tap shorter than a frame still shows in one.
+    p.touch(Touch { id: 1, up: false, value: 1.0, jump: false })
+    p.touch(Touch { id: 1, up: false, value: 0.0, jump: false })
+    turn_dials(mut p, 0.1)
+    assert p.controls[1] == 1.0 && p.dials[0].presses == 1
+    turn_dials(mut p, 0.1)
+    assert p.controls[1] == 0.0
+    // A MIDI button toggles the switch each time it goes down.
+    for (value, want) in [(1.0f32, 1.0f32), (0.0, 1.0), (1.0, 0.0), (0.0, 0.0)] { p.controls[102] = value; turn_dials(mut p, 0.1); assert p.controls[2] == want }
+    // A fader follows from where it is, and the screen can move it after that.
+    p.controls[103] = 0.7
+    turn_dials(mut p, 0.1)
+    assert p.controls[3] == 0.7
+    p.touch(Touch { id: 3, up: false, value: 0.2, jump: false })
+    turn_dials(mut p, 0.1)
+    turn_dials(mut p, 0.1)
+    assert p.controls[3] == 0.2
+    // One that waits takes hold once it was passed.
+    p.touch(Touch { id: 4, up: false, value: 0.5, jump: true })
+    for (value, want) in [(0.1f32, 0.5f32), (0.3, 0.5), (0.6, 0.6), (0.2, 0.2)] { p.controls[104] = value; turn_dials(mut p, 0.1); assert p.controls[4] == want }
+    // And one that glides takes its time.
+    p.touch(Touch { id: 5, up: false, value: 1.0, jump: false })
+    turn_dials(mut p, 0.25)
+    assert (p.controls[5] - 0.25).abs() < 0.001
+    for _ in 0u64..3 { turn_dials(mut p, 0.25) }
+    assert p.controls[5] == 1.0
+    // New ones leave the old where they stand.
+    p.set_dials([dial(3, .Slide), dial(9, .Slide)], false)
+    assert p.dials[0].goal[0] == 0.2 && p.dials[1].goal[0] == 0.0
+}
+
+test "a control on a page moves the knob that is drawn with" {
+    provide { std.sys.MemFs, Renderer } {
+        let d = deck_desk(["glow", "output"])
+        let glow = id_of(d, "glow")
+        d.graph.set_knob(glow, "amount", .Some("0.4"))
+        let id = add_led(mut d, glow, "amount")
+        let p = Player.new()
+        p.set_dials(dials_of(d.graph), true)
+        let place = Renderer.control(vj_key(id, false))
+        turn_dials(mut p, 0.1)
+        assert (p.controls[place] - d.graph.widgets[0].value).abs() < 0.001 && p.controls[place] > 0.0
+        p.touch(Touch { id, up: false, value: 0.9, jump: false })
+        turn_dials(mut p, 0.1)
+        d.errands.touches = []
+        d.follow_dials(p.dials_now())
+        assert d.graph.widgets[0].value == 0.9 && d.errands.save
+    }
+}
+
+test "pressing in play mode shows scenes, flips switches, picks choices and turns faders" {
+    let d = deck_desk(["glow", "output"])
+    let glow = id_of(d, "glow")
+    d.act(.AddScene { copy: true })
+    let (first, second) = (d.graph.scenes[0].id, d.graph.scenes[1].id)
+    d.act(.Show { scene: first })
+    d.act(.Deck { act: .AddScenes })
+    assert d.graph.widgets.len() == 2 && d.graph.widgets[1].what == second
+    let id = add_led(mut d, glow, "amount")
+    d.act(.Deck { act: .Edit { on: false } })
+    let (w, h) = (1600.0f32, 1200.0f32)
+    let at = widget_track(widget_box(d.graph.widgets[d.graph.widget_at(id) ?? 0], w, h))
+    let past = d.past.len()
+    d.act(.Deck { act: .Press { x: at[0] + at[2] * 0.5, y: at[1] + at[3] * 0.25, w, h, twice: false } })
+    assert d.errands.touches.len() > 0 && d.errands.touches[d.errands.touches.len() - 1].value == 0.75
+    d.act(.Deck { act: .Drag { x: 0.0, y: -500.0, w, h, fine: false } })
+    d.act(.Deck { act: .Up })
+    // Playing is nothing to undo.
+    assert d.graph.widgets[2].value == 1.0 && d.past.len() == past
+    d.act(.Deck { act: .Press { x: at[0] + at[2] * 0.5, y: at[1], w, h, twice: true } })
+    assert d.graph.widgets[2].value == d.graph.widgets[2].home
+    // The press comes back from the player, where a MIDI pad counts as well.
+    d.errands.touches = []
+    let now = [DialNow { id: o.id, goal: [0.0; 2], now: [0.0; 2], presses: 0, moves: 0 } for o in d.graph.widgets]
+    d.follow_dials(now)
+    assert d.live == first
+    now[1].presses = 1
+    d.follow_dials(now)
+    assert d.live == second
+}
+
+test "OSC moves a control by its name" {
+    let d = deck_desk(["glow", "output"])
+    d.act(.Deck { act: .AddBlank { kind: "xy" } })
+    d.act(.Deck { act: .Name { text: "My pad" } })
+    assert !d.graph.receive(d.kinds, "/livebeat/vj/my_pad", 0.25) && !d.graph.receive(d.kinds, "/livebeat/vj/My_pad/up", 3.0)
+    assert d.graph.widgets[0].value == 0.25 && d.graph.widgets[0].up == 1.0
+}
+
+test "by mouse: pick a parameter on the left, move its control, then play it" {
+    let d = deck_desk(["glow", "output"])
+    let glow = id_of(d, "glow")
+    d.graph.set_knob(glow, "amount", .Some("0.3"))
+    let scene = ui.Scene.open<Msg>(4096, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    let list = ui.key("root").child("left").child("library").child("inside")
+    for name in ["node $glow", "knob $glow amount"] {
+        let at = scene.rect_of(list.child(name)) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+        drag_by_mouse(mut scene, mut d, mut shell, (at.x + 20.0, at.y + 10.0), (at.x + 20.0, at.y + 10.0))
+    }
+    assert d.graph.widgets.len() == 1 && d.graph.moved_by(d.graph.widgets[0].id, false) == [(glow, "amount")]
+    let page = ui.key("root").child("middle").child("deck").child("page")
+    let floor = scene.rect_of(page) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    drag_by_mouse(mut scene, mut d, mut shell, (floor.x + 40.0, floor.y + 40.0), (floor.x + 40.0 + floor.w * 0.5, floor.y + 40.0))
+    assert d.graph.widgets[0].x == 8 && d.graph.widgets[0].y == 0 && d.vj_grab is .Nothing
+    d.act(.Deck { act: .Edit { on: false } })
+    d.errands.touches = []
+    scene.invalidate()
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    // Without the list on the left the page is wider now.
+    floor = scene.rect_of(page) ?? floor
+    let track = widget_track(widget_box(d.graph.widgets[0], floor.w, floor.h))
+    let x = floor.x + track[0] + track[2] * 0.5
+    drag_by_mouse(mut scene, mut d, mut shell, (x, floor.y + track[1] + track[3] * 0.5), (x, floor.y + track[1] + track[3] * 0.2))
+    assert (d.graph.widgets[0].value - 0.8).abs() < 0.01 && d.graph.widgets[0].x == 8
+    assert d.errands.touches.len() > 1 && (d.errands.touches[d.errands.touches.len() - 1].value - 0.8).abs() < 0.01
+}
+
+priv fn pictures(d: Desk) {
+    for (wide, high) in [(1480.0f32, 860.0f32), (1100.0, 700.0)] {
+        let scene = ui.Scene.open<Msg>(4096, wide, high)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        let found = ui.lint_layout(scene, ui.LayoutLintConfig {})
+        assert found.is_empty()
+    }
+}
+
+test "VJ mode fits in the window while it is made, played and learned" {
+    let d = deck_desk(["glow", "text", "output"])
+    let glow = id_of(d, "glow")
+    d.act(.Deck { act: .NewPage })
+    let page = d.page_now()
+    d.act(.Deck { act: .AddStarter })
+    assert d.page_now() == page && d.graph.widgets.all({ w => w.page == page }) && d.graph.widgets.len() > 2
+    for kind in WIDGETS { d.act(.Deck { act: .AddBlank { kind: kind.clone() } }) }
+    d.act(.Deck { act: .Unfold { node: glow } })
+    let fader = add_led(mut d, glow, "amount")
+    pictures(d)
+    d.act(.Deck { act: .Pick { id: .Some(fader) } })
+    pictures(d)
+    d.act(.Deck { act: .Sweep })
+    pictures(d)
+    d.act(.Deck { act: .Edit { on: false } })
+    pictures(d)
+    d.act(.Search { text: "amount" })
+    d.act(.Deck { act: .Edit { on: true } })
+    pictures(d)
+}
+
+test "keys for the canvas leave it alone in VJ mode" {
+    let d = deck_desk(["glow", "output"])
+    let before = d.graph.nodes.len()
+    for msg in [Msg.SelectAll, .Cut, .Delete, .Duplicate, .Fold, .Skip] { d.act(msg.clone()) }
+    assert d.graph.nodes.len() == before && d.selected.is_empty() && d.graph.groups.is_empty()
+    d.act(.Deck { act: .AddBlank { kind: "knob" } })
+    d.act(.Duplicate)
+    assert d.graph.widgets.len() == 2
+    d.act(.Delete)
+    assert d.graph.widgets.len() == 1 && d.graph.nodes.len() == before
+}

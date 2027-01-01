@@ -997,7 +997,7 @@ test "the menus gray out what would do nothing and mark what is on" {
     let (_, on) = d.menu_state(false)
     assert on == (1u64 << 23 | bars) && d.graph.scenes.len() == 2 && !is_off(d, false, 24) && !is_off(d, false, 20) && !is_off(d, false, 21)
     // Each does one thing: press a key or send a message.
-    for item in 1u64..43 { if item != 6 && item != 27 { assert (menu_key(item) is .Some(_)) != (d.menu_message(item) is .Some(_)) } }
+    for item in 1u64..44 { if item != 6 && item != 27 { assert (menu_key(item) is .Some(_)) != (d.menu_message(item) is .Some(_)) } }
 }
 
 test "the menu lists recent projects once each, opens them, and drops one that is gone" {

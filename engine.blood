@@ -132,12 +132,14 @@ pub fn load_ahead(e: Engine) needs { Renderer, std.sys.Fs } {
 pub fn swap_in(e: Engine, g: Graph, move steps: Vec<Step>, fresh: bool) needs { Renderer } {
     let (cues, commons, movers) = (cues_of(g), commons_of(g), movers_of(g))
     let (pads, morphs, inks) = (pads_of(g), morphs_of(g), g.palette.ready())
+    let dials = dials_of(g)
     let scripts = e.player.with { mut p =>
         p.set_cues(move cues)
         p.set_transition(g.transition)
         p.set_shared(move commons)
         p.set_rules(move movers, g.auto)
         p.set_looks(move pads, move morphs, inks, fresh)
+        p.set_dials(move dials, fresh)
         if fresh {
             p.steps = []
             p.cut_to(g.scene)

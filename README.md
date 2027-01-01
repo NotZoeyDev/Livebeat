@@ -23,7 +23,8 @@ Livebeat is an app for Mac, Windows and Linux I made to play visuals along with 
 - 🧩 **Connects like toys:** drop blocks on a canvas and join them with cables, no code needed
 - ✨ **Mixes anything:** shapes, text, photos, videos, cameras, 3D and shaders, with glow, trails, glitch and more on top
 - 🎬 **Plays a whole set:** make a scene for each song and fade between them
-- 🎛️ **Goes on stage:** play it from a MIDI controller, put it on a projector, or send it to other apps through Syphon (Mac), Spout (Windows) or PipeWire (Linux)
+- 🎚️ **Made to be played:** put the parameters you want on pages of pads, knobs and faders, for mouse, touchscreen, MIDI and OSC
+- 🎛️ **Goes on stage:** put it on a projector, or send it to other apps through Syphon (Mac), Spout (Windows) or PipeWire (Linux)
 
 ## Try it
 

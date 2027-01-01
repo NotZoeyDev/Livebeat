@@ -12,8 +12,8 @@ priv const SCENES_MENU: [(u64, str, str); 10] = [
     (18, "New Scene", "Ctrl+T"), (19, "Duplicate Scene", ""), (20, "Delete Scene", "Ctrl+W"), (0, "", ""), (21, "Move Left", ""), (22, "Move Right", ""), (0, "", "")
     (23, "Cue", ""), (24, "Go Live", "Ctrl+Enter"), (25, "Change Automatically", "")
 ]
-priv const VIEW_MENU: [(u64, str, str); 22] = [
-    (26, "Open Preview", ""), (27, "Full Screen", "F11"), (0, "", "")
+priv const VIEW_MENU: [(u64, str, str); 23] = [
+    (43, "VJ Mode", "Ctrl+J"), (26, "Open Preview", ""), (27, "Full Screen", "F11"), (0, "", "")
     (38, "Left Side Bar", ""), (39, "Right Side Bar", ""), (40, "Only the Canvas", "Ctrl+Shift+F"), (0, "", "")
     (28, "Zoom In", "Ctrl+="), (29, "Zoom Out", "Ctrl+-"), (30, "Fit Everything", "Ctrl+0"), (0, "", "")
     (32, "Tidy Up", "Ctrl+L"), (33, "Tidy Up Selection", "Ctrl+Shift+L"), (0, "", "")

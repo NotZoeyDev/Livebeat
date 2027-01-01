@@ -57,6 +57,7 @@ pub fn Part.print(p: Part) -> str {
 /// A group as its file has it. Nodes it does not know yet get ids from `next` on.
 pub fn Graph.library_part(g: Graph, group: u64, next: u64) -> Part {
     let part = g.part_of(g.members(group), "")
+    part.leave_deck()
     let free = next
     let ids: Vec<(u64, u64)> = []
     for n in part.nodes {
@@ -234,6 +235,8 @@ pub fn Graph.renew(mut g: Graph, group: u64, part: Part) {
                 if p.node == n.id && was.words.contains(Port { node: id, name: p.name.clone() }) { put_setting(mut made.words, p.name, setting_in(old[o].words, p.name)) }
             }
         }
+        // What a control of VJ mode leads in this copy, it goes on to lead.
+        if same is .Some(o) { for c in old[o].controls { if vj_of(c.value) is .Some(_) { put_setting(mut made.controls, c.name, .Some(c.value.clone())); put_setting(mut made.knobs, c.name, setting_in(old[o].knobs, c.name)) } } }
         if skipped { put_setting(mut made.knobs, SKIP, .Some("1")) }
         if g.at(id) is .Some(i) { g.nodes[i] = move made } else { g.nodes.push(move made) }
     }

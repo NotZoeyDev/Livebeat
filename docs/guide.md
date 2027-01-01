@@ -11,6 +11,7 @@ Livebeat listens to music and turns it into a moving picture. You decide what th
 - [Making things move](#making-things-move)
 - [Scenes](#scenes)
 - [Groups and reusable nodes](#groups-and-reusable-nodes)
+- [VJ mode](#vj-mode)
 - [Showing it to people](#showing-it-to-people)
 - [MIDI and OSC](#midi-and-osc)
 - [Projects and files](#projects-and-files)
@@ -296,6 +297,47 @@ When the canvas gets full, select some nodes and press **Ctrl+G**. They become o
 
 **Make reusable** puts the group in the node list of every project. All its copies stay linked: change one, click **Save for all**, and the others get the new version. Other projects get it when you open them. The knobs a group shows are not touched, so every copy keeps its own values. **Unlink** a copy that must stay as it is.
 
+## VJ mode
+
+The canvas is for building a show, **VJ mode** for playing it. Click **VJ Mode** at the top, or press **Ctrl+J**, and pages of large pads, switches, knobs and faders take the place of the canvas. You make them yourself, and they work by mouse, touchscreen, MIDI and OSC.
+
+### Make your controls
+
+1. Click a node on the left, then the parameter you want. It gets a control that fits: a fader for an amount, a switch for turning a node on and off, a pad for a trigger, buttons for a list of choices.
+2. Drag the control where you want it, and its bottom right corner to make it larger.
+3. Click **Play**, or press **Ctrl+E**.
+
+**Or start with one made for this scene** does all that for you on an empty page. **Show** in the list on the left has what belongs to the whole show: scenes, snapshots and the morph between them, shared values, automatic scenes and going live. **+** beside the pages makes another page.
+
+Nothing jumps when a control gets a parameter. A fixed value keeps its place, and the control covers the whole range. A knob that moves with the music goes on like that with the control at 0, and goes to the far end at 1.
+
+Click a control to change it on the right:
+
+- **Pad, Switch, Knob, Fader, XY pad:** what it is. A pad counts while you hold it, a switch until you press it again.
+- **MIDI or OSC:** see below.
+- **Glide:** how long it takes to get there, for slow changes with a quick move.
+- **What it moves:** from where to where, for each parameter. **+ Another parameter** lets one control move several, also in other scenes. **Let go** leaves a parameter as it is now.
+
+### Play
+
+| | |
+|---|---|
+| Touch or click a fader or XY pad | It goes there |
+| Drag a knob up or right, down or left | More, less |
+| Shift+drag | Finely |
+| Scroll over a knob or fader | A little more or less |
+| Double-click | Back to where it was when you made it |
+
+Livebeat feels one finger at a time. For several at once, use a MIDI controller beside it. **Only the Canvas** in the View menu hides the right side too, for the most room.
+
+### Add your MIDI controller
+
+Click **MIDI Learn**, click the first control, and move a knob, fader or pad on your controller. It goes on to the next control by itself, so you can go through your controller from left to right. Click **MIDI Learn** again when you are done. For a single one, select it and click **Learn**, or type it, such as `cc 74`, `note 36`, `midi 2 cc 74` or `/1/fader1`.
+
+With **Wait until it passes this one**, a knob or fader on your controller does nothing until it is where the one on the screen stands. That avoids jumps after you moved that one by hand.
+
+On the canvas, **Add to VJ Mode** in the menu of a right click on a value makes a control for it.
+
 ## Showing it to people
 
 **On a projector or second screen:** click the picture on the top right. It opens in its own window. Drag that to the other screen and double-click it to fill the screen. Esc makes it small again.
@@ -319,6 +361,7 @@ If your own screen goes black on a Mac when you do this, turn on **Displays have
 | `/livebeat/scene/crystal_tunnel` | Shows that scene |
 | `/livebeat/shared/main_hue` | Sets a shared value |
 | `/livebeat/auto` | Turns automatic scenes on with 1 and off with 0 |
+| `/livebeat/vj/glow_amount` | Moves the control of that name in VJ mode, 0 to 1. An XY pad has a second address that ends in `/up` |
 
 A knob that follows a cable or a MIDI control does not listen to OSC until you unplug it.
 
@@ -356,6 +399,7 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 | Ctrl+L, Ctrl+Shift+L | Tidy up everything, tidy up what is selected |
 | Ctrl+G, Ctrl+Shift+G | Group, ungroup |
 | Ctrl+R | Put a frame around what is selected, or draw one |
+| Ctrl+J | Open VJ mode, close it. Ctrl+E changes between editing and playing there |
 | Ctrl+=, Ctrl+-, Ctrl+0 | Zoom in, zoom out, show everything |
 | Ctrl+N, Ctrl+O | New project, open a project |
 | Ctrl+S, Ctrl+Shift+S | Save, save as |

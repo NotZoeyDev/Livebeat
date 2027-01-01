@@ -1,0 +1,369 @@
+/// Draws VJ mode: a page of controls in place of the canvas, what can go on it on the left, and the panel of the selected
+/// control on the right.
+namespace livebeat
+
+/// What a kind of control is called.
+priv fn widget_label(kind: str) -> str { if kind == "xy" { "XY pad" } else { label(kind) } }
+
+/// The row with the pages and what to do with them.
+priv const DECK_HEAD: f32 = 36.0
+
+priv fn Widget.ink(w: Widget) -> ui.Color { if tint_rgb(w.tint) is .Some(rgb) { ui.Color.from_rgb(rgb, 1.0) } else { violet() } }
+
+/// A page in a middle part of this size.
+priv fn draw_deck(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
+    let t = ui.Theme.dark()
+    let page = d.page_now()
+    v.col("deck", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: DECK_HEAD }, gap: 6.0, align: .Start }) { mut v =>
+            for p in d.graph.pages { violet_button(mut v, "page ${p.id}", if p.name.trim().is_empty() { "Page" } else { p.name }, p.id == page, .Deck { act: .Page { id: p.id } }) }
+            if d.graph.pages.is_empty() { violet_button(mut v, "page 0", "Page 1", true, .Deck { act: .Page { id: 0 } }) }
+            violet_button(mut v, "new page", "+", false, .Deck { act: .NewPage })
+            v.describe_click_label("New page")
+            v.space()
+            violet_button(mut v, "sweep", "MIDI Learn", d.vj_sweep, .Deck { act: .Sweep })
+            violet_button(mut v, "edit", "Edit", d.vj_edit, .Deck { act: .Edit { on: true } })
+            violet_button(mut v, "play", "Play", !d.vj_edit, .Deck { act: .Edit { on: false } })
+        }
+        let floor = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.bg, t.surface, 0.45)), radius: 10.0, clip_children: true, border_w: 1.0, border: .Some(if d.vj_sweep { cyan() } else { t.border }) })
+        let (w, h) = (size.w, size.h - DECK_HEAD)
+        let own = [o.clone() for o in d.graph.widgets if o.page == page]
+        v.stack("page", ui.Box { w: .Fill, h: .Fill, style: floor }) { mut v =>
+            if d.vj_edit { draw_cells(w, h, mut v) }
+            v.stack("controls", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                for o in own { draw_widget(d, o, widget_box(o, w, h), mut v) }
+            }
+            v.canvas("arcs", ANY_WINDOW) { mut c, _ => for o in own { if o.kind == "knob" { draw_arc(d, o, widget_box(o, w, h), mut c) } } }
+            v.stack("sources", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                for o in own { draw_source(d, o, widget_box(o, w, h), mut v) }
+            }
+            if own.is_empty() { draw_empty(d, mut v) }
+            let word = if d.vj_sweep { if d.learning is .Some(.Widget { .. }) { "Now move a knob, fader or pad on your controller. It goes on to the next control by itself" } else { "Tap a control, then move the one on your controller that belongs to it" } }
+                else if d.vj_adding { "Pick a parameter on the left for this control" } else if d.learning is .Some(_) { "Move a control on your controller" } else { d.notice.clone() }
+            if !word.is_empty() {
+                let pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+                v.col("notice", ui.Box { w: .Fill, h: .Fill, justify: .End, style: pad }) { mut v => v.decorative(); note(mut v, "text", "$word.", if d.vj_sweep || d.learning is .Some(_) { cyan() } else { amber() }) }
+            }
+        }
+        v.on_input { move ev => match ev.kind {
+            .Down { button: .Left, clicks } => .Send(.Deck { act: .Press { x: ev.x, y: ev.y, w: ev.rect.w, h: ev.rect.h, twice: clicks == 2 } })
+            .Move => { if d.vj_grab is .Nothing { .Pass } else { .Send(.Deck { act: .Drag { x: ev.x, y: ev.y, w: ev.rect.w, h: ev.rect.h, fine: ev.mods.shift } }) } }
+            .Up { button: .Left } | .Cancel => .Send(.Deck { act: .Up })
+            .Wheel { dy, .. } if d.is_playing() => .Send(.Deck { act: .Roll { x: ev.x, y: ev.y, w: ev.rect.w, h: ev.rect.h, by: dy } })
+            _ => .Pass
+        } }
+    }
+}
+
+/// The dots controls line up with.
+priv fn draw_cells(w: f32, h: f32, mut v: ui.View<Msg>) {
+    v.stack("cells", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        let t = ui.Theme.dark()
+        let ink = ui.Color.over_srgb(t.bg, t.text, 0.07)
+        for x in 1..DECK_COLUMNS { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(w * x.to_f32() / DECK_COLUMNS.to_f32(), 1.0, 1.0, h - 2.0), fill: ink }) }
+        for y in 1..DECK_ROWS { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(1.0, h * y.to_f32() / DECK_ROWS.to_f32(), w - 2.0, 1.0), fill: ink }) }
+    }
+}
+
+/// The page itself, while none of its controls is selected.
+priv fn draw_page_panel(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let at = d.graph.pages.find_index { p => p.id == d.page_now() }
+    panel_head(mut v, "page", "Page") { mut v =>
+        if at is .Some(_) { ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Deck { act: .DropPage }) }
+    }
+    v.col("about", ui.Box { gap: 10.0 }) { mut v =>
+        if at is .Some(i) {
+            let p = d.graph.pages[i]
+            let look = field_style(mut v, false)
+            v.field("page ${p.id}", "Name of the page", p.name, .{ style: look }) { move text => .Deck { act: .NamePage { text: move text } } }
+        }
+        note(mut v, "add", "Tap a parameter on the left, and it gets a control.", t.muted)
+        note(mut v, "change", "Tap a control to change it. Drag it to move it, and its corner to size it.", t.muted)
+        note(mut v, "learn", "MIDI Learn gives your controller to all of them, one after the other.", t.muted)
+    }
+}
+
+/// How to begin.
+priv fn draw_empty(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("empty", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, gap: 10.0 }) { mut v =>
+        v.text("title", "Nothing on this page yet", v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) }))
+        if !d.vj_edit { violet_button(mut v, "edit", "Add controls", true, .Deck { act: .Edit { on: true } }); return }
+        note(mut v, "how", "Tap a node on the left, then the parameters you want to play with", t.muted)
+        violet_button(mut v, "starter", "Or start with one made for this scene", true, .Deck { act: .AddStarter })
+    }
+}
+
+priv fn paint_word(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, size: f32, color: ui.Color, bold: bool, align: ui.TextAlign) {
+    if w > 4.0 { let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y, w, size * 1.4), color, font: ui.Font { align, ..ui.Font.sized(size, if bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }) } }) }
+}
+
+/// Whether what a pad is for is so now.
+priv fn Desk.is_lit(d: Desk, w: Widget) -> bool {
+    match w.does {
+        "scene" => d.live == w.what
+        "snapshot" => d.graph.snapshot_at(w.what) is .Some(i) && d.graph.snapshots[i].scene == d.live && d.graph.shows_snapshot(d.graph.snapshots[i])
+        "auto" => d.graph.auto
+        "live" => d.cue() is .Some(_)
+        _ => false
+    }
+}
+
+priv fn draw_widget(d: Desk, w: Widget, at: [f32; 4], mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let (x, y, wide, high) = (at[0], at[1], at[2], at[3])
+    let (ink, now) = (w.ink(), d.dial_of(w))
+    let chosen = d.vj_edit && d.vj_widget == .Some(w.id)
+    let waits = d.learning is .Some(.Widget { id, .. }) && id == w.id
+    let (lit, idle) = (d.is_lit(w), d.graph.is_idle(w))
+    let is_pad = w.kind is "pad" | "switch"
+    let level = if is_pad { std.f32.max(now[0], if lit { 0.45f32 } else { 0.0 }) } else { 0.0 }
+    let edge = if waits { cyan() } else if chosen { t.text } else if lit { ink } else if is_pad { ui.Color.over_srgb(t.border, ink, 0.45) } else { t.border }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, wide, high), fill: if is_pad { ui.Color.over_srgb(ui.Color.over_srgb(t.surface, ink, 0.12), ink, 0.85 * level) } else { t.surface }, radius: 10.0, border_w: if waits || chosen || lit { 2.0 } else { 1.0 }, border_color: edge })
+    let words = if level > 0.6 { t.bg } else if idle { t.muted } else { t.text }
+    let name = if w.name.trim().is_empty() { widget_label(w.kind) } else { w.name.clone() }
+    match w.kind {
+        "pad" | "switch" => {
+            paint_word(mut v, name, x + 6.0, y + high * 0.5 - (if w.kind == "switch" && high > 54.0 { 16.0 } else { 9.0 }), wide - 12.0, 13.0, words, true, .Center)
+            if w.kind == "switch" && high > 54.0 { paint_word(mut v, if w.value > 0.5 { "On" } else { "Off" }, x + 6.0, y + high * 0.5 + 4.0, wide - 12.0, 11.0, if level > 0.6 { t.bg } else { t.muted }, false, .Center) }
+        }
+        "choice" => {
+            paint_word(mut v, name, x + 10.0, y + 5.0, wide - 20.0, 11.5, t.muted, false, .Left)
+            let all = d.choices_of(w)
+            if !all.is_empty() {
+                let (columns, picked) = (choice_columns(all.len(), wide), d.chosen(w))
+                let rows = (all.len() + columns - 1) / columns
+                let (cw, ch) = (wide / columns.to_f32(), (high - 24.0) / rows.to_f32())
+                for i in 0..all.len() {
+                    let (cx, cy) = (x + cw * (i % columns).to_f32() + 4.0, y + 24.0 + ch * (i / columns).to_f32())
+                    let on = i == picked
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(cx, cy, cw - 8.0, ch - 5.0), fill: if on { ink } else { ui.Color.over_srgb(t.surface, ink, 0.14) }, radius: 6.0 })
+                    paint_word(mut v, label(all[i]), cx + 3.0, cy + (ch - 5.0) * 0.5 - 8.0, cw - 14.0, 11.5, if on { t.bg } else { t.text }, false, .Center)
+                }
+            }
+        }
+        _ => {
+            let track = widget_track(at)
+            if w.kind == "fader" {
+                let upright = goes_up(at)
+                let (back, fill, thumb) = if upright {
+                    let (middle, top) = (track[0] + track[2] * 0.5, track[1] + track[3] * (1.0 - now[0]))
+                    (ui.Rect.new(middle - 5.0, track[1], 10.0, track[3]), ui.Rect.new(middle - 5.0, top, 10.0, track[3] * now[0]), ui.Rect.new(middle - std.f32.min(track[2] * 0.5, 26.0), top - 9.0, std.f32.min(track[2], 52.0), 18.0))
+                } else {
+                    let (middle, right) = (track[1] + track[3] * 0.5, track[0] + track[2] * now[0])
+                    (ui.Rect.new(track[0], middle - 5.0, track[2], 10.0), ui.Rect.new(track[0], middle - 5.0, track[2] * now[0], 10.0), ui.Rect.new(right - 9.0, middle - std.f32.min(track[3] * 0.5, 20.0), 18.0, std.f32.min(track[3], 40.0)))
+                }
+                let _ = v.paint_rect(ui.PaintRect { at: back, fill: t.border, radius: 5.0 })
+                let _ = v.paint_rect(ui.PaintRect { at: fill, fill: ink, radius: 5.0 })
+                let _ = v.paint_rect(ui.PaintRect { at: thumb, fill: t.text, radius: 5.0 })
+            }
+            if w.kind == "xy" {
+                let (px, py) = (track[0] + track[2] * now[0], track[1] + track[3] * (1.0 - now[1]))
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(track[0], track[1], track[2], track[3]), fill: ui.Color.over_srgb(t.surface, ink, 0.10), radius: 6.0, border_w: 1.0, border_color: t.border })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(px, track[1], 1.0, track[3]), fill: ink.with_alpha(0.4) })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(track[0], py, track[2], 1.0), fill: ink.with_alpha(0.4) })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(px - 11.0, py - 11.0, 22.0, 22.0), fill: ink, radius: 11.0, border_w: 2.0, border_color: t.text })
+            }
+            paint_word(mut v, name, x + 4.0, y + high - DECK_FOOT + 3.0, wide - 8.0, 11.5, if idle { t.muted } else { t.text }, true, .Center)
+            let text = if idle { "Nothing yet" } else if w.kind == "xy" { "${d.widget_text(w, false)}, ${d.widget_text(w, true)}" } else { d.widget_text(w, false) }
+            paint_word(mut v, text, x + 4.0, y + high - DECK_FOOT + 18.0, wide - 8.0, 11.0, t.muted, false, .Center)
+        }
+    }
+    if chosen {
+        // To take hold of its size by.
+        for i in 0u64..3 { let far = 5.0 + 4.0 * i.to_f32(); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + wide - far - 4.0, y + high - 7.0, 2.5, 2.5), fill: t.text, radius: 1.0 }); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + wide - 7.0, y + high - far - 4.0, 2.5, 2.5), fill: t.text, radius: 1.0 }) }
+    }
+}
+
+/// What moves a control from outside, on a strip over its top, while that is learned or the control is selected.
+priv fn draw_source(d: Desk, w: Widget, at: [f32; 4], mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let none = w.control.is_empty() && w.control_up.is_empty()
+    if !(d.vj_sweep || !none && d.vj_edit && d.vj_widget == .Some(w.id)) { return }
+    let waits = d.learning is .Some(.Widget { id, .. }) && id == w.id
+    let text = if waits { "..." } else if none { "None" } else if w.control_up.is_empty() { control_label(w.control) } else { "${control_label(w.control)} | ${control_label(w.control_up)}" }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at[0] + 2.0, at[1] + 2.0, at[2] - 4.0, 17.0), fill: t.bg, radius: 8.0 })
+    paint_word(mut v, text, at[0] + 5.0, at[1] + 3.0, at[2] - 10.0, 10.5, cyan(), false, .Center)
+}
+
+/// The ring of a knob, open at the bottom.
+priv fn draw_arc(d: Desk, w: Widget, at: [f32; 4], mut c: ui.canvas.Ctx) {
+    let t = ui.Theme.dark()
+    let now = d.dial_of(w)[0]
+    let (from, sweep) = (stage.TAU * 0.375, stage.TAU * 0.75)
+    let radius = std.f32.max(std.f32.min(at[2] * 0.5 - 14.0, (at[3] - DECK_FOOT) * 0.5 - 6.0), 8.0)
+    let middle = ui.canvas.Pt.new(at[0] + at[2] * 0.5, at[1] + (at[3] - DECK_FOOT) * 0.5 + 6.0)
+    let width = std.f32.clamp(radius * 0.2, 4.0, 10.0)
+    c.arc(middle, radius, from, from + sweep, ui.canvas.StrokeStyle { width, ink: t.border })
+    if now > 0.002 { c.arc(middle, radius, from, from + sweep * now, ui.canvas.StrokeStyle { width, ink: w.ink() }) }
+    let (sn, cs) = std.f32.sin_cos(from + sweep * now)
+    let (near, far) = (radius * 0.3, radius - width)
+    c.line(ui.canvas.Pt.new(middle.x + cs * near, middle.y + sn * near), ui.canvas.Pt.new(middle.x + cs * far, middle.y + sn * far), ui.canvas.StrokeStyle { width: 3.0, ink: t.text })
+}
+
+// ── On the left ──
+
+/// What can go on a page.
+priv fn draw_parameters(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let look = field_style(mut v, false)
+    v.field("search nodes", "Search parameters", d.search, .{ style: look }) { move text => .Search { text: move text } }
+    let wanted = d.search.trim().lower()
+    scrolled(mut v, "library", 4.0) { mut v =>
+        if wanted.is_empty() {
+            ui.kit.section_heading(mut v, "blank", "New control", .Dark)
+            for row in 0u64..3 { v.row_ix(row, ui.Box { gap: 4.0 }) { mut v => for i in row * 2..std.num.min<u64>(row * 2 + 2, 5) { chip(mut v, WIDGETS[i], widget_label(WIDGETS[i]), false, (LEFT - 4.0) * 0.5, .Deck { act: .AddBlank { kind: WIDGETS[i].clone() } }) } } }
+            v.spacer("before show", .Fill, .Fixed { pt: 9.0 })
+            ui.kit.section_heading(mut v, "show", "Show", .Dark)
+            parameter(mut v, "scenes", "All scenes", false, .Deck { act: .AddScenes })
+            for s in d.graph.scenes { parameter(mut v, "scene ${s.id}", s.name, d.has_deed("scene", s.id), .Deck { act: .AddDeed { does: "scene", what: s.id } }) }
+            for s in d.graph.snapshots { if s.scene == d.graph.scene { parameter(mut v, "snapshot ${s.id}", "Snapshot ${s.name}", d.has_deed("snapshot", s.id), .Deck { act: .AddDeed { does: "snapshot", what: s.id } }) } }
+            if d.graph.snapshots.any({ s => s.scene == d.graph.scene }) { parameter(mut v, "morph", "Morph between them", d.graph.scene_at(d.graph.scene) is .Some(i) && vj_of(d.graph.scenes[i].morph_control) is .Some(_), .Deck { act: .AddMorph }) }
+            for s in d.graph.shared { parameter(mut v, "shared ${s.id}", label(s.name), vj_of(s.control) is .Some(_), .Deck { act: .AddShared { id: s.id } }) }
+            parameter(mut v, "auto", "Auto scenes", d.has_deed("auto", 0), .Deck { act: .AddDeed { does: "auto", what: 0 } })
+            parameter(mut v, "live", "Go live", d.has_deed("live", 0), .Deck { act: .AddDeed { does: "live", what: 0 } })
+            v.spacer("before nodes", .Fill, .Fixed { pt: 9.0 })
+            ui.kit.section_heading(mut v, "nodes", d.graph.scene_name(d.graph.scene), .Dark)
+        }
+        let found: u64 = 0
+        for i in d.deck_nodes() {
+            let n = d.graph.nodes[i]
+            let .Some(kind) = kind_named(d.kinds, n.kind) else { continue }
+            let open = d.vj_open == n.id
+            if wanted.is_empty() {
+                let look = v.style(ui.Style { pad: ui.Insets.xy(9.0, 6.0), radius: 6.0, bg: .Some(if open { ui.Color.over_srgb(t.surface, violet(), 0.35) } else { t.surface }), hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), 0.25)), clip_children: true, color: .Some(t.text), font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD) })
+                v.button_box("node ${n.id}", n.called(), .Fill, .Fixed { pt: 30.0 }, look, .Deck { act: .Unfold { node: n.id } })
+                if !open { continue }
+            }
+            let called = n.called().lower()
+            let head = if wanted.is_empty() { "" } else { "${n.called()} " }
+            if has_spot(kind) && is_wanted(called, "position", wanted) { found += 1; parameter(mut v, "spot ${n.id}", "${head}Position (XY pad)", false, .Deck { act: .AddSpot { node: n.id } }) }
+            if kind.job is .Switch | .FileSwitch && is_wanted(called, "next", wanted) { found += 1; parameter(mut v, "next ${n.id}", "${head}Next one", d.has_deed("next", n.id), .Deck { act: .AddDeed { does: "next", what: n.id } }) }
+            for w in kind.words { if !word_choices(n.kind, w).is_empty() && is_wanted(called, w, wanted) { found += 1; parameter(mut v, "word ${n.id} $w", "$head${label(w)}", d.graph.widgets.any({ o => o.does == "choose" && o.what == n.id && o.word == w }), .Deck { act: .AddChoice { node: n.id, word: w.clone() } }) } }
+            for q in kind.knob_order() {
+                let name = kind.knobs[q].name.clone()
+                if d.hides(n, name) || !is_wanted(called, if name == SKIP { "on or off" } else { name }, wanted) { continue }
+                found += 1
+                parameter(mut v, "knob ${n.id} $name", if name == SKIP { "${head}On or off" } else { "$head${label(name)}" }, control_of(n, name) is .Some(key) && vj_of(key) is .Some(_), .Deck { act: .AddKnob { node: n.id, knob: name.clone() } })
+            }
+        }
+        if !wanted.is_empty() && found == 0 { note(mut v, "nothing", "No parameter is called that", t.muted) }
+    }
+}
+
+/// Whether a parameter is one that someone searches for, by its own name or its node's.
+priv fn is_wanted(called: str, name: str, wanted: str) -> bool { wanted.is_empty() || "$called ${label(name).lower()}".contains(wanted) }
+
+priv fn Desk.has_deed(d: Desk, does: str, what: u64) -> bool { d.graph.widgets.any { w => w.does == does && w.what == what } }
+
+/// A line of what can go on a page, marked when it already is.
+priv fn parameter(mut v: ui.View<Msg>, key: str, name: str, there: bool, move msg: Msg) {
+    let t = ui.Theme.dark()
+    let look = v.style(ui.Style {
+        pad: ui.Insets { left: 16.0, top: 6.0, right: 9.0, bottom: 6.0 }, radius: 6.0, bg: .Some(ui.Color.over_srgb(t.bg, t.surface, 0.6)), hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), 0.2)), clip_children: true
+        color: .Some(if there { violet() } else { t.text }), font: ui.Font.sized(12.5, ui.FACE_REGULAR)
+    })
+    v.button_box(key, name, .Fill, .Fixed { pt: 30.0 }, look, move msg)
+}
+
+// ── On the right ──
+
+priv fn draw_widget_panel(d: Desk, w: Widget, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let inner = RIGHT - 24.0
+    let ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
+    let bold = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    panel_head(mut v, "control", widget_label(w.kind)) { mut v =>
+        ui.kit.button(mut v, "copy", "Duplicate", ghost, .Dark, .Deck { act: .Duplicate })
+        ui.kit.button(mut v, "delete", "Delete", ghost, .Dark, .Deck { act: .Delete })
+    }
+    scrolled(mut v, "settings", 10.0) { mut v =>
+        let look = field_style(mut v, false)
+        v.field("control ${w.id}", "Name of the control", w.name, .{ style: look }) { move text => .Deck { act: .Name { text: move text } } }
+        draw_dots(w.tint, mut v) { text => .Deck { act: .Colour { text: text.clone() } } }
+        // What does something on a press stays a pad, and what picks from a few words stays that.
+        if w.does.is_empty() {
+            for row in 0u64..2 { v.row_ix(row, ui.Box { gap: 6.0 }) { mut v => for i in row * 3..std.num.min<u64>(row * 3 + 3, 5) { chip(mut v, WIDGETS[i], widget_label(WIDGETS[i]), WIDGETS[i] == w.kind, THIRD, .Deck { act: .Kind { kind: WIDGETS[i].clone() } }) } } }
+        }
+        for up in [false, true] {
+            if up && w.kind != "xy" { continue }
+            v.col(if up { "from up" } else { "from" }, ui.Box { gap: 7.0, style: card }) { mut v =>
+                let key = if up { w.control_up.clone() } else { w.control.clone() }
+                let waiting = d.learning == .Some(Learner.Widget { id: w.id, up })
+                v.row("head", ui.Box { align: .Center }) { mut v =>
+                    v.text("name", if w.kind != "xy" { "MIDI or OSC" } else if up { "MIDI or OSC, up" } else { "MIDI or OSC, across" }, bold)
+                    v.space()
+                    if !key.is_empty() { ui.kit.button(mut v, "forget", "Unplug", ghost, .Dark, .Deck { act: .Forget { up } }) }
+                    violet_button(mut v, "learn", if waiting { "Move a control" } else { "Learn" }, waiting, .Deck { act: .Learn { up } })
+                }
+                let (typed, problem) = d.typed(w.id, if up { "control up" } else { "control" }, if key.starts_with("osc ") { key[4..key.len()].clone() } else { key })
+                let look = field_style(mut v, !problem.is_empty())
+                v.field("key ${w.id} $up", "cc 74, note 36 or /1/fader1", typed, .{ style: look }) { move text => .Deck { act: .TypeControl { up, text: move text } } }
+                if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
+                if !w.name.trim().is_empty() { note(mut v, "address", "Always there: /livebeat/vj/${osc_name(w.name).lower()}${if up { "/up" } else { "" }}", t.muted) }
+                if !up && !key.is_empty() && w.kind is "knob" | "fader" | "xy" {
+                    violet_button(mut v, "pickup", "Wait until it passes this one", w.pickup, .Deck { act: .Pickup })
+                }
+            }
+        }
+        if w.kind != "choice" && w.does.is_empty() {
+            v.col("glide", ui.Box { gap: 5.0, style: card }) { mut v =>
+                v.row("head", ui.Box { align: .Center }) { mut v =>
+                    v.text("name", "Glide", bold)
+                    v.space()
+                    note(mut v, "value", if w.glide > 0.0 { "${fixed(w.glide.to_f64(), 1)} seconds" } else { "At once" }, t.text)
+                }
+                // Short ones need the finer steps.
+                drag_bar(mut v, "level", "Glide", std.f32.sqrt(w.glide / LONGEST_GLIDE), inner) { r => .Deck { act: .Glide { seconds: LONGEST_GLIDE * r * r } } }
+            }
+            ui.kit.section_heading(mut v, "moves", "What it moves", .Dark)
+            for up in [false, true] { for (node, knob) in d.graph.moved_by(w.id, up) { draw_led(d, w, up, node, knob, card, bold, mut v) } }
+            for s in d.graph.shared { if s.control == vj_key(w.id, false) { note(mut v, "shared ${s.id}", "The shared value ${s.name}", cyan()) } }
+            for s in d.graph.scenes { if s.morph_control == vj_key(w.id, false) { note(mut v, "morph ${s.id}", "The morph of ${s.name}", cyan()) } }
+            if d.graph.is_idle(w) { note(mut v, "idle", "Nothing yet. Tap a parameter on the left", t.muted) }
+            else { violet_button(mut v, "add", if d.vj_adding { "Pick one on the left" } else { "+ Another parameter" }, d.vj_adding, .Deck { act: .Adding }) }
+        } else if w.does is "next" | "choose" && d.graph.at(w.what) is .Some(i) { note(mut v, "of", "For ${d.graph.nodes[i].called()} in ${d.graph.scene_name(d.graph.nodes[i].scene)}", t.muted) }
+    }
+}
+
+/// A knob a control leads, and from where to where.
+priv fn draw_led(d: Desk, w: Widget, up: bool, node: u64, knob: str, card: ui.StyleId, bold: ui.StyleId, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let .Some(i) = d.graph.at(node) else { return }
+    let n = d.graph.nodes[i]
+    let .Some(kind) = kind_named(d.kinds, n.kind) else { return }
+    let .Some(q) = kind.knob_at(knob) else { return }
+    let k = kind.knobs[q]
+    let half = (RIGHT - 24.0 - 14.0) * 0.5
+    v.col("led $node $knob", ui.Box { gap: 6.0, style: card }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            v.text("name", if knob == SKIP { "${n.called()}, on or off" } else { "${n.called()} ${label(knob)}" }, bold)
+            v.space()
+            ui.kit.button(mut v, "off", "Let go", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Deck { act: .LetGo { node, knob: knob.clone() } })
+        }
+        if n.scene != d.graph.scene { note(mut v, "scene", "In ${d.graph.scene_name(n.scene)}", t.muted) }
+        if knob == SKIP { return }
+        let text = formula_of(n, k)
+        let .Some(m) = moves_of(text) else { note(mut v, "formula", "x in $text", cyan()); return }
+        let wide = k.high - k.low
+        v.row("ends", ui.Box { gap: 14.0 }) { mut v =>
+            for far in [false, true] {
+                let end = if far { m.to.clone() } else { m.from.clone() }
+                let at: Option<f64> = try std.num.parse_f64(end)
+                v.col(if far { "to" } else { "from" }, ui.Box { w: .Fixed { pt: half }, gap: 2.0 }) { mut v =>
+                    note(mut v, "what", if at is .None { "At ${if far { 1u64 } else { 0 }} its formula" } else { "At ${if far { 1u64 } else { 0 }}: $end" }, t.muted)
+                    if at is .Some(x) && wide < 5000.0 { drag_bar(mut v, "end", if far { "What it is at 1" } else { "What it is at 0" }, (x.to_f32() - k.low) / wide, half) { r => .MoveEnd { node, knob: knob.clone(), far, value: k.low + wide * r } } }
+                }
+            }
+        }
+        if !is_number(m.from) {
+            note(mut v, "goes on", "At 0 it goes on as before: ${m.from}", t.muted)
+            violet_button(mut v, "whole", "Lead it alone, over its whole range", false, .Deck { act: .Whole { node, knob: knob.clone() } })
+        }
+    }
+}

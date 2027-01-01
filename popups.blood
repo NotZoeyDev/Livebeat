@@ -129,6 +129,7 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             all.push(line.clone())
             if d.is_fed(node, knob) { all.push(PopupItem { name: "Unplug", keys: "", msg: .Some(.Unplug { input: knob.clone(), node }) }) }
             else { all.push(PopupItem { name: if waits { "Stop Learning" } else { "Learn a Control" }, keys: "", msg: .Some(if waits { .StopLearning } else { .Learn { knob: knob.clone(), node } }) }) }
+            all.push(PopupItem { name: "Add to VJ Mode", keys: "", msg: if d.vj { .None } else { .Some(.Deck { act: .AddKnob { node, knob: knob.clone() } }) } })
             let trio: Option<u64> = if d.graph.at(node) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { k.trio_of(knob) } else { .None }
             if trio is .Some(t) && d.only() == .Some(node) && d.knob_behind(node, knob).0 == node {
                 let name = label(TRIOS[t])

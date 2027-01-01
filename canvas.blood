@@ -532,8 +532,8 @@ priv fn wheel_reach(precise: bool) -> f32 { if precise { 1.0 } else { 3.0 } }
 priv const TAB_LEAST: f32 = 110.0
 priv const TAB_MOST: f32 = 150.0
 priv const TAB_GAP: f32 = 4.0
-/// The button after the scenes, which always stays.
-priv const TAB_BUTTONS: f32 = 34.0
+/// The buttons after the scenes, which always stay: for a new one, and for VJ mode.
+priv const TAB_BUTTONS: f32 = 116.0
 
 /// Where the tabs of `count` scenes go in a row `room` wide: how wide each is, how far the row can scroll,
 /// and how far it does. It shows tab `now` until someone scrolls it away.
@@ -604,6 +604,8 @@ priv fn draw_scenes(d: Desk, mut v: ui.View<Msg>, wide: f32) {
             ui.kit.button(mut v, "new", "+", small, .Dark, .AddScene { copy: false })
             v.describe_click_label("New scene")
         }
+        v.space()
+        violet_button(mut v, "vj", "VJ Mode", d.vj, .Deck { act: .Open })
     }
 }
 

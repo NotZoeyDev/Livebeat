@@ -321,6 +321,8 @@ pub struct Player {
     priv frame: u64
     /// Every MIDI and OSC control's value.
     priv controls: Vec<f32>
+    /// The controls of VJ mode, whose values go among those.
+    priv dials: Vec<Dial>
     /// The slots of results in use.
     priv taken: Vec<bool>
     priv clouds: [bool; 8]
@@ -356,7 +358,7 @@ pub struct Trouble { pub node: u64, pub message: str }
 pub fn Player.new() -> Player {
     Player {
         steps: [], cues: [], scene: 0, left: 0, came: 0.0, fade: 0.0, style: 0, turned: false, turned_at: .None, flying: false, tick: 1, next_fade: 0.0, next_style: 0, asked: .None, since: Since {}, left_since: Since {}, is_new: true, prior: 0, commons: [], shared: [0.0; 32], pads: [], looked: .None, morphs: [], glide_next: 0.0, glide: 0.0, glided: 0.0, inks: Inks {}, inks_goal: Inks {}, movers: [], auto: false, ruled: Since {}, is_ruled: false, moves: 0, cue: .None, cue_drawn: false, rest: 0, rested: 0, trial: TRIAL, arena: Vec.filled(stage.MAX_SHAPES, stage.Shape {}), used: 0
-        passes: Vec.filled(MAX_PASSES, Pass { kind: .Finish }), pass_count: 0, frame: 0, controls: Vec.filled(CONTROLS, 0.0f32), taken: Vec.filled(SLOTS, false), clouds: [false; 8], peek: .None, crowded: false, sound: Vec.filled(SOUND * (1 + EARS), 0.0f32), ears: [Listener.new(48_000.0) for _ in 0..EARS], ear_music: [stage.Music {}; 4], ear_full: [false; 4], ear_apart: [false; 4], film: 0, ear_steps: [0; 4], ear_keys: [0; 4], deaf: false, clock: NOON
+        passes: Vec.filled(MAX_PASSES, Pass { kind: .Finish }), pass_count: 0, frame: 0, controls: Vec.filled(CONTROLS, 0.0f32), dials: [], taken: Vec.filled(SLOTS, false), clouds: [false; 8], peek: .None, crowded: false, sound: Vec.filled(SOUND * (1 + EARS), 0.0f32), ears: [Listener.new(48_000.0) for _ in 0..EARS], ear_music: [stage.Music {}; 4], ear_full: [false; 4], ear_apart: [false; 4], film: 0, ear_steps: [0; 4], ear_keys: [0; 4], deaf: false, clock: NOON
     }
 }
 
@@ -1041,6 +1043,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
     s.flying = false
     s.tick += 1
     let _ = Renderer.controls_read(mut s.controls)
+    turn_dials(mut s, seconds)
     let now = Since { time: music.time, beat: music.beat }
     take_cue(mut s, now)
     s.cue_drawn = s.rest == 0 && (s.trial == 0 || s.trial == TRIAL) && s.cue is .Some(id) && id != s.scene

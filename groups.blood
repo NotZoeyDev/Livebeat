@@ -46,6 +46,7 @@ priv fn add_port(mut ports: Vec<Port>, node: u64, name: str) {
 pub fn Graph.mend(mut g: Graph) {
     g.name_variables()
     g.mend_snapshots()
+    g.mend_deck()
     for i in 0..g.nodes.len() {
         if g.nodes[i].group == 0 { continue }
         let home = g.group_at(g.nodes[i].group)

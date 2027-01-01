@@ -44,10 +44,16 @@ pub fn Graph.retake_snapshot(mut g: Graph, id: u64) {
     g.snapshots[i].nodes = g.held(g.snapshots[i].scene)
 }
 
-/// Sets the knobs as they were. A node that came later stays as it is.
+/// Sets the knobs as they were. A node that came later stays as it is, and so does a knob a control of VJ mode leads,
+/// which would show one thing and do another.
 pub fn Graph.recall(mut g: Graph, id: u64) {
     let .Some(i) = g.snapshot_at(id) else { return }
-    for h in g.snapshots[i].nodes.clone() { if g.at(h.node) is .Some(n) { g.nodes[n].knobs = h.knobs.clone() } }
+    for h in g.snapshots[i].nodes.clone() {
+        let .Some(n) = g.at(h.node) else { continue }
+        let knobs = h.knobs.clone()
+        for c in g.nodes[n].controls { if vj_of(c.value) is .Some(_) { put_setting(mut knobs, c.name, setting_in(g.nodes[n].knobs, c.name)) } }
+        g.nodes[n].knobs = move knobs
+    }
 }
 
 /// Whether the knobs are as in the snapshot now.

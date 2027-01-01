@@ -66,6 +66,9 @@ pub struct Graph {
     pub snapshots: Vec<Snapshot> = []
     pub palette: Palette = Palette {}
     pub rules: Vec<Rule> = []
+    /// The controls of VJ mode and the pages they are on.
+    pub pages: Vec<DeckPage> = []
+    pub widgets: Vec<Widget> = []
     /// Whether the rules may change the scene.
     pub auto: bool = false
 }
@@ -262,7 +265,7 @@ pub fn control_of(n: Node, knob: str) -> Option<str> {
 
 pub const OSC_IN: str = "osc in"
 
-priv fn Graph.free_control(mut g: Graph, i: u64, knob: str) {
+pub fn Graph.free_control(mut g: Graph, i: u64, knob: str) {
     put_setting(mut g.nodes[i].controls, knob, .None)
     if g.nodes[i].kind == OSC_IN && knob == "value" { put_setting(mut g.nodes[i].words, "address", .None) }
 }
@@ -303,6 +306,8 @@ pub fn Graph.receive(mut g: Graph, kinds: [Kind], address: str, value: f32) -> b
         g.auto = on
         return changed
     }
+    // Those are the player's, so nothing has to be made ready anew.
+    if part.len() >= 4 && part[2] == "vj" { g.receive_widget(part, value); return false }
     if part.len() != 4 { return false }
     if part[2] == "shared" {
         let .Some(i) = g.shared.find_index { s => s.name == part[3] } else { return false }
@@ -706,7 +711,9 @@ priv fn Part.update_inputs(mut p: Part) {
 /// Puts copies of a part's nodes, groups and frames in a scene, moved by `dx`, `dy`, and returns the nodes' ids. Cables from
 /// nodes that did not come along stay where their node is in the scene too; those from Audio in go
 /// to the scene's own. A second Output would fight with the first, so that one is left out.
-pub fn Graph.put_down(mut g: Graph, part: Part, project: str, scene: u64, dx: f32, dy: f32) -> Vec<u64> {
+pub fn Graph.put_down(mut g: Graph, given: Part, project: str, scene: u64, dx: f32, dy: f32) -> Vec<u64> {
+    let part = given.clone()
+    if part.project != project { part.leave_deck() }
     g.take_shared(part.shared)
     let has_output = g.nodes.any { n => n.scene == scene && n.kind == "output" }
     let own_ear = g.nodes.find_index { n => n.scene == scene && n.kind == AUDIO_IN }
@@ -784,6 +791,8 @@ pub fn Graph.load(path: str) -> Graph needs { std.sys.Fs } fails { GraphError, s
     for s in g.shared { g.next_id = std.num.max<u64>(g.next_id, s.id + 1) }
     for r in g.rules { g.next_id = std.num.max<u64>(g.next_id, r.id + 1) }
     for s in g.snapshots { g.next_id = std.num.max<u64>(g.next_id, s.id + 1) }
+    for p in g.pages { g.next_id = std.num.max<u64>(g.next_id, p.id + 1) }
+    for w in g.widgets { g.next_id = std.num.max<u64>(g.next_id, w.id + 1) }
     if g.shared.len() > MOST_SHARED { g.shared.truncate(MOST_SHARED) }
     if g.rules.len() > MOST_RULES { g.rules.truncate(MOST_RULES) }
     if g.scene_at(g.scene) is .None { g.scene = g.scenes[0].id }

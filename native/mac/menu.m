@@ -85,6 +85,7 @@ void viz_menu_make(void) {
         // This one has full screen from `ui`.
         NSMenu *view = menu_named(@"View", 4);
         [view addItem:NSMenuItem.separatorItem];
+        add(view, @"VJ Mode", VIZ_MENU_VJ, @"j");
         add(view, @"Open Preview", VIZ_MENU_PREVIEW, @"");
         [view addItem:NSMenuItem.separatorItem];
         add(view, @"Left Side Bar", VIZ_MENU_LEFT_BAR, @"");

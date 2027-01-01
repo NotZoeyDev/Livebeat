@@ -266,14 +266,16 @@ priv fn draw_frame(d: Desk, q: u64, size: ui.Size, mut v: ui.View<Msg>) {
 }
 
 /// The colours for what is selected, `now` among them if it is one.
-priv fn draw_tints(now: str, mut v: ui.View<Msg>) {
+priv fn draw_tints(now: str, mut v: ui.View<Msg>) { draw_dots(now, mut v) { text => .Tint { text: text.clone() } } }
+
+priv fn draw_dots(now: str, mut v: ui.View<Msg>, send: |str| -> Msg) {
     let t = ui.Theme.dark()
     v.row("tints", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
         for i in 0..TINTS.len + 1 {
             let (name, tint) = if i == 0 { ("No colour", "") } else { (TINTS[i - 1].0.clone(), TINTS[i - 1].1.clone()) }
             let (on, color) = (tint == now, if tint_rgb(tint) is .Some(rgb) { ui.Color.from_rgb(rgb, 1.0) } else { t.surface })
             let look = v.style(ui.Style { bg: .Some(color), hover_bg: .Some(ui.Color.over_srgb(color, t.text, 0.2)), radius: 11.0, pad: ui.Insets.zero(), border_w: if on { 3.0 } else { 1.0 }, border: .Some(if on { t.text } else { t.border }) })
-            v.button_box("tint $i", "", .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, look, .Tint { text: tint })
+            v.button_box("tint $i", "", .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, look, send(tint))
             v.describe_click_label(name)
         }
     }
