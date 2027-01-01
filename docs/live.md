@@ -16,6 +16,8 @@ On a Mac, press Command where this page says Ctrl.
 
 The canvas is for building a show, **VJ mode** for playing it. Click **VJ Mode** at the top, or press **Ctrl+J**, and pages of large pads, switches, knobs and faders take the place of the canvas. You make them yourself, and they work by mouse, touchscreen, MIDI and OSC.
 
+![A page with pads for scenes, faders, knobs, an XY pad and switches, beside the live picture](images/guide/vj-mode.png)
+
 ### Make your controls
 
 1. Click a node on the left, then the parameter you want. It gets a control that fits: a fader for an amount, a switch for turning a node on and off, a pad for a trigger, buttons for a list of choices.
