@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && ln -s /usr/bin/clang-20 /usr/local/bin/clang && ln -s /usr/bin/clang++-20 /usr/local/bin/clang++ && ln -s /usr/bin/ld.lld-20 /usr/local/bin/ld.lld \
   && rm -rf /var/lib/apt/lists/*
 # The version workspace.blood asks for.
-ARG BLOOD_VERSION=0.0.25 BLOOD_SHA256=0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+ARG BLOOD_VERSION=0.0.30 BLOOD_SHA256=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
 RUN curl -fsSL -o /tmp/blood.tar.gz https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz \
   && echo "$BLOOD_SHA256  /tmp/blood.tar.gz" | sha256sum -c - && mkdir -p /opt/blood && tar -xzf /tmp/blood.tar.gz -C /opt/blood && rm /tmp/blood.tar.gz && chmod -R a+rX /opt/blood
 # Blood lets its `ui` package read headers of the system only, so that is where wgpu-native's have to be.
