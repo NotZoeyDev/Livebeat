@@ -43,8 +43,10 @@ pub enum Msg {
     PaletteOn
     /// Opens one colour of the palette to change it.
     PickInk { place: u64 }
-    MixInk { ink: Ink }
-    TypeInk { text: str }
+    /// The colour picker: opens it or closes it, and what was picked or typed there.
+    OpenInk { of: InkOf }
+    PickInkOf { of: InkOf, ink: Ink }
+    TypeInk { of: InkOf, text: str }
     /// One of [[PALETTES]].
     TakePalette { place: u64 }
     /// Keeps the colours of now for every project, or puts them in the place of the ones they came from.
@@ -525,6 +527,8 @@ pub struct Desk {
     pub learning: Option<Learner> = .None
     /// Which of [[PANELS]] shows while no node is selected.
     pub panel: u64 = 0
+    /// Whose colour picker is open.
+    pub ink_open: Option<InkOf> = .None
     /// The rule whose list of places to go is open, 0 for none.
     pub goals_open: u64 = 0
     /// The comparison of a variable whose list of sources is open, and the condition shown as a formula.
@@ -1975,11 +1979,9 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.changed("")
         }
         .PickInk { place } => { d.ink = place; d.draft = .None }
-        .MixInk { ink } => d.mix_ink(ink)
-        .TypeInk { text } => {
-            let ink = ink_of(text)
-            if d.is_right(d.ink, "ink", text, if ink is .None { "write it as six digits, such as #ff2d95" } else { "" }) && ink is .Some(k) { d.mix_ink(k) }
-        }
+        .OpenInk { of } => d.ink_open = if d.ink_open == .Some(of.clone()) { .None } else { .Some(of) }
+        .PickInkOf { of, ink } => d.pick_ink(of, ink)
+        .TypeInk { of, text } => d.type_ink(of, text)
         .TakePalette { place } => {
             if place >= PALETTES.len { return }
             d.graph.palette = Palette { on: true, inks: preset(place) }
@@ -2197,7 +2199,7 @@ pub fn Desk.recall(mut d: Desk, id: u64) {
 }
 
 /// Changes the open colour of the palette.
-priv fn Desk.mix_ink(mut d: Desk, ink: Ink) {
+pub fn Desk.mix_ink(mut d: Desk, ink: Ink) {
     if d.graph.palette.inks.len() < INKS { d.graph.palette.inks = preset(0) }
     d.graph.palette.inks[std.num.min<u64>(d.ink, INKS - 1)] = ink
     d.draft = .None
@@ -2309,7 +2311,7 @@ pub fn Desk.formula_problem_in(d: Desk, scene: u64, text: str) -> str { try { le
 priv fn Desk.scene_of(d: Desk, node: u64) -> u64 { if d.graph.at(d.meaning(node) ?? 0) is .Some(i) { d.graph.nodes[i].scene } else { d.graph.scene } }
 
 /// Takes what was typed for a variable, or keeps it as a draft while it is not right.
-priv fn Desk.type_case(mut d: Desk, node: u64, at: u64, what: str, typed: str) {
+pub fn Desk.type_case(mut d: Desk, node: u64, at: u64, what: str, typed: str) {
     let text = typed.clone()
     let .Some(i) = d.graph.at(node) else { return }
     let n = d.graph.nodes[i].clone()

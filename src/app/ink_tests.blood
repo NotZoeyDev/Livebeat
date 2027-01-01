@@ -1,0 +1,126 @@
+/// The colour picker on nodes, in groups, in colour variables and in the palette.
+namespace livebeat
+
+priv fn said(d: Desk, id: u64, knob: str) -> str { if d.graph.at(id) is .Some(i) { setting_in(d.graph.nodes[i].knobs, knob) ?? "" } else { "" } }
+
+/// The place of a part of the picker in the window, as `card` below the list.
+priv fn part_of(scene: ui.Scene<Msg>, list: str, card: [str], part: str) -> ui.Rect {
+    let at = ui.key("root").child("right").child(list).child("inside")
+    for c in card { at = at.child(c) }
+    scene.rect_of(at.child(part)) ?? ui.Rect.zero()
+}
+
+priv fn press_and_pull(mut scene: ui.Scene<Msg>, mut d: Desk, mut shell: ui.FakeShell, from: (f32, f32), to: (f32, f32)) {
+    for step in 0u64..3 {
+        match step {
+            0 => scene.input_with(mut d, .Down { x: from.0, y: from.1 }, draw_desk, on_message)
+            1 => scene.input_with(mut d, .Move { x: to.0, y: to.1 }, draw_desk, on_message)
+            _ => scene.input_with(mut d, .Up { x: to.0, y: to.1 }, draw_desk, on_message)
+        }
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    }
+}
+
+test "a picked colour sets the three knobs of a node in one step, and leaves those that move by themselves" {
+    let d = desk_with([AUDIO_IN.clone(), "shape", "gradient"])
+    let id = d.graph.nodes[1].id
+    d.act(.TypeInk { of: .Node { id }, text: "#ff2d95" })
+    let kind = d.kinds[d.kinds.find_index({ k => k.name == "shape" }) ?? 0].clone()
+    let p = d.picking_of(d.graph.nodes[1], kind, [.None; 3])
+    assert p.ink.hex() == "#ff2d95" && p.free == [true; 3] && d.draft is .None
+    d.act(.Undo)
+    assert said(d, id, "hue") == "" && said(d, id, "colour") == "" && said(d, id, "light") == ""
+    // A whole drag is one step as well.
+    for i in 0u64..4 { d.act(.PickInkOf { of: .Node { id }, ink: Ink { hue: 0.1 * i.to_f32(), colour: 0.5, light: 0.4 } }) }
+    assert said(d, id, "hue") == "0.3" && said(d, id, "colour") == "0.5" && said(d, id, "light") == "0.4"
+    d.act(.Undo)
+    assert said(d, id, "hue") == ""
+    // A formula and a cable.
+    d.act(.Maths { knob: "hue", text: "beat / 32", node: id })
+    d.graph.connect(d.kinds, Cable { from: d.graph.nodes[0].id, output: "lows", to: id, input: "light" })?
+    let light = said(d, id, "light")
+    d.act(.TypeInk { of: .Node { id }, text: "#00e5ff" })
+    assert said(d, id, "hue") == "beat / 32" && said(d, id, "light") == light && said(d, id, "colour") != ""
+    let q = d.picking_of(d.graph.nodes[1], kind, [.Some(5.25), .Some(0.9), .Some(0.3)])
+    assert q.free == [false, true, false] && q.ink.hue == 5.25 && q.ink.light == 0.3 && q.ink.colour != 0.9
+    // What is no colour stays a draft.
+    let before = said(d, id, "colour")
+    d.act(.TypeInk { of: .Node { id }, text: "#00e5" })
+    assert said(d, id, "colour") == before && d.draft is .Some(draft) && !draft.problem.is_empty()
+}
+
+test "every node with a colour takes any that is picked" {
+    for k in built_in_kinds() {
+        if !k.takes(INK_IN) { continue }
+        let d = desk_with([k.name.clone()])
+        let id = d.graph.nodes[0].id
+        for ink in [Ink { hue: 0.0, colour: 0.0, light: 0.0 }, Ink { hue: 1.0, colour: 1.0, light: 1.0 }, Ink { hue: 0.43, colour: 0.21, light: 0.65 }] {
+            d.act(.PickInkOf { of: .Node { id }, ink })
+            let p = d.picking_of(d.graph.nodes[0], k, [.None; 3])
+            assert p.free[0] && p.free[1] && p.ink.hue == ink.hue && p.ink.colour == ink.colour && (!p.free[2] || p.ink.light == ink.light)
+        }
+    }
+}
+
+test "the picker of a colour variable and of the palette changes only the one it belongs to" {
+    let d = desk_with([COLOUR_VARIABLE.clone()])
+    let id = d.graph.nodes[0].id
+    d.act(.Word { word: "cases", text: "while: kick > 0.5 => #ff0000\nwhile: drop > 0.5 => #00ff00", node: id })
+    let red = cases_of(word_of(d.graph.nodes[0], "cases"))[0].value
+    d.act(.PickInkOf { of: .Case { node: id, at: 1, what: "value" }, ink: Ink { hue: 0.25, colour: 0.5, light: 0.5 } })
+    let cases = cases_of(word_of(d.graph.nodes[0], "cases"))
+    assert cases[0].value == red && cases[1].value == "0.25 0.5 0.5"
+    d.act(.TypeInk { of: .Case { node: id, at: 0, what: "otherwise" }, text: "#22d3ee" })
+    assert tint_of(word_of(d.graph.nodes[0], "value")) is .Some(k) && k.hex() == "#22d3ee"
+    d.act(.PickInk { place: 2 })
+    d.act(.PickInkOf { of: .Palette, ink: Ink { hue: 0.25, colour: 0.5, light: 0.5 } })
+    assert d.graph.palette.inks.len() == INKS && d.graph.palette.inks[2].hue == 0.25 && d.graph.palette.inks[1] == preset(0)[1]
+}
+
+test "the swatch of a node opens the picker, and dragging in it picks" {
+    let d = desk_with(["shape"])
+    let id = d.graph.nodes[0].id
+    d.select([id])
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 1400.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    let card = ["ink $id"]
+    assert part_of(scene, "settings", card, "field").h == 0.0
+    let swatch = part_of(scene, "settings", ["ink $id", "swatch"], "open")
+    assert swatch.w == 44.0
+    press_and_pull(mut scene, mut d, mut shell, (swatch.x + 9.0, swatch.y + 9.0), (swatch.x + 9.0, swatch.y + 9.0))
+    assert d.ink_open == .Some(InkOf.Node { id })
+    let field = part_of(scene, "settings", card, "field")
+    press_and_pull(mut scene, mut d, mut shell, (field.x + 10.0, field.y + 10.0), (field.x + field.w * 0.75, field.y + field.h * 0.25))
+    assert said(d, id, "colour") == "0.75" && said(d, id, "light") == "0.75"
+    let hues = part_of(scene, "settings", card, "hues")
+    press_and_pull(mut scene, mut d, mut shell, (hues.x + 10.0, hues.y + 9.0), (hues.x + hues.w * 0.5, hues.y + 90.0))
+    assert said(d, id, "hue") == "0.5" && said(d, id, "colour") == "0.75"
+    press_and_pull(mut scene, mut d, mut shell, (swatch.x + 9.0, swatch.y + 9.0), (swatch.x + 9.0, swatch.y + 9.0))
+    assert d.ink_open is .None
+}
+
+test "the picker lays out without faults wherever it is" {
+    let d = desk_with(["shape", COLOUR_VARIABLE.clone(), "glow"])
+    let (shape, tint) = (d.graph.nodes[0].id, d.graph.nodes[1].id)
+    d.act(.Word { word: "cases", text: "while: kick > 0.5 => #ff0000", node: tint })
+    let scene = ui.Scene.open<Msg>(1024, 1480.0, 1400.0)
+    let shell = ui.FakeShell {}
+    for step in 0u64..7 {
+        match step {
+            0 => { d.select([shape]); d.act(.OpenInk { of: .Node { id: shape } }) }
+            1 => { d.act(.Maths { knob: "hue", text: "beat / 32", node: shape }); d.act(.TypeInk { of: .Node { id: shape }, text: "#12" }) }
+            2 => d.act(.PaletteOn)
+            3 => { for k in ["colour", "light"] { d.act(.Maths { knob: k.clone(), text: "kick", node: shape }) } }
+            4 => { d.select([tint]); d.act(.OpenInk { of: .Case { node: tint, at: 0, what: "value" } }) }
+            5 => { d.select([shape, d.graph.nodes[2].id]); d.act(.Fold); for k in INK_KNOBS { d.act(.ShowPort { node: shape, name: k.clone(), is_word: false, on: true }) } }
+            _ => { d.act(.CloseGroup); d.select([]); d.act(.Panel { place: 5 }) }
+        }
+        scene.invalidate()
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        if step == 5 { assert part_of(scene, "group settings", ["ink $shape"], "swatch").w > 0.0 }
+        let findings = ui.lint_layout(scene, ui.LayoutLintConfig {})
+        if findings.len() > 0 { provide { std.sys.SystemStdio } { for f in findings { std.sys.Stdio.eprintln("$step: ${f.detail} ${f.rect.x} ${f.rect.y} ${f.rect.w} ${f.rect.h} ${f.measured}") } } }
+        assert findings.is_empty()
+    }
+}

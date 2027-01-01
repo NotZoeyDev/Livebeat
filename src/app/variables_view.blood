@@ -35,20 +35,7 @@ priv fn draw_value(d: Desk, n: Node, at: u64, what: str, hint: str, saved: str, 
     let t = ui.Theme.dark()
     let problem = ""
     if n.kind == COLOUR_VARIABLE {
-        let k = tint_of(saved) ?? Ink {}
-        v.row("hex", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.rect("swatch", ui.Box { w: .Fixed { pt: 44.0 }, h: .Fixed { pt: 32.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(k.screen(), 1.0)), radius: 6.0, border_w: 1.0, border: .Some(t.border) }) })
-            v.col("web", ui.Box { w: .Fixed { pt: 100.0 } }) { mut v => problem = case_field(d, n.id, at, what, hint, k.hex(), mut v) }
-        }
-        for part in 0u64..3 {
-            v.row("part $part", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                v.col("name", ui.Box { w: .Fixed { pt: 48.0 } }) { mut v => note(mut v, "text", ["Hue", "Colour", "Light"][part], t.muted) }
-                drag_bar(mut v, "bar", ["Hue", "Colour", "Light"][part], [k.hue, k.colour, k.light][part], wide - 56.0) { r =>
-                    let to = std.f32.clamp(r, 0.0, 1.0)
-                    .TypeCase { node: n.id, at, what: what.clone(), text: tint_text(match part { 0 => Ink { hue: to, ..k }, 1 => Ink { colour: to, ..k }, _ => Ink { light: to, ..k } }) }
-                }
-            }
-        }
+        draw_ink(d, Picking { of: .Case { node: n.id, at, what: what.clone() }, ink: tint_of(saved) ?? Ink {} }, false, wide, mut v)
     } else { problem = case_field(d, n.id, at, what, hint, saved, mut v) }
     if n.kind == IMAGE_VARIABLE || n.kind == TEXT_VARIABLE && d.graph.holds_path(n.id) {
         v.row("pick", ui.Box { gap: 8.0, align: .Center }) { mut v =>

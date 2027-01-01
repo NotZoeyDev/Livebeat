@@ -324,7 +324,7 @@ test "all panels lay out without faults, in a full and a small window" {
             if step == 10 { d.act(.LearnSnapshot { id: d.graph.snapshots[0].id }); d.act(.Morphing) }
             if step == 11 { d.graph.snapshots[0].control = "midi 1 note 4"; d.act(.TypeMorph { text: "nothing" }) }
             if step == 12 { d.act(.Morphing); d.act(.PaletteOn) }
-            if step == 13 { d.act(.KeepPalette); d.act(.PickInk { place: 3 }); d.act(.TypeInk { text: "#12" }); d.own_problem = "something is wrong" }
+            if step == 13 { d.act(.KeepPalette); d.act(.PickInk { place: 3 }); d.act(.TypeInk { of: .Palette, text: "#12" }); d.own_problem = "something is wrong" }
             if step == 3 {
                 // A long name, a formula at one end, and more knobs than one.
                 d.act(.NameShared { id: d.graph.shared[2].id, text: "everything_at_once" })

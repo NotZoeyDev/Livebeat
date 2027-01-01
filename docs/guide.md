@@ -183,6 +183,18 @@ All the names and functions are in the [node reference](nodes.md#formulas).
 
 Most other things have such a menu as well: the empty canvas, dots with a cable, the tabs of the scenes, snapshots, shared values, your palettes, the live picture and whatever stands in a 3D room. With nodes selected, the one of the empty canvas is for all of them.
 
+### Picking a colour
+
+![The colour picker of a shape](images/guide/colour.png)
+
+Nodes with a colour have a swatch under **Full colour**. Click it to open the colour picker, and again to close it:
+
+- **The large field** goes from grey to vivid, and from dark to light. Drag in it.
+- **The bar** below it is the hue.
+- **The box** beside the swatch takes a colour as on the web, such as `#ff2d95`.
+
+It sets the knobs **Hue**, **Colour** and **Light** of the node, which you still find further down. One that follows a formula, a cable or a control goes on doing that: the swatch shows its colour as it changes, and picking only sets the others. With a [palette](#one-palette-for-everything) on, the bar shows its five colours instead.
+
 ### Shared values
 
 Want one colour in the whole show? Click an empty spot on the canvas, then **Shared**, then **+ Add**. Give the value a name, such as `main_hue`, and type that name in any knob of any scene. Change it once, and everything follows.
@@ -225,7 +237,7 @@ Formulas glide as well: a knob that pulses with the kick fades over into one tha
 
 ### One palette for everything
 
-Click an empty spot on the canvas, then **Palette**, and pick one of the palettes there or mix your own five colours. All nodes in all scenes take their colours from it from then on, and go over to new ones softly. Switch it off, and everything is as it was.
+Click an empty spot on the canvas, then **Palette**, and pick one of the palettes there or [pick your own](#picking-a-colour) five colours. All nodes in all scenes take their colours from it from then on, and go over to new ones softly. Switch it off, and everything is as it was.
 
 **Save this one** keeps your colours under **Yours**, and every project you open has them there. Click one to use it, and type to rename it. After changing its colours, **Update** puts the new ones in its place. A project has its own copy of the colours, so changing or deleting a saved palette never changes a project. They are in `palettes.json`, beside the settings; copy that file to take them to another computer.
 

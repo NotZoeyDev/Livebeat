@@ -1,0 +1,184 @@
+/// The colour picker, the same wherever there is a colour: in the palette, in a colour variable and on a node. A swatch
+/// opens a field for how vivid and how light it is, and a bar for its hue.
+namespace livebeat
+
+/// Whose colour it is.
+@derive(Eq)
+pub enum InkOf {
+    /// The one of the palette that is picked there.
+    Palette
+    /// What a colour variable is by a condition, or without any, as in [[Msg]].TypeCase.
+    Case { node: u64, at: u64, what: str }
+    /// The Hue, Colour and Light of a node.
+    Node { id: u64 }
+}
+
+/// A colour as the picker has it: how it stands, which of hue, colour and light a hand may change, and the palette it is
+/// seen through.
+pub struct Picking { pub of: InkOf, pub ink: Ink, pub free: [bool; 3] = [true; 3], pub inks: Inks = Inks {} }
+
+priv const FIELD_H: f32 = 132.0
+priv const FIELD_CELLS: (u64, u64) = (24, 14)
+priv const HUE_CELLS: u64 = 48
+
+/// Where the draft of its web colour is kept.
+priv fn InkOf.draft(of: InkOf, d: Desk) -> (u64, str) {
+    match of {
+        .Palette => (d.ink, "ink")
+        .Case { node, at, what } => (node, "$what $at")
+        .Node { id } => (id, "tint")
+    }
+}
+
+priv fn shown_as(inks: Inks, k: Ink) -> ui.Color {
+    let c = inks.paint(k.light, k.colour * 0.32, k.hue)
+    ui.Color { r: std.f32.min(c.r, 1.0), g: std.f32.min(c.g, 1.0), b: std.f32.min(c.b, 1.0), a: 1.0 }
+}
+
+/// The colour of a node. `now` is what its three knobs are at this moment, for those that move by themselves.
+pub fn Desk.picking_of(d: Desk, n: Node, kind: Kind, now: [Option<f32>; 3]) -> Picking {
+    let (all, free) = ([0.0f32, 0.6, 0.7], [false; 3])
+    for i in 0u64..3 {
+        let .Some(k) = kind.knob_at(INK_KNOBS[i]) else { continue }
+        let typed: Option<f64> = try std.num.parse_f64(formula_of(n, kind.knobs[k]))
+        free[i] = typed is .Some(_) && !d.is_fed(n.id, INK_KNOBS[i])
+        // The player is a frame behind the hand.
+        if free[i] && typed is .Some(x) { all[i] = x.to_f32() } else if now[i] is .Some(x) { all[i] = x }
+    }
+    Picking { of: .Node { id: n.id }, ink: Ink { hue: all[0], colour: all[1], light: all[2] }, free, inks: d.graph.palette.ready() }
+}
+
+/// Sets a colour, which leaves alone what of a node moves by itself.
+pub fn Desk.pick_ink(mut d: Desk, of: InkOf, ink: Ink) {
+    match of {
+        .Palette => d.mix_ink(ink)
+        .Case { node, at, what } => d.type_case(node, at, what, tint_text(ink))
+        .Node { id } => {
+            let .Some(i) = d.graph.at(id) else { return }
+            let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return }
+            let free = d.picking_of(d.graph.nodes[i], kind, [.None; 3]).free
+            d.draft = .None
+            for (p, value) in [(0u64, ink.hue), (1, ink.colour), (2, ink.light)] {
+                if free[p] && kind.knob_at(INK_KNOBS[p]) is .Some(k) { d.graph.set_knob(id, INK_KNOBS[p], .Some(short(std.f32.clamp(value, kind.knobs[k].low, kind.knobs[k].high), 4))) }
+            }
+            d.changed("tint $id")
+        }
+    }
+}
+
+/// The same with a colour as on the web.
+pub fn Desk.type_ink(mut d: Desk, of: InkOf, text: str) {
+    // A variable also takes three numbers.
+    if of is .Case { node, at, what } { return d.type_case(node, at, what, text) }
+    let (id, what) = of.draft(d)
+    let ink = ink_of(text)
+    if d.is_right(id, what, text, if ink is .None { "write it as six digits, such as #ff2d95" } else { "" }) && ink is .Some(k) { d.pick_ink(of, k) }
+}
+
+/// A swatch and the web colour, and below them, once the swatch was clicked, the rest. With `always` there is no swatch and
+/// the rest is there all the time.
+pub fn draw_ink(d: Desk, p: Picking, always: bool, wide: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let any = p.free[0] || p.free[1] || p.free[2]
+    let open = any && (always || d.ink_open == .Some(p.of.clone()))
+    let (id, what) = p.of.draft(d)
+    let (text, problem) = d.typed(id, what, p.ink.hex())
+    if !always {
+        v.row("swatch", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            let color = shown_as(p.inks, p.ink)
+            let look = ui.Style { bg: .Some(color), radius: 6.0, pad: ui.Insets.zero(), border_w: if open { 2.0 } else { 1.0 }, border: .Some(if open { t.text } else { t.border }) }
+            if any {
+                v.button_box("open", "", .Fixed { pt: 44.0 }, .Fixed { pt: 32.0 }, v.style(ui.Style { hover_bg: .Some(ui.Color.over_srgb(color, t.text, 0.15)), ..look }), .OpenInk { of: p.of.clone() })
+                v.describe_click_label(if open { "Close the colour picker" } else { "Pick a colour" })
+            } else { v.rect("still", ui.Box { w: .Fixed { pt: 44.0 }, h: .Fixed { pt: 32.0 }, style: v.style(look) }) }
+            // Through a palette a node never has the colour someone types.
+            if any && p.inks.on <= 0.0 { v.col("web", ui.Box { w: .Fixed { pt: 100.0 } }) { mut v => draw_web(p.of, id, what, text, !problem.is_empty(), mut v) } }
+        }
+    }
+    if open {
+        draw_field(p, wide, mut v)
+        draw_hues(p, wide, mut v)
+    }
+    if always { draw_web(p.of, id, what, text, !problem.is_empty(), mut v) }
+    if !problem.is_empty() { note(mut v, "ink problem", sentence(problem), red()) }
+}
+
+priv fn draw_web(of: InkOf, id: u64, what: str, text: str, wrong: bool, mut v: ui.View<Msg>) {
+    let look = field_style(mut v, wrong)
+    v.field("ink $id $what", "Web colour", text, .{ style: look }) { move new => .TypeInk { of: of.clone(), text: move new } }
+}
+
+/// From grey on the left to vivid on the right, and from dark at the bottom to light at the top.
+priv fn draw_field(p: Picking, wide: f32, mut v: ui.View<Msg>) {
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+    let k = p.ink
+    v.stack("field", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: FIELD_H } }) { mut v =>
+        shades(wide, FIELD_H, FIELD_CELLS, { x, y => shown_as(p.inks, Ink { hue: k.hue, colour: x, light: 1.0 - y }) }, mut v)
+        let (x, y) = (std.f32.clamp(k.colour, 0.0, 1.0) * (wide - 16.0), (1.0 - std.f32.clamp(k.light, 0.0, 1.0)) * (FIELD_H - 16.0))
+        thumb(x, y, shown_as(p.inks, k), mut v)
+        v.button_box("grab", "", .Fill, .Fill, clear, .PickInkOf { of: p.of.clone(), ink: k })
+        v.describe_click_label("Colour and light")
+        v.on_drag { ev => if ev.kind is .Cancel { .None } else { .Some(.PickInkOf { of: p.of.clone(), ink: Ink { hue: k.hue, colour: if p.free[1] { ev.ratio_x() } else { k.colour }, light: if p.free[2] { 1.0 - ev.ratio_y() } else { k.light } } }) } }
+    }
+}
+
+priv fn draw_hues(p: Picking, wide: f32, mut v: ui.View<Msg>) {
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+    let k = p.ink
+    v.stack("hues", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 20.0 } }) { mut v =>
+        shades(wide, 20.0, (HUE_CELLS, 1), { x, _ => shown_as(p.inks, Ink { hue: x, colour: 0.6, light: 0.7 }) }, mut v)
+        // One that goes round and round, such as by the beat, is somewhere on it as well.
+        let hue = if k.hue < 0.0 || k.hue > 1.0 { k.hue - std.f32.floor(k.hue) } else { k.hue }
+        thumb(hue * (wide - 16.0), 2.0, shown_as(p.inks, Ink { hue, colour: 0.6, light: 0.7 }), mut v)
+        v.button_box("grab", "", .Fill, .Fill, clear, .PickInkOf { of: p.of.clone(), ink: k })
+        v.describe_click_label("Hue")
+        v.on_drag { ev => if ev.kind is .Cancel || !p.free[0] { .None } else { .Some(.PickInkOf { of: p.of.clone(), ink: Ink { hue: ev.ratio_x(), ..k } }) } }
+    }
+}
+
+priv fn thumb(x: f32, y: f32, color: ui.Color, mut v: ui.View<Msg>) {
+    v.stack("thumb", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, 16.0, 16.0), fill: ui.Theme.dark().bg, radius: 8.0 })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + 1.0, y + 1.0, 14.0, 14.0), fill: color, radius: 7.0, border_w: 2.0, border_color: ui.Theme.dark().text })
+    }
+}
+
+/// Fills the open stack with colours that run into each other. `at` says which one is where, from 0 to 1 both ways.
+priv fn shades(w: f32, h: f32, cells: (u64, u64), at: |f32, f32| -> ui.Color, mut v: ui.View<Msg>) {
+    let sharp = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    let meta = std.simd.u32x4.from_array([ui.engine.NO_CLIP, sharp, 0, 0])
+    let corners: Vec<(simd<f32, 2>, simd<f16, 4>)> = []
+    for y in 0..cells.1 + 1 {
+        for x in 0..cells.0 + 1 {
+            let (px, py) = (x.to_f32() / cells.0.to_f32(), y.to_f32() / cells.1.to_f32())
+            let c = at(px, py)
+            corners.push((std.simd.f32x2.from_array([px * w, py * h]), std.simd.f16x4.from_array([c.r.to_f16(), c.g.to_f16(), c.b.to_f16(), 1.0])))
+        }
+    }
+    let all: Vec<ui.engine.TriInst> = []
+    for y in 0..cells.1 {
+        for x in 0..cells.0 {
+            let i = y * (cells.0 + 1) + x
+            let (one, two, three, four) = (corners[i], corners[i + 1], corners[i + cells.0 + 2], corners[i + cells.0 + 1])
+            all.push(ui.engine.TriInst { a: one.0, b: two.0, c: three.0, ink_a: one.1, ink_b: two.1, ink_c: three.1, meta })
+            all.push(ui.engine.TriInst { a: one.0, b: three.0, c: four.0, ink_a: one.1, ink_b: three.1, ink_c: four.1, meta })
+        }
+    }
+    v.tris(all)
+}
+
+/// The colour of a node in its panel, or of one in a group in that of the group.
+pub fn draw_node_ink(d: Desk, n: Node, kind: Kind, title: str, now: [Option<f32>; 3], mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let p = d.picking_of(n, kind, now)
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
+    let bold = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let moving = [label(INK_KNOBS[i]) for i in 0u64..3 if !p.free[i] && kind.knob_at(INK_KNOBS[i]) is .Some(_)]
+    v.col("ink ${n.id}", ui.Box { gap: 8.0, style: card }) { mut v =>
+        v.text("name", title, bold)
+        draw_ink(d, p, false, RIGHT - 24.0, mut v)
+        if !moving.is_empty() { note(mut v, "moving", "${std.text.join(moving, " and ")} ${if moving.len() == 1 { "moves by itself, so picking leaves it alone" } else { "move by themselves, so picking leaves them alone" }}", t.muted) }
+        if p.inks.on > 0.0 { note(mut v, "palette", "The palette is on, so Hue picks one of its five colours", t.muted) }
+    }
+}

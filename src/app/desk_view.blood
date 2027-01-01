@@ -791,7 +791,12 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
         }
         if kind.takes(INK_IN) {
             if d.graph.cable_into(n.id, INK_IN) is .Some(c) { teller_button(d, c.from, "says its colour", mut v) }
-            else { helper_button(mut v, "tint", "Change its colour on conditions", n.id, COLOUR_VARIABLE, INK_IN) }
+            else {
+                let now: [Option<f32>; 3] = [.None; 3]
+                for i in 0u64..3 { if kind.knob_at(INK_KNOBS[i]) is .Some(k) && k < d.reading.values.len() { now[i] = .Some(d.reading.values[k]) } }
+                draw_node_ink(d, n, kind, kind.input_label(INK_IN), now, mut v)
+                helper_button(mut v, "tint", "Change its colour on conditions", n.id, COLOUR_VARIABLE, INK_IN)
+            }
         }
         let shown = [false; 6]
         for k in kind.knob_order() {
@@ -1483,6 +1488,17 @@ priv fn draw_group(d: Desk, g: Group, mut v: ui.View<Msg>) {
             let p = g.inputs[k]
             let .Some(i) = d.graph.at(p.node) else { continue }
             let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { continue }
+            // A group that shows all of a colour has it as one as well, above the first of its knobs.
+            if INK_KNOBS.any({ name => name == p.name }) && kind.takes(INK_IN) && d.graph.cable_into(p.node, INK_IN) is .None {
+                let (now, first, whole): ([Option<f32>; 3], u64, bool) = ([.None; 3], k, true)
+                for q in 0u64..3 {
+                    if g.inputs.find_index({ o => o.node == p.node && o.name == INK_KNOBS[q] }) is .Some(at) {
+                        first = std.num.min<u64>(first, at)
+                        if at < d.reading.values.len() { now[q] = .Some(d.reading.values[at]) }
+                    } else if kind.knob_at(INK_KNOBS[q]) is .Some(_) { whole = false }
+                }
+                if whole && first == k { draw_node_ink(d, d.graph.nodes[i], kind, "${d.graph.nodes[i].called()}: ${kind.input_label(INK_IN)}", now, mut v) }
+            }
             let .Some(at) = kind.knob_at(p.name) else { continue }
             draw_knob(d, d.graph.nodes[i], kind.knobs[at], "${d.graph.nodes[i].called()}: ${label(p.name)}", if k < d.reading.values.len() { d.reading.values[k] } else { 0.0 }, mut v)
         }
@@ -1682,17 +1698,8 @@ priv fn draw_palette(d: Desk, mut v: ui.View<Msg>) {
         }
         let k = inks[std.num.min<u64>(d.ink, INKS - 1)]
         let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
-        v.col("mix", ui.Box { gap: 5.0, style: card }) { mut v =>
-            note(mut v, "hue", "Hue", t.muted)
-            drag_bar(mut v, "hue bar", "Hue", k.hue, inner) { r => .MixInk { ink: Ink { hue: std.f32.clamp(r, 0.0, 1.0), ..k } } }
-            note(mut v, "colour", "Colour", t.muted)
-            drag_bar(mut v, "colour bar", "Colour", k.colour, inner) { r => .MixInk { ink: Ink { colour: std.f32.clamp(r, 0.0, 1.0), ..k } } }
-            note(mut v, "light", "Light", t.muted)
-            drag_bar(mut v, "light bar", "Light", k.light, inner) { r => .MixInk { ink: Ink { light: std.f32.clamp(r, 0.0, 1.0), ..k } } }
-            let (text, problem) = d.typed(d.ink, "ink", k.hex())
-            let look = field_style(mut v, !problem.is_empty())
-            v.field("ink hex ${d.ink}", "Web colour", text, .{ style: look }) { move text => .TypeInk { text: move text } }
-            if !problem.is_empty() { note(mut v, "problem", sentence(problem), red()) }
+        v.col("mix", ui.Box { gap: 8.0, style: card }) { mut v =>
+            draw_ink(d, Picking { of: .Palette, ink: k }, true, inner, mut v)
         }
         v.row("own", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
             note(mut v, "title", "Yours, in every project", t.muted)
