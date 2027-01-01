@@ -59,6 +59,8 @@ pub fn draw_help(d: Desk, mut v: ui.View<Msg>) {
                         v.row("columns", ui.Box { gap: 28.0 }) { mut v =>
                             for side in 0u64..2 { v.col_ix(side, ui.Box { w: .Fixed { pt: (wide - 68.0) * 0.5 }, gap: 5.0 }) { mut v => draw_help_side(side, mut v) } }
                         }
+                        v.spacer("before mark", .Fill, .Fixed { pt: 12.0 })
+                        note(mut v, "ndi", NDI_MARK, t.subtle)
                     }
                 }
             }

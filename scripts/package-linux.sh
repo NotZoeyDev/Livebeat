@@ -84,6 +84,7 @@ place "$font" "$inside/fonts/DejaVuSans.ttf"
 for file in native/vendor/include/licenses/*.txt; do place "$file" "$inside/licenses/$(basename "$file")"; done
 place native/win/DejaVuSansMono-LICENSE.txt "$inside/licenses/DejaVu.txt"
 place native/model/LICENSES.txt "$inside/licenses/3D models.txt"
+place native/ndi/LICENSE.txt "$inside/licenses/NDI headers.txt"
 place LICENSE "$inside/licenses/Livebeat.txt"
 home_of_blood=$(dirname "$(realpath "$BLOOD")")
 for name in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do

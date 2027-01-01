@@ -350,6 +350,12 @@ If your own screen goes black on a Mac when you do this, turn on **Displays have
 
 **In OBS or other visuals software:** Livebeat always sends its picture as **Visuals**, through Spout on Windows, Syphon on a Mac and PipeWire on Linux. OBS needs a plugin for Spout. On a Mac it needs none: add a **Syphon Client** source and choose **Visuals**. On Linux it needs none either: add a **Video Capture Device (PipeWire)** source, choose **Visuals** and then a **Video Format**, any of them. After another size or frame rate in Livebeat, choose the format again. Livebeat looks like a camera there, so browsers and video calls that use PipeWire for cameras can show it too. Livebeat can receive as well, with the **Spout in**, **Syphon in** or **PipeWire in** node.
 
+**On another computer:** click **Send over NDI®** under **Output** on the left. Your picture then shows up as **Visuals** in every program on the same network that takes [NDI®](https://ndi.video), such as OBS with its NDI plugin, vMix, Resolume or NDI Studio Monitor. The other way around, the **NDI in** node shows what another computer, a phone or a network camera sends, with its transparency. Sound stays out of it.
+
+NDI needs a small free program on your computer, which does not come with Livebeat. If it is missing, **Download it** appears right there; install it, and Livebeat finds it without a restart. Use a network cable if you can: full HD takes around 130 megabits a second, and 4K around 250. macOS asks once whether Livebeat may use your local network, and Windows whether it may pass the firewall.
+
+NDI® is a registered trademark of Vizrt NDI AB.
+
 **Size and speed:** pick them under **Output** on the left. 1920 x 1080 at 60 FPS suits most screens. If frames are missed, choose a smaller size, or lower **Resolution** on Shader nodes.
 
 ## MIDI and OSC

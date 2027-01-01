@@ -1,6 +1,7 @@
 // Metal renderer, frame clock and Syphon output.
 #import "../viz.h"
 #import "../model.h"
+#import "../ndi.h"
 
 #import <Cocoa/Cocoa.h>
 #import <CoreText/CoreText.h>
@@ -219,6 +220,35 @@ static id<MTLTexture> make_letters(void) {
     return letters;
 }
 
+// --- NDI output ---------------------------------------------------------------------------
+
+// Copies of the output for the processor: one is sent, one waits, and the others are on their way through the GPU.
+enum { NDI_COPIES = 5 };
+static id<MTLBuffer> ndi_copies[NDI_COPIES]; // render thread only
+static atomic_bool ndi_used[NDI_COPIES];
+
+static void ndi_done(void *context) { atomic_store(&ndi_used[(uintptr_t)context], false); }
+
+static void copy_for_ndi(id<MTLCommandBuffer> commands, id<MTLTexture> from, uint32_t fps) {
+    uintptr_t at = 0;
+    while (at < NDI_COPIES && atomic_load(&ndi_used[at])) at++;
+    if (at == NDI_COPIES) return; // sending takes longer than drawing, so this frame is left out
+    const uint32_t width = (uint32_t)from.width, height = (uint32_t)from.height;
+    const size_t stride = (size_t)width * 4;
+    if (ndi_copies[at].length != stride * height) ndi_copies[at] = [viz.device newBufferWithLength:stride * height options:MTLResourceStorageModeShared];
+    id<MTLBuffer> to = ndi_copies[at];
+    if (!to) return;
+    atomic_store(&ndi_used[at], true);
+    id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+    [blit copyFromTexture:from sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(width, height, 1)
+                 toBuffer:to destinationOffset:0 destinationBytesPerRow:stride destinationBytesPerImage:stride * height];
+    [blit endEncoding];
+    [commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
+        if (done.status != MTLCommandBufferStatusCompleted) return ndi_done((void *)at);
+        ndi_give((NdiFrame){.pixels = to.contents, .stride = stride, .width = width, .height = height, .fps = fps, .done = ndi_done, .context = (void *)at});
+    }];
+}
+
 static bool make_resources(NSString *name, uint32_t width, uint32_t height) {
     viz.device = MTLCreateSystemDefaultDevice();
     if (!viz.device) {
@@ -390,6 +420,8 @@ void viz_close(void) {
             for (int i = 0; i < FRAMES_IN_FLIGHT; i++) dispatch_semaphore_wait(viz.slots, DISPATCH_TIME_FOREVER);
             for (int i = 0; i < FRAMES_IN_FLIGHT; i++) dispatch_semaphore_signal(viz.slots);
         }
+        ndi_stop();
+        for (int i = 0; i < NDI_COPIES; i++) ndi_copies[i] = nil;
         [viz.server stop];
         if (viz.activity) [NSProcessInfo.processInfo endActivity:viz.activity];
         for (int i = 0; i < 2; i++) {
@@ -1165,6 +1197,7 @@ uint64_t viz_render(const VizShape *shapes, size_t shape_count, const VizPass *p
         if (has_cue) copy_preview(frame.commands, viz.cue, OF_CUE);
         if (has_room) copy_preview(frame.commands, viz.room, OF_ROOM);
         [viz.server publishTexture:viz.target turnedBy:viz.turn onCommandBuffer:frame.commands];
+        if (ndi_wants()) copy_for_ndi(frame.commands, viz.target, frame_clock.fps);
         [frame.commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
             (void)held.count;
             frame_finished(done, has_cue);

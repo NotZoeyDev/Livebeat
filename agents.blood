@@ -515,7 +515,7 @@ pub fn Desk.describe_kinds(d: Desk) -> str {
             out = "$out  word $w: ${starting_words(k.name, w)}${if choices.is_empty() { "" } else { "  [${std.text.join(choices, " | ")}]" }}\n"
         }
     }
-    out = "$out\n$SHARING sources to receive now: ${if d.sources.is_empty() { "none" } else { std.text.join(d.sources, " | ") }}\n"
+    out = "$out\n$SHARING sources to receive now: ${if d.sources.is_empty() { "none" } else { std.text.join(d.sources, " | ") }}\nNDI sources for the source of an ndi in: ${if d.ndi_sources.is_empty() { "none known; they show up a few seconds after the project has an ndi in" } else { std.text.join(d.ndi_sources, " | ") }}\n"
     for f in d.failures { out = "$out\n${f.name} DOES NOT WORK: ${f.value}\n" }
     out
 }

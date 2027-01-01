@@ -204,14 +204,22 @@ uint64_t viz_script_text(uint64_t place, uint32_t which, uint8_t *out, size_t ca
 uint64_t viz_shader_load(const uint8_t *glsl, size_t glsl_len, uint32_t on_body);
 void viz_shader_keep(uint64_t places);
 
-// Main thread. A camera or, without `is_camera`, what another app sends through Syphon, by its name. It is one slot
+// Main thread. What another app sends through Syphon, a camera, or what someone sends over NDI, by its name. It is one slot
 // for all who show it, and need not be there yet: `viz_live_tend`, called about once a second, connects it when it
 // comes and lets go when it leaves. Copies what is wrong now and returns its length, 0 when all is well.
 // A renderer without a Syphon server shows a made-up picture instead.
-uint64_t viz_live_open(uint32_t is_camera, const uint8_t *name, size_t name_len);
+enum { VIZ_LIVE_APP, VIZ_LIVE_CAMERA, VIZ_LIVE_NDI };
+uint64_t viz_live_open(uint32_t kind, const uint8_t *name, size_t name_len);
 uint64_t viz_live_tend(uint64_t slot, uint8_t *out, size_t cap);
 // The names there are now, one a line.
-uint64_t viz_live_names(uint32_t is_camera, uint8_t *out, size_t cap);
+uint64_t viz_live_names(uint32_t kind, uint8_t *out, size_t cap);
+
+// --- NDI (ndi.c, the same on every system) ---
+// Main thread. Sends the output over NDI as well, under this name, or no more with an empty one. Called about once a
+// second: copies what is wrong now and returns its length, 0 when all is well.
+uint64_t viz_ndi_send(const uint8_t *name, size_t name_len, uint8_t *out, size_t cap);
+uint64_t viz_ndi_watching(void); // how many receive it now
+uint64_t viz_ndi_link(uint8_t *out, size_t cap); // where there is NDI to install
 
 // --- Videos and folders ---
 // `owner` is the node, so two nodes can play the same file at their own pace. Both return a slot,

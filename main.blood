@@ -154,7 +154,7 @@ priv fn run(c: Cli)
 
     let e = Engine.new(settings.height, settings.fps)
     defer Engine.release(move e)
-    if !c.headless { return run_window(e, move settings, move graph, graph_file)? }
+    if !c.headless { return run_window(e, move settings, move graph, graph_file, name)? }
 
     let kinds = show_graph(e, graph, load_allowed())
     let tuned = Tuned {}
@@ -164,6 +164,7 @@ priv fn run(c: Cli)
     if !tuned.problem.is_empty() { fail NativeError { message: tuned.problem.clone() } }
     check_native(Host.midi_start())?
     check_native(Host.osc_start(settings.osc_port))?
+    if settings.ndi { let problem = send_ndi(name); if !problem.is_empty() { std.sys.Stdio.eprintln("livebeat: $problem") } }
     std.sys.Stdio.eprintln("${c.glsl ?? graph_file} on $SHARING as \"$name\", ${width_of(settings.height)}x${settings.height} at ${settings.fps} fps, listening to ${if (tuned.plays() || tuned.film) && graph.at(tuned.node) is .Some(i) { tuned.heard_name(graph) } else { settings.input }}. Ctrl-C stops.")
     let limit_ns: Option<u64> = match c.seconds { .Some(s) => .Some(s * 1_000_000_000), .None => .None }
     scope {

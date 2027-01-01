@@ -233,7 +233,7 @@ test "flat things have a place and dimensions as 3D ones have, with nodes of the
             for round in 1u64..5 { for k in 0..values[0].len() { assert (values[0][k] - values[round][k]).abs() < 0.001 } }
         }
         // Those with an X and Y or with a width and a height, and no others.
-        assert found == ["spectrum", "waveform", "image", "image folder", "video", "camera", "syphon in", "text", "shape", "motion shapes", "strings", "drawn line", "move", "arrange", "push", "follow path", "feedback", "rays"]
+        assert found == ["spectrum", "waveform", "image", "image folder", "video", "camera", "syphon in", "ndi in", "text", "shape", "motion shapes", "strings", "drawn line", "move", "arrange", "push", "follow path", "feedback", "rays"]
     }
 }
 

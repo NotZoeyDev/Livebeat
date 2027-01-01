@@ -91,6 +91,7 @@ try {
     Place "$vendor/spout/LICENSE" 'licenses/Spout2.txt'
     Place "$root/native/win/DejaVuSansMono-LICENSE.txt" 'licenses/DejaVu Sans Mono.txt'
     Place "$root/native/model/LICENSES.txt" 'licenses/3D models.txt'
+    Place "$root/native/ndi/LICENSE.txt" 'licenses/NDI headers.txt'
     $home_of_blood = Split-Path (Split-Path $blood)
     foreach ($name in 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'UNICODE-LICENSE.txt') {
         if (Test-Path "$home_of_blood/$name") { Place "$home_of_blood/$name" "licenses/Blood $([IO.Path]::GetFileNameWithoutExtension($name)).txt" }

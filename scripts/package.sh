@@ -94,6 +94,7 @@ place $vendor/include/glslang/LICENSE.txt "$inside/licenses/glslang.txt"
 place $vendor/include/spirv_cross/LICENSE "$inside/licenses/SPIRV-Cross.txt"
 place $vendor/syphon/License.txt "$inside/licenses/Syphon.txt"
 place native/model/LICENSES.txt "$inside/licenses/3D models.txt"
+place native/ndi/LICENSE.txt "$inside/licenses/NDI headers.txt"
 home_of_blood=$(dirname "$(realpath "$BLOOD")")
 for name in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
   if [ -f "$home_of_blood/$name" ]; then place "$home_of_blood/$name" "$inside/licenses/Blood ${name%.*}.txt"; fi
@@ -127,6 +128,9 @@ cat >"$app/Contents/Info.plist" <<END
   <key>NSMicrophoneUsageDescription</key><string>Livebeat listens to your music to move the visuals with it.</string>
   <key>NSAudioCaptureUsageDescription</key><string>Livebeat listens to what your Mac plays to move the visuals with it.</string>
   <key>NSCameraUsageDescription</key><string>Livebeat shows your camera in the visuals when you add a camera node.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Livebeat sends its picture over NDI, and receives others, when you switch that on.</string>
+  <key>NSBonjourServices</key><array><string>_ndi._tcp</string></array>
+  <key>NSHumanReadableCopyright</key><string>NDI® is a registered trademark of Vizrt NDI AB.</string>
   <key>NSAppleEventsUsageDescription</key><string>A script you allowed in a Script node wants to work with this app.</string>
 </dict>
 </plist>

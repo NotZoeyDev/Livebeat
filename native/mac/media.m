@@ -1,6 +1,7 @@
 // Pictures from elsewhere: still images, folders of them, videos decoded by the media engine, cameras,
 // and other apps through Syphon.
 #import "../viz.h"
+#import "../ndi.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <CoreVideo/CoreVideo.h>
@@ -82,6 +83,22 @@ id<MTLTexture> viz_read_image(NSString *file, int largest) {
 @implementation VizPicture
 @end
 
+// Gives the texture of a picture back once nobody shows it, for the next one.
+@interface VizLoan : NSObject {
+@public
+    NSMutableArray<id<MTLTexture>> *pool;
+    id<MTLTexture> texture;
+}
+@end
+@implementation VizLoan
+- (void)dealloc {
+    enum { SPARES = 4 };
+    @synchronized(pool) {
+        if (pool.count < SPARES) [pool addObject:texture];
+    }
+}
+@end
+
 @class VizCamera;
 
 @interface VizMedia : NSObject {
@@ -107,14 +124,16 @@ id<MTLTexture> viz_read_image(NSString *file, int largest) {
     NSMutableSet<NSNumber *> *loading;
     NSUInteger now;
     dispatch_queue_t loader;
-    // Camera or Syphon source, by the name the user picked. Tended on the main thread.
+    // Camera, Syphon or NDI source, by the name the user picked. Tended on the main thread.
     NSString *wanted;
-    bool is_camera;
+    uint32_t kind; // VIZ_LIVE_...
     CFTimeInterval since; // it was started
     AVCaptureSession *session;
     VizCamera *camera;
     SyphonMetalClient *client; // used by the render thread too, so changed with the lock held
     id<MTLTexture> received;
+    NdiInput *ndi;
+    NSMutableArray<id<MTLTexture>> *spare; // what its pictures were in
 }
 @end
 @implementation VizMedia
@@ -562,7 +581,39 @@ static NSString *start_camera(VizMedia *m, AVCaptureDevice *device) {
     return nil;
 }
 
+// On NDI's thread.
+static void got_ndi(void *context, const NdiPicture *p) {
+    VizMedia *m = (__bridge VizMedia *)context;
+    @autoreleasepool {
+        id<MTLTexture> texture = nil;
+        @synchronized(m->spare) {
+            texture = m->spare.lastObject;
+            if (texture) [m->spare removeLastObject];
+        }
+        if (texture.width != p->width || texture.height != p->height) {
+            const size_t step = [viz_device() minimumLinearTextureAlignmentForPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB], stride = ((size_t)p->width * 4 + step - 1) / step * step;
+            MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB width:p->width height:p->height mipmapped:NO];
+            descriptor.storageMode = MTLStorageModeShared;
+            texture = [[viz_device() newBufferWithLength:stride * p->height options:MTLResourceStorageModeShared] newTextureWithDescriptor:descriptor offset:0 bytesPerRow:stride];
+        }
+        if (!texture) return;
+        ndi_copy(p, texture.buffer.contents, texture.bufferBytesPerRow);
+        VizLoan *loan = [VizLoan new];
+        loan->pool = m->spare;
+        loan->texture = texture;
+        VizPicture *picture = [VizPicture new];
+        picture->texture = texture;
+        picture->backing = loan;
+        pthread_mutex_lock(&m->lock);
+        m->shown = picture;
+        m->aspect = p->aspect;
+        pthread_mutex_unlock(&m->lock);
+    }
+}
+
 static void stop_live(VizMedia *m) {
+    ndi_shut(m->ndi); // first, as it shows pictures until then
+    m->ndi = NULL;
     AVCaptureSession *session = m->session;
     SyphonMetalClient *client = m->client;
     m->session = nil;
@@ -628,6 +679,24 @@ static NSString *tend_syphon(VizMedia *m) {
     return [NSString stringWithFormat:@"%@ is not sending Syphon now", m->wanted];
 }
 
+static NSString *tend_ndi(VizMedia *m) {
+    if (!m->ndi) {
+        const char *missing = ndi_missing();
+        if (missing) return @(missing);
+        m->spare = [NSMutableArray array];
+        m->ndi = ndi_open(m->wanted.UTF8String, got_ndi, (__bridge void *)m);
+        return m->ndi ? nil : @"NDI does not start";
+    }
+    if (ndi_is_there(m->ndi)) return nil;
+    pthread_mutex_lock(&m->lock);
+    m->shown = nil;
+    pthread_mutex_unlock(&m->lock);
+    return [NSString stringWithFormat:@"%@ is not sending NDI now", m->wanted];
+}
+
+// Says what is wrong, or nil.
+static NSString *tend(VizMedia *m) { return m->kind == VIZ_LIVE_CAMERA ? tend_camera(m) : m->kind == VIZ_LIVE_NDI ? tend_ndi(m) : tend_syphon(m); }
+
 // A made-up face in front of a wall, for previews: they never touch the real thing.
 static VizPicture *stand_in(void) {
     enum { W = 640, H = 360 };
@@ -650,26 +719,25 @@ static VizPicture *stand_in(void) {
     return picture;
 }
 
-uint64_t viz_live_open(uint32_t is_camera, const uint8_t *name, size_t name_len) {
+uint64_t viz_live_open(uint32_t kind, const uint8_t *name, size_t name_len) {
     @autoreleasepool {
         NSString *wanted = viz_string(name, name_len);
         if (wanted.length == 0) {
-            viz_fail(is_camera ? "no camera chosen" : "no source chosen");
+            viz_fail(kind == VIZ_LIVE_CAMERA ? "no camera chosen" : "no source chosen");
             return UINT64_MAX;
         }
         // One for all the nodes that show it, whichever scene they are in.
         bool known;
-        uint64_t slot = place_for(is_camera ? UINT64_MAX : UINT64_MAX - 1, wanted, &known);
+        uint64_t slot = place_for(UINT64_MAX - kind, wanted, &known);
         if (known || slot == UINT64_MAX) return slot;
         VizMedia *m = [VizMedia new];
-        m->owner = is_camera ? UINT64_MAX : UINT64_MAX - 1;
+        m->owner = UINT64_MAX - kind;
         m->path = m->wanted = wanted;
-        m->is_camera = is_camera;
+        m->kind = kind;
         if (viz_is_preview()) {
             m->shown = stand_in();
             m->aspect = 360.0f / 640.0f;
-        } else if (is_camera) tend_camera(m);
-        else tend_syphon(m);
+        } else tend(m);
         return give(slot, m);
     }
 }
@@ -678,17 +746,23 @@ uint64_t viz_live_tend(uint64_t slot, uint8_t *out, size_t cap) {
     @autoreleasepool {
         VizMedia *m = media_at(slot);
         if (!m || !m->wanted || viz_is_preview()) return 0;
-        const char *why = (m->is_camera ? tend_camera(m) : tend_syphon(m)).UTF8String;
+        const char *why = tend(m).UTF8String;
         size_t len = why ? strlen(why) : 0;
         memcpy(out, why ?: "", len < cap ? len : cap);
         return len;
     }
 }
 
-uint64_t viz_live_names(uint32_t is_camera, uint8_t *out, size_t cap) {
+uint64_t viz_live_names(uint32_t kind, uint8_t *out, size_t cap) {
     @autoreleasepool {
+        if (kind == VIZ_LIVE_NDI) {
+            char all[8192];
+            ndi_names(all, MIN(sizeof all, cap));
+            memcpy(out, all, strlen(all));
+            return strlen(all);
+        }
         NSMutableArray<NSString *> *names = [NSMutableArray array];
-        if (is_camera) for (AVCaptureDevice *d in cameras()) [names addObject:d.localizedName];
+        if (kind == VIZ_LIVE_CAMERA) for (AVCaptureDevice *d in cameras()) [names addObject:d.localizedName];
         else for (NSDictionary *server in sources()) [names addObject:source_name(server)];
         NSData *text = [[names componentsJoinedByString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
         memcpy(out, text.bytes, MIN(text.length, cap));
@@ -699,7 +773,7 @@ uint64_t viz_live_names(uint32_t is_camera, uint8_t *out, size_t cap) {
 id<MTLTexture> viz_media_texture(int index, NSMutableArray *held) {
     VizMedia *m = media_at((uint64_t)index + VIZ_IMAGES);
     if (!m) return nil;
-    if (m->wanted && !m->is_camera) receive(m);
+    if (m->wanted && m->kind == VIZ_LIVE_APP) receive(m);
     pthread_mutex_lock(&m->lock);
     VizPicture *shown = m->shown;
     pthread_mutex_unlock(&m->lock);

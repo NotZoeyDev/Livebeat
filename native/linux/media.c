@@ -1,6 +1,7 @@
 // Pictures from elsewhere: folders of images, videos through FFmpeg, and cameras and other apps through PipeWire. The
 // twin of ../mac/media.m and ../win/media.c.
 #include "linux.h"
+#include "../ndi.h"
 
 #include <dirent.h>
 #include <libavcodec/avcodec.h>
@@ -17,7 +18,7 @@
 #include "frames.h"
 
 enum { QUEUED_FRAMES = 8, SPARES = 4, LARGEST_FOLDER_IMAGE = 2560, LOADED = 8, MOST_DECODERS = 8 };
-static const uint64_t CAMERAS = UINT64_MAX, APPS = UINT64_MAX - 1; // who owns live inputs: all nodes that show them
+static const uint64_t LIVE = UINT64_MAX; // less its kind, who owns a live input: all nodes that show it
 static const VkFormat VIDEO_FORMAT = VK_FORMAT_B8G8R8A8_SRGB, FINE_FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT;
 
 typedef struct { Picture *picture; double place; } Decoded; // on a line that runs on through every repeat
@@ -58,15 +59,19 @@ typedef struct {
     char **files;
     uint64_t count;
     Loaded loaded[LOADED];
-    // Camera or app, by the name the user picked. Tended on the main thread.
+    // Camera, app or NDI source, by the name the user picked. Tended on the main thread.
     char *wanted;
-    bool is_camera, running; // it is connected
+    uint32_t kind; // VIZ_LIVE_...
+    bool running; // it is connected
     char target[24]; // to this one
     double since; // it was connected
     char problem[256];
     uint32_t run; // counts the connections, so a thread knows when it is no longer wanted
     struct spa_video_info sent; // PipeWire's thread only
     Letter letter;
+    NdiInput *ndi;
+    uint8_t *pixels; // of the last NDI picture, on NDI's thread only
+    size_t room;
 } Media;
 
 static Media *media[VIZ_MEDIA];
@@ -98,6 +103,7 @@ static void media_drop(Media *m) {
     for (uint64_t i = 0; i < m->count; i++) free(m->files[i]);
     free(m->files);
     free(m->letter.data);
+    free(m->pixels);
     free(m->wanted);
     free(m->path);
     pthread_mutex_destroy(&m->lock);
@@ -716,7 +722,7 @@ static const struct spa_pod *wish(struct spa_pod_builder *b, bool jpeg, uint32_t
 static void connect_live(End *end) {
     Media *m = (Media *)end;
     struct pw_properties *about = pw_properties_new(
-        PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, m->is_camera ? "Camera" : "Production",
+        PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, m->kind == VIZ_LIVE_CAMERA ? "Camera" : "Production",
         PW_KEY_APP_NAME, "Livebeat", PW_KEY_NODE_NAME, "Livebeat input", PW_KEY_TARGET_OBJECT, m->target, PW_KEY_NODE_DONT_RECONNECT, "true", NULL);
     if (!(end->stream = pw_stream_new(pipe_core(), "Livebeat input", about))) return;
     pw_stream_add_listener(end->stream, (struct spa_hook *)end->hook, &stream_events, m);
@@ -724,7 +730,7 @@ static void connect_live(End *end) {
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(room, sizeof room);
     const struct spa_pod *all[6];
     uint32_t count = 0;
-    if (m->is_camera) {
+    if (m->kind == VIZ_LIVE_CAMERA) {
         // The largest picture up to full HD that still moves smoothly. Many cameras only manage that as JPEG.
         static const uint32_t sizes[2][2] = {{1920, 1080}, {1280, 720}};
         for (int i = 0; i < 2; i++) for (int jpeg = 0; jpeg < 2; jpeg++) all[count++] = wish(&b, jpeg, sizes[i][0], sizes[i][1], true);
@@ -815,6 +821,8 @@ static void watch(void *context) {
 }
 
 static void stop_live(Media *m) {
+    ndi_shut(m->ndi); // first, as it shows pictures until then
+    m->ndi = NULL;
     if (!m->running) return;
     pipe_remove(&m->end);
     pthread_mutex_lock(&m->lock);
@@ -827,17 +835,52 @@ static void stop_live(Media *m) {
     pthread_mutex_unlock(&m->lock);
 }
 
+// On NDI's thread.
+static void got_ndi(void *context, const NdiPicture *p) {
+    Media *m = context;
+    const size_t stride = (size_t)p->width * 4, size = stride * p->height;
+    if (m->room < size) {
+        free(m->pixels);
+        m->pixels = malloc(size);
+        m->room = m->pixels ? size : 0;
+    }
+    if (!m->pixels) return;
+    ndi_copy(p, m->pixels, stride);
+    Picture *made = to_picture(m, VIDEO_FORMAT, p->width, p->height, m->pixels, stride);
+    if (!made) return;
+    pthread_mutex_lock(&m->lock);
+    give_back(m, m->shown);
+    m->shown = made;
+    m->aspect = p->aspect;
+    pthread_mutex_unlock(&m->lock);
+}
+
+static void tend_ndi(Media *m, char *why, size_t cap) {
+    if (!m->ndi) {
+        const char *missing = ndi_missing();
+        if (!missing && !(m->ndi = ndi_open(m->wanted, got_ndi, m))) missing = "NDI does not start";
+        if (missing) snprintf(why, cap, "%s", missing);
+    } else if (!ndi_is_there(m->ndi)) {
+        pthread_mutex_lock(&m->lock);
+        picture_swap(&m->shown, NULL);
+        pthread_mutex_unlock(&m->lock);
+        snprintf(why, cap, "%s is not sending NDI now", m->wanted);
+    }
+}
+
 // Says what is wrong, or nothing.
 static void tend(Media *m, char *why, size_t cap) {
     Found found;
+    const bool is_camera = m->kind == VIZ_LIVE_CAMERA;
     why[0] = 0;
+    if (m->kind == VIZ_LIVE_NDI) return tend_ndi(m, why, cap);
     if (!pipe_open()) {
         snprintf(why, cap, "PipeWire does not answer; is it running?");
         return;
     }
-    if (!pipe_find(1u << (m->is_camera ? A_CAMERA : AN_APP), m->wanted, "", false, &found)) {
+    if (!pipe_find(1u << (is_camera ? A_CAMERA : AN_APP), m->wanted, "", false, &found)) {
         stop_live(m);
-        snprintf(why, cap, m->is_camera ? "%s is not connected" : "%s is not sending through PipeWire now", m->wanted);
+        snprintf(why, cap, is_camera ? "%s is not connected" : "%s is not sending through PipeWire now", m->wanted);
         return;
     }
     pthread_mutex_lock(&m->lock);
@@ -847,7 +890,7 @@ static void tend(Media *m, char *why, size_t cap) {
     // Plugged in anew it is another one, and after an error it may work again.
     if (m->running && (why[0] || strcmp(m->target, found.target) != 0)) stop_live(m);
     if (m->running) {
-        if (silent && seconds_now() - m->since > 4.0) snprintf(why, cap, m->is_camera ? "%s gives no picture; another app may hold it" : "%s sends no picture", m->wanted);
+        if (silent && seconds_now() - m->since > 4.0) snprintf(why, cap, is_camera ? "%s gives no picture; another app may hold it" : "%s sends no picture", m->wanted);
         return;
     }
     memcpy(m->target, found.target, sizeof m->target);
@@ -885,14 +928,14 @@ static Picture *stand_in(void) {
     return made;
 }
 
-uint64_t viz_live_open(uint32_t is_camera, const uint8_t *name, size_t name_len) {
+uint64_t viz_live_open(uint32_t kind, const uint8_t *name, size_t name_len) {
     if (name_len == 0) {
-        viz_fail(is_camera ? "no camera chosen" : "no source chosen");
+        viz_fail(kind == VIZ_LIVE_CAMERA ? "no camera chosen" : "no source chosen");
         return UINT64_MAX;
     }
     char *path = text_of(name, name_len);
     // One for all the nodes that show it, whichever scene they are in.
-    const uint64_t owner = is_camera ? CAMERAS : APPS;
+    const uint64_t owner = LIVE - kind;
     bool known = false;
     const uint64_t slot = path ? place_for(owner, path, &known) : UINT64_MAX;
     if (known || slot == UINT64_MAX) {
@@ -907,7 +950,7 @@ uint64_t viz_live_open(uint32_t is_camera, const uint8_t *name, size_t name_len)
         no_place();
         return UINT64_MAX;
     }
-    m->is_camera = is_camera;
+    m->kind = kind;
     if (gpu.is_preview) {
         m->shown = stand_in();
         m->aspect = 360.0f / 640.0f;
@@ -923,8 +966,13 @@ uint64_t viz_live_tend(uint64_t slot, uint8_t *out, size_t cap) {
     return give_text(why, out, cap);
 }
 
-uint64_t viz_live_names(uint32_t is_camera, uint8_t *out, size_t cap) {
-    char *names = pipe_open() ? pipe_names(1u << (is_camera ? A_CAMERA : AN_APP), "", "\n") : NULL;
+uint64_t viz_live_names(uint32_t kind, uint8_t *out, size_t cap) {
+    if (kind == VIZ_LIVE_NDI) {
+        char all[8192];
+        ndi_names(all, sizeof all);
+        return give_text(all, out, cap);
+    }
+    char *names = pipe_open() ? pipe_names(1u << (kind == VIZ_LIVE_CAMERA ? A_CAMERA : AN_APP), "", "\n") : NULL;
     const size_t len = give_text(names, out, cap);
     free(names);
     return MIN(len, cap);

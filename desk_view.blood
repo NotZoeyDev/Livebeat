@@ -436,7 +436,7 @@ priv fn list_menu(mut v: ui.View<Msg>, on: MenuOn) {
 pub fn label(name: str) -> str {
     if name == FLAT_SPOT { return "Position" }
     if name.starts_with("3d ") { return "3D ${name[3..name.len()]}" }
-    match name { "bpm" => "BPM", "lfo" => "LFO", "midi in" => "MIDI in", "osc in" => "OSC in", "rgb split" => "RGB split", "ascii" => "ASCII", "old tv" => "Old TV", "syphon in" => "$SHARING in", "applescript" => "AppleScript", "javascript" => "JavaScript", "powershell" => "PowerShell", _ => sentence(name.replace("_", " ")) }
+    match name { "bpm" => "BPM", "lfo" => "LFO", "midi in" => "MIDI in", "osc in" => "OSC in", "rgb split" => "RGB split", "ascii" => "ASCII", "old tv" => "Old TV", "syphon in" => "$SHARING in", "ndi in" => "NDI in", "applescript" => "AppleScript", "javascript" => "JavaScript", "powershell" => "PowerShell", _ => sentence(name.replace("_", " ")) }
 }
 
 /// `midi 1 cc 74` as people read it.
@@ -491,7 +491,25 @@ priv fn draw_format(d: Desk, mut v: ui.View<Msg>) {
         drop_down(mut v, "height", "", heights, height, d.heights_open, .ToggleHeights) { i => .PickHeight { place: i } }
         drop_down(mut v, "rate", "", rates, rate, d.rates_open, .ToggleRates) { i => .PickRate { place: i } }
         if d.too_large { note(mut v, "problem", "Not enough GPU memory for this size", red()) }
+        violet_button(mut v, "ndi", if d.settings.ndi && d.ndi_problem.is_empty() { "Sending over NDI®" } else { "Send over NDI®" }, d.settings.ndi, .Ndi)
+        if d.settings.ndi {
+            v.row("ndi more", ui.Box { align: .Center }) { mut v =>
+                if d.ndi_problem.is_empty() { note(mut v, "watching", match d.ndi_watching { 0 => "No receiver yet", 1 => "1 receiver", n => "$n receivers" }, ui.Theme.dark().muted) }
+                else { violet_button(mut v, "get", "Download it", false, .GetNdi) }
+                v.space()
+                ui.kit.button(mut v, "about ndi", "ndi.video", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .AboutNdi)
+            }
+            if !d.ndi_problem.is_empty() { note(mut v, "ndi problem", sentence(d.ndi_problem), red()) }
+        }
     }
+}
+
+/// What the makers of NDI ask for where it is used.
+pub const NDI_MARK: str = "NDI® is a registered trademark of Vizrt NDI AB."
+
+priv fn draw_ndi_mark(mut v: ui.View<Msg>) {
+    note(mut v, "mark", NDI_MARK, ui.Theme.dark().subtle)
+    ui.kit.button(mut v, "about ndi", "ndi.video", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .AboutNdi)
 }
 
 /// Where MIDI and OSC come in.
@@ -1419,10 +1437,12 @@ priv fn draw_speakers(d: Desk, n: Node, mut v: ui.View<Msg>) {
 /// The cameras or Syphon sources there are now, and the one picked even when it is away.
 priv fn draw_live_choices(d: Desk, n: Node, word: str, mut v: ui.View<Msg>) {
     let picked = word_of(n, word)
-    let all = if word == CAMERA { d.cameras.clone() } else if word == "device" { d.inputs.clone() } else { d.sources.clone() }
+    let is_ndi = n.kind == NDI_NODE
+    let all = if word == CAMERA { d.cameras.clone() } else if word == "device" { d.inputs.clone() } else if is_ndi { d.ndi_sources.clone() } else { d.sources.clone() }
     if !picked.is_empty() && !all.contains(picked) { all.push(picked.clone()) }
     for name in all { chip(mut v, name, name, name == picked, RIGHT, .Word { word: word.clone(), text: name.clone(), node: n.id }) }
-    if all.is_empty() { note(mut v, "none", if word == CAMERA { "No camera found yet" } else if word == "device" { "No input found yet" } else { "No other app is sending $SHARING" }, ui.Theme.dark().muted) }
+    if all.is_empty() { note(mut v, "none", if word == CAMERA { "No camera found yet" } else if word == "device" { "No input found yet" } else if is_ndi { "Nobody is sending NDI yet. It can take a few seconds to show up" } else { "No other app is sending $SHARING" }, ui.Theme.dark().muted) }
+    if is_ndi { draw_ndi_mark(mut v) }
 }
 
 /// Puts a knob or setting of a node on the face of its group, or takes it off.

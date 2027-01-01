@@ -1074,3 +1074,26 @@ test "many scenes scroll by wheel, bar and key without faults, also in the small
         assert d.graph.scene == d.graph.scenes[0].id
     }
 }
+
+test "NDI can be switched on, says what is wrong, and its node picks from what is sent" {
+    let d = desk_with(["ndi in", "output"])
+    d.select([1])
+    for problem in ["", "NDI is not installed"] {
+        d.settings.ndi = true
+        d.ndi_problem = problem.clone()
+        d.ndi_sources = if problem.is_empty() { ["STUDIO (Camera 1)", "LAPTOP (A very long name of something that is sent)"] } else { [] }
+        for help in [false, true] {
+            d.help = help
+            let scene = ui.Scene.open<Msg>(2048, 1480.0, 860.0)
+            let shell = ui.FakeShell {}
+            let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+            let found = ui.lint_layout(scene, ui.LayoutLintConfig {})
+            assert found.is_empty()
+        }
+    }
+    d.help = false
+    d.act(.Ndi)
+    assert !d.settings.ndi && d.errands.save
+    // The top row comes first on every system, unlike with Syphon.
+    assert [live_turn(.Ndi, c) for c in [0u64, 1, 2]] == [0.0f32, 1.0, 2.0]
+}

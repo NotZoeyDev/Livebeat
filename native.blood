@@ -35,6 +35,9 @@ pub extern service Host {
     fn midi_hold() = "viz_midi_hold"
     fn midi_inputs(mut out: [u8]) -> u64 = "viz_midi_inputs"
     fn midi_send(device: [u8], message: u32) -> u64 = "viz_midi_send"
+    fn ndi_send(name: [u8], mut out: [u8]) -> u64 = "viz_ndi_send"
+    fn ndi_watching() -> u64 = "viz_ndi_watching"
+    fn ndi_link(mut out: [u8]) -> u64 = "viz_ndi_link"
     fn osc_start(port: u32) -> u64 = "viz_osc_start"
     fn audio_stop() = "viz_audio_stop"
     fn probe(name: [u8], seconds: f64, png: [u8], mut out: [f64]) -> u64 = "viz_probe"
@@ -48,9 +51,9 @@ pub shareable extern service Renderer {
     fn folder_open(owner: u64, path: [u8]) -> u64 = "viz_folder_open"
     fn video_want(slot: u64, place: f64) = "viz_video_want"
     fn folder_want(slot: u64, now: u64, next: u64) = "viz_folder_want"
-    fn live_open(is_camera: u32, name: [u8]) -> u64 = "viz_live_open"
+    fn live_open(kind: u32, name: [u8]) -> u64 = "viz_live_open"
     fn live_tend(slot: u64, mut out: [u8]) -> u64 = "viz_live_tend"
-    fn live_names(is_camera: u32, mut out: [u8]) -> u64 = "viz_live_names"
+    fn live_names(kind: u32, mut out: [u8]) -> u64 = "viz_live_names"
     fn media_info(slot: u64, mut out: [f32]) = "viz_media_info"
     fn media_keep(slots: u64) = "viz_media_keep"
     fn shader_load(glsl: [u8], on_body: u32) -> u64 = "viz_shader_load"
@@ -194,11 +197,30 @@ pub fn program_path() -> str needs { Renderer } {
     native_text(buffer, len)
 }
 
-/// The cameras there are, or the apps that send their picture through Syphon, Spout or PipeWire.
-pub fn live_names(is_camera: bool) -> Vec<str> needs { Renderer } {
+/// Where live pictures come from, as in `native/viz.h`: other apps through Syphon, Spout or PipeWire, cameras, and NDI.
+pub const LIVE_APP: u32 = 0
+pub const LIVE_CAMERA: u32 = 1
+pub const LIVE_NDI: u32 = 2
+
+/// The names of one kind of them there are now.
+pub fn live_names(kind: u32) -> Vec<str> needs { Renderer } {
     let buffer: Vec<u8> = Vec.filled(8192, 0u8)
-    let len = Renderer.live_names(if is_camera { 1 } else { 0 }, mut buffer)
+    let len = Renderer.live_names(kind, mut buffer)
     native_text(buffer, len).lines()
+}
+
+/// Sends the output over NDI as well, under a name, or no more without one. Returns what is wrong now.
+pub fn send_ndi(name: str) -> str needs { Host } {
+    let buffer: Vec<u8> = Vec.filled(256, 0u8)
+    let len = Host.ndi_send(name, mut buffer)
+    native_text(buffer, len)
+}
+
+/// Where there is NDI to install.
+pub fn ndi_link() -> str needs { Host } {
+    let buffer: Vec<u8> = Vec.filled(256, 0u8)
+    let len = Host.ndi_link(mut buffer)
+    native_text(buffer, len)
 }
 
 /// Looks after the live inputs a player shows; returns what is wrong with them now.

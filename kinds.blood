@@ -6,7 +6,7 @@ namespace livebeat
 @derive(Copy, Eq)
 pub enum Job {
     AudioIn, Source, Filter, Speaker, Maths, Smooth, Lfo, Envelope, Counter, Random, Sequencer, Curve, Control, Script, NumberVariable, TextVariable, ColourVariable, ImageVariable, File, FileSwitch, Listing, TextEdit
-    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Text, Shape, Moving, Sketch, Strings, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Trace, Push, Follow, Flow, Physics, Hero, Repeat, Layers, Switch
+    Spectrum, Waveform, Image, Folder, Video, Camera, Receive, Ndi, Text, Shape, Moving, Sketch, Strings, Background, Move, Animate, Paint, Arrange, Echo, Shatter, Trace, Push, Follow, Flow, Physics, Hero, Repeat, Layers, Switch
     /// From here to Shader a whole picture on the GPU.
     Opacity, Blend, Mask, Colour, Trails, Glow, Blur, Feedback, Kaleidoscope, Mirror, Split, Glitch, Vignette, Pixelate, Halftone, Ascii, Edges, Posterize, Recolour, Warp, Displace, Tiles, Tv, Rays, Cut, Gradient, Particles, Solid, Model, Letters, Board, Space, Tunnel, Shader
     /// A camera, a light and a material for 3D, which draw nothing themselves.
@@ -222,6 +222,8 @@ priv fn coloured_from(hue: str, colour: str, light: str, more: Vec<KnobKind>) ->
 
 /// A kind of node, and its setting that says which one.
 pub const CAMERA: str = "camera"
+/// What another computer on the network sends.
+pub const NDI_NODE: str = "ndi in"
 
 /// The groups of the node list, top to bottom.
 priv const GROUPS: [str; 8] = ["Sound", "Numbers", "Media", "Draw", "3D", "Arrange", "Effects", "Output"]
@@ -459,6 +461,10 @@ priv fn plain_kinds() -> Vec<Kind> {
         }
         Kind {
             name: "syphon in", group: "Media", about: "The picture of another app, live", job: .Receive, words: ["source", "fit", "flip"]
+            knobs: placing([knob("width", "1920", 0.0, 1920.0, "how wide it is, by width")])
+        }
+        Kind {
+            name: NDI_NODE, group: "Media", about: "A picture from the network, live, such as another computer's or a camera's", job: .Ndi, words: ["source", "fit", "flip"]
             knobs: placing([knob("width", "1920", 0.0, 1920.0, "how wide it is, by width")])
         }
         Kind {

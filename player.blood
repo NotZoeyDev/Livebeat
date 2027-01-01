@@ -439,14 +439,15 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
                 _ => { if !choices.is_empty() { s.choice = place } }
             }
         }
-        if kind.job is .Image | .Folder | .Video | .Camera | .Receive | .Shader | .Solid | .Model | .Letters | .Board | .Material {
+        if kind.job is .Image | .Folder | .Video | .Camera | .Receive | .Ndi | .Shader | .Solid | .Model | .Letters | .Board | .Material {
             // What bends needs triangles small enough for it.
             let bends = g.cable_into(id, DEFORM) is .Some(_)
             s.slot = match kind.job {
                 .Solid => Renderer.body_make(s.picks[0].to_u32() + (if bends { FINE } else { 0 }))
                 .Board => Renderer.body_make(if bends { CARD + FINE } else { CARD })
-                .Camera => Renderer.live_open(1, word_of(n, CAMERA))
-                .Receive => Renderer.live_open(0, word_of(n, "source"))
+                .Camera => Renderer.live_open(LIVE_CAMERA, word_of(n, CAMERA))
+                .Receive => Renderer.live_open(LIVE_APP, word_of(n, "source"))
+                .Ndi => Renderer.live_open(LIVE_NDI, word_of(n, "source"))
                 _ => NONE
             }
             if kind.job is .Image | .Folder | .Video | .Shader | .Material | .Model | .Letters { load_files(mut s, g, n, texts, mut troubles) }
@@ -1522,7 +1523,7 @@ priv fn draw_step(mut s: Player, i: u64, job: Job, music: stage.Music, seconds: 
             let t = s.steps[i]
             if t.told is .None && t.slot != NONE { let shape = picture_shape(t.slot, t.values, t.fit, t.aspect, 0.0); put(mut s, shape) }
         }
-        .Video | .Folder | .Camera | .Receive => draw_media(mut s, i, job, music, seconds)
+        .Video | .Folder | .Camera | .Receive | .Ndi => draw_media(mut s, i, job, music, seconds)
         .Output | .AudioIn | .Source | .Filter | .Speaker | .Maths | .Smooth | .Lfo | .Envelope | .Counter | .Random | .Sequencer | .Curve | .Control => ()
         _ if job.is_effect() => run_effect(mut s, i, job, music, seconds)
         _ => {
@@ -1656,7 +1657,7 @@ priv fn draw_media(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
     if slot == NONE { let _ = put_former(mut s, i, true); return }
     let info = [0.0f32; 4]
     Renderer.media_info(slot, mut info)
-    let is_live = job is .Camera | .Receive
+    let is_live = job is .Camera | .Receive | .Ndi
     if is_live { () } else if job == .Video {
         run_film(mut s.steps[i], music, seconds)
         mind_end(mut s, i, music, seconds)
@@ -1683,7 +1684,7 @@ priv fn draw_media(mut s: Player, i: u64, job: Job, music: stage.Music, seconds:
 }
 
 /// How a live picture is turned, for a "flip" choice: 1 mirrors it and 2 puts it upside down. What comes over
-/// Syphon starts with its bottom row, so that is upside down already; Spout and PipeWire start with the top one.
+/// Syphon starts with its bottom row, so that is upside down already; Spout, PipeWire and NDI start with the top one.
 pub fn live_turn(job: Job, choice: u64) -> f32 { if job == .Receive && ON_MAC { [2.0f32, 3.0, 0.0][choice % 3] } else { choice.to_f32() } }
 
 /// The picture that follows `now` at the `n`th change: the next in line, or any other one.
@@ -1886,12 +1887,12 @@ pub fn Player.bodies(s: Player) -> u64 {
 
 priv fn places_of(steps: [Step], shaders: bool) -> u64 {
     let places: u64 = 0
-    for t in steps { if t.job is .Image | .Text | .Folder | .Video | .Camera | .Receive | .Shader | .Material && t.job is .Shader | .Material == shaders && t.slot != NONE { places |= 1u64 << t.slot }; if t.job is .Image | .Folder | .Video && !shaders || t.job is .Shader | .Material && shaders { for (place, _) in t.spoken { if place != NONE { places |= 1u64 << place } } } }
+    for t in steps { if t.job is .Image | .Text | .Folder | .Video | .Camera | .Receive | .Ndi | .Shader | .Material && t.job is .Shader | .Material == shaders && t.slot != NONE { places |= 1u64 << t.slot }; if t.job is .Image | .Folder | .Video && !shaders || t.job is .Shader | .Material && shaders { for (place, _) in t.spoken { if place != NONE { places |= 1u64 << place } } } }
     places
 }
 
 /// The nodes with a live input, and its slot.
-pub fn Player.live_inputs(s: Player) -> Vec<(u64, u64)> { [(t.id, t.slot) for t in s.steps if t.job is .Camera | .Receive && t.slot != NONE] }
+pub fn Player.live_inputs(s: Player) -> Vec<(u64, u64)> { [(t.id, t.slot) for t in s.steps if t.job is .Camera | .Receive | .Ndi && t.slot != NONE] }
 
 /// Moves the Switch or the words of the Text `id` on at the next frame, or runs the Script.
 pub fn Player.ask_next(mut s: Player, id: u64) { if s.step_of(id) is .Some(i) { s.steps[i].memory.turn.asked = true } }

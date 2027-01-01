@@ -1,6 +1,7 @@
 // Vulkan renderer and frame clock: the twin of ../mac/engine.m and ../win/engine.c. It draws with ../win/scene.hlsl,
 // which glslang turns into what Vulkan takes, so there is no third copy of the shaders.
 #include "linux.h"
+#include "../ndi.h"
 
 #include <errno.h>
 #include <math.h>
@@ -73,6 +74,7 @@ typedef struct {
     uint64_t done; // what `gpu.finished` counts to
     bool busy, has_cue;
     int place[COPIES]; // of its copies, -1 without one
+    int ndi; // its copy for NDI from 1, or 0
     Buffer shapes, constants, sound;
     size_t used; // of the constants
     Picture *pictures[MOST_HELD];
@@ -807,6 +809,42 @@ uint64_t viz_open(const uint8_t *name, size_t name_len, uint32_t width, uint32_t
     return 1;
 }
 
+// --- NDI output ---------------------------------------------------------------------------
+
+// Copies of the output for the processor: one is sent over NDI, one waits, and the others are on their way through the card.
+enum { NDI_COPIES = 5 };
+static struct { Buffer pixels; uint32_t width, height; atomic_bool used; } ndi_copies[NDI_COPIES];
+
+static void ndi_done(void *context) { atomic_store(&ndi_copies[(uintptr_t)context].used, false); }
+
+static void copy_for_ndi(VkCommandBuffer to, Flight *flight) {
+    flight->ndi = 0;
+    if (!ndi_wants()) return;
+    int at = 0;
+    while (at < NDI_COPIES && atomic_load(&ndi_copies[at].used)) at++;
+    if (at == NDI_COPIES) return; // sending takes longer than drawing, so this frame is left out
+    const size_t size = (size_t)viz.width * viz.height * 4;
+    if (ndi_copies[at].pixels.size != size) {
+        buffer_free(&ndi_copies[at].pixels);
+        if (!buffer_make(&ndi_copies[at].pixels, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, FROM_CARD)) return;
+    }
+    ndi_copies[at].width = viz.width;
+    ndi_copies[at].height = viz.height;
+    atomic_store(&ndi_copies[at].used, true);
+    flight->ndi = at + 1;
+    image_barrier(to, viz.target->image, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    const VkBufferImageCopy whole = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {viz.width, viz.height, 1}};
+    vkCmdCopyImageToBuffer(to, viz.target->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, ndi_copies[at].pixels.buffer, 1, &whole);
+    image_barrier(to, viz.target->image, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+}
+
+static void give_to_ndi(Flight *flight, uint32_t fps) {
+    if (!flight->ndi) return;
+    const int at = flight->ndi - 1;
+    flight->ndi = 0;
+    ndi_give((NdiFrame){.pixels = ndi_copies[at].pixels.mapped, .stride = (size_t)ndi_copies[at].width * 4, .width = ndi_copies[at].width, .height = ndi_copies[at].height, .fps = fps, .done = ndi_done, .context = (void *)(uintptr_t)at});
+}
+
 static bool collect(void);
 
 // Waits until the card is done with all frames.
@@ -879,6 +917,8 @@ void viz_close(void) {
     viz_media_keep(0);
     media_wait();
     if (gpu.device) wait_for_frames();
+    ndi_stop();
+    if (gpu.device) for (int i = 0; i < NDI_COPIES; i++) buffer_free(&ndi_copies[i].pixels);
     viz_image_keep(0);
     viz_shader_keep(0);
     viz_model_keep(0);
@@ -1058,6 +1098,7 @@ static bool collect(void) {
             break;
         }
         f->busy = false;
+        give_to_ndi(f, frame_clock.fps);
         for (uint32_t i = 0; i < f->picture_count; i++) picture_drop(f->pictures[i]);
         for (uint32_t i = 0; i < f->body_count; i++) body_drop(f->bodies[i]);
         for (int i = 0; i < VIZ_SHADERS; i++) {
@@ -1767,6 +1808,7 @@ static bool draw_frame(const VizShape *shapes, size_t shape_count, const VizPass
     if (has_room) copy_preview(&frame, viz.room, OF_ROOM);
     flight->done = sent + 1;
     share_frame(frame.to, viz.target, flight->done);
+    copy_for_ndi(frame.to, flight);
     memory_barrier(frame.to);
     vkCmdWriteTimestamp2(frame.to, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, flight->clock, 1);
     vkEndCommandBuffer(frame.to);

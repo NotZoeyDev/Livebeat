@@ -219,6 +219,10 @@ pub enum Msg {
     TakeOut { node: u64 }
     /// The settings of what is selected, over the canvas while there is no right side bar.
     ShowSettings, HideSettings
+    /// Sends the output over NDI, or not; where to get NDI, and who makes it.
+    Ndi
+    GetNdi
+    AboutNdi
     /// Opens the list of all nodes where the mouse is, on a canvas of `w` by `h`, and adds the one picked there.
     QuickAdd { w: f32, h: f32 }
     AddChosen { kind: str }
@@ -555,6 +559,13 @@ pub struct Desk {
     pub sources: Vec<str> = []
     /// What is wrong with cameras and those apps, which come and go while the graph stays the same.
     pub live_troubles: Vec<Trouble> = []
+    /// What the output is called for others.
+    pub output: str = "Visuals"
+    /// NDI: what there is to receive, whether the output goes out, how many get it and why it does not work.
+    pub ndi_sources: Vec<str> = []
+    pub ndi_on: bool = false
+    pub ndi_watching: u64 = 0
+    pub ndi_problem: str = ""
     /// The scripts the user let run on this computer, why some do not, and the node whose script is being written.
     pub allowed: Vec<Allowed> = []
     pub script_troubles: Vec<Trouble> = []
@@ -580,7 +591,7 @@ pub struct Desk {
     priv counted_at: u64 = 0
 }
 
-pub struct Errands { pub touches: Vec<Touch> = [], pub stands: Vec<(u64, bool, str)> = [], pub put: Option<(u64, str)> = .None, pub link: Option<str> = .None, pub open: Option<str> = .None, pub example: Option<str> = .None, pub menu: bool = false, pub close_scene: Option<u64> = .None, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub allow: bool = false, pub run: Option<u64> = .None, pub scroll: Option<(u64, f32)> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
+pub struct Errands { pub touches: Vec<Touch> = [], pub stands: Vec<(u64, bool, str)> = [], pub get_ndi: bool = false, pub put: Option<(u64, str)> = .None, pub link: Option<str> = .None, pub open: Option<str> = .None, pub example: Option<str> = .None, pub menu: bool = false, pub close_scene: Option<u64> = .None, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub allow: bool = false, pub run: Option<u64> = .None, pub scroll: Option<(u64, f32)> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
 
 pub fn Desk.new(move settings: Settings, move graph: Graph, project: str) -> Desk {
     let live = graph.scene
@@ -729,6 +740,10 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         let name = knob.clone()
         d.errands.put = .None
         d.put_value(node, name, clipboard_text())
+    }
+    if d.errands.get_ndi {
+        d.errands.get_ndi = false
+        d.errands.link = .Some(ndi_link())
     }
     if d.errands.link is .Some(link) {
         Host.show_link(link)
@@ -903,6 +918,11 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs 
     e.wanted.store(format_of(d.settings.height, d.settings.fps), .Relaxed)
     d.too_large = e.refused.load(.Relaxed) == 1
     let now = std.perf.now_ns()
+    if d.settings.ndi != d.ndi_on || d.settings.ndi && now - d.counted_at > 1_000_000_000 {
+        d.ndi_on = d.settings.ndi
+        d.ndi_problem = send_ndi(if d.ndi_on { d.output } else { "" })
+        d.ndi_watching = Host.ndi_watching()
+    }
     if now - d.counted_at > 1_000_000_000 {
         // The share of frames that made it, which holds still where counting them against a second does not.
         let total = e.rendered.load(.Relaxed)
@@ -915,8 +935,10 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs 
         let midi = midi_names()
         if midi != d.midi { d.forget_lights() }
         d.midi = move midi
-        d.sources = live_names(false)
-        if d.selected_node() is .Some(i) && d.graph.nodes[i].kind == CAMERA { d.cameras = live_names(true) }
+        d.sources = live_names(LIVE_APP)
+        // Looking around the network starts with the first one who wants it.
+        if d.graph.nodes.any({ n => n.kind == NDI_NODE }) { d.ndi_sources = live_names(LIVE_NDI) }
+        if d.selected_node() is .Some(i) && d.graph.nodes[i].kind == CAMERA { d.cameras = live_names(LIVE_CAMERA) }
         let inputs = e.player.with { mut p => p.live_inputs() }
         d.live_troubles = tend_live(inputs)
         d.silent = e.player.with { mut p => p.silent() }
@@ -1260,6 +1282,9 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         .Deck { act } => d.deck_act(move act)
         .ShowSettings => d.floating = true
         .HideSettings => d.floating = false
+        .Ndi => { d.settings.ndi = !d.settings.ndi; d.errands.save = true }
+        .GetNdi => d.errands.get_ndi = true
+        .AboutNdi => d.errands.link = .Some("https://ndi.video")
         .QuickAdd { w, h } => {
             // From the menu it is where that was, by its key where the mouse is, if that is on the canvas.
             let (left, top) = (d.canvas_left(), TOP + STRIP)
@@ -2724,11 +2749,12 @@ priv fn use_clipboard(mut d: Desk, window: ui.Window) needs { ui.WindowHost } {
 priv fn hand_on(mut d: Desk, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> { d.act(move msg); cmds }
 
 /// Opens the window and runs the show until it closes.
-pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_file: str)
+pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_file: str, name: str)
     needs { Host, Renderer, ui.WindowHost, ui.MacUnsafeHost, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.tasks.Tasks }
     fails { WindowError }
 {
     let desk = Desk.new(move settings, move graph, graph_file)
+    desk.output = name.clone()
     desk.errands = Errands { rescan: true, rebuild: true, tune_in: true, prepare: true, fresh: true }
     desk.start_controls()
     if Host.agent_open() != 1 { desk.agent_problem = last_native_error() }

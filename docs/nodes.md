@@ -234,6 +234,7 @@ PowerShell reaches all of .NET, and C functions with `Add-Type`.
 | **Video** | A video to play, pause, seek and repeat, and its sound for the visuals. See [Playing videos](#playing-videos) |
 | **Camera** | What a camera sees. It stays on as long as the project has this node |
 | **Spout in** (Windows), **Syphon in** (Mac), **PipeWire in** (Linux) | The live picture of another app |
+| **NDI in** | A live picture from the network, such as from another computer or a camera, sent over [NDI®](https://ndi.video). See [Showing it to people](guide.md#showing-it-to-people) |
 | **Shader** | A GLSL picture from Shadertoy or GLSL Sandbox, from a file. Lower **Resolution** when it is too heavy |
 
 Shaders can hear the music: `iChannel0` holds the spectrum and the waveform, as on Shadertoy. Cable a drawing in, and it holds that instead. With a drawing and a [Sound](#for-one-node-only) connected, the sound is in `iChannel1`.

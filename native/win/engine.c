@@ -11,6 +11,7 @@
 #include <stdio.h>
 
 #include "spout.h"
+#include "../ndi.h"
 
 Win win = {.is_preview = true};
 bool viz_is_preview(void) { return win.is_preview; }
@@ -69,6 +70,7 @@ typedef struct {
     ID3D11Query *whole, *begin, *end, *done;
     bool busy, has_cue, copied[COPIES];
     uint32_t place; // of its copies
+    int ndi; // its copy for NDI from 1, or 0
 } Flight;
 
 static struct {
@@ -561,6 +563,61 @@ uint64_t viz_resize(uint32_t width, uint32_t height) {
 
 static bool collect(void);
 
+// --- NDI output ---------------------------------------------------------------------------
+
+// Copies of the output for the processor: one is sent, one waits, and the others are on their way through the GPU. Only
+// the one who holds the context may open and close them, so one that was sent is only marked, and closed with the next frame.
+enum { NDI_COPIES = 5 };
+enum { NDI_FREE, NDI_TAKEN, NDI_SENT };
+static struct { ID3D11Texture2D *texture; uint32_t width, height; atomic_int state; } ndi_copies[NDI_COPIES];
+
+static void ndi_done(void *context) { atomic_store(&ndi_copies[(uintptr_t)context].state, NDI_SENT); }
+
+static void copy_for_ndi(Flight *flight) {
+    flight->ndi = 0;
+    for (int i = 0; i < NDI_COPIES; i++) {
+        if (atomic_load(&ndi_copies[i].state) != NDI_SENT) continue;
+        ID3D11DeviceContext_Unmap(win.context, (ID3D11Resource *)ndi_copies[i].texture, 0);
+        atomic_store(&ndi_copies[i].state, NDI_FREE);
+    }
+    int at = 0;
+    while (at < NDI_COPIES && atomic_load(&ndi_copies[at].state) != NDI_FREE) at++;
+    if (!ndi_wants() || at == NDI_COPIES) return; // or sending takes longer than drawing, and this frame is left out
+    if (!ndi_copies[at].texture || ndi_copies[at].width != viz.width || ndi_copies[at].height != viz.height) {
+        RELEASE(ndi_copies[at].texture);
+        const D3D11_TEXTURE2D_DESC wanted = {.Width = viz.width, .Height = viz.height, .MipLevels = 1, .ArraySize = 1, .Format = SCREEN_FORMAT, .SampleDesc.Count = 1, .Usage = D3D11_USAGE_STAGING, .CPUAccessFlags = D3D11_CPU_ACCESS_READ};
+        if (FAILED(ID3D11Device_CreateTexture2D(win.device, &wanted, NULL, &ndi_copies[at].texture))) return;
+        ndi_copies[at].width = viz.width;
+        ndi_copies[at].height = viz.height;
+    }
+    ID3D11DeviceContext_CopyResource(win.context, (ID3D11Resource *)ndi_copies[at].texture, (ID3D11Resource *)viz.target.texture);
+    atomic_store(&ndi_copies[at].state, NDI_TAKEN);
+    flight->ndi = at + 1;
+}
+
+// The GPU is done with the frame.
+static void give_to_ndi(Flight *flight, uint32_t fps) {
+    if (!flight->ndi) return;
+    const int at = flight->ndi - 1;
+    flight->ndi = 0;
+    D3D11_MAPPED_SUBRESOURCE from;
+    if (FAILED(ID3D11DeviceContext_Map(win.context, (ID3D11Resource *)ndi_copies[at].texture, 0, D3D11_MAP_READ, 0, &from))) {
+        atomic_store(&ndi_copies[at].state, NDI_FREE);
+        return;
+    }
+    ndi_give((NdiFrame){.pixels = from.pData, .stride = from.RowPitch, .width = ndi_copies[at].width, .height = ndi_copies[at].height, .fps = fps, .done = ndi_done, .context = (void *)(uintptr_t)at});
+}
+
+// With the context held, once nothing is on its way any more.
+static void close_ndi(void) {
+    ndi_stop();
+    for (int i = 0; i < NDI_COPIES; i++) {
+        if (atomic_load(&ndi_copies[i].state) == NDI_SENT) ID3D11DeviceContext_Unmap(win.context, (ID3D11Resource *)ndi_copies[i].texture, 0);
+        atomic_store(&ndi_copies[i].state, NDI_FREE);
+        RELEASE(ndi_copies[i].texture);
+    }
+}
+
 void viz_close(void) {
     viz_screen_show(0);
     if (win.device) {
@@ -582,6 +639,7 @@ void viz_close(void) {
     SetConsoleCtrlHandler(on_signal, FALSE);
     SetThreadExecutionState(ES_CONTINUOUS);
     EnterCriticalSection(&win.context_lock);
+    close_ndi();
     spout_sender_close(viz.sender);
     viz.sender = NULL;
     screen_stop_copies();
@@ -777,6 +835,7 @@ static bool collect(void) {
         if (hr == S_OK) hr = ID3D11DeviceContext_GetData(win.context, (ID3D11Asynchronous *)f->begin, &begin, sizeof begin, 0);
         if (hr == S_OK) hr = ID3D11DeviceContext_GetData(win.context, (ID3D11Asynchronous *)f->end, &end, sizeof end, 0);
         f->busy = false;
+        give_to_ndi(f, frame_clock.fps);
         if (FAILED(hr)) {
             atomic_fetch_add(&gpu_errors, 1);
             continue;
@@ -1384,6 +1443,7 @@ static bool draw_frame(const VizShape *shapes, size_t shape_count, const VizPass
     ID3D11DeviceContext_End(DC, (ID3D11Asynchronous *)flight->end);
     ID3D11DeviceContext_End(DC, (ID3D11Asynchronous *)flight->whole);
     if (viz.sender) spout_send(viz.sender, viz.target.texture);
+    copy_for_ndi(flight);
     ID3D11DeviceContext_End(DC, (ID3D11Asynchronous *)flight->done);
     ID3D11DeviceContext_Flush(DC);
     flight->busy = true;

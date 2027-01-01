@@ -13,9 +13,10 @@
 #include <stdio.h>
 
 #include "spout.h"
+#include "../ndi.h"
 
 enum { QUEUED_FRAMES = 8, SPARES = 4, LARGEST_FOLDER_IMAGE = 2560, LOADED = 8, VIDEO = MF_SOURCE_READER_FIRST_VIDEO_STREAM };
-static const uint64_t CAMERAS = UINT64_MAX, SENDERS = UINT64_MAX - 1; // who owns live inputs: all nodes that show them
+static const uint64_t LIVE = UINT64_MAX; // less its kind, who owns a live input: all nodes that show it
 
 typedef struct { Picture picture; double place; } Decoded; // on a line that runs on through every repeat
 typedef struct { enum { EMPTY, LOADING, READY } state; uint64_t index; Picture picture; } Loaded;
@@ -41,14 +42,18 @@ typedef struct {
     wchar_t **files;
     uint64_t count, now;
     Loaded loaded[LOADED];
-    // Camera or Spout source, by the name the user picked. Tended on the main thread.
+    // Camera, Spout or NDI source, by the name the user picked. Tended on the main thread.
     char *wanted;
-    bool is_camera, running; // its thread is at work
+    uint32_t kind; // VIZ_LIVE_...
+    bool running; // its thread is at work
     double since; // it was started
     char problem[256];
     uint32_t run; // counts the starts, so a thread knows when it is no longer wanted
     SpoutEnd *receiver; // used and changed with the context held
     Picture received;
+    NdiInput *ndi;
+    uint8_t *pixels; // of the last NDI picture, on NDI's thread only
+    size_t room;
 } Media;
 
 static Media *media[VIZ_MEDIA];
@@ -80,6 +85,7 @@ static void media_drop(Media *m) {
     for (int i = 0; i < LOADED; i++) picture_free(&m->loaded[i].picture);
     for (uint64_t i = 0; i < m->count; i++) free(m->files[i]);
     free(m->files);
+    free(m->pixels);
     free(m->wanted);
     free(m->path);
     free(m);
@@ -757,6 +763,8 @@ static void film(void *context) {
 }
 
 static void stop_live(Media *m) {
+    ndi_shut(m->ndi); // first, as it shows pictures until then, and takes both locks for that
+    m->ndi = NULL;
     EnterCriticalSection(&win.context_lock);
     AcquireSRWLockExclusive(&m->lock);
     SpoutEnd *receiver = m->receiver;
@@ -871,7 +879,48 @@ void media_receive(void) {
     }
 }
 
+// --- NDI ----------------------------------------------------------------------------------
+
+// On NDI's thread.
+static void got_ndi(void *context, const NdiPicture *p) {
+    Media *m = context;
+    const size_t stride = (size_t)p->width * 4, size = stride * p->height;
+    if (m->room < size) {
+        free(m->pixels);
+        m->pixels = malloc(size);
+        m->room = m->pixels ? size : 0;
+    }
+    Picture made;
+    if (!m->pixels || !spare_picture(m, p->width, p->height, DXGI_FORMAT_B8G8R8A8_TYPELESS, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, &made)) return;
+    ndi_copy(p, m->pixels, stride);
+    EnterCriticalSection(&win.context_lock);
+    ID3D11DeviceContext_UpdateSubresource(win.context, (ID3D11Resource *)made.texture, 0, NULL, m->pixels, (UINT)stride, 0);
+    LeaveCriticalSection(&win.context_lock);
+    AcquireSRWLockExclusive(&m->lock);
+    give_back(m, &m->shown);
+    m->shown = made;
+    m->aspect = p->aspect;
+    ReleaseSRWLockExclusive(&m->lock);
+}
+
+static void tend_ndi(Media *m, char *why, size_t cap) {
+    why[0] = 0;
+    if (!m->ndi) {
+        const char *missing = ndi_missing();
+        if (!missing && !(m->ndi = ndi_open(m->wanted, got_ndi, m))) missing = "NDI does not start";
+        if (missing) snprintf(why, cap, "%s", missing);
+    } else if (!ndi_is_there(m->ndi)) {
+        AcquireSRWLockExclusive(&m->lock);
+        picture_free(&m->shown);
+        ReleaseSRWLockExclusive(&m->lock);
+        snprintf(why, cap, "%s is not sending NDI now", m->wanted);
+    }
+}
+
 // --- Live input ---------------------------------------------------------------------------
+
+// Says what is wrong, or nothing.
+static void tend(Media *m, char *why, size_t cap) { (m->kind == VIZ_LIVE_CAMERA ? tend_camera : m->kind == VIZ_LIVE_NDI ? tend_ndi : tend_spout)(m, why, cap); }
 
 // A made-up face in front of a wall, for previews: they never touch the real thing.
 static bool stand_in(Picture *p) {
@@ -894,14 +943,14 @@ static bool stand_in(Picture *p) {
     return ok;
 }
 
-uint64_t viz_live_open(uint32_t is_camera, const uint8_t *name, size_t name_len) {
+uint64_t viz_live_open(uint32_t kind, const uint8_t *name, size_t name_len) {
     if (name_len == 0) {
-        viz_fail(is_camera ? "no camera chosen" : "no source chosen");
+        viz_fail(kind == VIZ_LIVE_CAMERA ? "no camera chosen" : "no source chosen");
         return UINT64_MAX;
     }
     wchar_t *path = wide(name, name_len);
     // One for all the nodes that show it, whichever scene they are in.
-    const uint64_t owner = is_camera ? CAMERAS : SENDERS;
+    const uint64_t owner = LIVE - kind;
     bool known = false;
     const uint64_t slot = path ? place_for(owner, path, &known) : UINT64_MAX;
     if (known || slot == UINT64_MAX) {
@@ -916,26 +965,29 @@ uint64_t viz_live_open(uint32_t is_camera, const uint8_t *name, size_t name_len)
         no_place();
         return UINT64_MAX;
     }
-    m->is_camera = is_camera;
+    m->kind = kind;
     if (win.is_preview) {
         stand_in(&m->shown);
         m->aspect = 360.0f / 640.0f;
-    } else if (is_camera) tend_camera(m, why, sizeof why);
-    else tend_spout(m, why, sizeof why);
+    } else tend(m, why, sizeof why);
     return give(slot, m);
 }
 
 uint64_t viz_live_tend(uint64_t slot, uint8_t *out, size_t cap) {
     Media *m = media_at(slot);
     char why[256] = {0};
-    if (m && m->wanted && !win.is_preview) (m->is_camera ? tend_camera : tend_spout)(m, why, sizeof why);
+    if (m && m->wanted && !win.is_preview) tend(m, why, sizeof why);
     media_drop(m);
     return give_text(why, out, cap);
 }
 
-uint64_t viz_live_names(uint32_t is_camera, uint8_t *out, size_t cap) {
+uint64_t viz_live_names(uint32_t kind, uint8_t *out, size_t cap) {
     char names[8192] = {0};
-    if (is_camera) {
+    if (kind == VIZ_LIVE_NDI) {
+        ndi_names(names, sizeof names);
+        return give_text(names, out, cap);
+    }
+    if (kind == VIZ_LIVE_CAMERA) {
         cameras(names);
         return give_text(names, out, cap);
     }
