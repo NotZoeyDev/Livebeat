@@ -1,5 +1,5 @@
-// Live input: one device mixed down to mono for ../sound.c. Besides microphones and line inputs, Windows
-// can listen to what an output plays, so no virtual cable is needed. The twin of ../mac/audio.m.
+// Live input: one device mixed down to mono for ../sound.c: a microphone, a line input or what an output plays. The
+// twin of ../mac/audio.m.
 #include "../sound.h"
 #include "win.h"
 

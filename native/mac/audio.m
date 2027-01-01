@@ -1,9 +1,16 @@
-// Live input: one CoreAudio device mixed down to mono for ../sound.c.
+// Live input: one CoreAudio device, or what all other apps play, mixed down to mono for ../sound.c.
 #import "devices.h"
 
 #import <AVFoundation/AVFoundation.h>
+#import <CoreAudio/AudioHardwareTapping.h>
+#import <CoreAudio/CATapDescription.h>
+
+// Whatever the Mac plays through any of its outputs, without what Livebeat plays itself. The first one in the list, and
+// the start of `Settings.input` in settings.blood.
+static NSString *const ALL_IT_PLAYS = @"What this Mac plays";
 
 static AudioObjectID device = kAudioObjectUnknown;
+static AudioObjectID tap = kAudioObjectUnknown; // what `device` gets its sound from when that is all the Mac plays
 static AudioDeviceIOProcID io_proc;
 
 static AudioObjectPropertyAddress address(AudioObjectPropertySelector selector, AudioObjectPropertyScope scope) {
@@ -55,6 +62,7 @@ UInt32 audio_devices(AudioObjectPropertyScope scope, AudioObjectID found[MAX_DEV
     AudioObjectPropertyAddress all = address(kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal);
     if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &all, 0, NULL, &size, devices) != noErr) return 0;
     for (UInt32 i = 0; i < size / sizeof *devices; i++) {
+        if (tap != kAudioObjectUnknown && devices[i] == device) continue; // only there for the tap
         if (goes(devices[i], scope)) found[count++] = devices[i];
     }
     return count;
@@ -76,12 +84,14 @@ AudioObjectID audio_called(const AudioObjectID *all, UInt32 count, NSString *wan
     return chosen;
 }
 
-AudioObjectID heard_device(void) { return device; }
+AudioObjectID heard_device(void) { return tap == kAudioObjectUnknown ? device : kAudioObjectUnknown; }
 
 static uint64_t write_names(AudioObjectPropertyScope scope, uint8_t *out, size_t cap) {
     @autoreleasepool {
         AudioObjectID all[MAX_DEVICES];
-        const char *names = audio_names(all, audio_devices(scope, all), @"\n").UTF8String;
+        NSString *devices = audio_names(all, audio_devices(scope, all), @"\n");
+        if (scope == kAudioObjectPropertyScopeInput) devices = devices.length ? [NSString stringWithFormat:@"%@\n%@", ALL_IT_PLAYS, devices] : ALL_IT_PLAYS;
+        const char *names = devices.UTF8String;
         size_t len = strlen(names);
         memcpy(out, names, len < cap ? len : cap);
         return len < cap ? len : cap;
@@ -91,20 +101,58 @@ static uint64_t write_names(AudioObjectPropertyScope scope, uint8_t *out, size_t
 uint64_t viz_audio_inputs(uint8_t *out, size_t cap) { return write_names(kAudioObjectPropertyScopeInput, out, cap); }
 uint64_t viz_audio_outputs(uint8_t *out, size_t cap) { return write_names(kAudioObjectPropertyScopeOutput, out, cap); }
 
+// Makes a tap on what every other app plays, and a device of nothing but that, which only this process sees. It needs no
+// output of its own, so it goes on while the user changes over to another one.
+static OSStatus open_tap(AudioObjectID *made_tap, AudioObjectID *made_device) {
+    AudioObjectPropertyAddress of_pid = address(kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioObjectPropertyScopeGlobal);
+    pid_t pid = getpid();
+    AudioObjectID this_app = kAudioObjectUnknown;
+    UInt32 size = sizeof this_app;
+    OSStatus status = AudioObjectGetPropertyData(kAudioObjectSystemObject, &of_pid, sizeof pid, &pid, &size, &this_app);
+    if (status != noErr) return status;
+    if (this_app == kAudioObjectUnknown) return kAudioHardwareBadObjectError; // it would hear itself
+    CATapDescription *all = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:@[@(this_app)]];
+    all.name = ALL_IT_PLAYS;
+    all.privateTap = YES;
+    status = AudioHardwareCreateProcessTap(all, made_tap);
+    if (status != noErr) return status;
+    NSDictionary *about = @{
+        @kAudioAggregateDeviceNameKey: ALL_IT_PLAYS, @kAudioAggregateDeviceUIDKey: NSUUID.UUID.UUIDString, @kAudioAggregateDeviceIsPrivateKey: @YES,
+        @kAudioAggregateDeviceTapListKey: @[@{@kAudioSubTapUIDKey: all.UUID.UUIDString}],
+    };
+    return AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)about, made_device);
+}
+
+static void close_tap(AudioObjectID its_tap, AudioObjectID its_device) {
+    if (its_tap == kAudioObjectUnknown) return;
+    if (its_device != kAudioObjectUnknown) AudioHardwareDestroyAggregateDevice(its_device);
+    AudioHardwareDestroyProcessTap(its_tap);
+}
+
 uint64_t viz_audio_start(const uint8_t *name, size_t name_len) {
     @autoreleasepool {
-        AVAuthorizationStatus allowed = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
-        if (allowed == AVAuthorizationStatusDenied || allowed == AVAuthorizationStatusRestricted) {
-            viz_fail("macOS does not allow audio input; change that in System Settings under Privacy & Security, Microphone, for Livebeat or the app you start it from, and start it again");
-            return 0;
-        }
         NSString *wanted = viz_string(name, name_len);
-        AudioObjectID inputs[MAX_DEVICES];
-        UInt32 count = audio_devices(kAudioObjectPropertyScopeInput, inputs);
-        AudioObjectID chosen = audio_called(inputs, count, wanted);
-        if (chosen == kAudioObjectUnknown) {
-            viz_fail("no input device matches \"%s\"; found: %s", wanted.UTF8String, audio_names(inputs, count, @", ").UTF8String);
-            return 0;
+        AudioObjectID chosen = kAudioObjectUnknown, chosen_tap = kAudioObjectUnknown;
+        if ([wanted isEqualToString:ALL_IT_PLAYS]) {
+            OSStatus status = open_tap(&chosen_tap, &chosen);
+            if (status != noErr) {
+                viz_fail("could not listen to what this Mac plays (CoreAudio error %d)", (int)status);
+                close_tap(chosen_tap, chosen);
+                return 0;
+            }
+        } else {
+            AVAuthorizationStatus allowed = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+            if (allowed == AVAuthorizationStatusDenied || allowed == AVAuthorizationStatusRestricted) {
+                viz_fail("macOS does not allow audio input; change that in System Settings under Privacy & Security, Microphone, for Livebeat or the app you start it from, and start it again");
+                return 0;
+            }
+            AudioObjectID inputs[MAX_DEVICES];
+            UInt32 count = audio_devices(kAudioObjectPropertyScopeInput, inputs);
+            chosen = audio_called(inputs, count, wanted);
+            if (chosen == kAudioObjectUnknown) {
+                viz_fail("no input device matches \"%s\"; found: %s, %s", wanted.UTF8String, ALL_IT_PLAYS.UTF8String, audio_names(inputs, count, @", ").UTF8String);
+                return 0;
+            }
         }
 
         double rate = 0.0;
@@ -120,9 +168,11 @@ uint64_t viz_audio_start(const uint8_t *name, size_t name_len) {
         if (status != noErr) {
             viz_fail("could not listen to \"%s\" (CoreAudio error %d)", audio_name(chosen).UTF8String, (int)status);
             if (proc) AudioDeviceDestroyIOProcID(chosen, proc);
+            close_tap(chosen_tap, chosen);
             return 0;
         }
         device = chosen;
+        tap = chosen_tap;
         io_proc = proc;
         heard_rate((float)rate);
         return 1;
@@ -134,6 +184,7 @@ void viz_audio_stop(void) {
         AudioDeviceStop(device, io_proc);
         AudioDeviceDestroyIOProcID(device, io_proc);
     }
+    close_tap(tap, device);
     io_proc = NULL;
-    device = kAudioObjectUnknown;
+    device = tap = kAudioObjectUnknown;
 }

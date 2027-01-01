@@ -48,7 +48,7 @@ An Audio in can hear something else than what is picked under **Listening to**. 
 
 - **App input** is what is picked under **Listening to**.
 - **Device** is another input, only for this scene.
-- **File** is an audio file. Livebeat plays it through your speakers and moves the visuals with it, so you need neither BlackHole nor another player. MP3, M4A, WAV and FLAC work everywhere, AIFF on macOS and Linux, and OGG and Opus on Linux.
+- **File** is an audio file. Livebeat plays it through your speakers and moves the visuals with it, so you need no other player. MP3, M4A, WAV and FLAC work everywhere, AIFF on macOS and Linux, and OGG and Opus on Linux.
 
 With a file you can pause it, go to any place in it and start over. **Repeat** plays it over and over or once. **Level** is how loud you hear it; the visuals see all of it, also at 0. **Play** can be a formula, and stands still under half.
 

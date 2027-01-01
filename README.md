@@ -39,7 +39,7 @@ Get it from the **[latest release](https://github.com/NotZoeyDev/Livebeat/releas
 
 The Mac version needs Apple silicon and macOS 15 or newer. The Linux version needs PipeWire and a graphics driver with Vulkan 1.3, which any system from 2024 on has: [Setting up Linux](docs/guide.md#setting-up-linux).
 
-To hear what your Mac plays, Livebeat needs BlackHole, a free virtual cable. [Setting up a Mac](docs/guide.md#setting-up-a-mac) shows how.
+macOS asks a few things the first time. [Setting up a Mac](docs/guide.md#setting-up-a-mac) shows what to answer.
 
 New to it? Open something from the **Examples** menu and change it. [Using Livebeat](docs/guide.md) takes you from an empty window to a whole show, and the [node reference](docs/nodes.md) tells what every block does.
 

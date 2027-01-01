@@ -35,25 +35,19 @@ After an update, macOS may ask all this again.
 
 ### Let it hear your music
 
-On a Mac, Livebeat cannot hear by itself what other apps play. The music has to go through a virtual cable:
+Pick **What this Mac plays** under **Listening to**, which is there from the start. Livebeat then hears all other apps, whichever speakers or headphones you use. macOS asks whether Livebeat may record the sound of your Mac: click **Allow**.
 
-1. Install [BlackHole](https://existential.audio/blackhole/), the version with 2 channels.
-2. Open **Audio MIDI Setup**, which comes with your Mac. Click **+** at the bottom left and choose **Create Multi-Output Device**.
-3. Tick your speakers or headphones first, then **BlackHole 2ch**. Your speakers have to be at the top. Turn on **Drift Correction** for BlackHole.
-4. Choose this Multi-Output Device as the output in **System Settings > Sound**. Now you hear the music, and so does Livebeat.
-5. In Livebeat, pick **BlackHole 2ch** under **Listening to**.
+Is the music a file on your computer? Click **Audio in**, choose **File** and pick it. See [Playing a song](nodes.md#playing-a-song).
 
-The volume keys do not work on a Multi-Output Device. Change the volume in your music app, or that of your speakers in Audio MIDI Setup.
+Does the music come in through an audio interface, a mixer or a microphone? Pick that device under **Listening to**.
 
-Is the music a file on your computer? Then you do not need BlackHole either: click **Audio in**, choose **File** and pick it. See [Playing a song](nodes.md#playing-a-song).
+Virtual cables such as [BlackHole](https://existential.audio/blackhole/) are in the list too. You only need one to hear a single app, or to [play filtered music on](nodes.md#playing-it-on).
 
-Does the music come in through an audio interface, a mixer or a microphone? Then you do not need BlackHole. Pick that device under **Listening to**.
+### Allow sound and the camera
 
-### Allow the microphone and the camera
+macOS asks once for the sound of your Mac, once for the microphone and once for the camera, each when you first use it. It calls every sound input a microphone, audio interfaces too. Click **Allow**, or Livebeat hears or sees nothing.
 
-macOS calls every sound input a microphone, BlackHole too. Click **Allow** when it asks, or Livebeat hears nothing. It asks for the camera when you use a **Camera** node.
-
-If you said no, switch Livebeat on in **System Settings > Privacy & Security**, under **Microphone** or **Camera**, and start it again.
+If you said no, switch Livebeat on in **System Settings > Privacy & Security** and start it again. What your Mac plays is under **Screen & System Audio Recording**, the others are under **Microphone** and **Camera**.
 
 ## Setting up Linux
 
@@ -78,7 +72,7 @@ Wayland shows the right icon only for apps in the menu. To put Livebeat there, u
 
 ## Your first show
 
-1. **Play some music.** On Windows and Linux, Livebeat hears what your PC plays. On a Mac, [set up BlackHole](#let-it-hear-your-music) first. What it listens to is under **Listening to**, top left. The meters on the right should move.
+1. **Play some music.** Livebeat hears what your computer plays. What it listens to is under **Listening to**, top left. The meters on the right should move.
 2. **Start fresh** with **File > New Project** and give it a name. You get two nodes: **Audio in**, which is the music, and **Output**, which is the picture.
 3. **Add a shape:** scroll the list on the left to **Draw** and click **Shape**. Drag it by its name to where you want it.
 4. **Connect it:** drag from the purple **Drawing** dot of the Shape to the **Drawing** dot of the Output. The shape shows up in the picture.
@@ -355,11 +349,10 @@ The Finder hides the `Library` folder. To get there, choose **Go > Go to Folder*
 
 ## When something is wrong
 
-**The meters do not move.** Livebeat hears nothing. Check **Listening to**. On a Mac, also check that:
+**The meters do not move.** Livebeat hears nothing. Check **Listening to**. On a Mac, also check in **System Settings > Privacy & Security** that Livebeat is on. Start it again after you change this.
 
-- the sound output of your Mac is the Multi-Output Device, and not just your speakers. It can change when you plug in headphones.
-- **BlackHole 2ch** is ticked in that device, in Audio MIDI Setup.
-- Livebeat is on in **System Settings > Privacy & Security > Microphone**. Start it again after you change this.
+- For **What this Mac plays**, look under **Screen & System Audio Recording**.
+- For anything else, look under **Microphone**.
 
 **The camera stays black on a Mac.** Click the Camera node to see why. Livebeat has to be on in **System Settings > Privacy & Security > Camera**, and another app may be holding the camera.
 

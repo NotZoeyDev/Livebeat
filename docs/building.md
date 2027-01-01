@@ -12,9 +12,7 @@ blood build livebeat.main -o target/Livebeat
 ./target/Livebeat
 ```
 
-Started like this, macOS gives the permissions for sound and camera to the app you start it from, not to Livebeat. Allow your terminal under **System Settings > Privacy & Security**, in **Microphone** and **Camera**. Some terminals cannot ask for the camera. Use Apple's Terminal then.
-
-To hear what your Mac plays, you also need [BlackHole](guide.md#let-it-hear-your-music).
+Started like this, macOS gives the permissions for sound and camera to the app you start it from, not to Livebeat. Allow your terminal under **System Settings > Privacy & Security**, in **Microphone**, **Camera** and **Screen & System Audio Recording**. Some terminals cannot ask for all of these. Use Apple's Terminal then.
 
 ## On Windows 11
 
