@@ -16,11 +16,11 @@ On a Mac, press Command where this page says Ctrl.
 
 The canvas is for building a show, **VJ mode** for playing it. Click **VJ Mode** at the top, or press **Ctrl+J**, and pages of large pads, switches, knobs and faders take the place of the canvas. You make them yourself, and they work by mouse, touchscreen, MIDI and OSC.
 
-![A page with pads for scenes, faders, knobs, an XY pad and switches, beside the live picture](images/guide/vj-mode.png)
+![A page with pads for scenes, faders, knobs, a colour and switches, beside the live picture](images/guide/vj-mode.png)
 
 ### Make your controls
 
-1. Click a node on the left, then the parameter you want. It gets a control that fits: a fader for an amount, a switch for turning a node on and off, a pad for a trigger, buttons for a list of choices.
+1. Click a node on the left, then the parameter you want. It gets a control that fits: a fader for an amount, a switch for turning a node on and off, a pad for a trigger, buttons for a list of choices, and a colour field for a **Full colour**.
 2. Drag the control where you want it, and its bottom right corner to make it larger.
 3. Click **Play**, or press **Ctrl+E**.
 
@@ -37,11 +37,13 @@ Click a control to change it on the right:
 - **Glide:** how long it takes to get there, for slow changes with a quick move.
 - **What it moves:** from where to where, for each parameter. **+ Another parameter** lets one control move several, also in other scenes. **Let go** leaves a parameter as it is now.
 
+**Colour** is the [colour picker](guide.md#picking-a-colour) to play live: drag in the field for how vivid and how light it is, and in the bar for the hue. **+ Another colour** lets one lead several nodes. What of a colour moves by a formula or cable goes on doing that.
+
 ### Play
 
 | To | Do this |
 |---|---|
-| Set a fader or XY pad | Touch or click it where you want it |
+| Set a fader, XY pad or colour | Touch or click it where you want it |
 | Turn a knob | Drag it up or right for more, down or left for less |
 | Go finely | Hold Shift while you drag |
 | Go a little further | Scroll over a knob or fader |
@@ -56,6 +58,8 @@ Plug in your controller, and it shows up under **Controls** on the left.
 - **For one knob of a node:** click **Learn** on it, then move a knob or fader on the controller.
 - **For a scene:** click an empty spot on the canvas, then **Learn** in the **Scene** panel, and hit a pad. It then shows that scene.
 - **For VJ mode:** click **MIDI Learn**, click the first control, and move a knob, fader or pad on your controller. It goes on to the next control by itself, so you can go through your controller from left to right. Click **MIDI Learn** again when you are done. For a single one, select it and click **Learn**, or type it, such as `cc 74`, `note 36`, `midi 2 cc 74` or `/1/fader1`.
+
+An XY pad takes two knobs or faders, and a colour three: for its hue, for how vivid and for how light it is.
 
 With **Wait until it passes this one**, a knob or fader on your controller does nothing until it is where the one on the screen stands. That avoids jumps after you moved that one by hand.
 
@@ -76,7 +80,7 @@ Messages arrive on port 8000. Every knob has an address. The bottom of a node's 
 | `/livebeat/scene/crystal_tunnel` | Shows that scene |
 | `/livebeat/shared/main_hue` | Sets a shared value |
 | `/livebeat/auto` | Turns automatic scenes on with 1 and off with 0 |
-| `/livebeat/vj/glow_amount` | Moves the control of that name in VJ mode, 0 to 1. An XY pad has a second address that ends in `/up` |
+| `/livebeat/vj/glow_amount` | Moves the control of that name in VJ mode, 0 to 1. An XY pad has a second address that ends in `/up`. A colour takes its hue there, and the rest at `/colour` and `/light` |
 
 A knob that follows a cable or a MIDI control does not listen to OSC until you unplug it.
 

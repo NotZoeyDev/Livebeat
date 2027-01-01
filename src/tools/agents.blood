@@ -249,7 +249,7 @@ priv fn Desk.make_change(mut d: Desk, c: Change, mut labels: Vec<(str, u64)>) fa
             let .Some(made) = d.graph.add_widget(wanted, d.page_now(), w, h) else { fail GraphError { message: "there is no room for more controls" } }
             let at = d.graph.widget_at(made) ?? 0
             d.graph.widgets[at].name = if !c.text.trim().is_empty() { c.text.trim().replace("\n", " ") } else { "$called ${label(if choices.is_empty() { c.knob } else { c.word })}" }
-            if choices.is_empty() { let _ = d.graph.lead(d.kinds, made, false, node, c.knob) }
+            if choices.is_empty() { let _ = d.graph.lead(d.kinds, made, 0, node, c.knob) }
             else { d.graph.widgets[at].does = "choose"; d.graph.widgets[at].what = node; d.graph.widgets[at].word = c.word.clone() }
         }
         "remove_control" => {
@@ -442,8 +442,8 @@ pub fn Desk.describe(d: Desk) -> str {
     if !d.graph.rules.is_empty() { out = "${out}Rules that change scenes are ${if d.graph.auto { "ON" } else { "off" }}:\n" }
     for r in d.graph.rules { out = "$out  #${r.id} in ${if r.scene is .Some(id) { d.graph.scene_name(id) } else { "any scene" }}, when ${r.formula}: show ${if scene_in(r.to) is .Some(_) { d.graph.goal_name(r.to) } else { r.to }}\n" }
     for w in d.graph.widgets {
-        let led = [(if d.graph.at(o.0) is .Some(i) { "#${o.0} ${o.1} in ${d.graph.scene_name(d.graph.nodes[i].scene)}" } else { "" }) for o in d.graph.moved_by(w.id, false)]
-        for o in d.graph.moved_by(w.id, true) { led.push("#${o.0} ${o.1} by its way up") }
+        let led = [(if d.graph.at(o.0) is .Some(i) { "#${o.0} ${o.1} in ${d.graph.scene_name(d.graph.nodes[i].scene)}" } else { "" }) for o in d.graph.moved_by(w.id, 0)]
+        for lane in 1..LANES { for o in d.graph.moved_by(w.id, lane) { led.push("#${o.0} ${o.1} by its ${if w.kind == "xy" { "way up" } else { lane_name(w.kind, lane) }}") } }
         out = "${out}VJ mode has the ${w.kind} \"${w.name}\" (the control vj ${w.id}), now ${short(w.value, 2)}${if led.is_empty() { "" } else { ", which leads ${std.text.join(led, ", ")}" }}${if w.does.is_empty() { "" } else { ", for ${w.does}" }}${if w.control.is_empty() { "" } else { ", moved by ${w.control}" }}\n"
     }
     for s in d.graph.scenes {

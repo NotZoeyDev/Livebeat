@@ -364,7 +364,7 @@ pub enum Ask { Nothing, New, Open, SaveAs }
 
 /// What waits for a MIDI or OSC control to move.
 @derive(Eq)
-pub enum Learner { Knob { node: u64, knob: str }, Widget { id: u64, up: bool }, Scene { scene: u64 }, Shared { id: u64 }, Snapshot { id: u64 }, Morph { scene: u64 } }
+pub enum Learner { Knob { node: u64, knob: str }, Widget { id: u64, lane: u64 }, Scene { scene: u64 }, Shared { id: u64 }, Snapshot { id: u64 }, Morph { scene: u64 } }
 
 /// A dragged tab: where the mouse is along the row, how wide that is, and when it last scrolled.
 @derive(Copy)
@@ -597,7 +597,7 @@ pub struct Desk {
     priv counted_at: u64 = 0
 }
 
-pub struct Errands { pub touches: Vec<Touch> = [], pub stands: Vec<(u64, bool, str)> = [], pub get_ndi: bool = false, pub put: Option<(u64, str)> = .None, pub link: Option<str> = .None, pub open: Option<str> = .None, pub example: Option<str> = .None, pub menu: bool = false, pub close_scene: Option<u64> = .None, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub allow: bool = false, pub run: Option<u64> = .None, pub scroll: Option<(u64, f32)> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
+pub struct Errands { pub touches: Vec<Touch> = [], pub stands: Vec<(u64, u64, str)> = [], pub get_ndi: bool = false, pub put: Option<(u64, str)> = .None, pub link: Option<str> = .None, pub open: Option<str> = .None, pub example: Option<str> = .None, pub menu: bool = false, pub close_scene: Option<u64> = .None, pub rescan: bool = false, pub rebuild: bool = false, pub tune_in: bool = false, pub prepare: bool = false, pub save: bool = false, pub next: Option<u64> = .None, pub seek: Option<(u64, f32)> = .None, pub ask: Ask = .Nothing, pub learn: bool = false, pub pick: Option<(u64, str)> = .None, pub keep: Option<u64> = .None, pub rename: Option<u64> = .None, pub forget: Option<str> = .None, pub screen: Option<bool> = .None, pub fresh: bool = false, pub glide: Option<f32> = .None, pub palettes: bool = false, pub allow: bool = false, pub run: Option<u64> = .None, pub scroll: Option<(u64, f32)> = .None, pub show: bool = false, pub copy: Option<str> = .None, pub paste: Option<(f32, f32)> = .None }
 
 pub fn Desk.new(move settings: Settings, move graph: Graph, project: str) -> Desk {
     let live = graph.scene
@@ -835,13 +835,12 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs 
     if on_screen != d.live && !d.errands.show && !d.errands.fresh && d.graph.scene_at(on_screen) is .Some(_) { d.went_live(on_screen) }
     // OSC changes scenes on screen, not on the canvas.
     let canvas = d.graph.scene
-    let stood = [(w.id, w.value, w.up) for w in d.graph.widgets]
+    let stood = [[w.value, w.up, w.third] for w in d.graph.widgets]
     d.graph.scene = d.live
     let received = receive_osc(mut d.graph, d.kinds)
     for i in 0..stood.len() {
         let w = d.graph.widgets[i].clone()
-        if w.value != stood[i].1 { d.say_touch(w.id, false, w.value, false); d.errands.save = true }
-        if w.up != stood[i].2 { d.say_touch(w.id, true, w.up, false); d.errands.save = true }
+        for lane in 0..LANES { if w.at(lane) != stood[i][lane] { d.say_touch(w.id, lane, w.at(lane), false); d.errands.save = true } }
     }
     let wanted_live = d.graph.scene
     d.graph.scene = canvas
@@ -1870,7 +1869,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             std.mem.swap(mut waiting, mut d.learning)
             match waiting {
                 .Some(.Knob { node, knob }) => d.graph.learn(d.kinds, node, knob, key)
-                .Some(.Widget { id, up }) => { if !d.learn_widget(id, up, key) { return } }
+                .Some(.Widget { id, lane }) => { if !d.learn_widget(id, lane, key) { return } }
                 .Some(.Scene { scene }) => {
                     // One press shows one scene.
                     for i in 0..d.graph.scenes.len() {

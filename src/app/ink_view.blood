@@ -113,9 +113,7 @@ priv fn draw_field(p: Picking, wide: f32, mut v: ui.View<Msg>) {
     let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
     let k = p.ink
     v.stack("field", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: FIELD_H } }) { mut v =>
-        shades(wide, FIELD_H, FIELD_CELLS, { x, y => shown_as(p.inks, Ink { hue: k.hue, colour: x, light: 1.0 - y }) }, mut v)
-        let (x, y) = (std.f32.clamp(k.colour, 0.0, 1.0) * (wide - 16.0), (1.0 - std.f32.clamp(k.light, 0.0, 1.0)) * (FIELD_H - 16.0))
-        thumb(x, y, shown_as(p.inks, k), mut v)
+        ink_field(ui.Rect.new(0.0, 0.0, wide, FIELD_H), p.inks, k, 16.0, mut v)
         v.button_box("grab", "", .Fill, .Fill, clear, .PickInkOf { of: p.of.clone(), ink: k })
         v.describe_click_label("Colour and light")
         v.on_drag { ev => if ev.kind is .Cancel { .None } else { .Some(.PickInkOf { of: p.of.clone(), ink: Ink { hue: k.hue, colour: if p.free[1] { ev.ratio_x() } else { k.colour }, light: if p.free[2] { 1.0 - ev.ratio_y() } else { k.light } } }) } }
@@ -126,26 +124,37 @@ priv fn draw_hues(p: Picking, wide: f32, mut v: ui.View<Msg>) {
     let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
     let k = p.ink
     v.stack("hues", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 20.0 } }) { mut v =>
-        shades(wide, 20.0, (HUE_CELLS, 1), { x, _ => shown_as(p.inks, Ink { hue: x, colour: 0.6, light: 0.7 }) }, mut v)
-        // One that goes round and round, such as by the beat, is somewhere on it as well.
-        let hue = if k.hue < 0.0 || k.hue > 1.0 { k.hue - std.f32.floor(k.hue) } else { k.hue }
-        thumb(hue * (wide - 16.0), 2.0, shown_as(p.inks, Ink { hue, colour: 0.6, light: 0.7 }), mut v)
+        ink_hues(ui.Rect.new(0.0, 0.0, wide, 20.0), p.inks, k.hue, 16.0, mut v)
         v.button_box("grab", "", .Fill, .Fill, clear, .PickInkOf { of: p.of.clone(), ink: k })
         v.describe_click_label("Hue")
         v.on_drag { ev => if ev.kind is .Cancel || !p.free[0] { .None } else { .Some(.PickInkOf { of: p.of.clone(), ink: Ink { hue: ev.ratio_x(), ..k } }) } }
     }
 }
 
-priv fn thumb(x: f32, y: f32, color: ui.Color, mut v: ui.View<Msg>) {
-    v.stack("thumb", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+/// The colours of one hue in a part of the open stack, and a dot on the one it is.
+pub fn ink_field(at: ui.Rect, inks: Inks, k: Ink, dot: f32, mut v: ui.View<Msg>) {
+    shades(at, FIELD_CELLS, { x, y => shown_as(inks, Ink { hue: k.hue, colour: x, light: 1.0 - y }) }, mut v)
+    thumb("colour dot", at.x + std.f32.clamp(k.colour, 0.0, 1.0) * (at.w - dot), at.y + (1.0 - std.f32.clamp(k.light, 0.0, 1.0)) * (at.h - dot), dot, shown_as(inks, k), mut v)
+}
+
+/// All hues beside each other, and a dot on the one it is.
+pub fn ink_hues(at: ui.Rect, inks: Inks, now: f32, dot: f32, mut v: ui.View<Msg>) {
+    shades(at, (HUE_CELLS, 1), { x, _ => shown_as(inks, Ink { hue: x, colour: 0.6, light: 0.7 }) }, mut v)
+    // One that goes round and round, such as by the beat, is somewhere on it as well.
+    let hue = if now < 0.0 || now > 1.0 { now - std.f32.floor(now) } else { now }
+    thumb("hue dot", at.x + hue * (at.w - dot), at.y + (at.h - dot) * 0.5, dot, shown_as(inks, Ink { hue, colour: 0.6, light: 0.7 }), mut v)
+}
+
+priv fn thumb(key: str, x: f32, y: f32, size: f32, color: ui.Color, mut v: ui.View<Msg>) {
+    v.stack(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.decorative()
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, 16.0, 16.0), fill: ui.Theme.dark().bg, radius: 8.0 })
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + 1.0, y + 1.0, 14.0, 14.0), fill: color, radius: 7.0, border_w: 2.0, border_color: ui.Theme.dark().text })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, size, size), fill: ui.Theme.dark().bg, radius: size * 0.5 })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + 1.0, y + 1.0, size - 2.0, size - 2.0), fill: color, radius: size * 0.5 - 1.0, border_w: 2.0, border_color: ui.Theme.dark().text })
     }
 }
 
-/// Fills the open stack with colours that run into each other. `at` says which one is where, from 0 to 1 both ways.
-priv fn shades(w: f32, h: f32, cells: (u64, u64), at: |f32, f32| -> ui.Color, mut v: ui.View<Msg>) {
+/// Fills a part of the open stack with colours that run into each other. `at` says which one is where, from 0 to 1 both ways.
+priv fn shades(on: ui.Rect, cells: (u64, u64), at: |f32, f32| -> ui.Color, mut v: ui.View<Msg>) {
     let sharp = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
     let meta = std.simd.u32x4.from_array([ui.engine.NO_CLIP, sharp, 0, 0])
     let corners: Vec<(simd<f32, 2>, simd<f16, 4>)> = []
@@ -153,7 +162,7 @@ priv fn shades(w: f32, h: f32, cells: (u64, u64), at: |f32, f32| -> ui.Color, mu
         for x in 0..cells.0 + 1 {
             let (px, py) = (x.to_f32() / cells.0.to_f32(), y.to_f32() / cells.1.to_f32())
             let c = at(px, py)
-            corners.push((std.simd.f32x2.from_array([px * w, py * h]), std.simd.f16x4.from_array([c.r.to_f16(), c.g.to_f16(), c.b.to_f16(), 1.0])))
+            corners.push((std.simd.f32x2.from_array([on.x + px * on.w, on.y + py * on.h]), std.simd.f16x4.from_array([c.r.to_f16(), c.g.to_f16(), c.b.to_f16(), 1.0])))
         }
     }
     let all: Vec<ui.engine.TriInst> = []

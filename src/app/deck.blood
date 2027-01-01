@@ -19,18 +19,23 @@ pub struct Widget {
     pub y: u64 = 0
     pub w: u64 = 2
     pub h: u64 = 2
-    /// Where it stands, 0 to 1. Only an XY pad has the second, which goes up.
+    /// Where it stands, 0 to 1. Only an XY pad has the second, which goes up, and a colour all three: its hue, how vivid
+    /// and how light it is, as in [[INK_KNOBS]]. The code goes by their number, the lane.
     pub value: f32 = 0.0
     pub up: f32 = 0.0
+    pub third: f32 = 0.0
     /// Where a double click puts it back.
     pub home: f32 = 0.0
     pub home_up: f32 = 0.0
+    pub home_third: f32 = 0.0
     /// The MIDI or OSC controls that move it.
     pub control: str = ""
     pub control_up: str = ""
+    pub control_third: str = ""
     /// The MIDI devices those are on, which get lights and motors moved in return.
     pub device: str = ""
     pub device_up: str = ""
+    pub device_third: str = ""
     /// What a pad or button is sent while it is on and off. Many take that for a colour.
     pub light_on: u32 = 127
     pub light_off: u32 = 0
@@ -44,10 +49,33 @@ pub struct Widget {
     pub word: str = ""
 }
 
+/// The most values a control has.
+pub const LANES: u64 = 3
+
+/// How many it has.
+pub fn Widget.lanes(w: Widget) -> u64 { match w.kind { "colour" => 3, "xy" => 2, _ => 1 } }
+
+pub fn Widget.at(w: Widget, lane: u64) -> f32 { match lane { 0 => w.value, 1 => w.up, _ => w.third } }
+pub fn Widget.put(mut w: Widget, lane: u64, value: f32) { match lane { 0 => w.value = value, 1 => w.up = value, _ => w.third = value } }
+pub fn Widget.home_at(w: Widget, lane: u64) -> f32 { match lane { 0 => w.home, 1 => w.home_up, _ => w.home_third } }
+
+/// Puts it somewhere, where a double click then brings it back to.
+pub fn Widget.settle(mut w: Widget, lane: u64, value: f32) { w.put(lane, value); match lane { 0 => w.home = value, 1 => w.home_up = value, _ => w.home_third = value } }
+
+/// The MIDI or OSC control that moves one of its values, and the device that is on.
+pub fn Widget.source(w: Widget, lane: u64) -> str { match lane { 0 => w.control.clone(), 1 => w.control_up.clone(), _ => w.control_third.clone() } }
+pub fn Widget.device_at(w: Widget, lane: u64) -> str { match lane { 0 => w.device.clone(), 1 => w.device_up.clone(), _ => w.device_third.clone() } }
+pub fn Widget.set_device(mut w: Widget, lane: u64, device: str) { match lane { 0 => w.device = device.clone(), 1 => w.device_up = device.clone(), _ => w.device_third = device.clone() } }
+pub fn Widget.set_source(mut w: Widget, lane: u64, key: str) { match lane { 0 => w.control = key.clone(), 1 => w.control_up = key.clone(), _ => w.control_third = key.clone() }; w.set_device(lane, "") }
+
+/// What its second and third value are called, in its panel and at the end of their OSC address.
+pub fn lane_name(kind: str, lane: u64) -> str { if kind == "colour" { INK_KNOBS[std.num.min<u64>(lane, 2)].clone() } else if kind != "xy" { "" } else if lane == 0 { "across" } else { "up" } }
+
 @derive(std.Json, Eq)
 pub struct DeckPage { pub id: u64, pub name: str }
 
-pub const WIDGETS: [str; 6] = ["pad", "switch", "knob", "fader", "xy", "choice"]
+/// Those someone can add without saying for what come first, and of these a colour is never another kind.
+pub const WIDGETS: [str; 7] = ["pad", "switch", "knob", "fader", "xy", "colour", "choice"]
 pub const DEEDS: [str; 6] = ["scene", "snapshot", "next", "choose", "auto", "live"]
 /// A page has this many cells, however large the window is. A pad of two by two is easy to hit with a finger.
 pub const DECK_COLUMNS: u64 = 16
@@ -57,14 +85,15 @@ priv const MOST_WIDGETS: u64 = 256
 priv const LONGEST_GLIDE: f32 = 8.0
 
 /// The key of a control on a page, for the knobs it feeds.
-pub fn vj_key(id: u64, up: bool) -> str { if up { "vj $id up" } else { "vj $id" } }
+pub fn vj_key(id: u64, lane: u64) -> str { match lane { 0 => "vj $id", 1 => "vj $id up", _ => "vj $id third" } }
 
-/// The control on a page a key stands for, and whether that is its second value.
-pub fn vj_of(key: str) -> Option<(u64, bool)> {
+/// The control on a page a key stands for, and which of its values.
+pub fn vj_of(key: str) -> Option<(u64, u64)> {
     if !key.starts_with("vj ") { return .None }
-    let up = key.ends_with(" up")
-    let id: Option<u64> = try std.num.parse_u64(key[3..if up { key.len() - 3 } else { key.len() }])
-    if id is .Some(n) { .Some((n, up)) } else { .None }
+    let (end, lane): (u64, u64) = if key.ends_with(" up") { (key.len() - 3, 1) } else if key.ends_with(" third") { (key.len() - 6, 2) } else { (key.len(), 0) }
+    if end < 3 { return .None }
+    let id: Option<u64> = try std.num.parse_u64(key[3..end])
+    if id is .Some(n) { .Some((n, lane)) } else { .None }
 }
 
 /// What someone types for a MIDI or OSC control, as a key: `cc 74`, `note 36`, `midi 2 cc 74` or `/1/fader1`.
@@ -109,7 +138,7 @@ pub fn Graph.add_page(mut g: Graph) -> u64 {
 }
 
 /// How many cells a new one takes.
-priv fn usual_size(kind: str) -> (u64, u64) { match kind { "fader" => (2, 5), "xy" => (4, 5), "choice" => (6, 3), _ => (2, 2) } }
+priv fn usual_size(kind: str) -> (u64, u64) { match kind { "fader" => (2, 5), "xy" | "colour" => (4, 5), "choice" => (6, 3), _ => (2, 2) } }
 
 /// Puts a control in the first free place of a page, or of one after it, which is a new one if all are full.
 pub fn Graph.add_widget(mut g: Graph, kind: str, page: u64, w: u64, h: u64) -> Option<u64> {
@@ -125,7 +154,9 @@ pub fn Graph.add_widget(mut g: Graph, kind: str, page: u64, w: u64, h: u64) -> O
         if g.room_on(home, w, h) is .Some((x, y)) {
             let id = g.next_id
             g.next_id += 1
-            g.widgets.push(Widget { id, page: home, kind: kind.clone(), x, y, w, h })
+            let made = Widget { id, page: home, kind: kind.clone(), x, y, w, h }
+            if kind == "colour" { made.settle(1, 0.6); made.settle(2, 0.7) }
+            g.widgets.push(move made)
             return .Some(id)
         }
         at += 1
@@ -134,8 +165,8 @@ pub fn Graph.add_widget(mut g: Graph, kind: str, page: u64, w: u64, h: u64) -> O
 }
 
 /// The knobs a control moves, as node and name.
-pub fn Graph.moved_by(g: Graph, id: u64, up: bool) -> Vec<(u64, str)> {
-    let key = vj_key(id, up)
+pub fn Graph.moved_by(g: Graph, id: u64, lane: u64) -> Vec<(u64, str)> {
+    let key = vj_key(id, lane)
     let all: Vec<(u64, str)> = []
     for n in g.nodes { for c in n.controls { if c.value == key { all.push((n.id, c.name.clone())) } } }
     all
@@ -143,29 +174,28 @@ pub fn Graph.moved_by(g: Graph, id: u64, up: bool) -> Vec<(u64, str)> {
 
 /// Whether anything takes its value or it does something.
 pub fn Graph.is_idle(g: Graph, w: Widget) -> bool {
-    if !w.does.is_empty() || !g.moved_by(w.id, false).is_empty() || !g.moved_by(w.id, true).is_empty() { return false }
-    let key = vj_key(w.id, false)
+    if !w.does.is_empty() { return false }
+    for lane in 0..LANES { if !g.moved_by(w.id, lane).is_empty() { return false } }
+    let key = vj_key(w.id, 0)
     !g.shared.any({ s => s.control == key }) && !g.scenes.any({ s => s.morph_control == key || s.control == key }) && !g.snapshots.any({ s => s.control == key })
 }
 
 /// Lets a control on a page lead a knob. Nothing jumps: the first number it takes says where it stands, over the whole
 /// range of the knob. A formula goes on as it is at 0, and goes to the far end at 1. A MIDI or OSC control the knob had
 /// moves the one on the page from now on.
-pub fn Graph.lead(mut g: Graph, kinds: [Kind], id: u64, up: bool, node: u64, knob: str) -> bool {
+pub fn Graph.lead(mut g: Graph, kinds: [Kind], id: u64, lane: u64, node: u64, knob: str) -> bool {
     let (.Some(at), .Some(i)) = (g.widget_at(id), g.at(node)) else { return false }
     let .Some(kind) = kind_named(kinds, g.nodes[i].kind) else { return false }
     let .Some(q) = kind.knob_at(knob) else { return false }
     let k = kind.knobs[q].clone()
-    let is_first = g.moved_by(id, up).is_empty()
+    let is_first = g.moved_by(id, lane).is_empty()
     let had = control_of(g.nodes[i], knob) ?? ""
     let text = formula_of(g.nodes[i], k)
     g.cables.retain { c => c.to != node || c.input != knob }
     g.free_control(i, knob)
-    put_setting(mut g.nodes[i].controls, knob, .Some(vj_key(id, up)))
+    put_setting(mut g.nodes[i].controls, knob, .Some(vj_key(id, lane)))
     let w = g.widgets[at].clone()
-    if !had.is_empty() && vj_of(had) is .None {
-        if up && w.control_up.is_empty() { w.control_up = had } else if !up && w.control.is_empty() { w.control = had }
-    }
+    if !had.is_empty() && vj_of(had) is .None && w.source(lane).is_empty() { w.set_source(lane, had) }
     if !g.reads_x(text) {
         let plain = last_step(text)
         let number: Option<f64> = try std.num.parse_f64(plain)
@@ -178,7 +208,7 @@ pub fn Graph.lead(mut g: Graph, kinds: [Kind], id: u64, up: bool, node: u64, kno
                 (if is_first { .Some(0.0f32) } else { .None }, Moves { from: plain, to: short(far, 4), by: "x" })
             }
         g.set_knob(node, knob, .Some(with_moves(text, .Some(moves))))
-        if start is .Some(v) { if up { w.up = v; w.home_up = v } else { w.value = v; w.home = v } }
+        if start is .Some(v) { w.settle(lane, v) }
     }
     g.widgets[at] = move w
     true
@@ -214,8 +244,8 @@ priv fn without_x(text: str, value: f32) -> Option<str> {
 pub fn Graph.drop_widget(mut g: Graph, id: u64) {
     let .Some(at) = g.widget_at(id) else { return }
     let w = g.widgets[at].clone()
-    for up in [false, true] { for (node, knob) in g.moved_by(id, up) { g.let_go(node, knob, if up { w.up } else { w.value }) } }
-    let key = vj_key(id, false)
+    for lane in 0..LANES { for (node, knob) in g.moved_by(id, lane) { g.let_go(node, knob, w.at(lane)) } }
+    let key = vj_key(id, 0)
     for i in 0..g.shared.len() { if g.shared[i].control == key { g.shared[i].control = ""; if g.shared[i].formula == "x" { g.shared[i].formula = short(w.value, 4) } } }
     for i in 0..g.scenes.len() { if g.scenes[i].morph_control == key { g.scenes[i].morph_control = ""; if g.scenes[i].morph == "x" { g.scenes[i].morph = short(w.value, 4) } } }
     g.widgets.retain { o => o.id != id }
@@ -244,27 +274,28 @@ pub fn Part.leave_deck(mut p: Part) {
 }
 
 /// Lets a MIDI or OSC control move one on a page, and no other on any.
-pub fn Graph.teach_widget(mut g: Graph, id: u64, up: bool, key: str) {
+pub fn Graph.teach_widget(mut g: Graph, id: u64, lane: u64, key: str) {
     for i in 0..g.widgets.len() {
-        if g.widgets[i].control == key { g.widgets[i].control = ""; g.widgets[i].device = "" }
-        if g.widgets[i].control_up == key { g.widgets[i].control_up = ""; g.widgets[i].device_up = "" }
-        if g.widgets[i].id == id { if up { g.widgets[i].control_up = key.clone(); g.widgets[i].device_up = "" } else { g.widgets[i].control = key.clone(); g.widgets[i].device = "" } }
+        for o in 0..LANES { if g.widgets[i].source(o) == key { g.widgets[i].set_source(o, "") } }
+        if g.widgets[i].id == id { g.widgets[i].set_source(lane, key) }
     }
 }
 
 /// The control on a page that a MIDI or OSC control moves.
-pub fn Graph.taught(g: Graph, key: str) -> Option<(u64, bool)> {
-    for w in g.widgets { if w.control == key { return .Some((w.id, false)) }; if w.control_up == key { return .Some((w.id, true)) } }
+pub fn Graph.taught(g: Graph, key: str) -> Option<(u64, u64)> {
+    for w in g.widgets { for lane in 0..LANES { if w.source(lane) == key { return .Some((w.id, lane)) } } }
     .None
 }
 
-/// Sets the control at `/livebeat/vj/<name>`, and its second value at `/livebeat/vj/<name>/up`.
+/// Sets the control at `/livebeat/vj/<name>`, and the others at `/livebeat/vj/<name>/up` of an XY pad, and `/colour`
+/// and `/light` of a colour.
 pub fn Graph.receive_widget(mut g: Graph, part: Vec<str>, value: f32) {
-    let up = part.len() == 5 && part[4] == "up"
-    if part.len() != 4 && !up { return }
+    if part.len() != 4 && part.len() != 5 { return }
     for i in 0..g.widgets.len() {
         if osc_name(g.widgets[i].name).lower() != part[3].lower() && part[3] != "${g.widgets[i].id}" { continue }
-        if up { g.widgets[i].up = std.f32.clamp(value, 0.0, 1.0) } else { g.widgets[i].value = std.f32.clamp(value, 0.0, 1.0) }
+        let to = std.f32.clamp(value, 0.0, 1.0)
+        if part.len() == 4 { g.widgets[i].put(0, to); continue }
+        for lane in 1..g.widgets[i].lanes() { if lane_name(g.widgets[i].kind, lane) == part[4].lower() { g.widgets[i].put(lane, to) } }
     }
 }
 
@@ -274,22 +305,22 @@ pub fn Graph.receive_widget(mut g: Graph, part: Vec<str>, value: f32) {
 @derive(Copy, Eq)
 priv enum Feel { Hold, Flip, Slide, Step }
 
-/// A control on a page as the player has it: both values, where they go to, and the MIDI or OSC controls behind them.
+/// A control on a page as the player has it: its values, where they go to, and the MIDI or OSC controls behind them.
 @derive(Copy)
 pub struct Dial {
     pub id: u64
     priv feel: Feel
-    priv places: [u64; 2]
-    priv from: [u64; 2]
+    priv places: [u64; 3]
+    priv from: [u64; 3]
     /// Whether that is a pad, which counts however softly it is hit.
-    priv hits: [bool; 2]
+    priv hits: [bool; 3]
     priv glide: f32
     priv pickup: bool
-    pub goal: [f32; 2]
-    pub now: [f32; 2]
-    priv heard: [f32; 2] = [0.0; 2]
-    priv known: [bool; 2] = [false; 2]
-    priv caught: [bool; 2] = [false; 2]
+    pub goal: [f32; 3]
+    pub now: [f32; 3]
+    priv heard: [f32; 3] = [0.0; 3]
+    priv known: [bool; 3] = [false; 3]
+    priv caught: [bool; 3] = [false; 3]
     /// Held on the screen, and by MIDI or OSC. One let go before a frame came still shows in that.
     priv held: bool = false
     priv held_there: bool = false
@@ -301,20 +332,19 @@ pub struct Dial {
 
 /// Something the window does to a control. With `jump` it is there at once, whatever its glide.
 @derive(Copy)
-pub struct Touch { pub id: u64, pub up: bool, pub value: f32, pub jump: bool }
+pub struct Touch { pub id: u64, pub lane: u64, pub value: f32, pub jump: bool }
 
 pub fn dials_of(g: Graph) -> Vec<Dial> needs { Renderer } {
     let all: Vec<Dial> = []
     for w in g.widgets {
         let feel: Feel = match w.kind { "pad" => .Hold, "switch" => .Flip, "choice" => .Step, _ => .Slide }
-        let (places, from, hits) = ([NONE; 2], [NONE; 2], [false; 2])
-        for a in 0u64..2 {
-            if a == 1 && w.kind != "xy" { continue }
-            places[a] = Renderer.control(vj_key(w.id, a == 1))
-            let key = if a == 1 { w.control_up.clone() } else { w.control.clone() }
+        let (places, from, hits) = ([NONE; 3], [NONE; 3], [false; 3])
+        for a in 0..w.lanes() {
+            places[a] = Renderer.control(vj_key(w.id, a))
+            let key = w.source(a)
             if !key.is_empty() { from[a] = Renderer.control(key); hits[a] = key.contains(" note ") }
         }
-        let now = [if feel == .Hold { 0.0f32 } else { w.value }, w.up]
+        let now = [if feel == .Hold { 0.0f32 } else { w.value }, w.up, w.third]
         all.push(Dial { id: w.id, feel, places, from, hits, glide: w.glide, pickup: w.pickup, goal: now, now })
     }
     all
@@ -328,7 +358,7 @@ pub fn Player.set_dials(mut s: Player, move dials: Vec<Dial>, fresh: bool) {
             if old.id != dials[i].id { continue }
             dials[i].presses = old.presses
             dials[i].moves = old.moves
-            for a in 0u64..2 { if old.from[a] == dials[i].from[a] { dials[i].heard[a] = old.heard[a]; dials[i].known[a] = old.known[a]; dials[i].caught[a] = old.caught[a] } }
+            for a in 0..LANES { if old.from[a] == dials[i].from[a] { dials[i].heard[a] = old.heard[a]; dials[i].known[a] = old.known[a]; dials[i].caught[a] = old.caught[a] } }
             dials[i].now = old.now
             if old.feel == dials[i].feel { dials[i].goal = old.goal; dials[i].held = old.held; dials[i].held_there = old.held_there; dials[i].tapped = old.tapped }
             else if dials[i].feel != .Hold { dials[i].goal = old.goal }
@@ -340,7 +370,8 @@ pub fn Player.set_dials(mut s: Player, move dials: Vec<Dial>, fresh: bool) {
 pub fn Player.touch(mut s: Player, t: Touch) {
     for i in 0..s.dials.len() {
         if s.dials[i].id != t.id { continue }
-        let a: u64 = if t.up { 1 } else { 0 }
+        let a = t.lane
+        if a >= LANES { continue }
         let value = std.f32.clamp(t.value, 0.0, 1.0)
         s.dials[i].caught[a] = false
         if s.dials[i].feel == .Hold {
@@ -358,7 +389,7 @@ pub fn Player.touch(mut s: Player, t: Touch) {
 priv fn turn_dials(mut s: Player, seconds: f32) {
     for i in 0..s.dials.len() {
         let d = s.dials[i]
-        for a in 0u64..2 {
+        for a in 0..LANES {
             if d.from[a] >= CONTROLS { continue }
             let value = s.controls[d.from[a]]
             let (was, known) = (d.heard[a], d.known[a])
@@ -380,7 +411,7 @@ priv fn turn_dials(mut s: Player, seconds: f32) {
             }
         }
         if d.feel == .Hold { d.goal[0] = if d.held || d.held_there || d.tapped { 1.0 } else { 0.0 }; d.tapped = false }
-        for a in 0u64..2 {
+        for a in 0..LANES {
             let most = if d.glide > 0.0 { seconds / d.glide } else { 1.0 }
             let rest = d.goal[a] - d.now[a]
             d.now[a] = if rest.abs() <= most { d.goal[a] } else if rest > 0.0 { d.now[a] + most } else { d.now[a] - most }
@@ -400,7 +431,8 @@ pub enum DeckGrab {
     Move { id: u64, x: f32, y: f32 }
     Size { id: u64 }
     /// Turns it: where the pointer was last, and where it would stand without its ends.
-    Turn { id: u64, x: f32, y: f32, value: f32 }
+    /// On a colour it stays in the field or on the bar of hues, wherever it goes.
+    Turn { id: u64, x: f32, y: f32, value: f32, hues: bool }
     Hold { id: u64 }
 }
 
@@ -415,6 +447,8 @@ pub enum DeckAct {
     AddBlank { kind: str }
     AddKnob { node: u64, knob: str }
     AddSpot { node: u64 }
+    /// For the whole colour of a node.
+    AddInk { node: u64 }
     AddChoice { node: u64, word: str }
     AddDeed { does: str, what: u64 }
     AddScenes
@@ -437,10 +471,10 @@ pub enum DeckAct {
     Whole { node: u64, knob: str }
     LetGo { node: u64, knob: str }
     /// Waits for MIDI or OSC for the selected control, or for one after the other.
-    Learn { up: bool }
+    Learn { lane: u64 }
     Sweep
-    Forget { up: bool }
-    TypeControl { up: bool, text: str }
+    Forget { lane: u64 }
+    TypeControl { lane: u64, text: str }
     Glide { seconds: f32 }
     Pickup
     /// What the pad or button behind the selected control is sent while it is on, or off.
@@ -455,7 +489,7 @@ pub enum DeckAct {
 
 /// What is known of a control while it plays.
 @derive(Copy)
-pub struct DialNow { pub id: u64, pub goal: [f32; 2], pub now: [f32; 2], pub presses: u32, pub moves: u32, pub heard: [f32; 2] = [0.0; 2] }
+pub struct DialNow { pub id: u64, pub goal: [f32; 3], pub now: [f32; 3], pub presses: u32, pub moves: u32, pub heard: [f32; 3] = [0.0; 3] }
 
 pub fn Player.dials_now(s: Player) -> Vec<DialNow> { [DialNow { id: o.id, goal: o.goal, now: o.now, presses: o.presses, moves: o.moves, heard: o.heard } for o in s.dials] }
 
@@ -469,9 +503,9 @@ pub fn Desk.is_playing(d: Desk) -> bool { d.vj && !d.vj_edit }
 pub fn Desk.picked_widget(d: Desk) -> Option<u64> { if d.vj && d.vj_edit && d.vj_widget is .Some(id) { d.graph.widget_at(id) } else { .None } }
 
 /// Where a control shows now, on its way if it glides.
-pub fn Desk.dial_of(d: Desk, w: Widget) -> [f32; 2] {
+pub fn Desk.dial_of(d: Desk, w: Widget) -> [f32; 3] {
     for n in d.dials { if n.id == w.id { return n.now } }
-    [w.value, w.up]
+    [w.value, w.up, w.third]
 }
 
 /// Where a control is on a page of this size, as x, y, width and height.
@@ -486,6 +520,13 @@ pub const DECK_EDGE: f32 = 14.0
 
 /// The part of a fader or XY pad its thumb moves in.
 pub fn widget_track(at: [f32; 4]) -> [f32; 4] { [at[0] + DECK_EDGE, at[1] + DECK_EDGE, std.f32.max(at[2] - DECK_EDGE * 2.0, 1.0), std.f32.max(at[3] - DECK_EDGE - DECK_FOOT - 8.0, 1.0)] }
+
+/// The field and the bar of hues of a colour.
+pub fn ink_tracks(at: [f32; 4]) -> ([f32; 4], [f32; 4]) {
+    let t = widget_track(at)
+    let bar = std.f32.clamp(t[3] * 0.18, 14.0, 34.0)
+    ([t[0], t[1], t[2], std.f32.max(t[3] - bar - 10.0, 1.0)], [t[0], t[1] + std.f32.max(t[3] - bar, 0.0), t[2], bar])
+}
 
 /// Whether a fader goes up, and not to the right.
 pub fn goes_up(at: [f32; 4]) -> bool { at[3] - DECK_FOOT >= at[2] }
@@ -515,9 +556,9 @@ pub fn Desk.chosen(d: Desk, w: Widget) -> u64 {
 }
 
 /// What a control says where it stands: the number of its first knob, or a share of the way.
-pub fn Desk.widget_text(d: Desk, w: Widget, up: bool) -> str {
-    let value = if up { w.up } else { w.value }
-    for (node, knob) in d.graph.moved_by(w.id, up) {
+pub fn Desk.widget_text(d: Desk, w: Widget, lane: u64) -> str {
+    let value = w.at(lane)
+    for (node, knob) in d.graph.moved_by(w.id, lane) {
         let .Some(i) = d.graph.at(node) else { continue }
         if knob == SKIP { return if value > 0.5 { "On" } else { "Off" } }
         if moves_of(setting_in(d.graph.nodes[i].knobs, knob) ?? "") is .Some(m) && moved_to(m, value) is .Some(now) { return short(now, if now.abs() >= 20.0 { 0 } else { 2 }) }
@@ -547,13 +588,16 @@ pub fn Desk.deck_nodes(d: Desk) -> Vec<u64> {
 /// Whether a node has a place left and right and up and down for an XY pad.
 pub fn has_spot(k: Kind) -> bool { k.knob_at("x") is .Some(_) && k.knob_at("y") is .Some(_) }
 
-pub fn Desk.say_touch(mut d: Desk, id: u64, up: bool, value: f32, jump: bool) { d.errands.touches.push(Touch { id, up, value, jump }) }
+pub fn Desk.say_touch(mut d: Desk, id: u64, lane: u64, value: f32, jump: bool) { d.errands.touches.push(Touch { id, lane, value, jump }) }
 
 /// Puts a value in a control, here and in the player.
-priv fn Desk.turn_widget(mut d: Desk, i: u64, up: bool, value: f32) {
+priv fn Desk.turn_widget(mut d: Desk, i: u64, lane: u64, value: f32) {
+    let w = d.graph.widgets[i]
+    // What of a colour moves by itself is not for the hand.
+    if w.kind == "colour" && !d.graph.is_idle(w) && d.graph.moved_by(w.id, lane).is_empty() { return }
     let to = std.f32.clamp(value, 0.0, 1.0)
-    if up { d.graph.widgets[i].up = to } else { d.graph.widgets[i].value = to }
-    d.say_touch(d.graph.widgets[i].id, up, to, false)
+    d.graph.widgets[i].put(lane, to)
+    d.say_touch(d.graph.widgets[i].id, lane, to, false)
     d.errands.save = true
 }
 
@@ -569,41 +613,41 @@ priv fn Desk.new_widget(mut d: Desk, kind: str, name: str, size: (u64, u64)) -> 
 }
 
 /// The control a parameter goes to: the selected one while that waits for more or has nothing yet, or a new one.
-priv fn Desk.widget_to_lead(mut d: Desk, kind: str, name: str) -> Option<(u64, bool)> {
+priv fn Desk.widget_to_lead(mut d: Desk, kind: str, name: str) -> Option<(u64, u64)> {
     if d.picked_widget() is .Some(i) {
         let w = d.graph.widgets[i].clone()
         let idle = d.graph.is_idle(w)
-        if (d.vj_adding || idle) && w.kind != "choice" && w.does.is_empty() {
+        if (d.vj_adding || idle) && !(w.kind is "choice" | "colour") && w.does.is_empty() {
             d.vj_adding = false
             if idle && w.name.is_empty() { d.graph.widgets[i].name = name.clone() }
             // An XY pad takes the second for its way up.
-            return .Some((w.id, w.kind == "xy" && !d.graph.moved_by(w.id, false).is_empty() && d.graph.moved_by(w.id, true).is_empty()))
+            return .Some((w.id, if w.kind == "xy" && !d.graph.moved_by(w.id, 0).is_empty() && d.graph.moved_by(w.id, 1).is_empty() { 1 } else { 0 }))
         }
     }
     d.vj_adding = false
-    if d.new_widget(kind, name, usual_size(kind)) is .Some(id) { .Some((id, false)) } else { .None }
+    if d.new_widget(kind, name, usual_size(kind)) is .Some(id) { .Some((id, 0)) } else { .None }
 }
 
 /// Lets a control lead a knob and tells the player where it stands then.
-priv fn Desk.lead_knob(mut d: Desk, id: u64, up: bool, node: u64, knob: str) {
+priv fn Desk.lead_knob(mut d: Desk, id: u64, lane: u64, node: u64, knob: str) {
     let had = if d.graph.at(node) is .Some(i) { control_of(d.graph.nodes[i], knob) ?? "" } else { "" }
-    if !d.graph.lead(d.kinds, id, up, node, knob) { return }
+    if !d.graph.lead(d.kinds, id, lane, node, knob) { return }
     let .Some(i) = d.graph.widget_at(id) else { return }
     let w = d.graph.widgets[i].clone()
     // What a MIDI or OSC control led goes on from where that stands, which only the player knows.
-    if !had.is_empty() && had == (if up { w.control_up } else { w.control }) { d.errands.stands.push((id, up, had)) }
-    d.say_touch(id, up, if up { w.up } else { w.value }, true)
+    if !had.is_empty() && had == w.source(lane) { d.errands.stands.push((id, lane, had)) }
+    d.say_touch(id, lane, w.at(lane), true)
 }
 
 /// Puts controls where the MIDI or OSC ones stand that they take the place of.
 pub fn Desk.stand_dials(mut d: Desk, e: Engine) needs { Renderer } {
-    for (id, up, key) in d.errands.stands {
+    for (id, lane, key) in d.errands.stands {
         let place = Renderer.control(key)
         let .Some(i) = d.graph.widget_at(id) else { continue }
         if place >= CONTROLS { continue }
         let value = e.player.with { mut p => p.controls[place] }
-        if up { d.graph.widgets[i].up = value; d.graph.widgets[i].home_up = value } else { d.graph.widgets[i].value = value; d.graph.widgets[i].home = value }
-        d.errands.touches.push(Touch { id, up, value, jump: true })
+        d.graph.widgets[i].settle(lane, value)
+        d.errands.touches.push(Touch { id, lane, value, jump: true })
     }
     d.errands.stands = []
 }
@@ -617,7 +661,35 @@ priv fn Desk.add_knob(mut d: Desk, node: u64, knob: str) {
     let called = d.graph.nodes[i].called()
     let name = if knob == SKIP { called } else { "$called ${label(knob)}" }
     let wanted = widget_for(kind.knobs[k])
-    if d.widget_to_lead(wanted, name) is .Some((id, up)) { d.lead_knob(id, up, node, knob); d.changed("") }
+    if d.widget_to_lead(wanted, name) is .Some((id, lane)) { d.lead_knob(id, lane, node, knob); d.changed("") }
+}
+
+/// Lets a control for a colour lead that of a node: the selected one while it waits for more or has nothing yet, or a new
+/// one. What moves by a formula or cable goes on doing that, as with the colour picker.
+priv fn Desk.add_ink(mut d: Desk, node: u64) {
+    let .Some(i) = d.graph.at(node) else { return }
+    let .Some(kind) = kind_named(d.kinds, d.graph.nodes[i].kind) else { return }
+    if !kind.takes(INK_IN) || d.graph.cable_into(node, INK_IN) is .Some(_) { return }
+    let called = d.graph.nodes[i].called()
+    // What another control of a page leads stays where that is, and this one takes it from there.
+    let knobs: Vec<u64> = []
+    for lane in 0u64..3 {
+        let .Some(k) = kind.knob_at(INK_KNOBS[lane]) else { continue }
+        let key = control_of(d.graph.nodes[i], INK_KNOBS[lane])
+        if key is .Some(text) && vj_of(text) is .Some((id, from)) {
+            if d.graph.widget_at(id) is .Some(w) && d.graph.widgets[w].kind == "colour" && !d.vj_adding { d.vj_page = d.graph.widgets[w].page; d.vj_widget = .Some(id); d.vj_edit = true; return }
+            d.graph.let_go(node, INK_KNOBS[lane], if d.graph.widget_at(id) is .Some(w) { d.graph.widgets[w].at(from) } else { 0.0 })
+        }
+        let plain: Option<f64> = try std.num.parse_f64(formula_of(d.graph.nodes[i], kind.knobs[k]))
+        if plain is .Some(_) && d.graph.cable_into(node, INK_KNOBS[lane]) is .None || key is .Some(_) { knobs.push(lane) }
+    }
+    if knobs.is_empty() { d.notice = "The colour of $called moves by itself"; return }
+    let made: Option<u64> = if d.picked_widget() is .Some(w) && d.graph.widgets[w].kind == "colour" && (d.vj_adding || d.graph.is_idle(d.graph.widgets[w])) { .Some(d.graph.widgets[w].id) } else { .None }
+    d.vj_adding = false
+    let id = if made is .Some(id) { id } else if d.new_widget("colour", "", usual_size("colour")) is .Some(id) { id } else { return }
+    if d.graph.widget_at(id) is .Some(w) && d.graph.widgets[w].name.is_empty() { d.graph.widgets[w].name = "$called colour" }
+    for lane in knobs { d.lead_knob(id, lane, node, INK_KNOBS[lane]) }
+    d.changed("")
 }
 
 /// A control for something a press does.
@@ -687,9 +759,8 @@ pub fn Desk.follow_dials(mut d: Desk, dials: Vec<DialNow>) {
         let .Some(i) = d.graph.widget_at(n.id) else { continue }
         // One on its way from the window to the player is not to be put back.
         let on_its_way = d.errands.touches.any { t => t.id == n.id }
-        if !on_its_way && (d.graph.widgets[i].value != n.goal[0] || d.graph.widgets[i].up != n.goal[1]) {
-            d.graph.widgets[i].value = n.goal[0]
-            d.graph.widgets[i].up = n.goal[1]
+        if !on_its_way && (d.graph.widgets[i].value != n.goal[0] || d.graph.widgets[i].up != n.goal[1] || d.graph.widgets[i].third != n.goal[2]) {
+            for lane in 0..LANES { d.graph.widgets[i].put(lane, n.goal[lane]) }
             if d.graph.widgets[i].kind != "pad" { d.errands.save = true }
         }
         let .Some(o) = before.find_index { b => b.id == n.id } else { continue }
@@ -706,55 +777,60 @@ pub fn Desk.follow_dials(mut d: Desk, dials: Vec<DialNow>) {
 
 /// Another project, or an earlier state of this one, keeps every control where it stands now.
 pub fn Desk.keep_dials(d: Desk, mut g: Graph) {
-    for i in 0..g.widgets.len() { if d.graph.widget_at(g.widgets[i].id) is .Some(o) { g.widgets[i].value = d.graph.widgets[o].value; g.widgets[i].up = d.graph.widgets[o].up } }
+    for i in 0..g.widgets.len() { if d.graph.widget_at(g.widgets[i].id) is .Some(o) { for lane in 0..LANES { g.widgets[i].put(lane, d.graph.widgets[o].at(lane)) } } }
 }
 
 /// The next control without MIDI or OSC after this one, in reading order, for learning one after the other.
-priv fn Desk.next_to_learn(d: Desk, id: u64, up: bool) -> Option<(u64, bool)> {
+priv fn Desk.next_to_learn(d: Desk, id: u64, lane: u64) -> Option<(u64, u64)> {
     let page = d.page_now()
-    let all: Vec<(u64, u64, bool)> = []
+    let all: Vec<(u64, u64, u64)> = []
     for w in d.graph.widgets {
         if w.page != page { continue }
-        for second in [false, true] {
-            if second && w.kind != "xy" { continue }
+        for o in 0..w.lanes() {
             let at = all.len()
-            all.push((w.y * DECK_COLUMNS * 2 + w.x * 2 + (if second { 1 } else { 0 }), w.id, second))
+            all.push(((w.y * DECK_COLUMNS + w.x) * LANES + o, w.id, o))
             while at > 0 && all[at - 1].0 > all[at].0 { all.swap(at - 1, at); at -= 1 }
         }
     }
-    let here = all.find_index({ o => o.1 == id && o.2 == up }) ?? 0
+    let here = all.find_index({ o => o.1 == id && o.2 == lane }) ?? 0
     for n in here + 1..all.len() {
         let .Some(i) = d.graph.widget_at(all[n].1) else { continue }
-        if (if all[n].2 { d.graph.widgets[i].control_up } else { d.graph.widgets[i].control }).is_empty() { return .Some((all[n].1, all[n].2)) }
+        if d.graph.widgets[i].source(all[n].2).is_empty() { return .Some((all[n].1, all[n].2)) }
     }
     .None
 }
 
 /// A MIDI or OSC control moved while one on a page waits for it. Says whether that changed anything.
-pub fn Desk.learn_widget(mut d: Desk, id: u64, up: bool, key: str) -> bool {
+pub fn Desk.learn_widget(mut d: Desk, id: u64, lane: u64, key: str) -> bool {
     // The one just learned still moves while the next one waits.
-    if d.vj_goes_on && d.graph.taught(key) is .Some(_) { d.learning = .Some(.Widget { id, up }); return false }
-    d.graph.teach_widget(id, up, key)
+    if d.vj_goes_on && d.graph.taught(key) is .Some(_) { d.learning = .Some(.Widget { id, lane }); return false }
+    d.graph.teach_widget(id, lane, key)
     if d.vj_sweep {
         d.vj_goes_on = true
-        if d.next_to_learn(id, up) is .Some((next, second)) { d.learning = .Some(.Widget { id: next, up: second }) } else { d.vj_sweep = false; d.notice = "Every control after that has its MIDI or OSC now" }
+        if d.next_to_learn(id, lane) is .Some((next, second)) { d.learning = .Some(.Widget { id: next, lane: second }) } else { d.vj_sweep = false; d.notice = "Every control after that has its MIDI or OSC now" }
     }
     true
 }
 
-priv fn Desk.wait_for_widget(mut d: Desk, id: u64, up: bool) {
+priv fn Desk.wait_for_widget(mut d: Desk, id: u64, lane: u64) {
     d.vj_goes_on = false
-    d.wait_for(Learner.Widget { id, up })
+    d.wait_for(Learner.Widget { id, lane })
 }
 
-/// Turns a control by the pointer at a point of the page: a fader goes to it, and so does an XY pad.
-priv fn Desk.slide_to(mut d: Desk, i: u64, x: f32, y: f32, w: f32, h: f32) {
+/// Turns a control by the pointer at a point of the page: a fader goes to it, and so do an XY pad and a colour.
+priv fn Desk.slide_to(mut d: Desk, i: u64, x: f32, y: f32, w: f32, h: f32, hues: bool) {
     let o = d.graph.widgets[i].clone()
     let at = widget_box(o, w, h)
+    if o.kind == "colour" {
+        let (field, bar) = ink_tracks(at)
+        if hues { return d.turn_widget(i, 0, (x - bar[0]) / bar[2]) }
+        d.turn_widget(i, 1, (x - field[0]) / field[2])
+        return d.turn_widget(i, 2, 1.0 - (y - field[1]) / field[3])
+    }
     let track = widget_track(at)
     let (across, upward) = ((x - track[0]) / track[2], 1.0 - (y - track[1]) / track[3])
-    if o.kind == "xy" { d.turn_widget(i, false, across); d.turn_widget(i, true, upward) }
-    else { d.turn_widget(i, false, if goes_up(at) { upward } else { across }) }
+    if o.kind == "xy" { d.turn_widget(i, 0, across); d.turn_widget(i, 1, upward) }
+    else { d.turn_widget(i, 0, if goes_up(at) { upward } else { across }) }
 }
 
 priv fn Desk.deck_press(mut d: Desk, x: f32, y: f32, w: f32, h: f32, twice: bool) {
@@ -767,8 +843,9 @@ priv fn Desk.deck_press(mut d: Desk, x: f32, y: f32, w: f32, h: f32, twice: bool
             let o = d.graph.widgets[i].clone()
             let at = widget_box(o, w, h)
             d.learning = .None
-            // The upper half of an XY pad is for its way up.
-            d.wait_for_widget(o.id, o.kind == "xy" && y < at[1] + at[3] * 0.5)
+            // The upper half of an XY pad is for its way up, and that of the field of a colour for how light it is.
+            let (field, bar) = ink_tracks(at)
+            d.wait_for_widget(o.id, if o.kind == "xy" { if y < at[1] + at[3] * 0.5 { 1 } else { 0 } } else if o.kind != "colour" || y > bar[1] - 5.0 { 0 } else if y < field[1] + field[3] * 0.5 { 2 } else { 1 })
         }
         return
     }
@@ -782,8 +859,8 @@ priv fn Desk.deck_press(mut d: Desk, x: f32, y: f32, w: f32, h: f32, twice: bool
         return
     }
     match o.kind {
-        "pad" => { d.graph.widgets[i].value = 1.0; d.say_touch(o.id, false, 1.0, false); d.vj_grab = .Hold { id: o.id } }
-        "switch" => d.turn_widget(i, false, if o.value > 0.5 { 0.0 } else { 1.0 })
+        "pad" => { d.graph.widgets[i].value = 1.0; d.say_touch(o.id, 0, 1.0, false); d.vj_grab = .Hold { id: o.id } }
+        "switch" => d.turn_widget(i, 0, if o.value > 0.5 { 0.0 } else { 1.0 })
         "choice" => {
             let all = d.choices_of(o)
             if all.is_empty() { return }
@@ -791,13 +868,14 @@ priv fn Desk.deck_press(mut d: Desk, x: f32, y: f32, w: f32, h: f32, twice: bool
             let rows = (all.len() + columns - 1) / columns
             let (column, row) = (std.f32.clamp((x - at[0]) / at[2], 0.0, 0.999) * columns.to_f32(), std.f32.clamp((y - at[1] - 24.0) / std.f32.max(at[3] - 24.0, 1.0), 0.0, 0.999) * rows.to_f32())
             let to = row.to_u64() * columns + column.to_u64()
-            if to < all.len() { d.choose_word(o, all[to]); d.turn_widget(i, false, (to.to_f32() + 0.5) / all.len().to_f32()) }
+            if to < all.len() { d.choose_word(o, all[to]); d.turn_widget(i, 0, (to.to_f32() + 0.5) / all.len().to_f32()) }
         }
         _ => {
-            if twice { d.turn_widget(i, false, o.home); if o.kind == "xy" { d.turn_widget(i, true, o.home_up) }; return }
-            d.vj_grab = .Turn { id: o.id, x, y, value: o.value }
+            if twice { for lane in 0..o.lanes() { d.turn_widget(i, lane, o.home_at(lane)) }; return }
+            let hues = o.kind == "colour" && y > ink_tracks(at).1[1] - 5.0
+            d.vj_grab = .Turn { id: o.id, x, y, value: o.value, hues }
             // A knob is turned from where it is.
-            if o.kind != "knob" { d.slide_to(i, x, y, w, h) }
+            if o.kind != "knob" { d.slide_to(i, x, y, w, h, hues) }
         }
     }
 }
@@ -820,19 +898,26 @@ priv fn Desk.deck_drag(mut d: Desk, x: f32, y: f32, w: f32, h: f32, fine: bool) 
             let to_h = std.f32.clamp(std.f32.round(y / h * DECK_ROWS.to_f32()) - o.y.to_f32(), 1.0, (DECK_ROWS - o.y).to_f32()).to_u64()
             if (to_w != o.w || to_h != o.h) && d.graph.has_room(o.page, id, o.x, o.y, to_w, to_h) { d.graph.widgets[i].w = to_w; d.graph.widgets[i].h = to_h; d.changed("move control") }
         }
-        .Turn { id, x: from_x, y: from_y, value } => {
+        .Turn { id, x: from_x, y: from_y, value, hues } => {
             let .Some(i) = d.graph.widget_at(id) else { return }
-            if d.graph.widgets[i].kind != "knob" && !fine { d.slide_to(i, x, y, w, h); d.vj_grab = .Turn { id, x, y, value: d.graph.widgets[i].value }; return }
+            if d.graph.widgets[i].kind != "knob" && !fine { d.slide_to(i, x, y, w, h, hues); d.vj_grab = .Turn { id, x, y, value: d.graph.widgets[i].value, hues }; return }
             // Up and to the right is more, whatever it is turned with.
             let slow: f32 = if fine { 0.15 } else { 1.0 }
             let to = value + (x - from_x + from_y - y) / 220.0 * slow
             if d.graph.widgets[i].kind == "xy" {
                 let track = widget_track(widget_box(d.graph.widgets[i], w, h))
                 let (across, upward) = (d.graph.widgets[i].value + (x - from_x) / track[2] * slow, d.graph.widgets[i].up + (from_y - y) / track[3] * slow)
-                d.turn_widget(i, false, across)
-                d.turn_widget(i, true, upward)
-            } else { d.turn_widget(i, false, to) }
-            d.vj_grab = .Turn { id, x, y, value: std.f32.clamp(to, 0.0, 1.0) }
+                d.turn_widget(i, 0, across)
+                d.turn_widget(i, 1, upward)
+            } else if d.graph.widgets[i].kind == "colour" {
+                let (field, bar) = ink_tracks(widget_box(d.graph.widgets[i], w, h))
+                if hues { d.turn_widget(i, 0, d.graph.widgets[i].value + (x - from_x) / bar[2] * slow) } else {
+                    let (vivid, light) = (d.graph.widgets[i].up + (x - from_x) / field[2] * slow, d.graph.widgets[i].third + (from_y - y) / field[3] * slow)
+                    d.turn_widget(i, 1, vivid)
+                    d.turn_widget(i, 2, light)
+                }
+            } else { d.turn_widget(i, 0, to) }
+            d.vj_grab = .Turn { id, x, y, value: std.f32.clamp(to, 0.0, 1.0), hues }
         }
     }
 }
@@ -840,7 +925,7 @@ priv fn Desk.deck_drag(mut d: Desk, x: f32, y: f32, w: f32, h: f32, fine: bool) 
 priv fn Desk.deck_up(mut d: Desk) {
     if d.vj_grab is .Hold { id } {
         if d.graph.widget_at(id) is .Some(i) { d.graph.widgets[i].value = 0.0 }
-        d.say_touch(id, false, 0.0, false)
+        d.say_touch(id, 0, 0.0, false)
     }
     d.vj_grab = .Nothing
 }
@@ -877,8 +962,9 @@ pub fn Desk.deck_act(mut d: Desk, move act: DeckAct) {
             let .Some(i) = d.graph.at(node) else { return }
             let called = d.graph.nodes[i].called()
             d.vj_adding = false
-            if d.new_widget("xy", "$called position", usual_size("xy")) is .Some(id) { d.lead_knob(id, false, node, "x"); d.lead_knob(id, true, node, "y"); d.changed("") }
+            if d.new_widget("xy", "$called position", usual_size("xy")) is .Some(id) { d.lead_knob(id, 0, node, "x"); d.lead_knob(id, 1, node, "y"); d.changed("") }
         }
+        .AddInk { node } => { d.add_ink(node); if !d.vj && d.notice.is_empty() && d.graph.at(node) is .Some(i) { d.notice = "The colour of ${d.graph.nodes[i].called()} has a control in VJ mode now" } }
         .AddChoice { node, word } => {
             let .Some(i) = d.graph.at(node) else { return }
             let (count, called) = (word_choices(d.graph.nodes[i].kind, word).len(), d.graph.nodes[i].called())
@@ -901,12 +987,12 @@ pub fn Desk.deck_act(mut d: Desk, move act: DeckAct) {
             let number: Option<f64> = try std.num.parse_f64(was.formula)
             let start = if number is .Some(n) { std.f32.clamp(n.to_f32(), 0.0, 1.0) } else { 0.0 }
             if d.graph.widget_at(made) is .Some(i) {
-                if !was.control.is_empty() && vj_of(was.control) is .None && d.graph.widgets[i].control.is_empty() { d.graph.widgets[i].control = was.control.clone(); d.errands.stands.push((made, false, was.control.clone())) }
+                if !was.control.is_empty() && vj_of(was.control) is .None && d.graph.widgets[i].control.is_empty() { d.graph.widgets[i].control = was.control.clone(); d.errands.stands.push((made, 0, was.control.clone())) }
                 d.graph.widgets[i].value = start
                 d.graph.widgets[i].home = start
-                d.say_touch(made, false, start, true)
+                d.say_touch(made, 0, start, true)
             }
-            d.graph.shared[s].control = vj_key(made, false)
+            d.graph.shared[s].control = vj_key(made, 0)
             if !d.graph.reads_x(was.formula) { d.graph.shared[s].formula = "x" }
             d.changed("")
         }
@@ -914,8 +1000,8 @@ pub fn Desk.deck_act(mut d: Desk, move act: DeckAct) {
             let .Some(s) = d.graph.scene_at(d.graph.scene) else { return }
             let .Some((made, _)) = d.widget_to_lead("fader", "Morph ${d.graph.scenes[s].name}") else { return }
             let was = d.graph.scenes[s].morph_control.clone()
-            if d.graph.widget_at(made) is .Some(i) && !was.is_empty() && vj_of(was) is .None && d.graph.widgets[i].control.is_empty() { d.graph.widgets[i].control = was.clone(); d.errands.stands.push((made, false, was)) }
-            d.graph.scenes[s].morph_control = vj_key(made, false)
+            if d.graph.widget_at(made) is .Some(i) && !was.is_empty() && vj_of(was) is .None && d.graph.widgets[i].control.is_empty() { d.graph.widgets[i].control = was.clone(); d.errands.stands.push((made, 0, was)) }
+            d.graph.scenes[s].morph_control = vj_key(made, 0)
             if !d.graph.reads_x(d.graph.scenes[s].morph) { d.graph.scenes[s].morph = "x" }
             d.graph.scenes[s].morph_rests = false
             d.changed("")
@@ -928,7 +1014,7 @@ pub fn Desk.deck_act(mut d: Desk, move act: DeckAct) {
         .Roll { x, y, w, h, by } => {
             if !d.is_playing() { return }
             let .Some(i) = d.widget_under(x, y, w, h) else { return }
-            if d.graph.widgets[i].kind is "knob" | "fader" { d.turn_widget(i, false, d.graph.widgets[i].value - by * 0.002) }
+            if d.graph.widgets[i].kind is "knob" | "fader" { d.turn_widget(i, 0, d.graph.widgets[i].value - by * 0.002) }
         }
         .Delete => {
             let .Some(i) = d.picked_widget() else { return }
@@ -945,7 +1031,7 @@ pub fn Desk.deck_act(mut d: Desk, move act: DeckAct) {
             let .Some(n) = d.graph.widget_at(id) else { return }
             let made = d.graph.widgets[n].clone()
             // A knob has one control, so the copy does the same only where a press does something.
-            d.graph.widgets[n] = Widget { id, page: made.page, x: made.x, y: made.y, control: "", control_up: "", device: "", device_up: "", ..w.clone() }
+            d.graph.widgets[n] = Widget { id, page: made.page, x: made.x, y: made.y, control: "", control_up: "", control_third: "", device: "", device_up: "", device_third: "", ..w.clone() }
             d.changed("")
         }
         .Name { text } => { if d.picked_widget() is .Some(i) { d.graph.widgets[i].name = text.replace("\n", " "); d.changed("control name ${d.graph.widgets[i].id}") } }
@@ -953,10 +1039,11 @@ pub fn Desk.deck_act(mut d: Desk, move act: DeckAct) {
         .Kind { kind } => {
             let .Some(i) = d.picked_widget() else { return }
             let w = d.graph.widgets[i].clone()
-            if w.kind == kind { return }
+            // Its three values fit no other kind.
+            if w.kind == kind || w.kind == "colour" || kind == "colour" { return }
             if kind == "pad" {
                 // It rests where the knobs are now and goes to their far end while it is down.
-                for (node, knob) in d.graph.moved_by(w.id, false) {
+                for (node, knob) in d.graph.moved_by(w.id, 0) {
                     let .Some(n) = d.graph.at(node) else { continue }
                     let text = setting_in(d.graph.nodes[n].knobs, knob) ?? ""
                     if moves_of(text) is .Some(m) && moved_to(m, w.value) is .Some(now) { d.graph.set_knob(node, knob, .Some(with_moves(text, .Some(Moves { from: short(now, 4), ..m.clone() })))) }
@@ -964,7 +1051,7 @@ pub fn Desk.deck_act(mut d: Desk, move act: DeckAct) {
                 d.graph.widgets[i].value = 0.0
                 d.graph.widgets[i].home = 0.0
             }
-            if w.kind == "xy" { for (node, knob) in d.graph.moved_by(w.id, true) { d.graph.let_go(node, knob, w.up) }; d.graph.widgets[i].control_up = "" }
+            if w.kind == "xy" { for (node, knob) in d.graph.moved_by(w.id, 1) { d.graph.let_go(node, knob, w.up) }; d.graph.widgets[i].set_source(1, "") }
             d.graph.widgets[i].kind = kind.clone()
             let size = usual_size(kind)
             if d.graph.has_room(w.page, w.id, w.x, w.y, size.0, size.1) { d.graph.widgets[i].w = size.0; d.graph.widgets[i].h = size.1 }
@@ -977,25 +1064,25 @@ pub fn Desk.deck_act(mut d: Desk, move act: DeckAct) {
         }
         .LetGo { node, knob } => {
             let .Some(i) = d.picked_widget() else { return }
-            let up = d.graph.moved_by(d.graph.widgets[i].id, true).contains((node, knob.clone()))
-            d.graph.let_go(node, knob, if up { d.graph.widgets[i].up } else { d.graph.widgets[i].value })
+            let w = d.graph.widgets[i].clone()
+            for lane in 0..LANES { if d.graph.moved_by(w.id, lane).contains((node, knob.clone())) { d.graph.let_go(node, knob, w.at(lane)) } }
             d.changed("")
         }
-        .Learn { up } => { if d.picked_widget() is .Some(i) { d.vj_sweep = false; d.wait_for_widget(d.graph.widgets[i].id, up) } }
+        .Learn { lane } => { if d.picked_widget() is .Some(i) { d.vj_sweep = false; d.wait_for_widget(d.graph.widgets[i].id, lane) } }
         .Sweep => { let on = !d.vj_sweep; d.rest_deck(); d.vj_sweep = on; d.notice = "" }
-        .Forget { up } => {
+        .Forget { lane } => {
             let .Some(i) = d.picked_widget() else { return }
-            if up { d.graph.widgets[i].control_up = "" } else { d.graph.widgets[i].control = "" }
+            d.graph.widgets[i].set_source(lane, "")
             d.draft = .None
             d.changed("")
         }
-        .TypeControl { up, text } => {
+        .TypeControl { lane, text } => {
             let .Some(i) = d.picked_widget() else { return }
             let (id, key) = (d.graph.widgets[i].id, control_typed(text))
             let problem = if key is .None && !text.trim().is_empty() { "write it as cc 74, note 36, midi 2 cc 74 or /1/fader1" } else { "" }
-            if !d.is_right(id, if up { "control up" } else { "control" }, text, problem) { return }
-            if key is .Some(k) { d.graph.teach_widget(id, up, k) } else if up { d.graph.widgets[i].control_up = "" } else { d.graph.widgets[i].control = "" }
-            d.changed("control $id $up")
+            if !d.is_right(id, "control $lane", text, problem) { return }
+            if key is .Some(k) { d.graph.teach_widget(id, lane, k) } else { d.graph.widgets[i].set_source(lane, "") }
+            d.changed("control $id $lane")
         }
         .Glide { seconds } => { if d.picked_widget() is .Some(i) { d.graph.widgets[i].glide = if seconds < 0.05 { 0.0 } else { std.f32.min(seconds, LONGEST_GLIDE) }; d.changed("control glide") } }
         .Pickup => { if d.picked_widget() is .Some(i) { d.graph.widgets[i].pickup = !d.graph.widgets[i].pickup; d.changed("") } }
