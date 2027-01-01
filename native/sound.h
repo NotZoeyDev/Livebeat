@@ -6,6 +6,11 @@
 // mixed down to mono. Without samples they are silence.
 void heard_put(const float *samples, uint32_t channels, uint32_t frames);
 void heard_rate(float rate);
+// What was heard, in stereo and through the filters for the ears, for someone else than this computer. As far as the
+// visuals are, so both go out together. `*at` is where that one reader is: 0 begins with what comes next.
+uint32_t heard_since(uint64_t *at, float (*stereo)[2], uint32_t most);
+// Sound that comes in live under a name, channel by channel, for the voices of that name. Any one thread.
+void live_put(const char *name, const float *samples, size_t stride, uint32_t channels, uint32_t frames, uint32_t rate);
 
 // An audio file, read by one thread: song.m on macOS, song.c on Windows and Linux.
 typedef struct Song Song;

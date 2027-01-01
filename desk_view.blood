@@ -493,6 +493,7 @@ priv fn draw_format(d: Desk, mut v: ui.View<Msg>) {
         if d.too_large { note(mut v, "problem", "Not enough GPU memory for this size", red()) }
         violet_button(mut v, "ndi", if d.settings.ndi && d.ndi_problem.is_empty() { "Sending over NDI®" } else { "Send over NDI®" }, d.settings.ndi, .Ndi)
         if d.settings.ndi {
+            violet_button(mut v, "ndi sound", if d.settings.ndi_sound { "With what it hears" } else { "Without sound" }, d.settings.ndi_sound, .NdiSound)
             v.row("ndi more", ui.Box { align: .Center }) { mut v =>
                 if d.ndi_problem.is_empty() { note(mut v, "watching", match d.ndi_watching { 0 => "No receiver yet", 1 => "1 receiver", n => "$n receivers" }, ui.Theme.dark().muted) }
                 else { violet_button(mut v, "get", "Download it", false, .GetNdi) }
@@ -772,7 +773,7 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
             ui.kit.button(mut v, "filter", "Filter what it hears", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .FilterSound { node: n.id })
             draw_limits(d, n, mut v)
         }
-        if kind.job == .Video && !d.graph.cables.any({ c => c.from == n.id && c.output == SOUND_CABLE }) { ui.kit.button(mut v, "hear", "React to its sound", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .HearVideo { node: n.id }) }
+        if kind.job.is_film() && !d.graph.cables.any({ c => c.from == n.id && c.output == SOUND_CABLE }) { ui.kit.button(mut v, "hear", "React to its sound", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .HearVideo { node: n.id }) }
         if kind.job == .Filter {
             if !d.graph.cables.any({ c => c.from == n.id }) { note(mut v, "loose", "Connect it to the Sound of an Audio in, a Spectrum, a Waveform, Strings or a Shader", t.muted) }
             if d.reading.values.len() > 0 && word_of(n, "filter") != FILTER_KINDS[4] { note(mut v, "hertz", "Cuts at ${fixed(cutoff_of(d.reading.values[0]).to_f64(), 0)} Hz", cyan()) }

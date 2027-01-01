@@ -154,7 +154,7 @@ pub struct Step {
     /// Which of those is a sound, and which of the ears hears that: 0 for what the scene hears.
     priv sound_in: u64 = NONE
     priv ear: u64 = 0
-    /// The voice of a Video whose sound goes somewhere, whether something hears that now, and the second its picture is at.
+    /// The voice of a Video or NDI in whose sound goes somewhere, whether something hears that now, and the second its picture is at.
     pub voice: u64 = NONE
     /// The voices of all its files, what a 3D model knows of all of them, and for a File, File switch or variable what it can
     /// give, with where that of each input of a File switch starts.
@@ -452,6 +452,7 @@ pub fn prepare(g: Graph, kinds: [Kind]) -> (Vec<Step>, Vec<Trouble>) needs { Ren
             }
             if kind.job is .Image | .Folder | .Video | .Shader | .Material | .Model | .Letters { load_files(mut s, g, n, texts, mut troubles) }
             else if s.slot == NONE { troubles.push(Trouble { node: id, message: last_native_error() }) }
+            if kind.job == .Ndi && g.cables.any({ c => c.from == id && c.output == SOUND_CABLE }) { s.voice = Renderer.voice_open(id, word_of(n, "source"), 1) }
         }
         match kind.job {
             .Text => {
@@ -1074,7 +1075,7 @@ priv fn work_out(mut s: Player, music: stage.Music, seconds: f32) needs { Render
     // After the show, so it only takes the room and the pictures that are left.
     draw_steps(mut s, false, music, seconds)
     // A Video nobody sees runs on while its sound is heard.
-    for i in 0..s.steps.len() { if s.steps[i].voiced && (!s.steps[i].seen || s.steps[i].skipped) && s.steps[i].slot != NONE { run_film(mut s.steps[i], music, seconds); mind_end(mut s, i, music, seconds) } }
+    for i in 0..s.steps.len() { if s.steps[i].voiced && s.steps[i].job == .Video && (!s.steps[i].seen || s.steps[i].skipped) && s.steps[i].slot != NONE { run_film(mut s.steps[i], music, seconds); mind_end(mut s, i, music, seconds) } }
     if s.cue_drawn && s.cue is .Some(id) {
         let (shapes, brightness) = outgoing(s, id)
         let source = as_picture(mut s, shapes, GATHER)

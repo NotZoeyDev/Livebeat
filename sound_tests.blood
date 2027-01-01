@@ -572,3 +572,35 @@ test "one click has an Audio in react to a video, and the panels and menus go al
         assert findings.is_empty()
     }
 }
+
+test "an NDI in gives its sound as a video does, and names its source when the scene goes by it" {
+    provide { std.sys.MemFs, Renderer } {
+        let kinds = built_in_kinds()
+        let g = Graph {}
+        let (source, first, live, second, wave, output) = (g.add(SOURCE_NODE, 0.0, 0.0), g.add(AUDIO_IN, 0.0, 0.0), g.add(NDI_NODE, 0.0, 0.0), g.add(AUDIO_IN, 0.0, 0.0), g.add("waveform", 0.0, 0.0), g.add(SPEAKER_NODE, 0.0, 0.0))
+        g.set_word(source, "from", "file")
+        g.set_word(live, "source", "STUDIO (Camera)")
+        for (from, to) in [(source, first), (live, second), (live, wave)] { lead(mut g, kinds, from, to) }
+        assert g.sound_of(g.scene) == .Some(source) && !g.hears_other(second)
+        let (steps, _) = prepare(g, kinds)
+        let s = Player.new()
+        s.adopt(move steps)
+        s.cut_to(g.scene)
+        s.tend_ears()
+        let e = ear_of(s, second)
+        assert e > 0 && ear_of(s, wave) == e && s.ear_apart[e - 1] && s.steps[s.step_of(live) ?? 0].voiced
+        // Alone it leads, and can go to the speakers.
+        g.remove(first)
+        lead(mut g, kinds, live, output)
+        let (again, _) = prepare(g, kinds)
+        let t = Player.new()
+        t.adopt(move again)
+        t.cut_to(g.scene)
+        t.tend_ears()
+        assert t.hearing() is .Some(h) && h.node == live && h.film && t.film == live && t.outlet() is .Some(o) && o.fits
+        assert Tuned { film: true, node: live }.heard_name(g) == "STUDIO (Camera)"
+        let d = desk_with([AUDIO_IN.clone(), NDI_NODE.clone()])
+        d.act(.HearVideo { node: d.graph.nodes[1].id })
+        assert d.graph.teller_of(d.only() ?? 0) == d.graph.nodes[1].id
+    }
+}

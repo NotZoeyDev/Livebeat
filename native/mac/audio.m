@@ -28,16 +28,17 @@ static OSStatus capture(AudioObjectID id, const AudioTimeStamp *now, const Audio
         heard_put(input->mBuffers[0].mData, channels, frames);
         return noErr;
     }
-    float mono[256];
+    // Each in a buffer of its own: one after the other, as `heard_put` takes them.
+    enum { ROOM = 4096 };
+    float all[ROOM];
+    if (channels > ROOM) return noErr;
     for (UInt32 f = 0, held = 0; f < frames; f++) {
-        float sum = 0.0f;
         for (UInt32 b = 0; b < input->mNumberBuffers; b++) {
             const float *samples = input->mBuffers[b].mData;
             UInt32 n = input->mBuffers[b].mNumberChannels;
-            if (samples) for (UInt32 c = 0; c < n; c++) sum += samples[f * n + c];
+            for (UInt32 c = 0; c < n; c++) all[held++] = samples ? samples[f * n + c] : 0.0f;
         }
-        mono[held++] = sum / (float)channels;
-        if (held == 256 || f + 1 == frames) heard_put(mono, 1, held), held = 0;
+        if (held + channels > ROOM || f + 1 == frames) heard_put(all, channels, held / channels), held = 0;
     }
     return noErr;
 }

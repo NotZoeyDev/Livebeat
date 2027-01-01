@@ -282,7 +282,7 @@ priv fn Desk.items_into(d: Desk, node: u64, input: str, place: Option<(f32, f32)
     let helper: Option<str> = if input == TRANSFORM { .Some(kind.place_node()) } else if input == WORDING { .Some(TEXT_VARIABLE.clone()) } else if input == INK_IN { .Some(COLOUR_VARIABLE.clone()) } else if input == PICTURE_IN { .Some(FILE_NODE.clone()) } else if input == SOUND_CABLE { .Some(SOURCE_NODE.clone()) } else if input == MAIN_CAMERA { .Some("3d camera") } else if TRIOS.find_index({ t => t == input }) is .Some(t) { .Some(TRIO_NODES[t].clone()) } else { .None }
     if input == SOUND_CABLE {
         if draws_sound(kind) { all.push(PopupItem { name: "Filter What It Hears", keys: "", msg: .Some(.FilterSound { node }) }) }
-        for n in d.graph.nodes { if n.scene == d.graph.nodes[i].scene && n.kind is "audio source" | "audio filter" | "video" && !d.graph.leads(node, n.id) { all.push(PopupItem { name: "Take ${n.called()}", keys: "", msg: .Some(.Plug { cable: Cable { from: n.id, output: SOUND_CABLE.clone(), to: node, input: input.clone() } }) }) } }
+        for n in d.graph.nodes { if n.scene == d.graph.nodes[i].scene && (n.kind is "audio source" | "audio filter" || is_film(n.kind)) && !d.graph.leads(node, n.id) { all.push(PopupItem { name: "Take ${n.called()}", keys: "", msg: .Some(.Plug { cable: Cable { from: n.id, output: SOUND_CABLE.clone(), to: node, input: input.clone() } }) }) } }
         if draws_sound(kind) { return all }
     }
     if input == WORDING || input == PICTURE_IN || kind.job == .FileSwitch && place_of_input(input) is .Some(_) {

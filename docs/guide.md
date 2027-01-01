@@ -350,7 +350,13 @@ If your own screen goes black on a Mac when you do this, turn on **Displays have
 
 **In OBS or other visuals software:** Livebeat always sends its picture as **Visuals**, through Spout on Windows, Syphon on a Mac and PipeWire on Linux. OBS needs a plugin for Spout. On a Mac it needs none: add a **Syphon Client** source and choose **Visuals**. On Linux it needs none either: add a **Video Capture Device (PipeWire)** source, choose **Visuals** and then a **Video Format**, any of them. After another size or frame rate in Livebeat, choose the format again. Livebeat looks like a camera there, so browsers and video calls that use PipeWire for cameras can show it too. Livebeat can receive as well, with the **Spout in**, **Syphon in** or **PipeWire in** node.
 
-**On another computer:** click **Send over NDI®** under **Output** on the left. Your picture then shows up as **Visuals** in every program on the same network that takes [NDI®](https://ndi.video), such as OBS with its NDI plugin, vMix, Resolume or NDI Studio Monitor. The other way around, the **NDI in** node shows what another computer, a phone or a network camera sends, with its transparency. Sound stays out of it.
+**On another computer:** click **Send over NDI®** under **Output** on the left. Your picture then shows up as **Visuals** in every program on the same network that takes [NDI®](https://ndi.video), such as OBS with its NDI plugin, vMix, Resolume or NDI Studio Monitor. The other way around, the **NDI in** node shows what another computer, a phone or a network camera sends, with its transparency. Both bring [sound](#sound-over-ndi) along.
+
+#### Sound over NDI
+
+What Livebeat hears goes out with your picture, in stereo and in time with it. Filters that you hear are in it; **Level** is only for your own speakers, so the others get the full sound even at 0. Click **With what it hears** under **Send over NDI®** to send the picture alone. Do that if Livebeat listens to a microphone that nobody else should hear.
+
+The sound of an **NDI in** works like [that of a video](nodes.md#the-sound-of-a-video): click **React to its sound**.
 
 NDI needs a small free program on your computer, which does not come with Livebeat. If it is missing, **Download it** appears right there; install it, and Livebeat finds it without a restart. Use a network cable if you can: full HD takes around 130 megabits a second, and 4K around 250. macOS asks once whether Livebeat may use your local network, and Windows whether it may pass the firewall.
 

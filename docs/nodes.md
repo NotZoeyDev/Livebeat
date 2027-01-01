@@ -234,7 +234,7 @@ PowerShell reaches all of .NET, and C functions with `Add-Type`.
 | **Video** | A video to play, pause, seek and repeat, and its sound for the visuals. See [Playing videos](#playing-videos) |
 | **Camera** | What a camera sees. It stays on as long as the project has this node |
 | **Spout in** (Windows), **Syphon in** (Mac), **PipeWire in** (Linux) | The live picture of another app |
-| **NDI in** | A live picture from the network, such as from another computer or a camera, sent over [NDI®](https://ndi.video). See [Showing it to people](guide.md#showing-it-to-people) |
+| **NDI in** | A live picture from the network, such as from another computer or a camera, sent over [NDI®](https://ndi.video), and [its sound](#the-sound-of-a-video). See [Showing it to people](guide.md#showing-it-to-people) |
 | **Shader** | A GLSL picture from Shadertoy or GLSL Sandbox, from a file. Lower **Resolution** when it is too heavy |
 
 Shaders can hear the music: `iChannel0` holds the spectrum and the waveform, as on Shadertoy. Cable a drawing in, and it holds that instead. With a drawing and a [Sound](#for-one-node-only) connected, the sound is in `iChannel1`.
@@ -312,7 +312,8 @@ Click **React to its sound** on a Video, or drag from its yellow **Sound** to an
 - An Audio in with a video gives the numbers of that video. Another Audio in of the scene goes on hearing the music. Without another one, the whole scene goes by the video.
 - You do not hear the video at first. For that, let the whole scene go by it and click **Play it through an output** on the Audio in.
 - A **Camera** has no sound of its own. Pick its microphone as the **Device** of an Audio in. **Syphon**, **Spout** and **PipeWire** pictures come without sound as well.
-- Up to 8 videos can be heard. A video without sound says so.
+- An **NDI in** has a **Sound** as well, which works the same. It comes live, so it cannot pause or jump.
+- Up to 8 videos and NDI sources can be heard. A video without sound says so.
 
 Most videos are made to run forwards. Backwards, and in many jumps, they show fewer pictures a second. Short videos, or ones saved with every frame as a keyframe, do it best.
 

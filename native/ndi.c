@@ -1,5 +1,5 @@
 #include "ndi.h"
-#include "viz.h"
+#include "sound.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -35,6 +35,7 @@ static void thread_name(const char *name) {
     SetThreadDescription(GetCurrentThread(), wide);
 }
 static uint64_t now_ms(void) { return GetTickCount64(); }
+static void nap(int ms) { Sleep((DWORD)ms); }
 static void *symbol_in(const wchar_t *path) {
     HMODULE library = LoadLibraryExW(path, NULL, wcschr(path, L'\\') ? LOAD_WITH_ALTERED_SEARCH_PATH : 0);
     return library ? (void *)GetProcAddress(library, "NDIlib_v5_load") : NULL;
@@ -90,6 +91,7 @@ static uint64_t now_ms(void) {
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
 }
+static void nap(int ms) { nanosleep(&(struct timespec){.tv_nsec = ms * 1000000L}, NULL); }
 static void *symbol_in(const char *path) {
     void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     return library ? dlsym(library, "NDIlib_v5_load") : NULL;
@@ -152,7 +154,8 @@ static Bell bell = BELL_INIT;
 static NDIlib_send_instance_t sender; // changed while its thread does not run
 static atomic_bool sending;
 static atomic_int watching;
-static Thread send_thread;
+static Thread send_thread, sound_thread;
+static atomic_bool with_sound;
 static char sent_as[256]; // the name it was asked for
 
 bool ndi_wants(void) { return atomic_load_explicit(&watching, memory_order_relaxed) > 0; }
@@ -199,6 +202,34 @@ THREAD send_all(void *unused) {
     return 0;
 }
 
+// What is heard goes out on its own, a little at a time, as the pictures can take long.
+THREAD send_sound(void *unused) {
+    enum { MOST = 1024 };
+    (void)unused;
+    thread_name("livebeat ndi sound");
+    uint64_t at = 0;
+    while (atomic_load(&sending)) {
+        static float heard[MOST][2], apart[2][MOST];
+        if (!ndi_wants() || !atomic_load(&with_sound)) {
+            at = 0;
+            nap(50);
+            continue;
+        }
+        const uint32_t count = heard_since(&at, heard, MOST);
+        if (count == 0) {
+            nap(5);
+            continue;
+        }
+        for (uint32_t f = 0; f < count; f++) apart[0][f] = heard[f][0], apart[1][f] = heard[f][1];
+        NDIlib_audio_frame_v3_t a = {
+            .sample_rate = (int)lroundf(viz_audio_rate()), .no_channels = 2, .no_samples = (int)count, .timecode = NDIlib_send_timecode_synthesize,
+            .FourCC = NDIlib_FourCC_audio_type_FLTP, .p_data = (uint8_t *)apart, .channel_stride_in_bytes = (int)sizeof apart[0],
+        };
+        ndi->send_send_audio_v3(sender, &a); // reads it before it returns
+    }
+    return 0;
+}
+
 void ndi_stop(void) {
     if (!sender) return;
     atomic_store(&sending, false);
@@ -206,6 +237,7 @@ void ndi_stop(void) {
     bell_ring(&bell);
     lock_leave(&lock);
     thread_join(send_thread);
+    thread_join(sound_thread);
     atomic_store(&watching, 0);
     // One can have come in the meantime.
     lock_take(&lock);
@@ -218,7 +250,8 @@ void ndi_stop(void) {
     sender = NULL;
 }
 
-uint64_t viz_ndi_send(const uint8_t *name, size_t name_len, uint8_t *out, size_t cap) {
+uint64_t viz_ndi_send(const uint8_t *name, size_t name_len, uint32_t sound, uint8_t *out, size_t cap) {
+    atomic_store(&with_sound, sound != 0);
     char wanted[sizeof sent_as] = {0};
     memcpy(wanted, name, name_len < sizeof wanted - 1 ? name_len : sizeof wanted - 1);
     if (sender && strcmp(wanted, sent_as) != 0) ndi_stop();
@@ -231,10 +264,15 @@ uint64_t viz_ndi_send(const uint8_t *name, size_t name_len, uint8_t *out, size_t
         strcpy(sent_as, wanted);
         atomic_store(&sending, true);
         if (!sender) why = "NDI does not start; another program may send under the same name";
-        else if (!thread_start(&send_thread, send_all, NULL)) {
-            ndi->send_destroy(sender);
-            sender = NULL;
-            why = "NDI does not start";
+        else {
+            const bool pictures = thread_start(&send_thread, send_all, NULL), all = pictures && thread_start(&sound_thread, send_sound, NULL);
+            if (!all) {
+                atomic_store(&sending, false);
+                if (pictures) thread_join(send_thread);
+                ndi->send_destroy(sender);
+                sender = NULL;
+                why = "NDI does not start";
+            }
         }
         if (!sender) atomic_store(&sending, false);
     }
@@ -253,6 +291,7 @@ struct NdiInput {
     void *context;
     atomic_bool open;
     Thread thread;
+    char name[];
 };
 
 THREAD receive_all(void *context) {
@@ -261,7 +300,15 @@ THREAD receive_all(void *context) {
     thread_name("livebeat ndi in");
     while (atomic_load(&in->open)) {
         NDIlib_video_frame_v2_t v;
-        if (ndi->recv_capture_v3(in->from, &v, NULL, NULL, WAIT_MS) != NDIlib_frame_type_video) continue;
+        NDIlib_audio_frame_v3_t a;
+        const NDIlib_frame_type_e what = ndi->recv_capture_v3(in->from, &v, &a, NULL, WAIT_MS);
+        if (what == NDIlib_frame_type_audio) {
+            if (a.FourCC == NDIlib_FourCC_audio_type_FLTP && a.p_data && a.no_samples > 0 && a.no_channels > 0 && a.sample_rate > 0) {
+                live_put(in->name, (const float *)a.p_data, (size_t)a.channel_stride_in_bytes, (uint32_t)a.no_channels, (uint32_t)a.no_samples, (uint32_t)a.sample_rate);
+            }
+            ndi->recv_free_audio_v3(in->from, &a);
+        }
+        if (what != NDIlib_frame_type_video) continue;
         const bool clear = v.FourCC == NDIlib_FourCC_video_type_BGRA;
         if (v.p_data && v.xres > 0 && v.yres > 0 && (clear || v.FourCC == NDIlib_FourCC_video_type_BGRX)) {
             const NdiPicture p = {
@@ -277,8 +324,9 @@ THREAD receive_all(void *context) {
 
 NdiInput *ndi_open(const char *name, void (*got)(void *context, const NdiPicture *picture), void *context) {
     if (!ready()) return NULL;
-    NdiInput *in = calloc(1, sizeof *in);
+    NdiInput *in = calloc(1, sizeof *in + strlen(name) + 1);
     if (!in) return NULL;
+    strcpy(in->name, name);
     const NDIlib_recv_create_v3_t about = {
         .source_to_connect_to = {.p_ndi_name = name}, .color_format = NDIlib_recv_color_format_BGRX_BGRA, .bandwidth = NDIlib_recv_bandwidth_highest, .allow_video_fields = false, .p_ndi_recv_name = "Livebeat",
     };

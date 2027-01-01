@@ -215,9 +215,9 @@ uint64_t viz_live_tend(uint64_t slot, uint8_t *out, size_t cap);
 uint64_t viz_live_names(uint32_t kind, uint8_t *out, size_t cap);
 
 // --- NDI (ndi.c, the same on every system) ---
-// Main thread. Sends the output over NDI as well, under this name, or no more with an empty one. Called about once a
-// second: copies what is wrong now and returns its length, 0 when all is well.
-uint64_t viz_ndi_send(const uint8_t *name, size_t name_len, uint8_t *out, size_t cap);
+// Main thread. Sends the output over NDI as well, under this name, or no more with an empty one. With `sound` what is heard
+// goes along. Called about once a second: copies what is wrong now and returns its length, 0 when all is well.
+uint64_t viz_ndi_send(const uint8_t *name, size_t name_len, uint32_t sound, uint8_t *out, size_t cap);
 uint64_t viz_ndi_watching(void); // how many receive it now
 uint64_t viz_ndi_link(uint8_t *out, size_t cap); // where there is NDI to install
 
@@ -259,9 +259,10 @@ void viz_song_seek(float share); // of its length
 // a `voice` it writes what that one said last instead.
 uint64_t viz_audio_also(uint32_t ear, uint64_t voice, const float *filters, size_t count, float *out, size_t cap);
 
-// --- The sound of videos: sound.c ---
-// `owner` is the node. Returns a voice, UINT64_MAX when all are in use, and in a preview, which hears nothing.
-uint64_t viz_voice_open(uint64_t owner, const uint8_t *path, size_t len);
+// --- The sound of videos and of NDI: sound.c ---
+// `owner` is the node. Returns a voice, UINT64_MAX when all are in use, and in a preview, which hears nothing. With `live`
+// the path is the name of an NDI source, and what comes in from there is said, whatever the place in `viz_voice_say`.
+uint64_t viz_voice_open(uint64_t owner, const uint8_t *path, size_t len, uint32_t live);
 void viz_voice_keep(uint64_t voices); // closes everything whose voice's bit is not set
 // Window's thread, all the time: has this voice be what Livebeat hears, in place of an input or a file. Stop those before.
 // UINT64_MAX is none, to be called before another one starts.

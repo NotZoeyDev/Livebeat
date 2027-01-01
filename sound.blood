@@ -57,18 +57,22 @@ pub fn Graph.hears_other(g: Graph, id: u64) -> bool {
     let (.Some(theirs), .Some(heard)) = (g.at(from), g.sound_of(g.nodes[i].scene)) else { return false }
     let .Some(ours) = g.at(heard) else { return false }
     // Any number of videos can be heard at once.
-    if g.nodes[theirs].kind == VIDEO { return false }
+    if is_film(g.nodes[theirs].kind) { return false }
     from != id && heard != from && SOUND_WORDS.any({ w => g.sound_word(g.nodes[theirs], w) != g.sound_word(g.nodes[ours], w) })
 }
 
 /// What such a node says, with the file it gets through a cable.
 priv fn Graph.sound_word(g: Graph, n: Node, word: str) -> str { if word == "file" { g.file_of(n.id) } else { word_of(n, word) } }
 
+/// Whether a node shows a picture that has a sound of its own, which can be heard beside any other.
+pub fn is_film(kind: str) -> bool { kind == VIDEO || kind == NDI_NODE }
+pub fn Job.is_film(j: Job) -> bool { j is .Video | .Ndi }
+
 /// Whether a sound starts at a node of this kind.
-pub fn starts_sound(kind: str) -> bool { kind == SOURCE_NODE || kind == VIDEO }
+pub fn starts_sound(kind: str) -> bool { kind == SOURCE_NODE || is_film(kind) }
 
 /// Whether it says what is heard, and does not leave that to the app's input.
-pub fn says_sound(n: Node) -> bool { n.kind == VIDEO || sound_from(n) != 0 }
+pub fn says_sound(n: Node) -> bool { is_film(n.kind) || sound_from(n) != 0 }
 
 /// Where a node says the sound comes from, as a place in [[SOUNDS_FROM]].
 pub fn sound_from(n: Node) -> u64 { let from = word_of(n, "from"); SOUNDS_FROM.find_index({ f => f == from }) ?? 0 }
@@ -121,7 +125,7 @@ pub fn Graph.ear_of(g: Graph, scene: u64) -> Option<u64> {
         if n.scene != scene || n.kind != AUDIO_IN { continue }
         let .Some(i) = g.at(g.teller_of(n.id)) else { continue }
         if sound_from(g.nodes[i]) != 0 { return .Some(n.id) }
-        if g.nodes[i].kind == VIDEO { if film is .None { film = .Some(n.id) } } else if first is .None { first = .Some(n.id) }
+        if is_film(g.nodes[i].kind) { if film is .None { film = .Some(n.id) } } else if first is .None { first = .Some(n.id) }
     }
     if first is .Some(_) { first } else { film }
 }
@@ -159,7 +163,7 @@ pub struct Hearing { pub node: u64, priv ear: u64 = 0, priv picks: bool = true, 
 priv fn Player.heard_by(s: Player, i: u64) -> Hearing {
     let j = s.source_of(i)
     // It plays as its picture does.
-    if s.steps[j].job == .Video { return Hearing { ear: i, node: s.steps[j].id, picks: false, plays: true, level: 1.0, repeats: true, film: true, voice: s.steps[j].voice } }
+    if s.steps[j].job.is_film() { return Hearing { ear: i, node: s.steps[j].id, picks: false, plays: true, level: 1.0, repeats: true, film: true, voice: s.steps[j].voice } }
     let from = s.steps[j].picks[0]
     // Only a file has these.
     let is_file = s.steps[j].job != .Speaker && from == FROM_FILE
@@ -260,7 +264,7 @@ priv fn Player.put_filter(s: Player, k: u64, seen: bool, spoken: bool, mut out: 
 }
 
 /// Whether a sound starts here.
-priv fn Step.gives_sound(t: Step) -> bool { t.job is .Source | .Video }
+priv fn Step.gives_sound(t: Step) -> bool { t.job == .Source || t.job.is_film() }
 priv fn Step.draws_sound(t: Step) -> bool { t.job is .Spectrum | .Waveform | .Strings | .Shader }
 
 /// What tells the sound that comes to a step from others: the last filter it went through, or without one the Video it is of,
@@ -271,7 +275,7 @@ const AS_IT_IS: u64 = 0xffff_ffff_ffff_ffff
 priv fn Player.sound_key(s: Player, i: u64) -> u64 {
     let next = s.sound_into(i)
     while next is .Some(k) {
-        if s.steps[k].job is .Filter | .Video && !s.steps[k].skipped { return s.steps[k].id }
+        if (s.steps[k].job == .Filter || s.steps[k].job.is_film()) && !s.steps[k].skipped { return s.steps[k].id }
         next = s.sound_into(k)
     }
     AS_IT_IS
@@ -320,7 +324,7 @@ pub fn Player.tend_ears(mut s: Player) {
 
 /// The Video whose sound comes to a step.
 @budget(max_heap_allocs: 0)
-priv fn Player.film_behind(s: Player, i: u64) -> Option<u64> { let j = s.source_of(i); if j != i && s.steps[j].job == .Video { .Some(j) } else { .None } }
+priv fn Player.film_behind(s: Player, i: u64) -> Option<u64> { let j = s.source_of(i); if j != i && s.steps[j].job.is_film() { .Some(j) } else { .None } }
 
 /// Has every Video that is heard say what goes with its picture. After [[Player.tend_ears]].
 @budget(max_heap_allocs: 0)
@@ -402,7 +406,7 @@ pub fn Tuned.is_over(mut t: Tuned) -> bool {
 }
 
 /// What is heard now, in words.
-pub fn Tuned.heard_name(t: Tuned, g: Graph) -> str { if t.film { let name = file_name_of(g.file_of(t.node)); if name.is_empty() { "a video" } else { name } } else if t.file { file_name_of(t.what) } else { t.what.clone() } }
+pub fn Tuned.heard_name(t: Tuned, g: Graph) -> str { if t.film && g.at(t.node) is .Some(i) && g.nodes[i].kind == NDI_NODE { word_of(g.nodes[i], "source") } else if t.film { let name = file_name_of(g.file_of(t.node)); if name.is_empty() { "a video" } else { name } } else if t.file { file_name_of(t.what) } else { t.what.clone() } }
 
 /// Hears what the scene on screen wants, and plays it where that says. `file_told` is the file, where a cable brings that. To be called all the time; it only does something when
 /// that changes.
@@ -416,7 +420,7 @@ pub fn Tuned.follow(mut t: Tuned, g: Graph, wanted: Option<Hearing>, file_told: 
         if place is .Some(i) {
             t.node = g.nodes[i].id
             let own = if sound_from(g.nodes[i]) != FROM_FILE { word_of(g.nodes[i], "device").trim() } else if file_told is .Some(file) { file.trim() } else { word_of(g.nodes[i], "file").trim() }
-            if g.nodes[i].kind == VIDEO { film = true; what = "" }
+            if is_film(g.nodes[i].kind) { film = true; what = "" }
             else if sound_from(g.nodes[i]) != 0 {
                 if own.is_empty() { wrong = if sound_from(g.nodes[i]) == FROM_FILE { "no audio file chosen" } else { "no device chosen" } }
                 else { file = sound_from(g.nodes[i]) == FROM_FILE; what = own }

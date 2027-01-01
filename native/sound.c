@@ -25,7 +25,7 @@ enum { FILTERS = 16, PASSES = 5 }; // the numbers of one: g and k of a state var
                                   // goes in, of its band and of its low part comes out
 static const float THROUGH[PASSES] = {0.1f, 1.414f, 1.0f, 0.0f, 0.0f};
 typedef struct { float now[PASSES], band[2], low[2]; bool used; } Filter;
-static Filter for_visuals[FILTERS], for_ears[FILTERS]; // of the render thread, and of the speakers' thread
+static Filter for_visuals[FILTERS], for_ears[FILTERS], for_others[FILTERS]; // of the render thread, of the speakers' thread, and of `heard_since`
 static float seen[FILTERS][PASSES];
 static _Atomic float spoken[FILTERS][PASSES];
 static atomic_bool filters_set;
@@ -66,7 +66,7 @@ static void filter_run(Filter *f, const float *wanted, float *samples, uint32_t 
 
 enum { RING = 1 << 18 }; // over 5 seconds, twice the most that wireless speakers lag behind
 
-static float ring[RING];
+static float ring[RING], sides[RING][2]; // what the visuals see, and the same in stereo
 static atomic_ullong written; // by the thread that brings the sound
 static uint64_t consumed;     // by the one reader
 static float fresh[1 << 14]; // what it read last, before any filter
@@ -88,6 +88,8 @@ void heard_put(const float *samples, uint32_t channels, uint32_t frames) {
         float sum = 0.0f;
         if (samples) for (uint32_t c = 0; c < channels; c++) sum += samples[f * channels + c];
         ring[(at + f) % RING] = channels ? sum / (float)channels : 0.0f;
+        float *to = sides[(at + f) % RING];
+        to[0] = samples ? samples[f * channels] : 0.0f, to[1] = samples ? samples[f * channels + (channels > 1)] : 0.0f;
     }
     atomic_store_explicit(&written, at + frames, memory_order_release);
     if (!atomic_load(&passing) || !channels) return;
@@ -119,6 +121,24 @@ uint64_t viz_audio_read(float *out, size_t cap) {
     fresh_count = count < sizeof fresh / sizeof *fresh ? count : sizeof fresh / sizeof *fresh;
     memcpy(fresh, out + count - fresh_count, fresh_count * sizeof *fresh);
     if (atomic_load(&filters_set)) for (int f = 0; f < FILTERS; f++) filter_run(&for_visuals[f], seen[f], out, 1, count);
+    return count;
+}
+
+uint32_t heard_since(uint64_t *at, float (*stereo)[2], uint32_t most) {
+    const uint64_t put = atomic_load_explicit(&written, memory_order_acquire), late = atomic_load(&behind), end = put > late ? put - late : 0;
+    // After a stall it goes on with the newest. Speakers that lag further behind all at once hold it up for a while.
+    if (*at == 0 || end > *at + RING / 4) *at = end > 0 ? end : 1;
+    if (end <= *at) return 0;
+    const uint32_t count = end - *at < most ? (uint32_t)(end - *at) : most;
+    for (uint32_t f = 0; f < count; f++) memcpy(stereo[f], sides[(*at + f) % RING], sizeof *stereo);
+    *at += count;
+    if (atomic_load(&filters_set)) {
+        for (int f = 0; f < FILTERS; f++) {
+            float to[PASSES];
+            for (int i = 0; i < PASSES; i++) to[i] = atomic_load(&spoken[f][i]);
+            filter_run(&for_others[f], to, stereo[0], 2, count);
+        }
+    }
     return count;
 }
 
@@ -297,7 +317,7 @@ static bool detached(void *(*run)(void *), void *with) {
 }
 #endif
 
-// --- The sound of videos -------------------------------------------------------------------
+// --- The sound of videos, and of what comes in live -----------------------------------------
 
 // The picture leads: every frame says which second it is at, and the sound up to there is said. A thread decodes a second or
 // two ahead of that, on a line through all repeats, each as long as the film.
@@ -310,6 +330,9 @@ struct Voice {
     SongShape shape; // once it is READY
     atomic_int state;
     atomic_bool leave;
+    bool live; // `path` is the name it comes in under, and `live_put` writes the frames
+    atomic_uint live_rate, piece; // its rate, and the most of it that came at once
+    double off; // how far what waits is from what should, evened out
     _Atomic double length; // of the film, 0 until that is known
     atomic_llong wanted; // the frame the picture is at
     atomic_llong from, to; // those that are there
@@ -370,11 +393,79 @@ static void talk(Voice *v) {
     free(v);
 }
 
+void live_put(const char *name, const float *samples, size_t stride, uint32_t channels, uint32_t frames, uint32_t rate) {
+    if (channels == 0 || rate == 0 || frames > SAID_AHEAD / 8) return;
+    const size_t len = strlen(name);
+    const float *left = samples, *right = (const float *)((const uint8_t *)samples + (channels > 1 ? stride : 0));
+    atomic_fetch_add(&saying, 1);
+    for (int i = 0; i < VIZ_VOICES; i++) {
+        Voice *v = atomic_load(&voices[i]);
+        if (!v || !v->live || v->len != len || memcmp(v->path, name, len) != 0) continue;
+        if (atomic_exchange(&v->live_rate, rate) != rate) atomic_store(&v->piece, 0);
+        if (frames > atomic_load(&v->piece)) atomic_store(&v->piece, frames);
+        const long long to = atomic_load(&v->to);
+        for (uint32_t f = 0; f < frames; f++) {
+            float *into = v->frames[(to + f) % SAID_AHEAD];
+            into[0] = left[f], into[1] = right[f];
+        }
+        atomic_store(&v->to, to + frames);
+    }
+    atomic_fetch_sub(&saying, 1);
+}
+
+// Says what came in live. The one who sends it has a clock of his own, so a little more or less of it goes out with every
+// frame, by as much as it takes to keep just enough waiting. Every sample goes out once.
+static size_t say_live(Voice *v, float seconds) {
+    const unsigned came = atomic_load(&v->live_rate);
+    const double rate = came ? came : viz_audio_rate();
+    if (came && v->shape.rate != rate) {
+        v->shape = (SongShape){.rate = rate, .channels = 2};
+        v->begun = false;
+        atomic_store(&v->state, READY);
+    }
+    const long long to = atomic_load(&v->to);
+    // A piece, as much as goes out with a frame, and a few thousandths of a second for when one of them is late.
+    const double kept = atomic_load(&v->piece) + fmin(seconds, 0.05) * rate + 0.005 * rate;
+    double waiting = (double)to - v->at;
+    if (!v->begun || waiting > kept + 0.2 * rate) {
+        v->begun = came && to > 0 && waiting >= kept;
+        if (v->begun) v->at = (double)to - kept, waiting = kept;
+        v->off = 0.0;
+        v->gain = 0.0f;
+    }
+    v->off += (waiting - kept - v->off) * fmin(seconds / 0.5, 1.0);
+    v->owed += fminf(seconds, 1.0f) * rate * (v->begun ? 1.0 + fmin(fmax(v->off / rate * 0.2, -0.004), 0.004) : 1.0);
+    const size_t count = (size_t)fmin(floor(v->owed), SAID_MOST);
+    v->owed = fmin(v->owed - (double)count, 1.0);
+    // Too little came in time. It starts over once enough waits again.
+    if (v->begun && waiting < (double)count) v->begun = false;
+    if (!v->begun) {
+        memset(v->stereo, 0, count * sizeof *v->stereo);
+        return count;
+    }
+    for (size_t f = 0; f < count; f++) {
+        const float *from = v->frames[((long long)v->at + (long long)f) % SAID_AHEAD];
+        v->gain += (1.0f - v->gain) * (1.0f / 128.0f); // or it would click
+        for (int c = 0; c < 2; c++) v->stereo[f][c] = from[c] * v->gain;
+    }
+    v->at += (double)count;
+    return count;
+}
+
+// Hands on what is in `stereo`. Call it last.
+static void said(Voice *v, uint64_t voice, size_t count) {
+    for (size_t f = 0; f < count; f++) v->mono[f] = (v->stereo[f][0] + v->stereo[f][1]) * 0.5f;
+    v->said = count;
+    if (atomic_load(&main_voice) == voice + 1) heard_put(v->stereo[0], 2, (uint32_t)count);
+    atomic_fetch_sub(&saying, 1);
+}
+
 void viz_voice_say(uint64_t voice, double place, double length, float seconds) {
     if (voice >= VIZ_VOICES || !isfinite(place) || place < 0.0) return;
     atomic_fetch_add(&saying, 1);
     Voice *v = atomic_load(&voices[voice]);
     if (!v) { atomic_fetch_sub(&saying, 1); return; }
+    if (v->live) return said(v, voice, say_live(v, seconds));
     atomic_store(&v->length, length);
     const bool ready = atomic_load(&v->state) == READY;
     const double rate = viz_audio_rate(), own = ready ? v->shape.rate : rate, ratio = own / rate;
@@ -408,10 +499,7 @@ void viz_voice_say(uint64_t voice, double place, double length, float seconds) {
     }
     // What was there may have been written over meanwhile.
     if (there && (atomic_load(&v->leaps) != leaps || (long long)begins < atomic_load(&v->from))) memset(v->stereo, 0, count * sizeof *v->stereo);
-    for (size_t f = 0; f < count; f++) v->mono[f] = (v->stereo[f][0] + v->stereo[f][1]) * 0.5f;
-    v->said = count;
-    if (atomic_load(&main_voice) == voice + 1) heard_put(v->stereo[0], 2, (uint32_t)count);
-    atomic_fetch_sub(&saying, 1);
+    said(v, voice, count);
 }
 
 // What a voice said last.
@@ -428,7 +516,7 @@ static size_t voice_said(uint64_t voice, const float **samples) {
 
 static void quiet_voices(void) { while (atomic_load(&saying) > 0) nap(1); }
 
-uint64_t viz_voice_open(uint64_t owner, const uint8_t *path, size_t len) {
+uint64_t viz_voice_open(uint64_t owner, const uint8_t *path, size_t len, uint32_t live) {
     uint64_t slot = UINT64_MAX;
     if (viz_is_preview()) return slot;
     for (uint64_t i = VIZ_VOICES; i-- > 0;) {
@@ -437,7 +525,7 @@ uint64_t viz_voice_open(uint64_t owner, const uint8_t *path, size_t len) {
         if (!v) slot = i;
     }
     if (slot == UINT64_MAX) {
-        viz_fail("%d videos are heard already; unplug the sound of one first", VIZ_VOICES);
+        viz_fail("%d videos and live pictures are heard already; unplug the sound of one first", VIZ_VOICES);
         return slot;
     }
     Voice *v = calloc(1, sizeof *v);
@@ -449,7 +537,8 @@ uint64_t viz_voice_open(uint64_t owner, const uint8_t *path, size_t len) {
     memcpy(v->path, path, len);
     v->len = len;
     v->owner = owner;
-    if (!detached(work_voice, v)) {
+    v->live = live != 0;
+    if (!live && !detached(work_voice, v)) {
         free(v->path);
         free(v);
         viz_fail("could not start decoding");
@@ -465,7 +554,9 @@ void viz_voice_keep(uint64_t kept) {
         Voice *v = atomic_exchange(&voices[i], NULL);
         if (!v) continue;
         quiet_voices();
-        atomic_store(&v->leave, true); // its own thread frees it
+        if (!v->live) { atomic_store(&v->leave, true); continue; } // its own thread frees it
+        free(v->path);
+        free(v);
     }
 }
 
@@ -549,7 +640,7 @@ static void pass_on(float *stereo, uint32_t frames) {
 static void play_file(float *stereo, uint32_t frames) {
     Track *t = atomic_load(&current);
     uint32_t n = 0;
-    float mono[256];
+    float heard[256][2];
     uint64_t taken = 0, put = 0;
     unsigned at = 0, last = 0;
     double place = 0.0;
@@ -576,8 +667,8 @@ static void play_file(float *stereo, uint32_t frames) {
         }
         stereo[f * 2] = left, stereo[f * 2 + 1] = right;
         // The visuals see all of it, however softly it plays.
-        mono[n++] = (left + right) * 0.5f;
-        if (n == 256 || f + 1 == frames) heard_put(mono, 1, n), n = 0;
+        heard[n][0] = left, heard[n++][1] = right;
+        if (n == 256 || f + 1 == frames) heard_put(heard[0], 2, n), n = 0;
     }
     if (t) {
         atomic_store(&t->place, place);

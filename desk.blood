@@ -219,8 +219,9 @@ pub enum Msg {
     TakeOut { node: u64 }
     /// The settings of what is selected, over the canvas while there is no right side bar.
     ShowSettings, HideSettings
-    /// Sends the output over NDI, or not; where to get NDI, and who makes it.
+    /// Sends the output over NDI, or not, and with what is heard; where to get NDI, and who makes it.
     Ndi
+    NdiSound
     GetNdi
     AboutNdi
     /// Opens the list of all nodes where the mouse is, on a canvas of `w` by `h`, and adds the one picked there.
@@ -564,6 +565,7 @@ pub struct Desk {
     /// NDI: what there is to receive, whether the output goes out, how many get it and why it does not work.
     pub ndi_sources: Vec<str> = []
     pub ndi_on: bool = false
+    pub ndi_heard: bool = true
     pub ndi_watching: u64 = 0
     pub ndi_problem: str = ""
     /// The scripts the user let run on this computer, why some do not, and the node whose script is being written.
@@ -918,9 +920,10 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs 
     e.wanted.store(format_of(d.settings.height, d.settings.fps), .Relaxed)
     d.too_large = e.refused.load(.Relaxed) == 1
     let now = std.perf.now_ns()
-    if d.settings.ndi != d.ndi_on || d.settings.ndi && now - d.counted_at > 1_000_000_000 {
+    if d.settings.ndi != d.ndi_on || d.settings.ndi_sound != d.ndi_heard || d.settings.ndi && now - d.counted_at > 1_000_000_000 {
         d.ndi_on = d.settings.ndi
-        d.ndi_problem = send_ndi(if d.ndi_on { d.output } else { "" })
+        d.ndi_heard = d.settings.ndi_sound
+        d.ndi_problem = send_ndi(if d.ndi_on { d.output } else { "" }, d.ndi_heard)
         d.ndi_watching = Host.ndi_watching()
     }
     if now - d.counted_at > 1_000_000_000 {
@@ -1283,6 +1286,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         .ShowSettings => d.floating = true
         .HideSettings => d.floating = false
         .Ndi => { d.settings.ndi = !d.settings.ndi; d.errands.save = true }
+        .NdiSound => { d.settings.ndi_sound = !d.settings.ndi_sound; d.errands.save = true }
         .GetNdi => d.errands.get_ndi = true
         .AboutNdi => d.errands.link = .Some("https://ndi.video")
         .QuickAdd { w, h } => {

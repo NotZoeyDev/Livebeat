@@ -135,7 +135,7 @@ pub fn Loader.load(l: Loader, file: str) -> Loaded needs { Renderer, std.sys.Fs 
     if slot == NONE { return Loaded { measure: BROKEN, problem: last_native_error() } }
     let all = Loaded { slot }
     if l.job == .Image { all.measure = Renderer.image_aspect(slot) }
-    if l.speaks { all.voice = Renderer.voice_open(l.id, file) }
+    if l.speaks { all.voice = Renderer.voice_open(l.id, file, 0) }
     if l.job is .Letters | .Model {
         let info = model_info(slot)
         if l.job == .Letters { all.measure = info.reach } else { all.dressed = Dressed { clips: [c.seconds for c in info.clips], starts_with: first_movement(info.clips), masks: masks_of(info.materials, l.parts) } }

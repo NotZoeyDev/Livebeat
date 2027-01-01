@@ -27,6 +27,8 @@ pub struct Settings {
     pub osc_port: u32 = 8000
     /// Whether the output goes out over NDI as well.
     pub ndi: bool = false
+    /// Whether what it hears goes along.
+    pub ndi_sound: bool = true
     /// Whether MIDI controllers are told how the controls of VJ mode stand.
     pub midi_back: bool = true
     /// Whether the side bars are away, so there is more canvas.

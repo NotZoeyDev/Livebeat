@@ -35,7 +35,7 @@ pub extern service Host {
     fn midi_hold() = "viz_midi_hold"
     fn midi_inputs(mut out: [u8]) -> u64 = "viz_midi_inputs"
     fn midi_send(device: [u8], message: u32) -> u64 = "viz_midi_send"
-    fn ndi_send(name: [u8], mut out: [u8]) -> u64 = "viz_ndi_send"
+    fn ndi_send(name: [u8], sound: u32, mut out: [u8]) -> u64 = "viz_ndi_send"
     fn ndi_watching() -> u64 = "viz_ndi_watching"
     fn ndi_link(mut out: [u8]) -> u64 = "viz_ndi_link"
     fn osc_start(port: u32) -> u64 = "viz_osc_start"
@@ -100,7 +100,7 @@ pub shareable extern service Renderer {
     fn audio_rate() -> f32 = "viz_audio_rate"
     fn audio_read(mut out: [f32]) -> u64 = "viz_audio_read"
     fn audio_also(ear: u32, voice: u64, filters: [f32], mut out: [f32]) -> u64 = "viz_audio_also"
-    fn voice_open(owner: u64, path: [u8]) -> u64 = "viz_voice_open"
+    fn voice_open(owner: u64, path: [u8], live: u32) -> u64 = "viz_voice_open"
     fn voice_keep(voices: u64) = "viz_voice_keep"
     fn voice_main(voice: u64) = "viz_voice_main"
     fn voice_say(voice: u64, place: f64, length: f64, seconds: f32) = "viz_voice_say"
@@ -209,10 +209,11 @@ pub fn live_names(kind: u32) -> Vec<str> needs { Renderer } {
     native_text(buffer, len).lines()
 }
 
-/// Sends the output over NDI as well, under a name, or no more without one. Returns what is wrong now.
-pub fn send_ndi(name: str) -> str needs { Host } {
+/// Sends the output over NDI as well, under a name and with what is heard or not, or no more without a name. Returns what is
+/// wrong now.
+pub fn send_ndi(name: str, sound: bool) -> str needs { Host } {
     let buffer: Vec<u8> = Vec.filled(256, 0u8)
-    let len = Host.ndi_send(name, mut buffer)
+    let len = Host.ndi_send(name, if sound { 1 } else { 0 }, mut buffer)
     native_text(buffer, len)
 }
 
