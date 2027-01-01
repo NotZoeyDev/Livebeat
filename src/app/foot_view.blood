@@ -49,8 +49,7 @@ priv const REST_NS: u64 = 500_000_000
 pub fn Desk.mind_foot(mut d: Desk, on: ui.Id, now: u64) {
     let bar = ui.key("foot").child("down").child("bar")
     for part in FOOT_PARTS {
-        let own = bar.child(foot_name(part))
-        if on != own.child("open") && on != own.child("state").child("dot") { continue }
+        if on != bar.child(foot_name(part)).child("open") { continue }
         if !(d.over_foot is .Some((was, _)) && was == part) { d.over_foot = .Some((part, now)) }
         return
     }
@@ -87,7 +86,7 @@ pub fn draw_foot(d: Desk, mut v: ui.View<Msg>) {
         v.col("down", ui.Box { w: .Fixed { pt: size.w }, h: .Hug }) { mut v =>
             v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: size.h - FOOT })
             v.row("bar", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: FOOT }, align: .Center, style: v.style(ui.Style { pad: ui.Insets { left: GAP, top: 0.0, right: GAP, bottom: 0.0 } }) }) { mut v =>
-                for part in FOOT_PARTS { draw_part(d, part, wide, mut v) }
+                for part in FOOT_PARTS { draw_part(d, part, wide, mut v); v.spacer("after ${foot_name(part)}", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 }) }
                 v.space()
                 if !d.told.is_empty() && std.perf.now_ns() - d.told_at < TOLD_NS && size.w > 1250.0 { note(mut v, "agent", "Agent: ${cut_short(d.told, 44)}", violet()); v.spacer("after agent", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 }) }
                 foot_button(mut v, "settings", "Settings", d.settings_open, t.text, .Hug, .OpenSettings)
@@ -134,19 +133,15 @@ priv fn draw_part(d: Desk, part: FootPart, wide: f32, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let (text, wrong) = d.foot_text(part)
     let lit = match part { .Sound => d.hears_sound(), .Output => d.settings.ndi && d.ndi_watching > 0, .Controls => !d.midi.is_empty() }
-    v.row(foot_name(part), ui.Box { w: .Fixed { pt: wide }, align: .Center }) { mut v =>
-        let says = "${match part { .Sound => "Sound", .Output => "Output", .Controls => "Controls" }}: $text"
-        // The dot takes the mouse as well.
-        v.stack("state", ui.Box { w: .Fixed { pt: 13.0 }, h: .Fixed { pt: 26.0 } }) { mut v =>
-            v.rect("dot", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
-            v.on_input { move ev => match ev.kind { .Down { button: .Left, .. } => .Send(.OpenFoot { part }), _ => .Pass } }
-            v.row("face", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fill, align: .Center }) { mut v =>
-                v.decorative()
-                v.rect("fill", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(if wrong { red() } else if lit { green() } else { t.subtle }), radius: 3.5 }) })
-            }
+    // One button for the dot and the words, which lie on it.
+    v.stack(foot_name(part), ui.Box { w: .Fixed { pt: wide - 4.0 }, h: .Fixed { pt: 26.0 } }) { mut v =>
+        foot_button(mut v, "open", "", d.foot == .Some(part), t.text, .Fill, .OpenFoot { part })
+        v.describe_click_label("${match part { .Sound => "Sound", .Output => "Output", .Controls => "Controls" }}: $text")
+        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
+            v.decorative()
+            v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(if wrong { red() } else if lit { green() } else { t.subtle }), radius: 3.5 }) })
+            v.text("text", text, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if wrong { red() } else { t.text }) }))
         }
-        foot_button(mut v, "open", text, d.foot == .Some(part), if wrong { red() } else { t.text }, .Fixed { pt: wide - 17.0 }, .OpenFoot { part })
-        v.describe_click_label(says)
     }
 }
 

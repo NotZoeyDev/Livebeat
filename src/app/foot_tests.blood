@@ -153,7 +153,7 @@ test "resting on a part of the bar says what its dot means, and not while a pane
     let d = desk_with(["shape", "output"])
     let scene = foot_window(d, 1080.0, 700.0)
     // On the dot, at the very left of it, and on the words.
-    for (part, along) in [(FootPart.Sound, 6.0f32), (FootPart.Output, 6.0), (FootPart.Controls, 6.0), (FootPart.Sound, 60.0)] {
+    for (part, along) in [(FootPart.Sound, 11.0f32), (FootPart.Output, 11.0), (FootPart.Controls, 11.0), (FootPart.Sound, 60.0)] {
         let r = scene.rect_of(foot_part(foot_name(part))) ?? ui.Rect.zero()
         scene.input_with(mut d, .Move { x: r.x + along, y: r.y + 13.0 }, draw_desk, on_message)
         let now = std.perf.now_ns()
@@ -167,10 +167,12 @@ test "resting on a part of the bar says what its dot means, and not while a pane
         d.mind_foot(scene.hovered(), now)
         assert d.hinted(now) == .Some(part)
     }
-    let fill = scene.rect_of(foot_part("output").child("state").child("face").child("fill")) ?? ui.Rect.zero()
+    let fill = scene.rect_of(foot_part("output").child("face").child("dot")) ?? ui.Rect.zero()
     assert fill.h == 7.0 && (fill.y + 3.5 - (700.0 - FOOT * 0.5)).abs() < 1.0
-    let dot = scene.rect_of(foot_part("output").child("state").child("dot")) ?? ui.Rect.zero()
-    foot_click(mut d, mut scene, dot.x + 6.0, dot.y + 13.0)
+    // What lights up under the mouse has the dot in it, and a click there opens the panel.
+    let button = scene.rect_of(foot_part("output").child("open")) ?? ui.Rect.zero()
+    assert fill.x >= button.x + 6.0 && fill.x + fill.w < button.x + button.w
+    foot_click(mut d, mut scene, fill.x + 3.0, fill.y + 3.0)
     assert d.foot == .Some(.Output)
     d.act(.OpenFoot { part: .Output })
     d.act(.OpenFoot { part: .Sound })
