@@ -409,6 +409,7 @@
         },
         {
           "name": "effect",
+          "value": "none"
         }
       ],
       "controls": [
@@ -1709,8 +1710,10 @@
       "y": 0,
       "w": 4,
       "h": 4,
+      "value": 0.4,
       "up": 0.0,
       "third": 0.0,
+      "home": 0.4,
       "home_up": 0.0,
       "home_third": 0.0,
       "control": "",
@@ -1737,8 +1740,10 @@
       "y": 0,
       "w": 4,
       "h": 4,
+      "value": 0.075,
       "up": 0.0,
       "third": 0.0,
+      "home": 0.075,
       "home_up": 0.0,
       "home_third": 0.0,
       "control": "",
