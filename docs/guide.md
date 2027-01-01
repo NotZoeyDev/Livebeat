@@ -71,7 +71,7 @@ An example opens as a copy among your own projects, so you cannot break it. Pick
 6. **The meters.** How loud the music is, how fast, and what is happening in it. If these do not move, Livebeat hears nothing.
 7. **The settings** of what you selected. With nothing selected, they are about the scene and the project.
 
-This picture is from a Mac, and most others here are from Windows. The File, Edit, Scenes, View and Examples menus are in the menu bar at the top of the screen on a Mac. On Windows and Linux they are at the top of the window, on Linux with the recent projects right in the File menu.
+The pictures here are from a Mac. The File, Edit, Scenes, View and Examples menus are in the menu bar at the top of the screen on a Mac. On Windows and Linux they are at the top of the window, on Linux with the recent projects right in the File menu.
 
 The list on the left has every node. Type in **Search nodes** to find one by its name or by what it does, such as `blur` or `letters`. A bar beside a list shows there is more; scroll, or drag it.
 
