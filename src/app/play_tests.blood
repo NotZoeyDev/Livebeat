@@ -1,0 +1,63 @@
+namespace livebeat
+
+priv fn play_desk(scenes: u64, shots: u64) -> Desk {
+    let d = desk_with(["shape", "glow", "output"])
+    for _ in 1..scenes { d.act(.AddScene { copy: true }) }
+    d.act(.ShowPlace { place: 0 })
+    let glow = id_of(d, "glow")
+    for i in 0..shots { d.graph.set_knob(glow, "amount", .Some("0.$i")); d.act(.TakeSnapshot) }
+    d.deck_act(.Open)
+    d.deck_act(.Edit { on: false })
+    d
+}
+
+test "playing has a larger picture, the next scene and the snapshots, and nothing that renames or deletes" {
+    let d = play_desk(3, 3)
+    let right = ui.key("root").child("right")
+    let scene = foot_window(d, 1480.0, 860.0)
+    let shown = scene.rect_of(right.child("picture")) ?? ui.Rect.zero()
+    assert shown.w == PLAY_RIGHT && d.right_wide() == PLAY_RIGHT
+    assert scene.rect_of(right.child("plays")) is .Some(_) && scene.rect_of(right.child("scene settings")) is .None
+    // By mouse to the next one, and on from the last to the first.
+    for want in [1u64, 2, 0] {
+        foot_press(mut d, mut scene, right.child("next").child("go"))
+        assert d.live == d.graph.scenes[want].id && d.graph.scene == d.live
+    }
+    let shots = d.graph.snapshots_of(d.graph.scene)
+    foot_press(mut d, mut scene, right.child("plays").child("inside").index(0).child("shot ${shots[0].id}"))
+    assert d.graph.shows_snapshot(shots[0]) && !d.graph.shows_snapshot(shots[2])
+    d.deck_act(.Edit { on: true })
+    assert d.right_wide() == RIGHT
+    d.deck_act(.Open)
+    assert d.right_wide() == RIGHT
+}
+
+test "with the cue on, the next scene is prepared first" {
+    let d = play_desk(2, 0)
+    d.act(.Cue)
+    let next = d.next_scene() ?? 99
+    d.act(.Show { scene: next })
+    assert d.cue() == .Some(next) && d.live != next
+    let scene = foot_window(d, 1480.0, 860.0)
+    assert scene.rect_of(ui.key("root").child("right").child("next").child("go")) is .None
+    d.act(.GoLive)
+    assert d.live == next
+    assert play_desk(1, 0).next_scene() is .None
+}
+
+test "the right side while playing lays out without faults" {
+    for (w, h) in [(1480.0f32, 860.0f32), (1080.0, 700.0)] {
+        for (scenes, shots) in [(1u64, 0u64), (2, 1), (4, 9)] {
+            for how in 0u64..4 {
+                let d = play_desk(scenes, shots)
+                d.act(.NameScene { text: "A scene with quite a long name for a button" })
+                for q in d.graph.snapshots_of(d.graph.scene) { d.act(.NameSnapshot { id: q.id, text: "A snapshot with quite a long name" }) }
+                if how == 1 && shots > 1 { d.act(.Morphing) }
+                if how == 2 && shots > 1 { d.act(.Morphing); d.act(.TypeMorph { text: "build" }) }
+                if how == 3 { d.act(.Cue); if scenes > 1 { d.act(.ShowPlace { place: 1 }) } }
+                let scene = foot_window(d, w, h)
+                assert ui.lint_layout(scene, ui.LayoutLintConfig {}).is_empty()
+            }
+        }
+    }
+}

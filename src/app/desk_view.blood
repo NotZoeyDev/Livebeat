@@ -29,7 +29,7 @@ priv fn amber() -> ui.Color { ui.Color.from_rgb(0xe0ae57, 1.0) }
 
 /// Where the canvas begins, and how much is right of it: each side bar with its scrollbar, or just the edge.
 pub fn Desk.canvas_left(d: Desk) -> f32 { if d.hides_left() { GAP } else { LEFT + GAP + BAR_W } }
-pub fn Desk.right_room(d: Desk) -> f32 { if d.hides_right() { GAP } else { RIGHT + GAP + BAR_W } }
+pub fn Desk.right_room(d: Desk) -> f32 { if d.hides_right() { GAP } else { d.right_wide() + GAP + BAR_W } }
 
 /// Making controls needs both side bars, and playing with them needs room.
 pub fn Desk.hides_left(d: Desk) -> bool { if d.vj { !d.vj_edit } else { d.settings.hide_left } }
@@ -93,10 +93,10 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
         }
         if d.hides_right() { return }
         v.spacer("between", .Fixed { pt: GAP }, .Fill)
-        v.col("right", ui.Box { w: .Fixed { pt: RIGHT }, h: .Fill, gap: 10.0 }) { mut v =>
-            draw_picture(d, mut v, RIGHT)
-            draw_sound(d, mut v, RIGHT)
-            if d.picked_widget() is .Some(i) { draw_widget_panel(d, d.graph.widgets[i], mut v) } else if d.vj && d.vj_edit { draw_page_panel(d, mut v) } else { draw_inspector(d, mut v) }
+        v.col("right", ui.Box { w: .Fixed { pt: d.right_wide() }, h: .Fill, gap: 10.0 }) { mut v =>
+            draw_picture(d, mut v, d.right_wide())
+            draw_sound(d, mut v, d.right_wide())
+            if d.is_playing() { draw_play_panel(d, mut v) } else if d.picked_widget() is .Some(i) { draw_widget_panel(d, d.graph.widgets[i], mut v) } else if d.vj && d.vj_edit { draw_page_panel(d, mut v) } else { draw_inspector(d, mut v) }
         }
         draw_scrollbar(d, 1, mut v)
     }
@@ -271,7 +271,7 @@ priv fn scrolled(mut v: ui.View<Msg>, key: str, gap: f32, body: |mut ui.View<Msg
 }
 
 /// The lists on the right, of which one is there at a time.
-priv const RIGHT_LISTS: [str; 8] = ["settings", "group settings", "scene settings", "shots", "colours", "transitions", "rules", "values"]
+priv const RIGHT_LISTS: [str; 9] = ["plays", "settings", "group settings", "scene settings", "shots", "colours", "transitions", "rules", "values"]
 
 /// The list on the left or right that is there now.
 priv fn list_on(scene: ui.Scene<Msg>, side: u64) -> ui.Id {

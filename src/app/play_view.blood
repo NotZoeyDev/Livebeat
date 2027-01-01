@@ -1,0 +1,64 @@
+/// The right side in VJ mode while it is played: only what is used live. Nothing there renames, deletes or learns.
+namespace livebeat
+
+/// Wider than beside the canvas, for a larger picture.
+priv const PLAY_RIGHT: f32 = 440.0
+
+/// How wide the right side is now.
+pub fn Desk.right_wide(d: Desk) -> f32 { if d.is_playing() { PLAY_RIGHT } else { RIGHT } }
+
+/// The scene after the one in the show, from the last on to the first.
+pub fn Desk.next_scene(d: Desk) -> Option<u64> {
+    let n = d.graph.scenes.len()
+    if n < 2 { return .None }
+    let at = d.graph.scene_at(d.live) ?? 0
+    .Some(d.graph.scenes[(at + 1) % n].id)
+}
+
+priv fn play_button(mut v: ui.View<Msg>, key: str, text: str, on: bool, wide: f32, move msg: Msg) {
+    let t = ui.Theme.dark()
+    let base = if on { ui.Color.over_srgb(t.surface, violet(), 0.5) } else { t.surface }
+    let look = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 13.0), radius: 8.0, bg: .Some(base), hover_bg: .Some(ui.Color.over_srgb(base, violet(), 0.2)), border_w: 1.0
+        border: .Some(if on { violet() } else { t.border }), color: .Some(t.text), font: ui.Font { align: .Center, ..ui.Font.sized(13.0, ui.FACE_SEMIBOLD) }
+    })
+    v.button_box(key, text, .Fixed { pt: wide }, .Fixed { pt: 44.0 }, look, move msg)
+}
+
+pub fn draw_play_panel(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    // One that is prepared already has its Go live beside the picture.
+    if d.cue() is .None && d.next_scene() is .Some(scene) {
+        let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) })
+        v.row("next", ui.Box { align: .Center, gap: 12.0, style: card }) { mut v =>
+            v.col("what", ui.Box { w: .Fixed { pt: PLAY_RIGHT - 24.0 - 12.0 - 130.0 }, gap: 3.0 }) { mut v =>
+                note(mut v, "title", if d.graph.auto { "Next, or as Auto scenes says" } else { "Next" }, t.muted)
+                v.text("name", cut_short(d.graph.scene_name(scene), 26), v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) }))
+            }
+            play_button(mut v, "go", if d.cueing { "Prepare" } else { "Go live" }, true, 130.0, .Show { scene })
+        }
+    }
+    let s = d.graph.scenes[d.graph.scene_at(d.graph.scene) ?? 0]
+    let all = d.graph.snapshots_of(s.id)
+    panel_head(mut v, "snapshots", if all.is_empty() { "Snapshots" } else { "Snapshots of ${cut_short(d.graph.scene_name(s.id), 22)}" }) { mut v =>
+        violet_button(mut v, "take", "+ Take one", false, .TakeSnapshot)
+    }
+    scrolled(mut v, "plays", 8.0) { mut v =>
+        if all.is_empty() { note(mut v, "none", "Keeps every knob of this scene as it is now. Each one gets a button here, to go back to it", t.muted); return }
+        let half = (PLAY_RIGHT - 8.0) * 0.5
+        for row in 0..(all.len() + 1) / 2 {
+            v.row_ix(row, ui.Box { gap: 8.0 }) { mut v =>
+                for i in row * 2..std.num.min<u64>(row * 2 + 2, all.len()) {
+                    let q = all[i]
+                    play_button(mut v, "shot ${q.id}", if q.name.is_empty() { "No name" } else { cut_short(q.name, 24) }, !s.morphs() && d.graph.shows_snapshot(q), half, .Recall { id: q.id })
+                }
+            }
+        }
+        if all.len() < 2 || !s.morphs() { return }
+        v.col("morph", ui.Box { gap: 7.0, style: v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(12.0) }) }) { mut v =>
+            note(mut v, "title", if is_number(s.morph) { "Morph" } else { "Morph, led by its formula" }, t.muted)
+            if is_number(s.morph) { drag_bar(mut v, "level", "Morph", d.morph, PLAY_RIGHT - 24.0) { r => .TypeMorph { text: if s.morph_step > 0.0 { slid(r, s.morph_step) } else { short(std.f32.clamp(r, 0.0, 1.0), 3) } } } }
+            else { bar(mut v, "level", d.morph, PLAY_RIGHT - 24.0, 6.0, cyan()) }
+        }
+    }
+}

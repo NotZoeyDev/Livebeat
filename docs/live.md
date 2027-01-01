@@ -16,7 +16,7 @@ On a Mac, press Command where this page says Ctrl.
 
 The canvas is for building a show, **VJ mode** for playing it. Click **VJ Mode** at the top, or press **Ctrl+J**, and pages of large pads, switches, knobs and faders take the place of the canvas. You make them yourself, and they work by mouse, touchscreen, MIDI and OSC.
 
-![A page with pads for scenes and effects, faders, a colour and a switch, beside the live picture](images/guide/vj-mode.png)
+![A page with pads for scenes and effects, faders, a colour and a switch, beside the live picture, the next scene and the snapshots](images/guide/vj-mode.png)
 
 ### Make your controls
 
@@ -49,6 +49,14 @@ Click a control to change it on the right:
 | Go finely | Hold Shift while you drag |
 | Go a little further | Scroll over a knob or fader |
 | Put it back to where it was when you made it | Double-click |
+
+The right side changes too, to what you need while playing:
+
+- a larger live picture, and the meters
+- **Next** with **Go live**, which shows the scene after this one. With **Cue** on, it says **Prepare** and gets that scene ready first.
+- the [snapshots](guide.md#snapshots) of the scene, each with a large button, and their morph while it is on
+
+Nothing there can rename or delete a scene by accident. To change those, press **Ctrl+J** and you are back on the canvas.
 
 Livebeat feels one finger at a time. For several at once, use a MIDI controller beside it. **Only the Canvas** in the View menu hides the right side too, for the most room.
 
