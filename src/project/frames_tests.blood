@@ -229,3 +229,22 @@ test "the window lays out with colours and frames, whatever is selected" {
         }
     }
 }
+
+test "a double click on the name of a frame renames it, and letting go keeps the field open" {
+    let d = desk_with(["shape", "output"])
+    d.graph.frames = [Frame { id: 50, x: 40.0, y: 400.0, w: 400.0, h: 200.0, scene: d.graph.scene, name: "Old" }]
+    let scene = ui.Scene.open<Msg>(2048, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    let (x, y) = (d.canvas_left() + 100.0 * d.zoom + d.pan_x, TOP + STRIP + 400.0 * d.zoom + d.pan_y + 12.0)
+    for _ in 0u64..2 {
+        scene.input_with(mut d, .Down { x, y }, draw_desk, on_message)
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        scene.input_with(mut d, .Up { x, y }, draw_desk, on_message)
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    }
+    assert d.popup is .Some(p) && p.on is .RenameNode { id: 50 } && d.wants_keys() == .Some(rename_field())
+    d.act(.NameNode { id: 50, text: "New" })
+    d.act(.ClosePopup)
+    assert d.graph.frames[0].name == "New" && d.graph.frames[0].x == 40.0 && d.graph.frames[0].y == 400.0
+}

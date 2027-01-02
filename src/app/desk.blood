@@ -1562,8 +1562,8 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.peek_into(x, y)
         }
         .Release { x, y } => {
-            // The end of the double click that opened the list.
-            if popup is .Some(p) && p.on is .Chooser && d.grab is .Nothing { d.popup = .Some(p.clone()); return }
+            // The end of the double click that opened the list or the field for a name.
+            if popup is .Some(p) && p.on is .Chooser | .RenameNode { .. } && d.grab is .Nothing { d.popup = .Some(p.clone()); return }
             if d.right_at is .Some((x0, y0, left, top)) {
                 d.right_at = .None
                 d.grab = .Nothing
