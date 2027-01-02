@@ -1,0 +1,108 @@
+namespace livebeat
+
+priv fn in_library(name: str) -> ui.Id { ui.key("root").child("left").child("library").child("inside").child(name) }
+
+test "headings fold and open by mouse, and it is remembered" {
+    let d = desk_with(["output"])
+    let scene = foot_window(d, 1480.0, 860.0)
+    let before = scene.rect_of(in_library("head Numbers").child("fold")) ?? ui.Rect.zero()
+    assert scene.rect_of(in_library("add waveform")) is .Some(_)
+    foot_press(mut d, mut scene, in_library("head Sound").child("fold"))
+    assert d.is_folded("Sound") && d.errands.save && scene.rect_of(in_library("add waveform")) is .None
+    assert (scene.rect_of(in_library("head Numbers").child("fold")) ?? before).y < before.y
+    foot_press(mut d, mut scene, in_library("head Sound").child("fold"))
+    assert !d.is_folded("Sound") && scene.rect_of(in_library("add waveform")) is .Some(_)
+    d.act(.FoldHeadings { fold: true })
+    provide { std.sys.MemFs } {
+        d.settings.save()?
+        assert Settings.load().folded == d.settings.folded && d.settings.folded.len() == d.headings().len()
+    }
+    // A search finds what is folded too.
+    d.act(.Search { text: "waveform" })
+    foot_redraw(d, mut scene)
+    assert scene.rect_of(in_library("add waveform")) is .Some(_)
+    d.act(.Search { text: "" })
+    d.act(.FoldHeadings { fold: false })
+    assert d.settings.folded.is_empty()
+}
+
+test "nodes used lately stand on top, the last one first, without doubles and not too many" {
+    let d = desk_with(["output"])
+    d.mouse = [900.0, 400.0]
+    for kind in ["shape", "glow", "text", "blur", "shape", "lfo", "trails"] { d.act(.Add { kind: kind.clone() }); d.settle_used() }
+    assert d.settings.used_nodes == ["trails", "lfo", "shape", "blur", "text"] && d.headings()[0] == "Recent"
+    // What is gone is not offered.
+    d.settings.used_nodes = ["something deleted", "reusable: also gone", "glow"]
+    assert d.used_lately() == [("glow", false)]
+    d.act(.ClearUsed)
+    assert d.used_lately().is_empty() && d.headings()[0] == "Yours"
+}
+
+test "the list holds still under the mouse until it is off it" {
+    let d = desk_with(["output"])
+    let scene = foot_window(d, 1480.0, 860.0)
+    let row = scene.rect_of(in_library("add waveform")) ?? ui.Rect.zero()
+    d.mouse = [row.x + 20.0, row.y + 10.0]
+    for _ in 0u64..2 { d.act(.Add { kind: "waveform" }); d.settle_used() }
+    assert d.graph.nodes.len() == 3 && d.graph.nodes[2].kind == "waveform" && d.settings.used_nodes.is_empty()
+    foot_redraw(d, mut scene)
+    assert (scene.rect_of(in_library("add waveform")) ?? ui.Rect.zero()).y == row.y
+    d.mouse = [900.0, 400.0]
+    d.settle_used()
+    assert d.settings.used_nodes == ["waveform"]
+    foot_redraw(d, mut scene)
+    assert (scene.rect_of(in_library("lately").child("add waveform")) ?? ui.Rect.zero()).y < row.y
+    assert (scene.rect_of(in_library("add waveform")) ?? ui.Rect.zero()).y > row.y
+    // Without the list there is nothing to hold still.
+    d.mouse = [row.x, row.y]
+    d.act(.Sides { left: false, right: true })
+    d.act(.Add { kind: "glow" })
+    d.settle_used()
+    assert d.settings.used_nodes == ["glow", "waveform"]
+}
+
+test "what is picked on the canvas counts as used, and what was only tried does not" {
+    let d = desk_with(["shape", "output"])
+    d.mouse = [900.0, 400.0]
+    d.open_quick(300.0, 300.0)
+    d.act(.AddChosen { kind: "glow" })
+    d.settle_used()
+    assert d.settings.used_nodes == ["glow"]
+    let g = d.graph.nodes[0].id
+    d.chooser = .Some(Chooser { goal: .Instead { node: g }, base: d.graph.clone(), search: "", picked: "" })
+    d.popup = .Some(Popup { on: .Chooser, x: 300.0, y: 300.0 })
+    for kind in ["text", "spectrum"] { d.act(.TryKind { kind: kind.clone() }) }
+    d.settle_used()
+    assert d.settings.used_nodes == ["glow"]
+    d.act(.ClosePopup)
+    d.settle_used()
+    assert d.settings.used_nodes == ["spectrum", "glow"]
+}
+
+test "the list lays out without faults, folded and open, with recent ones" {
+    for (w, h) in [(1480.0f32, 860.0f32), (1080.0, 700.0)] {
+        for how in 0u64..3 {
+            let d = desk_with(["shape", "output"])
+            d.settings.used_nodes = ["3d model", "glow", "projection mapping", "lfo"]
+            if how > 0 { d.act(.FoldHeadings { fold: true }) }
+            if how == 2 { d.act(.OpenPopup { on: .Heading { name: "Recent" }, x: 60.0, y: 200.0 }) }
+            let scene = foot_window(d, w, h)
+            assert ui.lint_layout(scene, ui.LayoutLintConfig {}).is_empty()
+        }
+    }
+}
+
+test "by mouse: a click on a line adds the node once, and a drag past the canvas adds none" {
+    let d = desk_with(["output"])
+    let scene = foot_window(d, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let r = scene.rect_of(in_library("add waveform")) ?? ui.Rect.zero()
+    let at = (r.x + 20.0, r.y + 10.0)
+    // A hand trembles.
+    for to in [at, (at.0 + 2.0, at.1 + 1.0)] { drag_by_mouse(mut scene, mut d, mut shell, at, to) }
+    assert d.graph.nodes.len() == 3 && d.graph.nodes[1].kind == "waveform" && d.carry is .None
+    drag_by_mouse(mut scene, mut d, mut shell, at, (at.0, at.1 + 60.0))
+    assert d.graph.nodes.len() == 3
+    drag_by_mouse(mut scene, mut d, mut shell, at, (700.0, 500.0))
+    assert d.graph.nodes.len() == 4 && d.carry is .None
+}

@@ -22,8 +22,6 @@ priv fn draw_deck(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
             v.describe_click_label("New page")
             v.space()
             violet_button(mut v, "sweep", "MIDI Learn", d.vj_sweep, .Deck { act: .Sweep })
-            violet_button(mut v, "edit", "Edit", d.vj_edit, .Deck { act: .Edit { on: true } })
-            violet_button(mut v, "play", "Play", !d.vj_edit, .Deck { act: .Edit { on: false } })
         }
         let floor = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.bg, t.surface, 0.45)), radius: 10.0, clip_children: true, border_w: 1.0, border: .Some(if d.vj_sweep { cyan() } else { t.border }) })
         let (w, h) = (size.w, size.h - DECK_HEAD)
@@ -40,8 +38,9 @@ priv fn draw_deck(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
                 v.decorative()
                 for o in own { draw_source(d, o, widget_box(o, w, h), mut v) }
             }
-            if own.is_empty() { draw_empty(d, mut v) }
-            let word = if d.vj_sweep { if d.learning is .Some(.Widget { .. }) { "Now move a knob, fader or pad on your controller. It goes on to the next control by itself" } else { "Tap a control, then move the one on your controller that belongs to it" } }
+            if own.is_empty() && d.vj_carry is .None { draw_empty(d, mut v) }
+            draw_landing(d, w, h, mut v)
+            let word = if d.vj_carry is .Some(c) { if c.onto is .Some(_) { "Let go, and this control moves it as well" } else { "" } } else if d.vj_sweep { if d.learning is .Some(.Widget { .. }) { "Now move a knob, fader or pad on your controller. It goes on to the next control by itself" } else { "Tap a control, then move the one on your controller that belongs to it" } }
                 else if d.vj_adding { "Pick a parameter on the left for this control" } else if d.learning is .Some(_) { "Move a control on your controller" } else { d.notice.clone() }
             if !word.is_empty() {
                 let pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
@@ -50,12 +49,19 @@ priv fn draw_deck(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
         }
         v.on_input { move ev => match ev.kind {
             .Down { button: .Left, clicks } => .Send(.Deck { act: .Press { x: ev.x, y: ev.y, w: ev.rect.w, h: ev.rect.h, twice: clicks == 2 } })
+            .Down { button: .Right, .. } => if d.menu_under(ev.x, ev.y, ev.rect.w, ev.rect.h) is .Some(on) { .Send(.OpenPopup { on, x: ev.rect.x + ev.x, y: ev.rect.y + ev.y }) } else { .Pass }
             .Move => { if d.vj_grab is .Nothing { .Pass } else { .Send(.Deck { act: .Drag { x: ev.x, y: ev.y, w: ev.rect.w, h: ev.rect.h, fine: ev.mods.shift } }) } }
             .Up { button: .Left } | .Cancel => .Send(.Deck { act: .Up })
             .Wheel { dy, .. } if d.is_playing() => .Send(.Deck { act: .Roll { x: ev.x, y: ev.y, w: ev.rect.w, h: ev.rect.h, by: dy } })
             _ => .Pass
         } }
     }
+}
+
+/// What a right click at a place on the page is for. While playing, a slip with that button does nothing.
+pub fn Desk.menu_under(d: Desk, x: f32, y: f32, w: f32, h: f32) -> Option<MenuOn> {
+    if !d.vj_edit { return .None }
+    .Some(if d.widget_under(x, y, w, h) is .Some(i) { .Control { id: d.graph.widgets[i].id } } else { .Page })
 }
 
 /// The dots controls line up with.
@@ -82,7 +88,7 @@ priv fn draw_page_panel(d: Desk, mut v: ui.View<Msg>) {
             let look = field_style(mut v, false)
             v.field("page ${p.id}", "Name of the page", p.name, .{ style: look }) { move text => .Deck { act: .NamePage { text: move text } } }
         }
-        note(mut v, "add", "Tap a parameter on the left, and it gets a control.", t.muted)
+        note(mut v, "add", "Tap a parameter on the left, and it gets a control. Or drag it where you want it, also onto a control to move both with that.", t.muted)
         note(mut v, "change", "Tap a control to change it. Drag it to move it, and its corner to size it.", t.muted)
         note(mut v, "learn", "MIDI Learn gives your controller to all of them, one after the other.", t.muted)
     }
@@ -94,7 +100,7 @@ priv fn draw_empty(d: Desk, mut v: ui.View<Msg>) {
     v.col("empty", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, gap: 10.0 }) { mut v =>
         v.text("title", "Nothing on this page yet", v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) }))
         if !d.vj_edit { violet_button(mut v, "edit", "Add controls", true, .Deck { act: .Edit { on: true } }); return }
-        note(mut v, "how", "Tap a node on the left, then the parameters you want to play with", t.muted)
+        note(mut v, "how", "Tap a node on the left, then drag the parameters you want to play with here", t.muted)
         violet_button(mut v, "starter", "Or start with one made for this scene", true, .Deck { act: .AddStarter })
     }
 }
@@ -252,16 +258,16 @@ priv fn draw_parameters(d: Desk, mut v: ui.View<Msg>) {
     scrolled(mut v, "library", 4.0) { mut v =>
         if wanted.is_empty() {
             ui.kit.section_heading(mut v, "blank", "New control", .Dark)
-            for row in 0u64..3 { v.row_ix(row, ui.Box { gap: 4.0 }) { mut v => for i in row * 2..row * 2 + 2 { chip(mut v, WIDGETS[i], widget_label(WIDGETS[i]), false, (LEFT - 4.0) * 0.5, .Deck { act: .AddBlank { kind: WIDGETS[i].clone() } }) } } }
+            for row in 0u64..3 { v.row_ix(row, ui.Box { gap: 4.0 }) { mut v => for i in row * 2..row * 2 + 2 { chip(mut v, WIDGETS[i], widget_label(WIDGETS[i]), false, (LEFT - 4.0) * 0.5, .Deck { act: .AddBlank { kind: WIDGETS[i].clone() } }); drag_control(d, mut v, widget_label(WIDGETS[i]), .AddBlank { kind: WIDGETS[i].clone() }); list_menu(mut v, .Blank { kind: WIDGETS[i].clone() }) } } }
             v.spacer("before show", .Fill, .Fixed { pt: 9.0 })
             ui.kit.section_heading(mut v, "show", "Show", .Dark)
-            parameter(mut v, "scenes", "All scenes", false, .Deck { act: .AddScenes })
-            for s in d.graph.scenes { parameter(mut v, "scene ${s.id}", s.name, d.has_deed("scene", s.id), .Deck { act: .AddDeed { does: "scene", what: s.id } }) }
-            for s in d.graph.snapshots { if s.scene == d.graph.scene { parameter(mut v, "snapshot ${s.id}", "Snapshot ${s.name}", d.has_deed("snapshot", s.id), .Deck { act: .AddDeed { does: "snapshot", what: s.id } }) } }
-            if d.graph.snapshots.any({ s => s.scene == d.graph.scene }) { parameter(mut v, "morph", "Morph between them", d.graph.scene_at(d.graph.scene) is .Some(i) && vj_of(d.graph.scenes[i].morph_control) is .Some(_), .Deck { act: .AddMorph }) }
-            for s in d.graph.shared { parameter(mut v, "shared ${s.id}", label(s.name), vj_of(s.control) is .Some(_), .Deck { act: .AddShared { id: s.id } }) }
-            parameter(mut v, "auto", "Auto scenes", d.has_deed("auto", 0), .Deck { act: .AddDeed { does: "auto", what: 0 } })
-            parameter(mut v, "live", "Go live", d.has_deed("live", 0), .Deck { act: .AddDeed { does: "live", what: 0 } })
+            parameter(d, mut v, "scenes", "All scenes", false, .AddScenes)
+            for s in d.graph.scenes { parameter(d, mut v, "scene ${s.id}", s.name, d.has_deed("scene", s.id), .AddDeed { does: "scene", what: s.id }) }
+            for s in d.graph.snapshots { if s.scene == d.graph.scene { parameter(d, mut v, "snapshot ${s.id}", "Snapshot ${s.name}", d.has_deed("snapshot", s.id), .AddDeed { does: "snapshot", what: s.id }) } }
+            if d.graph.snapshots.any({ s => s.scene == d.graph.scene }) { parameter(d, mut v, "morph", "Morph between them", d.graph.scene_at(d.graph.scene) is .Some(i) && vj_of(d.graph.scenes[i].morph_control) is .Some(_), .AddMorph) }
+            for s in d.graph.shared { parameter(d, mut v, "shared ${s.id}", label(s.name), vj_of(s.control) is .Some(_), .AddShared { id: s.id }) }
+            parameter(d, mut v, "auto", "Auto scenes", d.has_deed("auto", 0), .AddDeed { does: "auto", what: 0 })
+            parameter(d, mut v, "live", "Go live", d.has_deed("live", 0), .AddDeed { does: "live", what: 0 })
             v.spacer("before nodes", .Fill, .Fixed { pt: 9.0 })
             ui.kit.section_heading(mut v, "nodes", d.graph.scene_name(d.graph.scene), .Dark)
         }
@@ -273,23 +279,24 @@ priv fn draw_parameters(d: Desk, mut v: ui.View<Msg>) {
             if wanted.is_empty() {
                 let look = v.style(ui.Style { pad: ui.Insets.xy(9.0, 6.0), radius: 6.0, bg: .Some(if open { ui.Color.over_srgb(t.surface, violet(), 0.35) } else { t.surface }), hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), 0.25)), clip_children: true, color: .Some(t.text), font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD) })
                 v.button_box("node ${n.id}", n.called(), .Fill, .Fixed { pt: 30.0 }, look, .Deck { act: .Unfold { node: n.id } })
+                list_menu(mut v, .Part { node: n.id })
                 if !open { continue }
             }
             let called = n.called().lower()
             let head = if wanted.is_empty() { "" } else { "${n.called()} " }
-            if has_spot(kind) && is_wanted(called, "position", wanted) { found += 1; parameter(mut v, "spot ${n.id}", "${head}Position (XY pad)", false, .Deck { act: .AddSpot { node: n.id } }) }
+            if has_spot(kind) && is_wanted(called, "position", wanted) { found += 1; parameter(d, mut v, "spot ${n.id}", "${head}Position (XY pad)", false, .AddSpot { node: n.id }) }
             if kind.takes(INK_IN) && d.graph.cable_into(n.id, INK_IN) is .None && is_wanted(called, "full colour", wanted) {
                 found += 1
                 let there = control_of(n, INK_KNOBS[0]) ?? control_of(n, INK_KNOBS[1]) ?? control_of(n, INK_KNOBS[2]) ?? ""
-                parameter(mut v, "ink ${n.id}", "$head${kind.input_label(INK_IN)}", vj_of(there) is .Some((id, _)) && d.graph.widget_at(id) is .Some(w) && d.graph.widgets[w].kind == "colour", .Deck { act: .AddInk { node: n.id } })
+                parameter(d, mut v, "ink ${n.id}", "$head${kind.input_label(INK_IN)}", vj_of(there) is .Some((id, _)) && d.graph.widget_at(id) is .Some(w) && d.graph.widgets[w].kind == "colour", .AddInk { node: n.id })
             }
-            if kind.job is .Switch | .FileSwitch && is_wanted(called, "next", wanted) { found += 1; parameter(mut v, "next ${n.id}", "${head}Next one", d.has_deed("next", n.id), .Deck { act: .AddDeed { does: "next", what: n.id } }) }
-            for w in kind.words { if !word_choices(n.kind, w).is_empty() && is_wanted(called, w, wanted) { found += 1; parameter(mut v, "word ${n.id} $w", "$head${label(w)}", d.graph.widgets.any({ o => o.does == "choose" && o.what == n.id && o.word == w }), .Deck { act: .AddChoice { node: n.id, word: w.clone() } }) } }
+            if kind.job is .Switch | .FileSwitch && is_wanted(called, "next", wanted) { found += 1; parameter(d, mut v, "next ${n.id}", "${head}Next one", d.has_deed("next", n.id), .AddDeed { does: "next", what: n.id }) }
+            for w in kind.words { if !word_choices(n.kind, w).is_empty() && is_wanted(called, w, wanted) { found += 1; parameter(d, mut v, "word ${n.id} $w", "$head${label(w)}", d.graph.widgets.any({ o => o.does == "choose" && o.what == n.id && o.word == w }), .AddChoice { node: n.id, word: w.clone() }) } }
             for q in kind.knob_order() {
                 let name = kind.knobs[q].name.clone()
                 if d.hides(n, name) || !is_wanted(called, if name == SKIP { "on or off" } else { name }, wanted) { continue }
                 found += 1
-                parameter(mut v, "knob ${n.id} $name", if name == SKIP { "${head}On or off" } else { "$head${label(name)}" }, control_of(n, name) is .Some(key) && vj_of(key) is .Some(_), .Deck { act: .AddKnob { node: n.id, knob: name.clone() } })
+                parameter(d, mut v, "knob ${n.id} $name", if name == SKIP { "${head}On or off" } else { "$head${label(name)}" }, control_of(n, name) is .Some(key) && vj_of(key) is .Some(_), .AddKnob { node: n.id, knob: name.clone() })
             }
         }
         if !wanted.is_empty() && found == 0 { note(mut v, "nothing", "No parameter is called that", t.muted) }
@@ -299,16 +306,18 @@ priv fn draw_parameters(d: Desk, mut v: ui.View<Msg>) {
 /// Whether a parameter is one that someone searches for, by its own name or its node's.
 priv fn is_wanted(called: str, name: str, wanted: str) -> bool { wanted.is_empty() || "$called ${label(name).lower()}".contains(wanted) }
 
-priv fn Desk.has_deed(d: Desk, does: str, what: u64) -> bool { d.graph.widgets.any { w => w.does == does && w.what == what } }
+pub fn Desk.has_deed(d: Desk, does: str, what: u64) -> bool { d.graph.widgets.any { w => w.does == does && w.what == what } }
 
-/// A line of what can go on a page, marked when it already is.
-priv fn parameter(mut v: ui.View<Msg>, key: str, name: str, there: bool, move msg: Msg) {
+/// A line of what can go on a page, marked when it already is. A click adds it, and it can be dragged there.
+priv fn parameter(d: Desk, mut v: ui.View<Msg>, key: str, name: str, there: bool, act: DeckAct) {
     let t = ui.Theme.dark()
     let look = v.style(ui.Style {
         pad: ui.Insets { left: 16.0, top: 6.0, right: 9.0, bottom: 6.0 }, radius: 6.0, bg: .Some(ui.Color.over_srgb(t.bg, t.surface, 0.6)), hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), 0.2)), clip_children: true
         color: .Some(if there { violet() } else { t.text }), font: ui.Font.sized(12.5, ui.FACE_REGULAR)
     })
-    v.button_box(key, name, .Fill, .Fixed { pt: 30.0 }, look, move msg)
+    v.button_box(key, name, .Fill, .Fixed { pt: 30.0 }, look, .Deck { act: act.clone() })
+    drag_control(d, mut v, name, act)
+    if act is .AddKnob { node, .. } | .AddSpot { node } | .AddInk { node } | .AddChoice { node, .. } { list_menu(mut v, .Part { node }) }
 }
 
 // ── On the right ──

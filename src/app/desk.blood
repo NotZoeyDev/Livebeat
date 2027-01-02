@@ -43,6 +43,14 @@ pub enum Msg {
     PaletteOn
     /// Opens one colour of the palette to change it.
     PickInk { place: u64 }
+    /// Drags something from the list of VJ mode onto a page that is `w` by `h`.
+    CarryControl { act: DeckAct, name: str, left: f32, top: f32, x: f32, y: f32, w: f32, h: f32 }
+    DropControl { act: DeckAct }
+    LeaveControl
+    /// Folds or opens a heading in the list of nodes, or all of them.
+    FoldHeading { name: str }
+    FoldHeadings { fold: bool }
+    ClearUsed
     /// Opens or closes a panel of the bar at the bottom, and all settings.
     OpenFoot { part: FootPart }
     OpenSettings
@@ -217,6 +225,8 @@ pub enum Msg {
     PasteValue { node: u64, knob: str }
     ResetValues
     ShowDocs { kind: str }
+    /// For a kind of control in VJ mode, or without one for its pages.
+    ShowControlDocs { kind: str }
     PickNode { id: u64 }
     CopyText { text: str }
     /// Puts a node into a cable, or in front of one.
@@ -250,7 +260,7 @@ pub enum Msg {
     Plug { cable: Cable }
     /// Drags a node out of the list: where in the window and on the canvas, and whether it is over that.
     CarryKind { name: str, saved: bool, left: f32, top: f32, x: f32, y: f32, over: bool }
-    DropKind
+    DropKind { name: str, saved: bool }
     LeaveKind
     /// Opens the list to try nodes from, narrows it, and tries one.
     Choose { goal: TryAt }
@@ -485,6 +495,8 @@ pub struct Desk {
     pub vj_open: u64 = 0
     pub vj_adding: bool = false
     pub vj_grab: DeckGrab = .Nothing
+    /// What is dragged from the list onto a page.
+    pub vj_carry: Option<DeckCarry> = .None
     /// Which control the wheel turns, and how far it is without its steps.
     pub vj_rolls: u64 = 0
     pub vj_rolled: f32 = 0.0
@@ -538,6 +550,8 @@ pub struct Desk {
     pub learning: Option<Learner> = .None
     /// Which of [[PANELS]] shows while no node is selected.
     pub panel: u64 = 0
+    /// The nodes added since the mouse is on their list, see [[Desk.used]].
+    pub just_used: Vec<str> = []
     /// Which panel of the bar at the bottom is open, and whether all settings are.
     pub foot: Option<FootPart> = .None
     pub settings_open: bool = false
@@ -608,6 +622,8 @@ pub struct Desk {
     pub music: stage.Music = stage.Music {}
     pub locked: bool = false
     pub fps: f32 = 0.0
+    /// When frames were last missed, 0 for never.
+    pub dropped_at: u64 = 0
     pub missed: u64 = 0
     pub thermal: u64 = 0
     priv counted: u64 = 0
@@ -952,6 +968,7 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs 
         let total = e.rendered.load(.Relaxed)
         let (drawn, lost) = ((total - d.counted).to_f32(), (d.missed - d.missed_then).to_f32())
         d.fps = if drawn > 0.0 { d.settings.fps.to_f32() * drawn / (drawn + lost) } else { 0.0 }
+        if lost > 0.0 { d.dropped_at = now }
         d.counted = total
         d.missed_then = d.missed
         d.counted_at = now
@@ -1299,7 +1316,8 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
     d.popup = .None
     match move msg {
         .CarryKind { name, saved, left, top, x, y, over } => d.carry_to(name, saved, left, top, x, y, over && d.open_room() is .None && d.large_sketch() is .None)
-        .DropKind => d.put_carried()
+        // What can be dragged gets no click of its own, so letting go without having moved is one.
+        .DropKind { name, saved } => { if d.carry is .Some(_) { d.put_carried() } else { d.answer(if saved { .AddSaved { name } } else { .Add { kind: name } }) } }
         .LeaveKind => d.carry = .None
         .Inject { cable, kind } => { if d.inject(cable, kind) is .Some(id) { d.select([id]); d.changed("") } }
         .AddBefore { node, kind, input, place } => { if d.add_into(node, input, kind, place) is .Some(id) { d.select([id]); d.changed("") } }
@@ -1317,7 +1335,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             if at.0 < left || at.1 < top || at.0 > left + w || at.1 > top + h { at = (left + w * 0.5, top + h * 0.5) }
             d.open_quick(at.0 - left, at.1 - top)
         }
-        .AddChosen { kind } => { d.choose(kind); d.chooser = .None; d.editing = .None }
+        .AddChosen { kind } => { d.choose(kind); d.used(kind, false); d.chooser = .None; d.editing = .None }
         .RenameIt => {
             if d.selected.len() != 1 { return }
             let id = d.selected[0]
@@ -1374,9 +1392,11 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             // What the menu is for is what is selected.
             if on is .Node { id } | .Frame { id } && !d.selected.contains(id) { d.select([id]) }
             if on is .Rename { .. } | .RenameNode { .. } { d.editing = .Some(Editing { field: rename_field(), there: false }) }
+            if on is .Control { id } { d.deck_act(.Pick { id: .Some(id) }) }
             d.popup = .Some(Popup { on: on.clone(), x, y })
         }
-        .ClosePopup => ()
+        // Of those tried in a chooser, the last one stays.
+        .ClosePopup => { if popup is .Some(p) && p.on is .Chooser && d.chooser is .Some(c) { let kind = c.picked.clone(); d.used(kind, false) } }
         .RightPress { x, y, left, top } => {
             d.grab = .Canvas { x: x - d.pan_x, y: y - d.pan_y }
             d.right_at = .Some((x, y, left, top))
@@ -1391,6 +1411,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.draft = .None
             d.changed("")
         }
+        .ShowControlDocs { kind } => d.errands.link = .Some(docs_of_control(kind))
         .ShowDocs { kind } => { if kind_named(d.kinds, kind) is .Some(k) { d.errands.link = .Some(docs_of(k)) } }
         .PickNode { id } => d.select([id])
         .CopyText { text } => d.errands.copy = .Some(text)
@@ -1472,6 +1493,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.settle_in(d.graph.nodes.len() - 1)
             d.select([id])
             d.changed("")
+            d.used(kind, false)
         }
         .Delete => {
             if d.selected.is_empty() { return }
@@ -1714,7 +1736,7 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
         }
         .RenameSaved => { if d.selected_group() is .Some(_) { d.errands.rename = d.only() } }
         .ForgetSaved => { if d.selected_group() is .Some(q) && source_of(d.saved, d.graph.groups[q]) is .Some(s) { d.errands.forget = .Some(d.saved[s].name.clone()) } }
-        .AddSaved { name } => d.add_saved(name)
+        .AddSaved { name } => { d.add_saved(name); d.used(name, true) }
         .Show { scene } => { d.open(scene); d.select([]) }
         .ShowPlace { place } => { if place < d.graph.scenes.len() { d.open(d.graph.scenes[place].id) } }
         .ScrollTabs { x } => { d.tabs_at = x; d.tabs_follow = false }
@@ -1996,6 +2018,12 @@ pub fn Desk.answer(mut d: Desk, move msg: Msg) {
             d.changed("")
         }
         .PickInk { place } => { d.ink = place; d.draft = .None }
+        .CarryControl { act, name, left, top, x, y, w, h } => d.carry_control(act, name, left, top, x, y, w, h)
+        .DropControl { act } => { if d.vj_carry is .Some(_) { d.put_control() } else { d.deck_act(move act) } }
+        .LeaveControl => d.vj_carry = .None
+        .FoldHeading { name } => d.fold_heading(name)
+        .FoldHeadings { fold } => d.fold_headings(fold)
+        .ClearUsed => { d.settings.used_nodes = []; d.just_used = []; d.errands.save = true }
         .OpenFoot { part } => {
             d.foot = if d.foot == .Some(part) { .None } else { .Some(part) }
             d.draft = .None
@@ -2847,6 +2875,7 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
             if desk.popup is .Some(p) && p.on is .Chooser | .Rename { .. } | .RenameNode { .. } && desk.wants_keys() is .Some(field) && scene.rect_of(field) is .Some(_) { scene.input_with(mut desk, .Focus { id: field }, draw_desk, hand_on) }
             desk.mind_editing(scene.focused())
             desk.roll_tabs(std.perf.now_ns())
+            desk.settle_used()
             move_list(mut desk, mut scene)
             desk.measure_lists(scene)
             show_look(mut window, pointer_look(desk, scene))

@@ -14,21 +14,25 @@ On a Mac, press Command where this page says Ctrl.
 
 ## VJ mode
 
-The canvas is for building a show, **VJ mode** for playing it. Click **VJ Mode** at the top, or press **Ctrl+J**, and pages of large pads, switches, knobs and faders take the place of the canvas. You make them yourself, and they work by mouse, touchscreen, MIDI and OSC.
+The canvas is for building a show, **VJ mode** for playing it. Click **VJ Mode** at the top right, or press **Ctrl+J**, and pages of large pads, switches, knobs and faders take the place of the canvas. You make them yourself, and they work by mouse, touchscreen, MIDI and OSC.
 
 ![A page with pads for scenes and effects, faders, a colour and a switch, beside the live picture, the next scene and the snapshots](images/guide/vj-mode.png)
 
 ### Make your controls
 
-1. Click a node on the left, then the parameter you want. It gets a control that fits: a fader for an amount, a switch for turning a node on and off, a pad for a trigger, buttons for a list of choices, and a colour field for a **Full colour**.
-2. Drag the control where you want it, and its bottom right corner to make it larger.
-3. Click **Play**, or press **Ctrl+E**.
+1. Click a node on the left, then drag the parameter you want onto the page. It gets a control that fits, where the outline shows: a fader for an amount, a switch for turning a node on and off, a pad for a trigger, buttons for a list of choices, and a colour field for a **Full colour**.
+2. Drag a control to move it, and its bottom right corner to make it larger.
+3. Click **Play** beside **VJ Mode**, or press **Ctrl+E**.
+
+A click on a parameter puts it in the first free place. Dropped onto a control that is already there, it is moved by that one as well.
 
 **Or start with one made for this scene** does all that for you on an empty page. **Show** in the list on the left has what belongs to the whole show: scenes, snapshots and the morph between them, shared values, automatic scenes and going live. **+** beside the pages makes another page.
 
 Nothing jumps when a control gets a parameter. A fixed value keeps its place, and the control covers the whole range. A knob that moves with the music goes on like that with the control at 0, and goes to the far end at 1.
 
 On the canvas, **Add to VJ Mode** in the menu of a right click on a value makes a control for it.
+
+### Change a control
 
 Click a control to change it on the right:
 
@@ -37,6 +41,10 @@ Click a control to change it on the right:
 - **Glide:** how long it takes to get there, for slow changes with a quick move.
 - **Steps:** makes a knob, fader, XY pad or colour snap, such as to every 10%, by hand as well as by MIDI and OSC. Small marks show where. With **Glide** it moves softly from one step to the next.
 - **What it moves:** from where to where, for each parameter. **+ Another parameter** lets one control move several, also in other scenes. **Let go** leaves a parameter as it is now.
+
+Right-click a control to duplicate or delete it, to learn a MIDI or OSC control for it, or for **Open Documentation**, which has this page and the nodes it moves. The nodes and parameters in the list on the left have that in their menu too. While you play, a right click does nothing.
+
+### Play a colour
 
 **Colour** is the [colour picker](guide.md#picking-a-colour) to play live: drag in the field for how vivid and how light it is, and in the bar for the hue. **+ Another colour** lets one lead several nodes, which then all have that colour. What of a colour moves by a formula or cable goes on doing that.
 

@@ -55,7 +55,7 @@ The **Examples** menu has ready-made projects. Play some music, open one and cli
 | **Light and particles** | Sparks, a logo made of them, rays, two kinds of feedback, and a kaleidoscope |
 | **Picture effects** | The same picture through seven looks, such as halftone, letters and an old TV, and a shader to change. The picture is a group; double-click it to look inside |
 | **Moving by numbers** | The four waves of an LFO, a drum machine, a curve you draw, and random surprises |
-| **VJ mode** | Three scenes to play by hand, with three pages of pads, faders, knobs, and one colour for everything. Click **VJ Mode** at the top, or press Ctrl+J |
+| **VJ mode** | Three scenes to play by hand, with three pages of pads, faders, knobs, and one colour for everything. Click **VJ Mode** at the top right, or press Ctrl+J |
 | **A whole show** | Five scenes that change by themselves with the music, a title that flies between them, one palette, a shared value and a morph on the build-up |
 
 An example opens as a copy among your own projects, so you cannot break it. Pick it again after you changed something, and you get a fresh one beside yours.
@@ -65,18 +65,20 @@ An example opens as a copy among your own projects, so you cannot break it. Pick
 ![The Livebeat window, with numbers on its parts](images/guide/window.png)
 
 1. **The node list.** Click one to add it. **Yours** are nodes written in code, and **Reusable** are groups you saved.
-2. **Scenes.** Each has its own nodes. Click one to show it. **VJ Mode** beside them swaps the canvas for [pads, knobs and faders](live.md#vj-mode).
+2. **Scenes.** Each has its own nodes. Click one to show it.
 3. **The canvas,** where you place and connect nodes.
 4. **The picture,** just as the audience sees it. Click it to open it in its own window. Below it is how many frames a second you get, and how many were missed.
 5. **The meters.** How loud the music is, how fast, and what is happening in it. If these do not move, Livebeat hears nothing.
 6. **The settings** of what you selected. With nothing selected, they are about the scene and the project.
-7. **The bar at the bottom** says what Livebeat listens to, how large and smooth the picture is, and what controls the show. Click one to change it. What is wrong turns red, and a green dot means something is there: sound, someone receiving your picture over NDI, or a MIDI device. Rest the mouse on one and it says more. The bar stays in VJ mode and without the side bars.
+7. **The bar at the bottom** says what Livebeat listens to, how large and smooth the picture is, and what controls the show. Click one to change it. What is wrong turns red. A green dot means that sound comes in, that the picture runs well, and that there is a MIDI device. The one of the picture turns yellow while frames are missed. Rest the mouse on one and it says more. The bar stays in VJ mode and without the side bars.
+
+**VJ Mode** at the top right of the window swaps the canvas for [pads, knobs and faders](live.md#vj-mode).
 
 **Settings** at its right end, or **Ctrl+,**, has all of these in one place. They are for every project. See [Playing live](live.md).
 
 The pictures here are from a Mac. The File, Edit, Nodes, Scenes, View and Examples menus are in the menu bar at the top of the screen on a Mac. On Windows and Linux they are at the top of the window, on Linux with the recent projects right in the File menu.
 
-The list on the left has every node. Type in **Search nodes** to find one by its name or by what it does, such as `blur` or `letters`. A bar beside a list shows there is more; scroll, or drag it.
+The list on the left has every node. Click a heading to fold what is under it, and right-click one for **Fold All** and **Open All**. **Recent** at the top has the last five you added, in any project. Type in **Search nodes** to find one by its name or by what it does, such as `blur` or `letters`. A bar beside a list shows there is more; scroll, or drag it.
 
 ### Finding your way on the canvas
 
@@ -188,7 +190,7 @@ All the names and functions are in the [node reference](nodes.md#formulas).
 
 - **Copy Values** takes everything that is set on it, and **Paste Values** puts that into another node, or into all that are selected. It goes by the names of the knobs, so the nodes need not be of the same kind. A knob with a cable or MIDI control is left out on both sides.
 - **Reset Values** puts back all defaults.
-- **Open Documentation** shows what the node does, in your browser. Nodes in the list on the left have this in their menu too.
+- **Open Documentation** shows what the node does, in your browser. Nodes in the list on the left and controls in [VJ mode](live.md#change-a-control) have this in their menu too.
 
 Most other things have such a menu as well: the empty canvas, dots with a cable, the tabs of the scenes, snapshots, shared values, your palettes, the live picture and whatever stands in a 3D room. With nodes selected, the one of the empty canvas is for all of them.
 

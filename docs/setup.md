@@ -36,6 +36,12 @@ macOS asks once for the sound of your Mac, once for the microphone and once for 
 
 If you said no, switch Livebeat on in **System Settings > Privacy & Security** and start it again. What your Mac plays is under **Screen & System Audio Recording**, the others are under **Microphone** and **Camera**.
 
+### The coloured dot at the top right
+
+While an app listens or looks, macOS shows a dot beside Control Centre: purple for the sound of your Mac, orange for a microphone or audio interface, and green for a camera. With Livebeat open, the purple one is normal, because that is how it hears your music. It goes away when you quit Livebeat or listen to something else.
+
+No app can hide these dots. They may show on a projector too, so look before the show starts. Apple explains [how to hide them on a second screen](https://support.apple.com/en-us/118449), but only names the orange and the green one.
+
 ## On Linux
 
 The AppImage is the whole app in one file. Allow it to run, then open it:

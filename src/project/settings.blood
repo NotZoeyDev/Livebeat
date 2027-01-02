@@ -34,6 +34,9 @@ pub struct Settings {
     /// Whether the side bars are away, so there is more canvas.
     pub hide_left: bool = false
     pub hide_right: bool = false
+    /// The headings in the list of nodes that are folded, and the nodes added lately, the last one first.
+    pub folded: Vec<str> = []
+    pub used_nodes: Vec<str> = []
     /// The project last open.
     pub project: str = DEFAULT_PROJECT
     /// The projects opened before, the last one first.

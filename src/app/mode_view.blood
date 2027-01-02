@@ -1,0 +1,20 @@
+/// The way into VJ mode and, in there, between making a page and playing it. They stand at the top right of the window,
+/// beside the title bar's own buttons, as the side bars change with the mode and would move them from under the mouse.
+namespace livebeat
+
+pub fn draw_vj_buttons(d: Desk, mut v: ui.View<Msg>) {
+    let size = v.vp()
+    v.stack("mode", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        // As high as the buttons of a Mac's window, and the menus on Linux.
+        v.row("bar", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: 32.0 }, align: .Center, gap: 6.0 }) { mut v =>
+            v.space()
+            if d.vj {
+                violet_button(mut v, "edit", "Edit", d.vj_edit, .Deck { act: .Edit { on: true } })
+                violet_button(mut v, "play", "Play", !d.vj_edit, .Deck { act: .Edit { on: false } })
+            }
+            violet_button(mut v, "vj", "VJ Mode", d.vj, .Deck { act: .Open })
+            // In line with the picture under them.
+            v.spacer("edge", .Fixed { pt: BAR_W - 6.0 }, .Fixed { pt: 1.0 })
+        }
+    }
+}

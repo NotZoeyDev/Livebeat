@@ -170,13 +170,13 @@ void viz_wear_icon(void) {
 
 // The content reaches up behind the title bar and gets its clicks, so what a double click does there is done here.
 void viz_mind_title_bar(void) {
-    enum { WINDOW_BUTTONS = 80 };
+    enum { WINDOW_BUTTONS = 80, MODE_BUTTONS = 200 }; // the second are ours, see mode_view.blood
     NSWindow *window = NSApp.mainWindow ?: NSApp.windows.firstObject;
     static id monitor;
     if (monitor || !window) return;
     monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown handler:^NSEvent *(NSEvent *event) {
         NSPoint at = event.locationInWindow;
-        bool in_bar = at.y >= NSMaxY(window.contentLayoutRect) && at.x >= WINDOW_BUTTONS;
+        bool in_bar = at.y >= NSMaxY(window.contentLayoutRect) && at.x >= WINDOW_BUTTONS && at.x < NSWidth(window.frame) - MODE_BUTTONS;
         if (event.window != window || event.clickCount != 2 || !in_bar || window.styleMask & NSWindowStyleMaskFullScreen) return event;
         // As set in System Settings, under Desktop & Dock.
         NSString *wanted = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];

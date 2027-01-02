@@ -402,7 +402,7 @@ pub fn Desk.put_carried(mut d: Desk) {
     d.carry = .None
     if !over { return }
     if !saved && onto is .Some(cable) {
-        if d.inject(cable, name) is .Some(id) { d.select([id]); d.changed("") }
+        if d.inject(cable, name) is .Some(id) { d.select([id]); d.changed(""); d.used(name, false) }
         return
     }
     d.answer(if saved { .AddSaved { name } } else { .Add { kind: name } })

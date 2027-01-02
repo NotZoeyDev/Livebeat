@@ -1,0 +1,144 @@
+/// The list of nodes on the left: what was used lately, then every group, which can be folded. Both are remembered for
+/// all projects.
+namespace livebeat
+
+pub const MOST_USED: u64 = 5
+/// Before the name of a reusable node among the ones used lately, as a kind could have the same name.
+priv const REUSED: str = "reusable: "
+priv const USED: str = "Recent"
+priv const YOURS: str = "Yours"
+priv const KEPT: str = "Reusable"
+
+/// Notes that a node was added. The list takes it once the mouse is off it, so nothing moves away under a second click.
+pub fn Desk.used(mut d: Desk, name: str, saved: bool) {
+    let key = if saved { "$REUSED$name" } else { name.clone() }
+    if key.is_empty() || d.just_used.contains(key) && d.just_used[d.just_used.len() - 1] == key { return }
+    d.just_used.retain { u => u != key }
+    d.just_used.push(key)
+}
+
+pub fn Desk.settle_used(mut d: Desk) {
+    if d.just_used.is_empty() || !d.hides_left() && d.mouse[0] < LEFT + GAP + BAR_W { return }
+    for key in d.just_used {
+        let all: Vec<str> = [key.clone()]
+        for old in d.settings.used_nodes { if old != key && all.len() < MOST_USED { all.push(old.clone()) } }
+        d.settings.used_nodes = move all
+    }
+    d.just_used = []
+    d.errands.save = true
+}
+
+/// The ones used lately that are still there: their name, and whether it is a reusable one.
+pub fn Desk.used_lately(d: Desk) -> Vec<(str, bool)> {
+    let all: Vec<(str, bool)> = []
+    for key in d.settings.used_nodes {
+        if key.starts_with(REUSED) {
+            let name = key[REUSED.len()..key.len()].clone()
+            if d.saved.any({ s => s.name == name }) { all.push((name, true)) }
+        } else if d.folders.contains(key) || d.kinds.any({ k => k.name == key }) { all.push((key.clone(), false)) }
+    }
+    all
+}
+
+/// The headings there are now, top to bottom.
+pub fn Desk.headings(d: Desk) -> Vec<str> {
+    let all: Vec<str> = []
+    if !d.used_lately().is_empty() { all.push(USED.clone()) }
+    all.push(YOURS.clone())
+    if !d.saved.is_empty() { all.push(KEPT.clone()) }
+    for k in d.kinds { if !(k.job is .Custom { .. }) && !all.contains(k.group) { all.push(k.group.clone()) } }
+    all
+}
+
+pub fn Desk.is_folded(d: Desk, name: str) -> bool { d.settings.folded.contains(name) }
+
+pub fn Desk.fold_heading(mut d: Desk, name: str) {
+    if d.is_folded(name) { d.settings.folded.retain { f => f != name } } else { d.settings.folded.push(name.clone()) }
+    d.errands.save = true
+}
+
+pub fn Desk.fold_headings(mut d: Desk, fold: bool) {
+    // A few stay open when all others fold: what was used lately is what one looks for.
+    d.settings.folded = if fold { [name.clone() for name in d.headings() if name != USED] } else { [] }
+    d.errands.save = true
+}
+
+pub fn Desk.heading_items(d: Desk, name: str) -> Vec<PopupItem> {
+    let all: Vec<PopupItem> = [PopupItem { name: if d.is_folded(name) { "Open" } else { "Fold" }, keys: "", msg: .Some(.FoldHeading { name: name.clone() }) }]
+    all.push(PopupItem { name: "Fold All", keys: "", msg: .Some(.FoldHeadings { fold: true }) })
+    all.push(PopupItem { name: "Open All", keys: "", msg: if d.settings.folded.is_empty() { .None } else { .Some(.FoldHeadings { fold: false }) } })
+    if name == USED { all.push(PopupItem { name: "Clear Recent Nodes", keys: "", msg: .Some(.ClearUsed) }) }
+    all
+}
+
+/// A heading that folds what is under it. Says whether that is open.
+priv fn draw_heading(d: Desk, name: str, count: u64, mut v: ui.View<Msg>) -> bool {
+    let t = ui.Theme.dark()
+    let open = !d.is_folded(name)
+    v.stack("head $name", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 } }) { mut v =>
+        v.button_box("fold", "", .Fill, .Fill, v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface), pad: ui.Insets.zero() }), .FoldHeading { name: name.clone() })
+        v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
+        v.describe_click_label(if open { "Fold $name" } else { "Open $name" })
+        list_menu(mut v, .Heading { name: name.clone() })
+        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 7.0 }) { mut v =>
+            v.decorative()
+            v.canvas("arrow", ui.Size { w: 8.0, h: 8.0 }) { mut c, _ =>
+                let ink = ui.canvas.StrokeStyle { width: 1.5, ink: t.muted }
+                let (a, b, e) = if open { ((0.5f32, 2.0f32), (4.0f32, 5.5f32), (7.5f32, 2.0f32)) } else { ((2.5f32, 0.5f32), (6.0f32, 4.0f32), (2.5f32, 7.5f32)) }
+                c.line(ui.canvas.Pt.new(a.0, a.1), ui.canvas.Pt.new(b.0, b.1), ink)
+                c.line(ui.canvas.Pt.new(b.0, b.1), ui.canvas.Pt.new(e.0, e.1), ink)
+            }
+            note(mut v, "name", name, t.muted)
+            if !open { note(mut v, "count", "$count", t.subtle) }
+        }
+    }
+    open
+}
+
+pub fn draw_library(d: Desk, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.row("search", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        let look = field_style(mut v, false)
+        v.field("search nodes", "Search nodes", d.search, .{ style: look }) { move text => .Search { text: move text } }
+        if !d.search.is_empty() { ui.kit.button(mut v, "clear", "Clear", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Search { text: "" }) }
+    }
+    if !d.search.trim().is_empty() {
+        let found = d.found(d.search)
+        scrolled(mut v, "library", 3.0) { mut v =>
+            if found.is_empty() { note(mut v, "nothing", "No node is called that", t.muted) }
+            for f in found { if f.1 { draw_saved(d, mut v, f.0) } else { draw_entry(d, mut v, f.0, folder_state(d, f.0)) } }
+        }
+        return
+    }
+    scrolled(mut v, "library", 3.0) { mut v =>
+        let lately = d.used_lately()
+        if !lately.is_empty() && draw_heading(d, USED, lately.len(), mut v) {
+            // The same ones are further down too.
+            v.col("lately", ui.Box { gap: 3.0 }) { mut v =>
+                for f in lately { if f.1 { draw_saved(d, mut v, f.0) } else { draw_entry(d, mut v, f.0, folder_state(d, f.0)) } }
+            }
+        }
+        let open = true
+        v.row("yours", ui.Box { align: .Center }) { mut v =>
+            open = draw_heading(d, YOURS, d.folders.len(), mut v)
+            ui.kit.button(mut v, "reload", "Reload", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Reload)
+        }
+        if open {
+            for name in d.folders { draw_entry(d, mut v, name, folder_state(d, name)) }
+            if d.folders.is_empty() { note(mut v, "none", "Nothing in nodes/ yet", t.muted) }
+        }
+        if !d.saved.is_empty() && draw_heading(d, KEPT, d.saved.len(), mut v) { for s in d.saved { draw_saved(d, mut v, s.name) } }
+        let group = ""
+        let open = true
+        for k in d.kinds {
+            if k.job is .Custom { .. } { continue }
+            if k.group != group {
+                group = k.group.clone()
+                let count: u64 = 0
+                for other in d.kinds { if other.group == group && !(other.job is .Custom { .. }) { count += 1 } }
+                open = draw_heading(d, group, count, mut v)
+            }
+            if open { draw_entry(d, mut v, k.name, "") }
+        }
+    }
+}

@@ -1,0 +1,163 @@
+/// Dragging from the list of VJ mode onto a page: to a free place for a new control, or onto one that takes the
+/// parameter as well. Without dragging, a click puts a control in the first free place.
+namespace livebeat
+
+/// What the mouse holds of that list: what a click on it would do, its name, and where in the window.
+pub struct DeckCarry {
+    pub act: DeckAct
+    pub name: str
+    pub left: f32
+    pub top: f32
+    pub over: bool = false
+    /// The control that would take it, or else the cells a new one would have.
+    pub onto: Option<u64> = .None
+    pub cells: Option<(u64, u64, u64, u64)> = .None
+}
+
+/// The scenes without a pad yet.
+priv fn Desk.scenes_to_add(d: Desk) -> u64 {
+    let n: u64 = 0
+    for s in d.graph.scenes { if !d.has_deed("scene", s.id) { n += 1 } }
+    n
+}
+
+/// How many cells what it makes will take. Several pads come beside and under each other.
+priv fn Desk.carried_size(d: Desk, act: DeckAct) -> Option<(u64, u64)> {
+    match act {
+        .AddBlank { kind } => .Some(usual_size(kind))
+        .AddKnob { node, knob } => if d.knob_of(node, knob) is .Some(k) { .Some(usual_size(widget_for(k))) } else { .None }
+        .AddSpot { .. } => .Some(usual_size("xy"))
+        .AddInk { .. } => .Some(usual_size("colour"))
+        .AddChoice { node, word } => if d.graph.at(node) is .Some(i) { .Some(choice_size(word_choices(d.graph.nodes[i].kind, word).len())) } else { .None }
+        .AddShared { .. } | .AddMorph => .Some(usual_size("fader"))
+        .AddDeed { .. } => .Some((2, 2))
+        .AddScenes => {
+            let n = d.scenes_to_add()
+            if n == 0 { .None } else { .Some((std.num.min<u64>(n, DECK_COLUMNS / 2) * 2, std.num.min<u64>((n + DECK_COLUMNS / 2 - 1) / (DECK_COLUMNS / 2) * 2, DECK_ROWS))) }
+        }
+        _ => .None
+    }
+}
+
+/// Whether a control can lead this beside what it leads already.
+priv fn can_take(w: Widget, act: DeckAct) -> bool {
+    match act {
+        .AddKnob { .. } | .AddShared { .. } | .AddMorph => !(w.kind is "choice" | "colour") && w.does.is_empty()
+        .AddInk { .. } => w.kind == "colour"
+        _ => false
+    }
+}
+
+/// Carries it to a place on the page, which is `w` by `h`.
+pub fn Desk.carry_control(mut d: Desk, act: DeckAct, name: str, left: f32, top: f32, x: f32, y: f32, w: f32, h: f32) {
+    let over = x >= 0.0 && y >= 0.0 && x < w && y < h && d.vj && d.vj_edit
+    let held = DeckCarry { act: act.clone(), name: name.clone(), left, top, over }
+    if over {
+        if d.widget_under(x, y, w, h) is .Some(i) && can_take(d.graph.widgets[i], act) { held.onto = .Some(d.graph.widgets[i].id) }
+        else if d.carried_size(act) is .Some((wide, high)) {
+            // Its middle under the mouse, or the free place closest to that.
+            let (at_x, at_y) = (x / w * DECK_COLUMNS.to_f32() - wide.to_f32() * 0.5, y / h * DECK_ROWS.to_f32() - high.to_f32() * 0.5)
+            let best: f32 = 1000000.0
+            for cy in 0..DECK_ROWS { for cx in 0..DECK_COLUMNS {
+                let (dx, dy) = (cx.to_f32() - at_x, cy.to_f32() - at_y)
+                let far = dx * dx + dy * dy
+                if far < best && d.graph.has_room(d.page_now(), 0, cx, cy, wide, high) { best = far; held.cells = .Some((cx, cy, wide, high)) }
+            } }
+        }
+    }
+    d.vj_carry = .Some(move held)
+}
+
+/// Lets go of it. Beside the page nothing happens.
+pub fn Desk.put_control(mut d: Desk) {
+    let .Some(c) = d.vj_carry else { return }
+    let (act, onto, cells, over, page) = (c.act.clone(), c.onto, c.cells, c.over, d.page_now())
+    d.vj_carry = .None
+    if !over { return }
+    d.rest_deck()
+    d.notice = ""
+    if onto is .Some(id) {
+        if act is .AddKnob { node, knob } && d.graph.at(node) is .Some(i) && control_of(d.graph.nodes[i], knob) is .Some(key) && vj_of(key) is .Some((had, lane)) {
+            if had == id { d.vj_widget = .Some(id); return }
+            // It leaves the control it had, where that stands now.
+            let value = if d.graph.widget_at(had) is .Some(w) { d.graph.widgets[w].at(lane) } else { 0.0 }
+            let name = knob.clone()
+            d.graph.let_go(node, name, value)
+        }
+        d.vj_widget = .Some(id)
+        d.vj_adding = true
+        d.deck_act(move act)
+        d.vj_adding = false
+        return
+    }
+    let .Some((x, y, _, _)) = cells else {
+        d.notice = if act is .AddScenes && d.scenes_to_add() == 0 { "All scenes have a pad already" } else { "There is no room for it on this page" }
+        return
+    }
+    let before = [w.id for w in d.graph.widgets]
+    // Not into the one that is selected, as a click would with an empty one.
+    d.vj_widget = .None
+    d.deck_act(move act)
+    let made = [w.id for w in d.graph.widgets if !before.contains(w.id)]
+    if made.is_empty() {
+        if d.vj_widget is .Some(_) && d.notice.is_empty() { d.notice = "This one has a control already" }
+        return
+    }
+    // All of them out of the way first, or they would stand in each other's.
+    let each = DECK_COLUMNS / 2
+    for n in 0..made.len() { if d.graph.widget_at(made[n]) is .Some(i) { d.graph.widgets[i].page = NO_PAGE } }
+    for n in 0..made.len() {
+        let .Some(i) = d.graph.widget_at(made[n]) else { continue }
+        d.graph.widgets[i].page = if page == 0 && !d.graph.pages.is_empty() { d.graph.pages[0].id } else { page }
+        d.graph.widgets[i].x = x + n % each * 2
+        d.graph.widgets[i].y = y + n / each * 2
+    }
+    d.vj_page = page
+}
+
+priv const NO_PAGE: u64 = 0xFFFF_FFFF
+
+/// Lets a line of the list be dragged onto the page.
+priv fn drag_control(d: Desk, mut v: ui.View<Msg>, name: str, act: DeckAct) {
+    let (size, left, top) = (v.vp(), d.canvas_left(), TOP + STRIP + DECK_HEAD)
+    let (w, h) = (std.f32.max(size.w - left - d.right_room(), 320.0), std.f32.max(size.h - TOP - STRIP - FOOT, 320.0) - DECK_HEAD)
+    v.on_drag { ev => match ev.kind {
+        .Move => {
+            // A click is allowed to tremble.
+            if ev.dx.abs() < 6.0 && ev.dy.abs() < 6.0 { return .None }
+            .Some(.CarryControl { act: act.clone(), name: name.clone(), left: ev.x, top: ev.y, x: ev.x - left, y: ev.y - top, w, h })
+        }
+        .End => .Some(.DropControl { act: act.clone() })
+        .Cancel => .Some(.LeaveControl)
+        _ => .None
+    } }
+}
+
+/// Where it would go on the page.
+priv fn draw_landing(d: Desk, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let .Some(c) = d.vj_carry else { return }
+    let at = if c.onto is .Some(id) && d.graph.widget_at(id) is .Some(i) { widget_box(d.graph.widgets[i], w, h) }
+        else if c.cells is .Some((x, y, wide, high)) { widget_box(Widget { id: 0, page: 0, x, y, w: wide, h: high }, w, h) } else { return }
+    v.stack("landing", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at[0], at[1], at[2], at[3]), fill: violet().with_alpha(if c.onto is .Some(_) { 0.3 } else { 0.18 }), radius: 10.0, border_w: 2.0, border_color: violet() })
+    }
+}
+
+/// Its name, beside the mouse.
+priv fn draw_held_control(d: Desk, mut v: ui.View<Msg>) {
+    let .Some(c) = d.vj_carry else { return }
+    let t = ui.Theme.dark()
+    let size = v.vp()
+    v.stack("held control", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.decorative()
+        v.col("down", ui.Box { w: .Fixed { pt: size.w }, h: .Hug }) { mut v =>
+            v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: std.f32.max(c.top + 14.0, 0.0) })
+            v.row("across", ui.Box { w: .Fixed { pt: size.w }, h: .Hug }) { mut v =>
+                v.spacer("left", .Fixed { pt: std.f32.max(c.left + 10.0, 0.0) }, .Fixed { pt: 1.0 })
+                let card = v.style(ui.Style { bg: .Some(t.surface), radius: 7.0, border_w: 1.0, border: .Some(if c.onto is .Some(_) { violet() } else { t.border }), pad: ui.Insets.xy(9.0, 5.0) })
+                v.row("card", ui.Box { w: .Hug, h: .Hug, style: card }) { mut v => note(mut v, "name", cut_short(c.name, 40), if c.over { t.text } else { t.muted }) }
+            }
+        }
+    }
+}

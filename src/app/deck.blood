@@ -146,6 +146,12 @@ pub fn Graph.add_page(mut g: Graph) -> u64 {
 /// How many cells a new one takes.
 priv fn usual_size(kind: str) -> (u64, u64) { match kind { "fader" => (2, 5), "xy" | "colour" => (4, 5), "choice" => (6, 3), _ => (2, 2) } }
 
+/// And one to pick from so many words.
+priv fn choice_size(count: u64) -> (u64, u64) {
+    let columns = std.num.clamp<u64>(count, 2, 4)
+    (columns * 2, std.num.min<u64>((count + columns - 1) / columns + 1, DECK_ROWS))
+}
+
 /// Puts a control in the first free place of a page, or of one after it, which is a new one if all are full.
 pub fn Graph.add_widget(mut g: Graph, kind: str, page: u64, w: u64, h: u64) -> Option<u64> {
     if g.widgets.len() >= MOST_WIDGETS { return .None }
@@ -953,6 +959,7 @@ pub fn Desk.rest_deck(mut d: Desk) {
     d.vj_sweep = false
     d.vj_goes_on = false
     d.vj_adding = false
+    d.vj_carry = .None
     if d.learning is .Some(.Widget { .. }) { d.learning = .None }
 }
 
@@ -986,9 +993,7 @@ pub fn Desk.deck_act(mut d: Desk, move act: DeckAct) {
             let .Some(i) = d.graph.at(node) else { return }
             let (count, called) = (word_choices(d.graph.nodes[i].kind, word).len(), d.graph.nodes[i].called())
             if count == 0 { return }
-            let columns = std.num.clamp<u64>(count, 2, 4)
-            let rows = (count + columns - 1) / columns
-            if d.new_widget("choice", "$called ${label(word)}", (columns * 2, std.num.min<u64>(rows + 1, DECK_ROWS))) is .Some(id) && d.graph.widget_at(id) is .Some(w) {
+            if d.new_widget("choice", "$called ${label(word)}", choice_size(count)) is .Some(id) && d.graph.widget_at(id) is .Some(w) {
                 d.graph.widgets[w].does = "choose"
                 d.graph.widgets[w].what = node
                 d.graph.widgets[w].word = word.clone()

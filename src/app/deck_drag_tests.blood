@@ -1,0 +1,122 @@
+namespace livebeat
+
+priv const PAGE_W: f32 = 1600.0
+priv const PAGE_H: f32 = 1200.0
+
+/// Drags to the middle of a place counted in cells, each 100 by 100 here, and lets go.
+priv fn drop_at(mut d: Desk, act: DeckAct, x: f32, y: f32) {
+    d.act(.CarryControl { act: act.clone(), name: "It", left: 400.0, top: 300.0, x: x * 100.0, y: y * 100.0, w: PAGE_W, h: PAGE_H })
+    d.act(.DropControl { act: .Open })
+    assert d.vj_carry is .None
+}
+
+priv fn cells_of(d: Desk, i: u64) -> (u64, u64, u64, u64) { let w = d.graph.widgets[i]; (w.x, w.y, w.w, w.h) }
+
+test "a parameter dropped on a page gets its control there, and one undo takes it back" {
+    let d = deck_desk(["glow", "output"])
+    let glow = id_of(d, "glow")
+    d.errands.save = false
+    // A fader of 2 by 5, its middle under the mouse.
+    drop_at(mut d, .AddKnob { node: glow, knob: "amount" }, 9.0, 6.5)
+    assert d.graph.widgets.len() == 1 && cells_of(d, 0) == (8, 4, 2, 5) && d.graph.moved_by(d.graph.widgets[0].id, 0) == [(glow, "amount")]
+    assert d.vj_widget == .Some(d.graph.widgets[0].id) && d.graph.pages.len() == 1
+    d.act(.Undo)
+    assert d.graph.widgets.is_empty() && control_of(d.graph.nodes[d.graph.at(glow) ?? 0], "amount") is .None
+    // Past the edge it stays on the page.
+    drop_at(mut d, .AddBlank { kind: "pad" }, 15.9, 11.9)
+    assert cells_of(d, 0) == (14, 10, 2, 2)
+    // On a taken place it goes to the nearest free one, and the empty one that is selected is left alone.
+    drop_at(mut d, .AddBlank { kind: "pad" }, 15.0, 10.9)
+    assert d.graph.widgets.len() == 2 && cells_of(d, 1) == (14, 8, 2, 2)
+    drop_at(mut d, .AddKnob { node: glow, knob: "amount" }, 1.0, 2.5)
+    assert d.graph.widgets.len() == 3 && cells_of(d, 2) == (0, 0, 2, 5) && d.graph.is_idle(d.graph.widgets[1])
+}
+
+test "dropped onto a control, a parameter moves with that, also one that had another control" {
+    let d = deck_desk(["glow", "shape", "output"])
+    let (glow, shape) = (id_of(d, "glow"), id_of(d, "shape"))
+    drop_at(mut d, .AddKnob { node: glow, knob: "amount" }, 1.0, 2.5)
+    drop_at(mut d, .AddKnob { node: shape, knob: "size" }, 9.0, 1.0)
+    let (first, second) = (d.graph.widgets[0].id, d.graph.widgets[1].id)
+    d.act(.CarryControl { act: .AddKnob { node: shape, knob: "size" }, name: "Size", left: 0.0, top: 0.0, x: 100.0, y: 250.0, w: PAGE_W, h: PAGE_H })
+    assert d.vj_carry is .Some(c) && c.onto == .Some(first) && c.cells is .None
+    d.act(.DropControl { act: .Open })
+    assert d.graph.widgets.len() == 2 && d.graph.moved_by(first, 0) == [(glow, "amount"), (shape, "size")] && d.graph.moved_by(second, 0).is_empty() && !d.vj_adding
+    // Once more changes nothing.
+    drop_at(mut d, .AddKnob { node: shape, knob: "size" }, 1.0, 2.5)
+    assert d.graph.moved_by(first, 0).len() == 2
+    // A pad for a scene takes none, so there is a new one beside it.
+    drop_at(mut d, .AddDeed { does: "live", what: 0 }, 5.0, 9.0)
+    drop_at(mut d, .AddKnob { node: shape, knob: "opacity" }, 5.0, 9.0)
+    assert d.graph.widgets.len() == 4 && d.graph.moved_by(d.graph.widgets[3].id, 0) == [(shape, "opacity")]
+}
+
+test "colours go onto colours, and an XY pad takes a second one for its way up" {
+    let d = deck_desk(["shape", "text", "output"])
+    let (shape, text) = (id_of(d, "shape"), id_of(d, "text"))
+    drop_at(mut d, .AddInk { node: shape }, 2.0, 2.5)
+    let ink = d.graph.widgets[0].id
+    drop_at(mut d, .AddInk { node: text }, 2.0, 2.5)
+    assert d.graph.widgets.len() == 1 && d.graph.moved_by(ink, 0).len() == 2
+    // A number fits no colour.
+    drop_at(mut d, .AddKnob { node: shape, knob: "size" }, 2.0, 2.5)
+    assert d.graph.widgets.len() == 2 && d.graph.moved_by(ink, 0).len() == 2
+    drop_at(mut d, .AddBlank { kind: "xy" }, 10.0, 8.0)
+    let pad = d.graph.widgets[2].id
+    drop_at(mut d, .AddKnob { node: text, knob: "x" }, 10.0, 8.0)
+    drop_at(mut d, .AddKnob { node: text, knob: "y" }, 10.0, 8.0)
+    assert d.graph.widgets.len() == 3 && d.graph.moved_by(pad, 0) == [(text, "x")] && d.graph.moved_by(pad, 1) == [(text, "y")]
+}
+
+test "all scenes come side by side, a full page takes nothing, and beside the page nothing happens" {
+    let d = deck_desk(["output"])
+    for _ in 0u64..9 { d.act(.AddScene { copy: false }) }
+    drop_at(mut d, .AddScenes, 8.0, 6.0)
+    assert d.graph.widgets.len() == 10 && cells_of(d, 0) == (0, 4, 2, 2) && cells_of(d, 7) == (14, 4, 2, 2) && cells_of(d, 9) == (2, 6, 2, 2)
+    drop_at(mut d, .AddScenes, 8.0, 2.0)
+    assert d.graph.widgets.len() == 10 && !d.notice.is_empty()
+    drop_at(mut d, .AddBlank { kind: "pad" }, -1.0, 3.0)
+    d.act(.CarryControl { act: .AddBlank { kind: "pad" }, name: "Pad", left: 0.0, top: 0.0, x: 100.0, y: 100.0, w: PAGE_W, h: PAGE_H })
+    d.act(.LeaveControl)
+    assert d.graph.widgets.len() == 10 && d.vj_carry is .None
+    let full = deck_desk(["output"])
+    full.deck_act(.AddBlank { kind: "pad" })
+    full.graph.widgets[0].w = DECK_COLUMNS
+    full.graph.widgets[0].h = DECK_ROWS
+    drop_at(mut full, .AddBlank { kind: "pad" }, 3.0, 3.0)
+    assert full.graph.widgets.len() == 1 && full.graph.pages.len() == 1 && !full.notice.is_empty()
+}
+
+test "by mouse: a parameter is dragged from the list to where it shows it will land" {
+    for (wide, high) in [(1480.0f32, 860.0f32), (1100.0, 700.0)] {
+        let d = deck_desk(["glow", "output"])
+        let glow = id_of(d, "glow")
+        d.deck_act(.Unfold { node: glow })
+        let scene = ui.Scene.open<Msg>(4096, wide, high)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        let list = ui.key("root").child("left").child("library").child("inside")
+        d.search = "amount"
+        scene.invalidate()
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        let from = scene.rect_of(list.child("knob $glow amount")) ?? ui.Rect.zero()
+        let page = scene.rect_of(ui.key("root").child("middle").child("deck").child("page")) ?? ui.Rect.zero()
+        assert from.w > 0.0 && page.w > 0.0
+        let to = (page.x + page.w * 0.5, page.y + page.h * 0.5)
+        scene.input_with(mut d, .Down { x: from.x + 20.0, y: from.y + 10.0 }, draw_desk, on_message)
+        scene.input_with(mut d, .Move { x: to.0 - 50.0, y: to.1 }, draw_desk, on_message)
+        scene.input_with(mut d, .Move { x: to.0, y: to.1 }, draw_desk, on_message)
+        // The list and the page count the same.
+        let (x, y, w, h) = if d.vj_carry is .Some(c) && c.cells is .Some(cells) { cells } else { (0u64, 0u64, 0u64, 0u64) }
+        assert w > 0
+        let box = widget_box(Widget { id: 0, page: 0, x, y, w, h }, page.w, page.h)
+        assert page.x + box[0] - 8.0 <= to.0 && page.x + box[0] + box[2] + 8.0 >= to.0 && page.y + box[1] - 8.0 <= to.1 && page.y + box[1] + box[3] + 8.0 >= to.1
+        scene.invalidate()
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        assert pointer_look(d, scene) is .Closed && ui.lint_layout(scene, ui.LayoutLintConfig {}).is_empty()
+        let name = scene.rect_of(ui.key("held control").child("down").child("across").child("card").child("name")) ?? ui.Rect.zero()
+        assert name.w > 40.0 && name.h < 24.0 && name.x > to.0 && name.y > to.1
+        scene.input_with(mut d, .Up { x: to.0, y: to.1 }, draw_desk, on_message)
+        assert d.vj_carry is .None && d.graph.widgets.len() == 1 && cells_of(d, 0) == (x, y, w, h)
+    }
+}

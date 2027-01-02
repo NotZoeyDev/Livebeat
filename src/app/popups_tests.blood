@@ -6,18 +6,59 @@ priv fn line_of(d: Desk, on: MenuOn, name: str) -> Option<Msg> {
     .None
 }
 
+/// The headings of a page, as GitHub links to them.
+priv fn parts_of(text: str) -> Vec<str> {
+    [line.replace("#", "").replace(",", "").trim().lower().replace(" ", "-") for line in text.lines() if line.starts_with("## ") || line.starts_with("### ")]
+}
+
 test "every node has a part of the reference that is there" {
     provide { std.sys.SystemFs } {
-        let text = std.sys.Fs.read_text("docs/nodes.md")?
-        let parts: Vec<str> = []
-        for line in text.lines() {
-            if line.starts_with("## ") || line.starts_with("### ") { parts.push(line.replace("#", "").replace(",", "").trim().lower().replace(" ", "-")) }
-        }
+        let parts = parts_of(std.sys.Fs.read_text("docs/nodes.md")?)
         for k in built_in_kinds() {
             let link = docs_of(k).split("#")
             assert link.len() == 2 && parts.contains(link[1])
         }
+        let live = parts_of(std.sys.Fs.read_text("docs/live.md")?)
+        for kind in ["", "pad", "switch", "knob", "fader", "xy", "colour", "choice"] {
+            let link = docs_of_control(kind).split("#")
+            assert link.len() == 2 && link[0].ends_with("docs/live.md") && live.contains(link[1])
+        }
     }
+}
+
+test "in VJ mode, a right click leads to the documentation of a control and of what it moves" {
+    let d = deck_desk(["glow", "shape", "output"])
+    let (glow, shape) = (id_of(d, "glow"), id_of(d, "shape"))
+    let first = add_led(mut d, glow, "amount")
+    d.act(.Deck { act: .Adding })
+    d.act(.Deck { act: .AddKnob { node: shape, knob: "size" } })
+    let other = add_led(mut d, shape, "opacity")
+    let .Some(i) = d.graph.widget_at(first) else { assert false; return }
+    let at = widget_box(d.graph.widgets[i], 1600.0, 1200.0)
+    let (x, y) = (at[0] + 12.0, at[1] + 12.0)
+    assert d.menu_under(x, y, 1600.0, 1200.0) is .Some(.Control { id }) && id == first
+    assert d.menu_under(1595.0, 1195.0, 1600.0, 1200.0) is .Some(.Page)
+    // It is for the control under it, which is selected with that.
+    assert d.vj_widget == .Some(other)
+    d.act(.OpenPopup { on: .Control { id: first }, x: 400.0, y: 300.0 })
+    assert d.popup is .Some(_) && d.vj_widget == .Some(first)
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(4096, 1480.0, 860.0)
+    scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    assert ui.lint_layout(scene, ui.LayoutLintConfig {}).is_empty()
+    let on = MenuOn.Control { id: first }
+    for (name, part) in [("Open Documentation", "live.md#change-a-control"), ("Open Documentation of Glow", "nodes.md#effects"), ("Open Documentation of Shape", "nodes.md#draw")] {
+        if line_of(d, on, name) is .Some(msg) { d.act(msg) }
+        assert d.errands.link is .Some(link) && link.ends_with(part)
+    }
+    // In the list it is for the node, or for the kind of control.
+    assert line_of(d, .Part { node: glow }, "Open Documentation") is .Some(.ShowDocs { .. }) && line_of(d, .Blank { kind: "colour" }, "Open Documentation") is .Some(_)
+    // The other lines work on the control it was opened on.
+    if line_of(d, on, "Delete") is .Some(msg) { d.act(.OpenPopup { on: on.clone(), x, y }); d.act(msg) }
+    assert d.graph.widget_at(first) is .None && d.graph.widget_at(other) is .Some(_)
+    // While playing, nothing opens.
+    d.act(.Deck { act: .Edit { on: false } })
+    assert d.menu_under(x, y, 1600.0, 1200.0) is .None && d.menu_under(1595.0, 1195.0, 1600.0, 1200.0) is .None
 }
 
 test "a right click on the canvas opens a menu, and moving it with that button does not" {

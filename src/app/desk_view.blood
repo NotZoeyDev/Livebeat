@@ -7,9 +7,9 @@ priv const RIGHT: f32 = 360.0
 priv const GAP: f32 = 12.0
 /// The strip right of a list, wide enough to take hold of its bar.
 priv const BAR_W: f32 = 16.0
-/// Room for the window buttons of a Mac. The system also takes clicks up there to move the window. On Windows they
-/// have a bar of their own, and on Linux the menus are here.
-priv const TOP: f32 = if ON_WINDOWS { GAP } else if ON_LINUX { MENU_BAR } else { 36.0 }
+/// Room for the window buttons of a Mac and for those of VJ mode, see [[draw_vj_buttons]]. A Mac also moves the window by what
+/// is dragged up there. On Linux the menus are here too.
+priv const TOP: f32 = if ON_LINUX { MENU_BAR } else { 36.0 }
 
 /// The bar along the bottom, with the room around it.
 priv const FOOT: f32 = 38.0
@@ -101,10 +101,12 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
         draw_scrollbar(d, 1, mut v)
     }
     draw_foot(d, mut v)
+    draw_vj_buttons(d, mut v)
     draw_floating(d, mut v, middle)
     if ON_LINUX { draw_menus(d, mut v) }
     draw_popup(d, mut v, middle.w, middle.h)
     draw_carried(d, mut v)
+    draw_held_control(d, mut v)
     draw_settings(d, mut v)
     draw_help(d, mut v)
 }
@@ -132,7 +134,7 @@ pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
         _ => return .Closed
     }
     if d.pull is .Some(_) { return .Sideways }
-    if d.carry is .Some(_) { return .Closed }
+    if d.carry is .Some(_) || d.vj_carry is .Some(_) { return .Closed }
     if d.vj_grab is .Move { .. } | .Size { .. } | .Turn { .. } { return .Closed }
     let on = scene.hovered()
     // Right after the click, before the mouse moves again and finds what is under it.
@@ -347,49 +349,6 @@ priv fn rank_of(name: str, more: str, wanted: str) -> Option<u64> {
     if words.all({ w => name.contains(w) || more.contains(w) }) { .Some(2) } else { .None }
 }
 
-priv fn draw_library(d: Desk, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    v.row("search", ui.Box { gap: 4.0, align: .Center }) { mut v =>
-        let look = field_style(mut v, false)
-        v.field("search nodes", "Search nodes", d.search, .{ style: look }) { move text => .Search { text: move text } }
-        if !d.search.is_empty() { ui.kit.button(mut v, "clear", "Clear", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Search { text: "" }) }
-    }
-    if !d.search.trim().is_empty() {
-        let found = d.found(d.search)
-        scrolled(mut v, "library", 3.0) { mut v =>
-            if found.is_empty() { note(mut v, "nothing", "No node is called that", t.muted) }
-            for f in found { if f.1 { draw_saved(d, mut v, f.0) } else { draw_entry(d, mut v, f.0, folder_state(d, f.0)) } }
-        }
-        return
-    }
-    scrolled(mut v, "library", 3.0) { mut v =>
-        v.row("yours", ui.Box { align: .Center }) { mut v =>
-            ui.kit.section_heading(mut v, "title", "Yours", .Dark)
-            v.space()
-            ui.kit.button(mut v, "reload", "Reload", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Reload)
-        }
-        for name in d.folders {
-            draw_entry(d, mut v, name, folder_state(d, name))
-        }
-        if d.folders.is_empty() { note(mut v, "none", "Nothing in nodes/ yet", t.muted) }
-        if !d.saved.is_empty() {
-            v.spacer("before groups", .Fill, .Fixed { pt: 9.0 })
-            ui.kit.section_heading(mut v, "head groups", "Reusable", .Dark)
-            for s in d.saved { draw_saved(d, mut v, s.name) }
-        }
-        let group = ""
-        for k in d.kinds {
-            if k.job is .Custom { .. } { continue }
-            if k.group != group {
-                group = k.group.clone()
-                v.spacer("before $group", .Fill, .Fixed { pt: 9.0 })
-                ui.kit.section_heading(mut v, "head $group", group, .Dark)
-            }
-            draw_entry(d, mut v, k.name, "")
-        }
-    }
-}
-
 priv fn entry_style(mut v: ui.View<Msg>, wrong: bool) -> ui.StyleId {
     let t = ui.Theme.dark()
     v.style(ui.Style {
@@ -427,7 +386,7 @@ priv fn drag_out(d: Desk, mut v: ui.View<Msg>, name: str, saved: bool) {
             let (x, y) = (ev.x - (LEFT + GAP + BAR_W), ev.y - (TOP + STRIP))
             .Some(.CarryKind { name: name.clone(), saved, left: ev.x, top: ev.y, x, y, over: x > 0.0 && y > 0.0 && ev.x < size.w - right && ev.y < size.h - FOOT })
         }
-        .End => .Some(.DropKind)
+        .End => .Some(.DropKind { name: name.clone(), saved })
         .Cancel => .Some(.LeaveKind)
         _ => .None
     } }

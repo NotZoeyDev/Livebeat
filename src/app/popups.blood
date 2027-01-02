@@ -3,7 +3,7 @@ namespace livebeat
 
 /// What a menu is for.
 pub enum MenuOn {
-    Canvas, Node { id: u64 }, Frame { id: u64 }, Value { node: u64, knob: str }, Kind { name: str }, Saved { name: str }
+    Canvas, Node { id: u64 }, Frame { id: u64 }, Value { node: u64, knob: str }, Kind { name: str }, Saved { name: str }, Heading { name: str }
     /// A dot on the canvas, or one of the drawings and objects a node lists in the panel.
     Dot { node: u64, input: str }
     Wire { cable: Cable }
@@ -13,6 +13,8 @@ pub enum MenuOn {
     Chooser
     Listed { node: u64, input: str }
     Tab { scene: u64 }, Snapshot { id: u64 }, Shared { id: u64 }, Own { place: u64 }, Picture, Room { node: u64 }
+    /// In VJ mode: a control, one of the new ones in the list, a node there or one of its parameters, and the page.
+    Control { id: u64 }, Blank { kind: str }, Part { node: u64 }, Page
     /// The field for the name of a scene, at its tab.
     Rename { scene: u64 }
     /// The same for a node, group or frame, over its head.
@@ -35,10 +37,10 @@ priv const POPUP_LINE: f32 = 9.0
 priv fn popup_width(items: Vec<PopupItem>) -> f32 {
     let (name, keys) = (0u64, 0u64)
     for i in items { name = std.num.max<u64>(name, i.name.len()); keys = std.num.max<u64>(keys, i.keys.len()) }
-    std.f32.max(name.to_f32() * 6.6 + 28.0 + (if keys > 0 { keys.to_f32() * 6.2 + 18.0 } else { 0.0 }), 110.0)
+    std.f32.max(name.to_f32() * 6.6 + 36.0 + (if keys > 0 { keys.to_f32() * 6.2 + 18.0 } else { 0.0 }), 110.0)
 }
 
-priv const DOCS: str = "https://github.com/NotZoeyDev/Livebeat/blob/main/docs/nodes.md"
+priv const DOCS: str = "https://github.com/NotZoeyDev/Livebeat/blob/main/docs"
 
 /// The part of the node reference about a kind.
 pub fn docs_of(k: Kind) -> str {
@@ -63,7 +65,19 @@ pub fn docs_of(k: Kind) -> str {
         "3d deform" => "changing-shapes"
         _ => k.group.lower()
     }
-    "$DOCS#$part"
+    "$DOCS/nodes.md#$part"
+}
+
+/// The part of the page about playing live for a kind of control, or for the page they are on.
+pub fn docs_of_control(kind: str) -> str { "$DOCS/live.md#${if kind.is_empty() { "make-your-controls" } else if kind == "colour" { "play-a-colour" } else { "change-a-control" }}" }
+
+/// The kinds of node a control has to do with, each once.
+priv fn Desk.kinds_behind(d: Desk, w: Widget) -> Vec<str> {
+    let nodes: Vec<u64> = if w.does is "next" | "choose" { [w.what] } else { [] }
+    for lane in 0..w.lanes() { for (node, _) in d.graph.moved_by(w.id, lane) { nodes.push(node) } }
+    let all: Vec<str> = []
+    for id in nodes { if d.graph.at(id) is .Some(i) && !all.contains(d.graph.nodes[i].kind) { all.push(d.graph.nodes[i].kind.clone()) } }
+    all
 }
 
 /// The lines of a menu as things are now. `w` and `h` are what the canvas gets.
@@ -258,6 +272,32 @@ pub fn Desk.popup_items(d: Desk, on: MenuOn, w: f32, h: f32) -> Vec<PopupItem> {
             all.push(PopupItem { name: "Add to the Canvas", keys: "", msg: if broken { .None } else { .Some(.Add { kind: name.clone() }) } })
             if kind_named(d.kinds, name) is .Some(k) && !(k.job is .Custom { .. }) { about_kind(k, mut all) }
             else { all.push(PopupItem { name: "Open Its Folder", keys: "", msg: .Some(.ShowFolder { kind: name.clone() }) }); all.push(PopupItem { name: "Reload", keys: "", msg: .Some(.Reload) }) }
+        }
+        .Heading { name } => all = d.heading_items(name)
+        .Control { id } => {
+            let .Some(i) = d.graph.widget_at(id) else { return all }
+            let w = d.graph.widgets[i]
+            all.push(PopupItem { name: "Duplicate", keys: "Ctrl+D", msg: .Some(.Deck { act: .Duplicate }) })
+            all.push(PopupItem { name: "Delete", keys: "Del", msg: .Some(.Deck { act: .Delete }) })
+            all.push(line.clone())
+            // Those with several have them in their panel.
+            if w.lanes() == 1 {
+                let key = w.source(0)
+                all.push(if key.is_empty() { PopupItem { name: "Learn a Control", keys: "", msg: .Some(.Deck { act: .Learn { lane: 0 } }) } } else { PopupItem { name: "Unplug ${control_label(key)}", keys: "", msg: .Some(.Deck { act: .Forget { lane: 0 } }) } })
+                all.push(line)
+            }
+            all.push(PopupItem { name: "Open Documentation", keys: "", msg: .Some(.ShowControlDocs { kind: w.kind.clone() }) })
+            for name in d.kinds_behind(w) { if kind_named(d.kinds, name) is .Some(k) && !(k.job is .Custom { .. }) { all.push(PopupItem { name: "Open Documentation of ${label(name)}", keys: "", msg: .Some(.ShowDocs { kind: name.clone() }) }) } }
+        }
+        .Blank { kind } => {
+            all.push(PopupItem { name: "Add to the Page", keys: "", msg: .Some(.Deck { act: .AddBlank { kind: kind.clone() } }) })
+            all.push(PopupItem { name: "Open Documentation", keys: "", msg: .Some(.ShowControlDocs { kind: kind.clone() }) })
+        }
+        .Part { node } => { if d.graph.at(node) is .Some(i) && kind_named(d.kinds, d.graph.nodes[i].kind) is .Some(k) { about_kind(k, mut all) } }
+        .Page => {
+            all.push(PopupItem { name: "New Page", keys: "", msg: .Some(.Deck { act: .NewPage }) })
+            all.push(line)
+            all.push(PopupItem { name: "Open Documentation", keys: "", msg: .Some(.ShowControlDocs { kind: "" }) })
         }
         .Saved { name } => {
             all.push(PopupItem { name: "Add to the Canvas", keys: "", msg: .Some(.AddSaved { name: name.clone() }) })

@@ -137,22 +137,21 @@ test "a node dragged out of the list goes into the cable under it, or where it i
     // One that fits, and one that does not.
     d.act(.CarryKind { name: "glow", saved: false, left: 0.0, top: 0.0, x, y: y + 10.0, over: true })
     assert d.carry is .Some(c) && c.onto is .Some(_) && d.graph.nodes.len() == 2
-    d.act(.DropKind)
+    d.act(.DropKind { name: "", saved: false })
     assert d.carry is .None && d.graph.nodes.len() == 3 && d.graph.cable_into(2, DRAWING) is .Some(c) && c.from == 3 && d.graph.cable_into(3, DRAWING) is .Some(_) && d.selected == [3]
     d.act(.Undo)
     assert d.graph.nodes.len() == 2 && d.graph.cables.len() == 1
     d.act(.CarryKind { name: "image", saved: false, left: 0.0, top: 0.0, x, y, over: true })
     assert d.carry is .Some(c) && c.onto is .None
-    d.act(.DropKind)
+    d.act(.DropKind { name: "", saved: false })
     let n = d.graph.nodes[2].clone()
     assert n.kind == "image" && d.graph.cables.len() == 1 && (n.x + NODE_W * 0.5 - (x - d.pan_x) / d.zoom).abs() < 1.0
     d.act(.Undo)
     // Back over the list it is as if nothing was.
     d.act(.CarryKind { name: "glow", saved: false, left: 0.0, top: 0.0, x: -40.0, y, over: false })
-    d.act(.DropKind)
+    d.act(.DropKind { name: "", saved: false })
     d.act(.CarryKind { name: "glow", saved: false, left: 0.0, top: 0.0, x, y, over: true })
     d.act(.LeaveKind)
-    d.act(.DropKind)
     assert d.graph.nodes.len() == 2 && d.carry is .None
 }
 
@@ -170,7 +169,7 @@ test "a reusable node goes into a cable as well" {
         let (a, b) = (d.dot(cable.from, cable.output, false) ?? (0.0, 0.0), d.dot(4, DRAWING, true) ?? (0.0, 0.0))
         d.act(.CarryKind { name, saved: true, left: 0.0, top: 0.0, x: (a.0 + b.0) * 0.5, y: (a.1 + b.1) * 0.5, over: true })
         assert d.carry is .Some(c) && c.onto == .Some(cable.clone())
-        d.act(.DropKind)
+        d.act(.DropKind { name: "", saved: false })
         assert d.graph.groups.len() == 2 && d.graph.nodes.len() == 6
         let second = d.graph.groups[1].id
         // From the first group into the second, and from there to the end.

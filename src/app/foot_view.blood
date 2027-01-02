@@ -1,5 +1,5 @@
-/// The bar along the bottom: what is heard, where the picture goes, and what controls the show. It is there in VJ mode
-/// and without the side bars as well. Each part opens a small panel over it, and Settings has all of them in one place.
+/// The bar along the bottom: what is heard, where the picture goes, and what controls the show. It is there in all modes
+/// and without the side bars as well, and nothing in it moves. Each part opens a small panel over it, and Settings has all of them in one place.
 namespace livebeat
 
 @derive(Copy, Eq)
@@ -25,7 +25,7 @@ pub fn Desk.foot_text(d: Desk, part: FootPart) -> (str, bool) {
         }
         .Output => {
             let ndi = if !d.settings.ndi { "" } else if !d.ndi_problem.is_empty() { ", no NDI®" } else if d.ndi_watching == 0 { ", NDI®" } else { ", NDI® to ${d.ndi_watching}" }
-            ("${d.settings.height}p, ${d.settings.fps} FPS$ndi", d.too_large || d.settings.ndi && !d.ndi_problem.is_empty())
+            ("${d.settings.height}p, ${d.settings.fps} FPS$ndi", d.too_large || d.crowded || d.thermal >= 2 || d.settings.ndi && !d.ndi_problem.is_empty())
         }
         .Controls => (if d.midi.is_empty() { "No MIDI, OSC ${d.settings.osc_port}" } else if d.midi.len() == 1 { "${cut_short(d.midi[0], 20)}, OSC ${d.settings.osc_port}" } else { "${d.midi.len()} MIDI devices, OSC ${d.settings.osc_port}" }, !d.control_problem.is_empty() || !d.agent_problem.is_empty())
     }
@@ -35,9 +35,27 @@ pub fn Desk.foot_text(d: Desk, part: FootPart) -> (str, bool) {
 pub fn Desk.foot_hint(d: Desk, part: FootPart) -> str {
     match part {
         .Sound => if !d.tuned.problem.is_empty() { sentence(d.tuned.problem) } else if d.hears_sound() { "Sound is coming in" } else { "No sound is coming in right now. Click to listen to something else" }
-        .Output => if d.too_large { "Not enough GPU memory for this size" } else if !d.settings.ndi { "The size of your picture. The dot is green while someone receives it over NDI®, which is off" } else if !d.ndi_problem.is_empty() { sentence(d.ndi_problem) } else if d.ndi_watching == 0 { "Nobody receives your picture over NDI® yet" } else if d.ndi_watching == 1 { "1 program receives your picture over NDI®" } else { "${d.ndi_watching} programs receive your picture over NDI®" }
+        .Output => {
+            let well = if d.drops() { "Frames are being missed. Choose a smaller size, or take out effects" } else { "Everything runs well, at ${d.settings.fps} frames a second" }
+            let ndi = if !d.settings.ndi { "" } else if d.ndi_watching == 0 { ". Nobody receives it over NDI® yet" } else if d.ndi_watching == 1 { ". 1 program receives it over NDI®" } else { ". ${d.ndi_watching} programs receive it over NDI®" }
+            if d.too_large { "Not enough GPU memory for this size" } else if d.crowded { "Too many effects, so some are left out" } else if d.thermal >= 2 { "$COMPUTER too hot, which makes it slow" } else if d.settings.ndi && !d.ndi_problem.is_empty() { sentence(d.ndi_problem) } else { "$well$ndi" }
+        }
         .Controls => if !d.control_problem.is_empty() { sentence(d.control_problem) } else if !d.agent_problem.is_empty() { sentence(d.agent_problem) } else if d.midi.is_empty() { "No MIDI device is plugged in. OSC works without one" } else { "Your MIDI devices: ${std.text.join(d.midi, ", ")}" }
     }
+}
+
+/// How long the dot of the output tells of a missed frame, which is over before anyone could see it.
+priv const DROP_NS: u64 = 5_000_000_000
+
+/// Whether frames were missed just now.
+pub fn Desk.drops(d: Desk) -> bool { d.dropped_at != 0 && std.perf.now_ns() - d.dropped_at < DROP_NS }
+
+/// The dot of a part: red for what is wrong, amber for what does not go well, green for what works, and dim for what is
+/// not there.
+pub fn Desk.foot_color(d: Desk, part: FootPart) -> ui.Color {
+    if d.foot_text(part).1 { return red() }
+    let works = match part { .Sound => d.hears_sound(), .Output => { if d.drops() { return amber() }; true }, .Controls => !d.midi.is_empty() }
+    if works { green() } else { ui.Theme.dark().subtle }
 }
 
 priv fn Desk.hears_sound(d: Desk) -> bool { d.music.volume > 0.02 }
@@ -132,14 +150,13 @@ priv fn foot_button(mut v: ui.View<Msg>, key: str, text: str, on: bool, color: u
 priv fn draw_part(d: Desk, part: FootPart, wide: f32, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let (text, wrong) = d.foot_text(part)
-    let lit = match part { .Sound => d.hears_sound(), .Output => d.settings.ndi && d.ndi_watching > 0, .Controls => !d.midi.is_empty() }
     // One button for the dot and the words, which lie on it.
     v.stack(foot_name(part), ui.Box { w: .Fixed { pt: wide - 4.0 }, h: .Fixed { pt: 26.0 } }) { mut v =>
         foot_button(mut v, "open", "", d.foot == .Some(part), t.text, .Fill, .OpenFoot { part })
         v.describe_click_label("${match part { .Sound => "Sound", .Output => "Output", .Controls => "Controls" }}: $text")
         v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
             v.decorative()
-            v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(if wrong { red() } else if lit { green() } else { t.subtle }), radius: 3.5 }) })
+            v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(d.foot_color(part)), radius: 3.5 }) })
             v.text("text", text, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if wrong { red() } else { t.text }) }))
         }
     }
