@@ -248,3 +248,24 @@ test "a double click on the name of a frame renames it, and letting go keeps the
     d.act(.ClosePopup)
     assert d.graph.frames[0].name == "New" && d.graph.frames[0].x == 40.0 && d.graph.frames[0].y == 400.0
 }
+
+test "the pointer over the corners of a frame is a diagonal arrow, also while they are dragged" {
+    let d = desk_with(["shape", "output"])
+    d.graph.frames = [Frame { id: 50, x: 40.0, y: 400.0, w: 400.0, h: 200.0, scene: d.graph.scene, name: "Box" }]
+    let scene = ui.Scene.open<Msg>(2048, 1480.0, 860.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+    let (left, top) = (d.canvas_left() + 40.0 * d.zoom + d.pan_x, TOP + STRIP + 400.0 * d.zoom + d.pan_y)
+    let (right, bottom) = (left + 400.0 * d.zoom, top + 200.0 * d.zoom)
+    for (x, y, look) in [
+        (left, top, Look.Falling), (right, bottom, .Falling), (right, top, .Rising), (left, bottom, .Rising)
+        (left, top + 80.0, .Sideways), (left + 150.0, bottom, .Upright)
+    ] {
+        scene.input_with(mut d, .Move { x, y }, draw_desk, on_message)
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        assert pointer_look(d, scene) == look
+        scene.input_with(mut d, .Down { x, y }, draw_desk, on_message)
+        assert pointer_look(d, scene) == look
+        scene.input_with(mut d, .Up { x, y }, draw_desk, on_message)
+    }
+}

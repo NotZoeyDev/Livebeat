@@ -321,8 +321,9 @@ uint32_t viz_screen_is_open(void);
 void viz_wear_icon(void);
 // Main thread, once the app has a window: a double click on its title bar zooms it, or what the user chose.
 void viz_mind_title_bar(void);
-// Main thread, macOS only: the pointer in the app's window is an open hand (1), a closed one (2) or `ui`'s own (0).
-void viz_show_hand(uint32_t which);
+// Main thread, macOS only: the pointer in the app's window is an open hand (1), a closed one (2), an arrow from the top
+// left to the bottom right (3), one from the bottom left to the top right (4) or `ui`'s own (0).
+void viz_show_pointer(uint32_t which);
 // Main thread. The app's menus, the projects File > Open Recent lists, as paths on lines of their own, and the names in
 // the Examples menu, on lines as well.
 // A Mac's menu bar has some of these from `ui` already, and those never come up here.

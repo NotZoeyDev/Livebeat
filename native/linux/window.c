@@ -500,7 +500,7 @@ void viz_pump(uint32_t milliseconds) { rest((int)milliseconds); }
 
 // What only the others need: here the app draws its menus itself, and uses the clipboard and pointers of `ui`.
 void viz_mind_title_bar(void) {}
-void viz_show_hand(uint32_t which) {}
+void viz_show_pointer(uint32_t which) {}
 void viz_menu_make(void) {}
 void viz_menu_state(uint64_t off, uint64_t on) {}
 void viz_menu_recent(const uint8_t *paths, size_t len) {}

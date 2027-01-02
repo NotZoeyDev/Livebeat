@@ -114,10 +114,10 @@ priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
 /// How the pointer looks. The hand points at what a click does something to; it is open over what can be dragged and
 /// closed while it drags. A number that can be dragged has arrows to both sides.
 @derive(Copy, Eq)
-pub enum Look { Arrow, Beam, Hand, Open, Closed, Sideways, Upright }
+pub enum Look { Arrow, Beam, Hand, Open, Closed, Sideways, Upright, Falling, Rising }
 
-/// What shows over the edges of a frame, or over its head without any.
-priv fn look_of(sides: [bool; 4]) -> Look { if sides[0] || sides[2] { .Sideways } else if sides[1] || sides[3] { .Upright } else { .Open } }
+/// What shows over the edges and corners of a frame, or over its head without any.
+priv fn look_of(sides: [bool; 4]) -> Look { if sides[0] && sides[1] || sides[2] && sides[3] { .Falling } else if sides[0] && sides[3] || sides[2] && sides[1] { .Rising } else if sides[0] || sides[2] { .Sideways } else if sides[1] || sides[3] { .Upright } else { .Open } }
 
 /// Whether the keys go to a text field.
 pub fn is_typing(scene: ui.Scene<Msg>) -> bool {
@@ -164,11 +164,11 @@ pub fn pointer_look(d: Desk, scene: ui.Scene<Msg>) -> Look {
     if scene.slab.v.fields.any({ f => f.id == on }) { .Beam } else { .Hand }
 }
 
-/// Shows it. `ui` has no open and closed hand, so a Mac's own come from the native layer. The others keep their arrow
-/// there.
+/// Shows it. `ui` has no hands that hold and no diagonal arrows, so a Mac's own come from the native layer. Elsewhere
+/// the hands are an arrow, and the corners of a frame have the one to both sides.
 priv fn show_look(mut window: ui.Window, look: Look) needs { Host, ui.WindowHost } {
-    if std.os.target() is .MacOs { Host.show_hand(match look { .Open => 1, .Closed => 2, _ => 0 }) }
-    let _ = window.set_cursor(match look { .Beam => .Text, .Hand => .Pointer, .Sideways => .ResizeEW, .Upright => .ResizeNS, _ => .Default })
+    if ON_MAC { Host.show_pointer(match look { .Open => 1, .Closed => 2, .Falling => 3, .Rising => 4, _ => 0 }) }
+    let _ = window.set_cursor(match look { .Beam => .Text, .Hand => .Pointer, .Sideways => .ResizeEW, .Upright => .ResizeNS, .Falling | .Rising if !ON_MAC => .ResizeEW, _ => .Default })
 }
 
 priv fn note(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {

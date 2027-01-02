@@ -20,7 +20,7 @@ pub extern service Host {
     fn wear_icon() = "viz_wear_icon"
     fn mind_title_bar() = "viz_mind_title_bar"
     /// macOS only.
-    fn show_hand(which: u32) = "viz_show_hand"
+    fn show_pointer(which: u32) = "viz_show_pointer"
     fn menu_make() = "viz_menu_make"
     fn menu_state(off: u64, on: u64) = "viz_menu_state"
     fn menu_recent(paths: [u8]) = "viz_menu_recent"

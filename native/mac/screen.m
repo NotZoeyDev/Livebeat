@@ -188,12 +188,16 @@ void viz_mind_title_bar(void) {
     }];
 }
 
-void viz_show_hand(uint32_t which) {
+static NSCursor *diagonal(bool falls) {
+    return [NSCursor frameResizeCursorFromPosition:falls ? NSCursorFrameResizePositionTopLeft : NSCursorFrameResizePositionTopRight inDirections:NSCursorFrameResizeDirectionsAll];
+}
+
+void viz_show_pointer(uint32_t which) {
     static uint32_t shown;
     if (which == 0 && shown == 0) return;
     shown = which;
     // Said again each time, as the system may have put its arrow back in between.
-    [(which == 1 ? NSCursor.openHandCursor : which == 2 ? NSCursor.closedHandCursor : NSCursor.arrowCursor) set];
+    [(which == 1 ? NSCursor.openHandCursor : which == 2 ? NSCursor.closedHandCursor : which >= 3 ? diagonal(which == 3) : NSCursor.arrowCursor) set];
 }
 
 uint32_t viz_screen_is_open(void) { return screen != nil; }
