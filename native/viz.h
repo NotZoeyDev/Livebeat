@@ -302,10 +302,15 @@ uint64_t viz_snapshot(const uint8_t *path, size_t path_len, uint32_t width);
 // The first call turns it on. Read it again for every window frame: it alternates between textures, so the one
 // being shown is never the one being drawn.
 uint64_t viz_preview_texture(uint32_t which);
-// Windows and Linux, where the app's window cannot show a texture of ours: the same copy as pixels, BGRA on Windows and
-// RGBA on Linux, VIZ_PANE_WIDTH by VIZ_PANE_HEIGHT, top row first. Returns 0 and leaves `out` alone when there is no new
-// one since the last call.
+// The same copy as pixels, RGBA on Linux and BGRA elsewhere, VIZ_PANE_WIDTH by VIZ_PANE_HEIGHT, top row first. The windows of
+// Windows and Linux cannot show a texture of ours and get these; a Mac only reads them for the small pictures of scenes.
+// Returns 0 and leaves `out` alone when there is no new one since the last call. On a Mac the first call only asks for
+// it, and one of the next has it, so nobody waits for the GPU.
+#ifdef __APPLE__
+enum { VIZ_PANE_WIDTH = 1280, VIZ_PANE_HEIGHT = 720 };
+#else
 enum { VIZ_PANE_WIDTH = 960, VIZ_PANE_HEIGHT = 540 };
+#endif
 uint64_t viz_preview_pixels(uint32_t which, uint8_t *out, size_t cap);
 
 // Main thread. Opens the output in a window of its own, or closes it. The user can close it too, and takes it

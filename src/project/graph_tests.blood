@@ -541,7 +541,7 @@ test "the cue is drawn after the show, keeps its trails when it goes live, and g
         s.set_transition(g.transition)
         s.adopt(move steps)
         let alone = passes_of(mut s, 1.0)
-        s.cue_up(.Some(two))
+        s.cue_up(.Some(two), false)
         let both = passes_of(mut s, 1.1)
         assert both.len() == alone.len() * 2 && both[alone.len() - 1].kind == .Finish && both[alone.len() - 1].target == 0
         assert both[both.len() - 1].kind == .Finish && both[both.len() - 1].target == 1 && s.scene == 0
@@ -551,16 +551,16 @@ test "the cue is drawn after the show, keeps its trails when it goes live, and g
         // Going live, a trail goes on where it was in the cue.
         let kept = [t.pictures[0] for t in s.steps if t.scene == two]
         s.show(two)
-        s.cue_up(.None)
+        s.cue_up(.None, false)
         let _ = finishing(mut s, 10.0)
         assert s.scene == two && [t.pictures[0] for t in s.steps if t.scene == two] == kept
         assert [p for p in s.passes_view() if p.target == 1 && p.kind == .Finish].is_empty()
         s.cut_to(0)
         // The scene on screen itself is never drawn twice.
-        s.cue_up(.Some(0))
+        s.cue_up(.Some(0), false)
         assert passes_of(mut s, 20.0).len() == alone.len()
         // While it rests, only the show is drawn.
-        s.cue_up(.Some(two))
+        s.cue_up(.Some(two), false)
         s.rest = 1
         assert passes_of(mut s, 20.1).len() == alone.len() && passes_of(mut s, 20.2).len() == both.len()
         s.trial = 0
@@ -632,7 +632,7 @@ test "only so many nodes have particles at once, and the show takes them from th
         s.set_transition(g.transition)
         let (steps, _) = prepare(g, built_in_kinds())
         s.adopt(move steps)
-        s.cue_up(.Some(two))
+        s.cue_up(.Some(two), false)
         s.trial = 0
         // Five in the show, and three of the five in the cue.
         let shown = passes_like(mut s, .Stir)

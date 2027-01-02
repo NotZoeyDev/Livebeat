@@ -65,7 +65,7 @@ An example opens as a copy among your own projects, so you cannot break it. Pick
 ![The Livebeat window, with numbers on its parts](images/guide/window.png)
 
 1. **The node list.** Click one to add it. **Yours** are nodes written in code, and **Reusable** are groups you saved.
-2. **Scenes.** Each has its own nodes. Click one to show it.
+2. **Scenes.** Each has its own nodes, and a small picture of how it looks. Click one to show it.
 3. **The canvas,** where you place and connect nodes.
 4. **The picture,** just as the audience sees it. Click it to open it in its own window. Below it is how many frames a second you get, and how many were missed.
 5. **The meters.** How loud the music is, how fast, and what is happening in it. If these do not move, Livebeat hears nothing.
@@ -224,6 +224,7 @@ A scene is one look, with its own nodes. Make one for every song, or for the qui
 
 - **+** after the last tab makes a new one. **Duplicate Scene**, in the menu of a right click on a tab, makes another one like it, and **Rename...** changes its name.
 - Click its tab to show it, or press Ctrl and its number, 1 to 9.
+- The small picture on its tab was taken a moment ago, and a new one is taken now and then while the scene is on screen. Scenes nobody has shown yet get theirs soon after you open the project. One that is too much for your computer beside the show gets it when you show it.
 - Drag its tab to put it elsewhere in the row. Held at the end of a long row, it scrolls.
 - Click its tab with the middle mouse button to delete it. If there is something in it, Livebeat asks first.
 

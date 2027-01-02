@@ -1033,13 +1033,13 @@ test "the menu lists recent projects once each, opens them, and drops one that i
 
 test "tabs keep a least width, scroll only when they must, and bring the scene at work into sight" {
     // Few: as wide as they may be. More: narrower, still without a scrollbar.
-    assert tab_places(3, 0, 600.0, 0.0, true) == (150.0f32, 0.0f32, 0.0f32)
-    assert tab_places(5, 4, 616.0, 99.0, true) == (120.0f32, 0.0f32, 0.0f32)
-    // Ten of 110 and the gaps between are 1136.
-    assert tab_places(10, 0, 600.0, 0.0, true) == (110.0f32, 536.0f32, 0.0f32)
-    assert tab_places(10, 9, 600.0, 0.0, true).2 == 536.0 && tab_places(10, 4, 600.0, 0.0, true).2 == 0.0
+    assert tab_places(3, 0, 600.0, 0.0, true) == (170.0f32, 0.0f32, 0.0f32)
+    assert tab_places(5, 4, 716.0, 99.0, true) == (140.0f32, 0.0f32, 0.0f32)
+    // Ten of 130 and the gaps between are 1336.
+    assert tab_places(10, 0, 600.0, 0.0, true) == (130.0f32, 736.0f32, 0.0f32)
+    assert tab_places(10, 9, 600.0, 0.0, true).2 == 736.0 && tab_places(10, 3, 600.0, 0.0, true).2 == 0.0
     assert tab_places(10, 0, 600.0, 300.0, true).2 == 0.0 && tab_places(10, 0, 600.0, 300.0, false).2 == 300.0
-    assert tab_places(10, 0, 600.0, 9999.0, false).2 == 536.0
+    assert tab_places(10, 0, 600.0, 9999.0, false).2 == 736.0
 }
 
 test "many scenes scroll by wheel, bar and key without faults, also in the smallest window" {
@@ -1055,7 +1055,7 @@ test "many scenes scroll by wheel, bar and key without faults, also in the small
             // A little at a time, so tabs are cut on both sides.
             if step == 1 || step == 2 { scene.input_with(mut d, .Wheel { x: left + 60.0, y: TOP + 10.0, dy: 47.0 }, draw_desk, on_message) }
             if step == 2 { assert d.tabs_at > 0.0 && !d.tabs_follow && d.pan_y == 0.0 }
-            if step == 3 { drag_by_mouse(mut scene, mut d, mut shell, (left + 20.0, TOP + 34.0), (left + 400.0, TOP + 34.0)); assert d.tabs_at > 94.0 }
+            if step == 3 { drag_by_mouse(mut scene, mut d, mut shell, (left + 20.0, TOP + 42.0), (left + 400.0, TOP + 42.0)); assert d.tabs_at > 94.0 }
             if step == 4 { d.act(.ShowPlace { place: 1 }); assert d.tabs_follow }
             scene.invalidate()
             let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)

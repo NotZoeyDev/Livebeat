@@ -1,0 +1,174 @@
+/// Small pictures of the scenes, for their tabs and pads. They are read from what the window gets to show anyway: the
+/// show, and the cue. A scene that was in neither yet is drawn as the cue for a moment, while there is time for it.
+namespace livebeat
+
+pub struct Still {
+    pub scene: u64
+    /// For a pad, and a smaller one for a tab, as the window does not shrink pictures well.
+    pub large: ui.ImageId
+    pub small: ui.ImageId
+    /// How bright it is on average, 0 to 255.
+    pub light: f32
+    pub taken_at: u64
+    /// When it was last looked at whether a new one is better.
+    pub tried_at: u64
+}
+
+pub const STILL_WIDTH: u64 = 320
+pub const STILL_HEIGHT: u64 = 180
+/// A scene stands alone this long before its picture is taken, so that its trails and particles are there.
+pub const STILL_AFTER: u64 = 1_000_000_000
+/// How old a picture gets while its scene is on screen.
+pub const STILL_LIFE: u64 = 20_000_000_000
+/// How long a good picture is kept rather than one that is nearly black, as in a pause.
+priv const STILL_KEPT: u64 = 60_000_000_000
+/// Nearly black.
+priv const STILL_DARK: f32 = 2.5
+/// The show goes well for this long before another scene is drawn beside it.
+priv const SKETCH_AFTER: u64 = 3_000_000_000
+/// How often a scene is drawn for its picture at most: once more when the first one was dark and there is sound now.
+priv const SKETCHES: u64 = 2
+
+/// Averages squares of `by` pixels, for a picture `wide` pixels wide and `high` tall. The blue comes first in `from` if `turned`.
+pub fn shrunk(from: [u8], wide: u64, high: u64, by: u64, turned: bool) -> Vec<u8> {
+    let (w, h) = (wide / by, high / by)
+    let out: Vec<u8> = Vec.filled(w * h * 4, 255u8)
+    let (red, blue) = if turned { (2u64, 0u64) } else { (0u64, 2u64) }
+    let all = (by * by).to_u32()
+    for y in 0..h {
+        for x in 0..w {
+            let (r, g, b) = (0u32, 0u32, 0u32)
+            for j in 0..by {
+                let row = ((y * by + j) * wide + x * by) * 4
+                for i in 0..by {
+                    let at = row + i * 4
+                    r += from[at + red].to_u32()
+                    g += from[at + 1].to_u32()
+                    b += from[at + blue].to_u32()
+                }
+            }
+            let to = (y * w + x) * 4
+            out[to] = (r / all).to_u8()
+            out[to + 1] = (g / all).to_u8()
+            out[to + 2] = (b / all).to_u8()
+        }
+    }
+    out
+}
+
+/// How bright a picture is on average, 0 to 255.
+pub fn light_of(pixels: [u8]) -> f32 {
+    let sum: u64 = 0
+    for i in 0..pixels.len / 4 { sum += pixels[i * 4].to_u64() + pixels[i * 4 + 1].to_u64() + pixels[i * 4 + 2].to_u64() }
+    sum.to_f32() / std.f32.max((pixels.len / 4 * 3).to_f32(), 1.0)
+}
+
+pub fn Desk.still_at(d: Desk, scene: u64) -> Option<u64> { d.stills.find_index { s => s.scene == scene } }
+
+/// Notes which scene stands alone in the show (0) and in the cue (1), and since when.
+pub fn Desk.mind_stills(mut d: Desk, alone: Option<u64>, cued: Option<u64>, now: u64) {
+    let seen = [alone, cued]
+    for which in 0u64..2 {
+        if seen[which] is .Some(scene) {
+            if !(d.steady[which] is .Some((was, _)) && was == scene) { d.steady[which] = .Some((scene, now)) }
+        } else { d.steady[which] = .None }
+    }
+    let kept: Vec<Still> = []
+    for s in d.stills { if d.graph.scene_at(s.scene) is .Some(_) { kept.push(s.clone()) } else { d.old_stills.push(s.large); d.old_stills.push(s.small) } }
+    if kept.len() != d.stills.len() { d.stills = move kept }
+    d.sketch = d.next_sketch(now)
+}
+
+/// The scene to draw beside the show for its picture. The one being drawn stays until it has one, or costs too much.
+priv fn Desk.next_sketch(mut d: Desk, now: u64) -> Option<u64> {
+    // The cue belongs to who prepares something, and a room someone looks around in is drawn as well.
+    let busy = d.cue() is .Some(_) || d.open_room() is .Some(_) || d.errands.fresh || d.errands.show || d.steady[0] is .None
+    if busy {
+        // It had no chance, so this one does not count.
+        if d.sketch is .Some(_) { let _ = d.sketches.pop() ?? 0 }
+        return .None
+    }
+    let (live, since) = d.steady[0] ?? (0, now)
+    if d.sketch is .Some(scene) {
+        let done = scene == live || d.graph.scene_at(scene) is .None || d.still_at(scene) is .Some(i) && d.stills[i].tried_at >= d.sketched_at
+        if !done && !d.cue_waits { return .Some(scene) }
+        d.sketched_at = now
+        return .None
+    }
+    if now - since < SKETCH_AFTER || now - d.sketched_at < STILL_AFTER || d.drops() || d.crowded || d.thermal >= 2 { return .None }
+    for s in d.graph.scenes {
+        if s.id == live { continue }
+        let dark = if d.still_at(s.id) is .Some(i) { d.stills[i].light < STILL_DARK && d.hears_sound() } else { true }
+        let times: u64 = 0
+        for id in d.sketches { if id == s.id { times += 1 } }
+        // One that was too much beside the show is not tried again either.
+        if !dark || times >= (if d.still_at(s.id) is .Some(_) { SKETCHES } else { 1 }) { continue }
+        d.sketches.push(s.id)
+        d.sketched_at = now
+        return .Some(s.id)
+    }
+    .None
+}
+
+/// The scene whose picture is due, in the show for `which` 0 and in the cue for 1.
+pub fn Desk.still_due(d: Desk, which: u64, now: u64) -> Option<u64> {
+    let .Some((scene, since)) = d.steady[which] else { return .None }
+    if now - since < STILL_AFTER { return .None }
+    if d.still_at(scene) is .Some(i) && now - d.stills[i].tried_at < STILL_LIFE && !(d.sketch == .Some(scene) && d.stills[i].tried_at < d.sketched_at) { return .None }
+    .Some(scene)
+}
+
+/// Whether a picture this bright is better than the one a scene has. Looking counts, so the next look is a while away.
+pub fn Desk.wants_still(mut d: Desk, scene: u64, light: f32, now: u64) -> bool {
+    let .Some(i) = d.still_at(scene) else { return true }
+    d.stills[i].tried_at = now
+    light >= d.stills[i].light * 0.25 || now - d.stills[i].taken_at > STILL_KEPT
+}
+
+pub fn Desk.keep_still(mut d: Desk, move still: Still) {
+    if d.still_at(still.scene) is .Some(i) { d.stills[i] = move still } else { d.stills.push(move still) }
+}
+
+/// Another project has other scenes with the same numbers.
+pub fn Desk.forget_stills(mut d: Desk) {
+    for s in d.stills { d.old_stills.push(s.large); d.old_stills.push(s.small) }
+    d.stills = []
+    d.sketches = []
+    d.sketch = .None
+    d.steady = [.None; 2]
+}
+
+/// The picture of a scene, or a dark place for it while there is none.
+priv fn draw_still(d: Desk, mut v: ui.View<Msg>, key: str, scene: u64, size: ui.Size, small: bool) {
+    let round = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)), radius: 4.0, clip_children: true })
+    v.stack(key, ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: round }) { mut v =>
+        v.decorative()
+        if d.still_at(scene) is .Some(i) { v.image("still", size, if small { d.stills[i].small } else { d.stills[i].large }) }
+    }
+}
+
+/// Where the picture goes on a pad that shows a scene, over its name. None on one too small for both.
+pub fn Desk.pad_still(d: Desk, w: Widget, at: [f32; 4]) -> Option<[f32; 4]> {
+    if w.kind != "pad" || w.does != "scene" || d.graph.scene_at(w.what) is .None { return .None }
+    let (room, high) = (at[2] - 12.0, at[3] - 6.0 - PAD_NAME)
+    let tall = std.f32.min(high, room * 9.0 / 16.0)
+    if tall < 27.0 { return .None }
+    let wide = tall * 16.0 / 9.0
+    .Some([at[0] + (at[2] - wide) * 0.5, at[1] + 6.0 + (high - tall) * 0.5, wide, tall])
+}
+
+/// The room for the name under the picture on a pad.
+pub const PAD_NAME: f32 = 26.0
+
+/// The picture on a pad.
+priv fn draw_pad_still(d: Desk, w: Widget, at: [f32; 4], mut v: ui.View<Msg>) {
+    let .Some(place) = d.pad_still(w, at) else { return }
+    v.col("still ${w.id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: place[1] })
+        v.row("across", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.spacer("left", .Fixed { pt: place[0] }, .Fixed { pt: 1.0 })
+            draw_still(d, mut v, "picture", w.what, ui.Size { w: place[2], h: place[3] }, false)
+        }
+    }
+}

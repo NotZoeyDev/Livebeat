@@ -32,7 +32,7 @@ The app runs on macOS, on Windows, where the program is `target/Livebeat.exe` an
 
 To keep projects and saved groups in folders elsewhere, link them as `.projects` and `.groups` (`kept_in`), which the app then uses instead of `projects/` and `groups/`. Links without the dot make every `blood` command refuse the package.
 
-A project is one graph whose nodes each belong to a scene. All scenes stay loaded; the player shows one and fades between two, so a pad can change scenes without the window. With the cue on, the canvas holds another scene than the show (`Desk.live`), and the player draws that one too, after the show and only for the window.
+A project is one graph whose nodes each belong to a scene. All scenes stay loaded; the player shows one and fades between two, so a pad can change scenes without the window. The small pictures on tabs and pads (`stills.blood`) are read from what the window shows anyway; a scene without one is drawn as the cue for a moment, which gives way to the show and to the user's own cue. With the cue on, the canvas holds another scene than the show (`Desk.live`), and the player draws that one too, after the show and only for the window.
 
 A group (`groups.blood`) folds nodes into one on the canvas and nothing more: `Node.group` says which one, the cables stay between the real nodes, and the player never hears of it.
 

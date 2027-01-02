@@ -529,8 +529,11 @@ priv const ANY_WINDOW: ui.Size = ui.Size { w: 8192.0, h: 8192.0 }
 priv fn wheel_reach(precise: bool) -> f32 { if precise { 1.0 } else { 3.0 } }
 
 /// A scene's tab gets no narrower than this; then the row scrolls.
-priv const TAB_LEAST: f32 = 110.0
-priv const TAB_MOST: f32 = 150.0
+priv const TAB_LEAST: f32 = 130.0
+priv const TAB_MOST: f32 = 170.0
+/// How tall one is, and the picture of the scene in it.
+priv const TAB_H: f32 = 34.0
+priv const TAB_STILL: ui.Size = ui.Size { w: 48.0, h: 27.0 }
 priv const TAB_GAP: f32 = 4.0
 /// The buttons after the scenes, which always stay: for a new one, and for VJ mode.
 priv const TAB_BUTTONS: f32 = 34.0
@@ -557,7 +560,7 @@ priv fn draw_scenes(d: Desk, mut v: ui.View<Msg>, wide: f32) {
     v.row("scenes", ui.Box { h: .Fixed { pt: STRIP }, gap: 8.0 }) { mut v =>
         let tabs = if most > 0.0 { room } else { room - (room - d.graph.scenes.len().to_f32() * (width + TAB_GAP) + TAB_GAP) }
         v.col("tabs", ui.Box { w: .Fixed { pt: tabs }, h: .Fill }) { mut v =>
-            v.row("row", ui.Box { h: .Fixed { pt: 26.0 } }) { mut v =>
+            v.row("row", ui.Box { h: .Fixed { pt: TAB_H } }) { mut v =>
                 let end: f32 = 0.0
                 for slot in 0..d.graph.scenes.len() {
                     let i = d.tab_in(slot)
@@ -573,7 +576,7 @@ priv fn draw_scenes(d: Desk, mut v: ui.View<Msg>, wide: f32) {
                 let thumb = std.f32.max(room * room / (room + most), 24.0)
                 let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
                 let look = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.border, t.text, 0.35)), radius: 2.0 })
-                v.stack("bar", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: STRIP - 26.0 } }) { mut v =>
+                v.stack("bar", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: STRIP - TAB_H } }) { mut v =>
                     v.button_box("grab", "", .Fill, .Fill, clear, .ScrollTabs { x: at })
                     v.describe_click_label("Scroll the scenes")
                     v.on_drag { ev => if ev.kind is .Cancel { .None } else { .Some(.ScrollTabs { x: std.f32.clamp((ev.x - ev.rect.x - thumb * 0.5) / (room - thumb), 0.0, 1.0) * most }) } }
@@ -587,11 +590,11 @@ priv fn draw_scenes(d: Desk, mut v: ui.View<Msg>, wide: f32) {
         }
         v.on_input { move ev => match ev.kind {
             .Wheel { dx, dy, precise } if most > 0.0 => .Send(.ScrollTabs { x: std.f32.clamp(at + (dx + dy) * wheel_reach(precise), 0.0, most) })
-            .Down { button: .Right, .. } if ev.y < 26.0 => {
+            .Down { button: .Right, .. } if ev.y < TAB_H => {
                 let i = (std.f32.max(ev.x + at, 0.0) / (width + TAB_GAP)).floor().to_u64()
                 if i < d.graph.scenes.len() { .Send(.OpenPopup { on: .Tab { scene: d.graph.scenes[i].id }, x: ev.rect.x + ev.x, y: ev.rect.y + ev.y }) } else { .Pass }
             }
-            .Down { button: .Middle, .. } if ev.y < 26.0 => {
+            .Down { button: .Middle, .. } if ev.y < TAB_H => {
                 let along = std.f32.max(ev.x + at, 0.0) / (width + TAB_GAP)
                 let i = along.floor().to_u64()
                 // Not the gap between two.
@@ -600,7 +603,7 @@ priv fn draw_scenes(d: Desk, mut v: ui.View<Msg>, wide: f32) {
             _ => .Pass
         } }
         let small = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, disabled: d.graph.scenes.len() >= MOST_SCENES }
-        v.col("add", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, justify: .Center }) { mut v =>
+        v.col("add", ui.Box { w: .Hug, h: .Fixed { pt: TAB_H }, justify: .Center }) { mut v =>
             ui.kit.button(mut v, "new", "+", small, .Dark, .AddScene { copy: false })
             v.describe_click_label("New scene")
         }
@@ -638,7 +641,16 @@ priv fn draw_tab(d: Desk, i: u64, slot: u64, cut: f32, width: f32, shown: f32, r
         }
         v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
-            let _ = v.paint_text("${slot + 1}  ${s.name}", ui.PaintText { at: ui.Rect.new(cut + 9.0, 5.0, width - 18.0, 16.0), color: if wrong { red() } else { t.text }, font: ui.Font { align: .Center, ..ui.Font.sized(12.0, ui.FACE_REGULAR) } })
+            let edge = (TAB_H - TAB_STILL.h) * 0.5
+            // One that is cut off on the left has its picture back as soon as all of it is in sight.
+            if cut >= 0.0 && shown >= TAB_STILL.w + edge * 2.0 {
+                v.row("seen", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                    v.spacer("edge", .Fixed { pt: edge }, .Fixed { pt: 1.0 })
+                    draw_still(d, mut v, "picture", s.id, TAB_STILL, true)
+                }
+            }
+            // On a layer of its own, as paint beside another part does not show.
+            v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v => let _ = v.paint_text("${slot + 1}  ${s.name}", ui.PaintText { at: ui.Rect.new(cut + TAB_STILL.w + edge + 8.0, 9.0, width - TAB_STILL.w - edge - 14.0, 16.0), color: if wrong { red() } else { t.text }, font: ui.Font.sized(12.0, ui.FACE_REGULAR) }) }
         }
     }
 }

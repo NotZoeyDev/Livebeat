@@ -309,6 +309,8 @@ pub struct Player {
     /// The scene being prepared, drawn beside the show for the window only, and whether this frame does.
     priv cue: Option<u64>
     priv cue_drawn: bool
+    /// Nobody prepares the cue: it is only drawn for the small picture of its scene, which may come on screen any time.
+    priv cue_aside: bool
     /// Frames the cue still stands still, after the GPU could not keep up with both, and how many it did last time.
     pub rest: u64
     priv rested: u64
@@ -357,7 +359,7 @@ pub struct Trouble { pub node: u64, pub message: str }
 
 pub fn Player.new() -> Player {
     Player {
-        steps: [], cues: [], scene: 0, left: 0, came: 0.0, fade: 0.0, style: 0, turned: false, turned_at: .None, flying: false, tick: 1, next_fade: 0.0, next_style: 0, asked: .None, since: Since {}, left_since: Since {}, is_new: true, prior: 0, commons: [], shared: [0.0; 32], pads: [], looked: .None, morphs: [], glide_next: 0.0, glide: 0.0, glided: 0.0, inks: Inks {}, inks_goal: Inks {}, movers: [], auto: false, ruled: Since {}, is_ruled: false, moves: 0, cue: .None, cue_drawn: false, rest: 0, rested: 0, trial: TRIAL, arena: Vec.filled(stage.MAX_SHAPES, stage.Shape {}), used: 0
+        steps: [], cues: [], scene: 0, left: 0, came: 0.0, fade: 0.0, style: 0, turned: false, turned_at: .None, flying: false, tick: 1, next_fade: 0.0, next_style: 0, asked: .None, since: Since {}, left_since: Since {}, is_new: true, prior: 0, commons: [], shared: [0.0; 32], pads: [], looked: .None, morphs: [], glide_next: 0.0, glide: 0.0, glided: 0.0, inks: Inks {}, inks_goal: Inks {}, movers: [], auto: false, ruled: Since {}, is_ruled: false, moves: 0, cue: .None, cue_drawn: false, cue_aside: false, rest: 0, rested: 0, trial: TRIAL, arena: Vec.filled(stage.MAX_SHAPES, stage.Shape {}), used: 0
         passes: Vec.filled(MAX_PASSES, Pass { kind: .Finish }), pass_count: 0, frame: 0, controls: Vec.filled(CONTROLS, 0.0f32), dials: [], taken: Vec.filled(SLOTS, false), clouds: [false; 8], peek: .None, crowded: false, sound: Vec.filled(SOUND * (1 + EARS), 0.0f32), ears: [Listener.new(48_000.0) for _ in 0..EARS], ear_music: [stage.Music {}; 4], ear_full: [false; 4], ear_apart: [false; 4], film: 0, ear_steps: [0; 4], ear_keys: [0; 4], deaf: false, clock: NOON
     }
 }
@@ -892,14 +894,21 @@ priv fn Player.cue_of(s: Player, id: u64) -> Option<u64> { s.cues.find_index { c
 /// Fades over to a scene, from the next frame on.
 pub fn Player.show(mut s: Player, id: u64) { s.asked = .Some(id) }
 
-/// Prepares a scene beside the show, or none.
-pub fn Player.cue_up(mut s: Player, scene: Option<u64>) {
+/// Prepares a scene beside the show, or none. With `aside` it is only drawn for its picture.
+pub fn Player.cue_up(mut s: Player, scene: Option<u64>, aside: bool) {
+    s.cue_aside = aside
     if s.cue == scene { return }
     s.cue = scene
     s.rest = 0
     s.rested = 0
     s.trial = TRIAL
 }
+
+/// The scene on screen, when no other one fades in or out.
+pub fn Player.alone(s: Player) -> Option<u64> { if s.asked is .None && s.left == s.scene { .Some(s.scene) } else { .None } }
+
+/// The scene the cue shows now.
+pub fn Player.cued(s: Player) -> Option<u64> { if s.cue_drawn { s.cue } else { .None } }
 
 /// The scene on screen, or the one asked for that comes with the next frame.
 pub fn Player.heading(s: Player) -> u64 { s.asked ?? s.scene }
@@ -961,7 +970,7 @@ priv fn Player.faded(s: Player, time: f32) -> f32 {
 }
 
 /// Whether a rule may show a scene by itself: never the one being prepared.
-priv fn Player.may_show(s: Player, id: u64) -> bool { id != s.scene && s.cue != .Some(id) && s.cue_of(id) is .Some(_) }
+priv fn Player.may_show(s: Player, id: u64) -> bool { id != s.scene && (s.cue_aside || s.cue != .Some(id)) && s.cue_of(id) is .Some(_) }
 
 /// The same for one it was not told by name, which should also have something to show.
 priv fn Player.may_come(s: Player, id: u64) -> bool {

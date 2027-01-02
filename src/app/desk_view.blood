@@ -15,7 +15,7 @@ priv const TOP: f32 = if ON_LINUX { MENU_BAR } else { 36.0 }
 priv const FOOT: f32 = 38.0
 
 /// The row of scenes over the canvas, with its scrollbar or empty room under it.
-priv const STRIP: f32 = 42.0
+priv const STRIP: f32 = 50.0
 
 /// How long the window shows what an agent did.
 priv const TOLD_NS: u64 = 30_000_000_000

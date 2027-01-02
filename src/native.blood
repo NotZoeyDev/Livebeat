@@ -109,7 +109,7 @@ pub shareable extern service Renderer {
     fn clock_start(fps: u32) = "viz_clock_start"
     fn clock_wait() -> u64 = "viz_clock_wait"
     fn render(shapes: [stage.Shape], passes: [Pass], sound: [f32]) -> u64 = "viz_render"
-    /// macOS only, and `preview_pixels` Windows and Linux only.
+    /// macOS only, where `preview_pixels` is just for the small pictures of scenes.
     fn preview_texture(which: u32) -> u64 = "viz_preview_texture"
     fn preview_pixels(which: u32, mut out: [u8]) -> u64 = "viz_preview_pixels"
     fn snapshot(path: [u8], width: u32) -> u64 = "viz_snapshot"

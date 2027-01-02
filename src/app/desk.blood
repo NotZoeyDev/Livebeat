@@ -591,6 +591,15 @@ pub struct Desk {
     pub menu_on: u64 = 0
     /// The live pictures as the window knows them, on Linux.
     pub panes: [ui.ImageId; 3] = [ui.ImageId { raw: 0 }; 3]
+    /// The small pictures of the scenes, and those the window can let go of.
+    pub stills: Vec<Still> = []
+    pub old_stills: Vec<ui.ImageId> = []
+    /// The scene that stands alone in the show and the one in the cue, without a fade, and since when.
+    pub steady: [Option<(u64, u64)>; 2] = [.None; 2]
+    /// The scene drawn beside the show only for its picture, since when or when the last one was, and all of them so far.
+    pub sketch: Option<u64> = .None
+    pub sketched_at: u64 = 0
+    pub sketches: Vec<u64> = []
     /// The cameras there are and the apps sending Syphon, Spout or PipeWire, to pick from.
     pub cameras: Vec<str> = []
     pub sources: Vec<str> = []
@@ -814,6 +823,7 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         d.troubles = move troubles
         let fresh = d.errands.fresh
         d.errands.fresh = false
+        if fresh { d.forget_stills() }
         if d.errands.glide is .Some(seconds) { e.player.with { mut p => p.glide_over(seconds) } }
         d.errands.glide = .None
         swap_in(e, d.graph, move steps, fresh)
@@ -832,7 +842,7 @@ pub fn Desk.settle(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs } 
         // Together, or a frame between them would let go of the scene that just goes live.
         e.player.with { mut p =>
             p.show(live)
-            p.cue_up(cue)
+            p.cue_up(cue, false)
         }
     }
 }
@@ -893,11 +903,13 @@ priv fn Desk.refresh(mut d: Desk, e: Engine) needs { Host, Renderer, std.sys.Fs 
         d.follow_dials(dials)
         d.tend_lights()
     }
-    if !d.errands.show {
-        let cue = d.cue()
-        e.player.with { mut p => p.cue_up(cue) }
-    }
     d.cue_waits = e.player.with { mut p => p.rest > 0 }
+    let (alone, cued) = e.player.with { mut p => (p.alone(), p.cued()) }
+    d.mind_stills(alone, cued, std.perf.now_ns())
+    if !d.errands.show {
+        let (cue, sketch) = (d.cue(), d.sketch)
+        e.player.with { mut p => p.cue_up(if cue is .Some(_) { cue } else { sketch }, cue is .None) }
+    }
     let wanted = d.only() ?? 0
     d.showing = e.player.with { mut p => p.showing() }
     d.skipped = e.player.with { mut p => p.skipped() }
@@ -2779,8 +2791,8 @@ pub fn Desk.menu_message(d: Desk, item: u64) -> Option<Msg> {
 }
 
 /// The size of what `viz_preview_pixels` gives, as in `native/viz.h`.
-priv const PANE_WIDTH: u64 = 960
-priv const PANE_HEIGHT: u64 = 540
+priv const PANE_WIDTH: u64 = if ON_MAC { 1280 } else { 960 }
+priv const PANE_HEIGHT: u64 = if ON_MAC { 720 } else { 540 }
 
 /// The live picture for the window, the cue for `which` 1, or for 2 the 3D scene someone looks around in.
 pub fn Desk.pane(d: Desk, which: u64) -> ui.ImageId {
@@ -2789,18 +2801,34 @@ pub fn Desk.pane(d: Desk, which: u64) -> ui.ImageId {
 
 /// Puts the newest copy of the output, or of the cue for `which` 1, in the window. A Mac window shows the texture
 /// itself. On Windows and Linux `ui` cannot yet, so there the pixels go through `pane`, on Linux as an image like any other.
+/// Whenever a small picture of the scene is due, it is made from the same pixels.
 priv fn show_pane(mut d: Desk, mut window: ui.Window, which: u32, mut pane: Vec<u8>) needs { Renderer, ui.WindowHost, ui.MacUnsafeHost } {
     let slot = slot_of(which.to_u64())
     if ON_MAC {
         let _ = window.bind_external(slot, .MetalTexture, Renderer.preview_texture(which), true)
-        return
+        if which > 1 || d.still_due(which.to_u64(), std.perf.now_ns()) is .None { return }
     }
     if pane.is_empty() { pane = Vec.filled(PANE_WIDTH * PANE_HEIGHT * 4, 0u8) }
     if Renderer.preview_pixels(which, mut pane) != 1 { return }
+    if which < 2 { take_still(mut d, mut window, which.to_u64(), pane) }
+    if ON_MAC { return }
     if ON_LINUX {
         let image = window.replace_image(d.panes[which.to_u64()], pane, PANE_WIDTH, PANE_HEIGHT)
         if !image.is_none() { d.panes[which.to_u64()] = image }
     } else { let _ = window.upload_external(slot, pane, PANE_WIDTH, PANE_HEIGHT, .Bgra8) }
+}
+
+/// Keeps what is in `pane` as the small picture of its scene, if one is due.
+priv fn take_still(mut d: Desk, mut window: ui.Window, which: u64, pane: Vec<u8>) needs { ui.WindowHost } {
+    let now = std.perf.now_ns()
+    let .Some(scene) = d.still_due(which, now) else { return }
+    let large = shrunk(pane, PANE_WIDTH, PANE_HEIGHT, PANE_WIDTH / STILL_WIDTH, !ON_LINUX)
+    let light = light_of(large)
+    if !d.wants_still(scene, light, now) { return }
+    let small = shrunk(large, STILL_WIDTH, STILL_HEIGHT, 2, false)
+    let (a, b) = if d.still_at(scene) is .Some(i) { (d.stills[i].large, d.stills[i].small) } else { (ui.ImageId.none(), ui.ImageId.none()) }
+    let (made, little) = (window.replace_image(a, large, STILL_WIDTH, STILL_HEIGHT), window.replace_image(b, small, STILL_WIDTH / 2, STILL_HEIGHT / 2))
+    d.keep_still(Still { scene, large: made, small: little, light, taken_at: now, tried_at: now })
 }
 
 /// Copies and pastes through the window, which on Linux is the only one that may.
@@ -2859,7 +2887,9 @@ pub fn run_window(e: Engine, move settings: Settings, move graph: Graph, graph_f
             desk.settle(e)
             desk.refresh(e)
             show_pane(mut desk, mut window, 0, mut pane)
-            if desk.cue() is .Some(_) { show_pane(mut desk, mut window, 1, mut pane) }
+            if desk.cue() is .Some(_) || desk.sketch is .Some(_) { show_pane(mut desk, mut window, 1, mut pane) }
+            for image in desk.old_stills { window.release_image(image) }
+            desk.old_stills.clear()
             if desk.open_room() is .Some(_) { show_pane(mut desk, mut window, 2, mut pane) }
             scene.invalidate()
             let kind = scene.step_host_with(desk, mut window, draw_desk)

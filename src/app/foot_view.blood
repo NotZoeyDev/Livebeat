@@ -58,7 +58,7 @@ pub fn Desk.foot_color(d: Desk, part: FootPart) -> ui.Color {
     if works { green() } else { ui.Theme.dark().subtle }
 }
 
-priv fn Desk.hears_sound(d: Desk) -> bool { d.music.volume > 0.02 }
+pub fn Desk.hears_sound(d: Desk) -> bool { d.music.volume > 0.02 }
 
 /// How long the mouse rests on a part before it says more.
 priv const REST_NS: u64 = 500_000_000

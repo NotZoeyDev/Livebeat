@@ -32,6 +32,7 @@ priv fn draw_deck(d: Desk, mut v: ui.View<Msg>, size: ui.Size) {
                 v.decorative()
                 for o in own { draw_widget(d, o, widget_box(o, w, h), mut v) }
             }
+            for o in own { draw_pad_still(d, o, widget_box(o, w, h), mut v) }
             for o in own { if o.kind == "colour" { draw_colour(d, o, widget_box(o, w, h), mut v) } }
             v.canvas("arcs", ANY_WINDOW) { mut c, _ => for o in own { if o.kind == "knob" { draw_arc(d, o, widget_box(o, w, h), mut c) } } }
             v.stack("sources", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -135,6 +136,7 @@ priv fn draw_widget(d: Desk, w: Widget, at: [f32; 4], mut v: ui.View<Msg>) {
     let name = if w.name.trim().is_empty() { widget_label(w.kind) } else { w.name.clone() }
     match w.kind {
         "pad" | "switch" => {
+            if d.pad_still(w, at) is .Some(_) { paint_word(mut v, name, x + 6.0, y + high - PAD_NAME + 4.0, wide - 12.0, 13.0, words, true, .Center); return }
             paint_word(mut v, name, x + 6.0, y + high * 0.5 - (if w.kind == "switch" && high > 54.0 { 16.0 } else { 9.0 }), wide - 12.0, 13.0, words, true, .Center)
             if w.kind == "switch" && high > 54.0 { paint_word(mut v, if w.value > 0.5 { "On" } else { "Off" }, x + 6.0, y + high * 0.5 + 4.0, wide - 12.0, 11.0, if level > 0.6 { t.bg } else { t.muted }, false, .Center) }
         }

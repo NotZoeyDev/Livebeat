@@ -1,0 +1,140 @@
+namespace livebeat
+
+priv const SECOND: u64 = 1_000_000_000
+
+/// Some scenes, the first of them on screen, as if the picture of `d.stills` were there.
+priv fn still_desk(scenes: u64) -> Desk {
+    let d = desk_with(["shape", "output"])
+    for _ in 1..scenes { d.act(.AddScene { copy: true }) }
+    d.act(.ShowPlace { place: 0 })
+    d.errands = Errands {}
+    d
+}
+
+priv fn a_still(scene: u64, light: f32, at: u64) -> Still { Still { scene, large: ui.ImageId { raw: 7 }, small: ui.ImageId { raw: 8 }, light, taken_at: at, tried_at: at } }
+
+test "a picture is made smaller by averaging, with red and blue in their places" {
+    // Two by two squares of 2 pixels: the first one half white, the others blue, as BGRA.
+    let from: Vec<u8> = Vec.filled(4 * 4 * 4, 0u8)
+    for y in 0u64..4 { for x in 0u64..4 {
+        let at = (y * 4 + x) * 4
+        if x < 2 && y < 2 { if x == 0 { from[at] = 200; from[at + 1] = 200; from[at + 2] = 200 } } else { from[at] = 90 }
+    } }
+    let out = shrunk(from, 4, 4, 2, true)
+    assert out == [100u8, 100, 100, 255, 0, 0, 90, 255, 0, 0, 90, 255, 0, 0, 90, 255]
+    assert shrunk(from, 4, 4, 2, false)[4..8] == [90u8, 0, 0, 255]
+    assert (light_of(out) - 47.5).abs() < 0.01
+}
+
+test "a scene gets its picture once it stands alone, and a new one now and then" {
+    let d = still_desk(2)
+    let (a, b) = (d.graph.scenes[0].id, d.graph.scenes[1].id)
+    let now = 100 * SECOND
+    d.mind_stills(.Some(a), .None, now)
+    assert d.still_due(0, now + SECOND / 2) is .None && d.still_due(0, now + SECOND) == .Some(a)
+    // A fade starts it over, and another scene counts from when it stands there.
+    d.mind_stills(.None, .None, now + SECOND)
+    assert d.still_due(0, now + 2 * SECOND) is .None
+    d.mind_stills(.Some(b), .None, now + 2 * SECOND)
+    assert d.still_due(0, now + 3 * SECOND) == .Some(b)
+    d.keep_still(a_still(b, 40.0, now + 3 * SECOND))
+    assert d.still_due(0, now + 4 * SECOND) is .None && d.still_due(0, now + 3 * SECOND + STILL_LIFE) == .Some(b)
+    // A good one is not given up for a dark moment, unless that lasts.
+    assert !d.wants_still(b, 0.5, now + 23 * SECOND) && d.still_due(0, now + 24 * SECOND) is .None
+    assert d.wants_still(b, 30.0, now + 43 * SECOND) && d.wants_still(b, 0.5, now + 70 * SECOND)
+}
+
+test "scenes nobody saw yet are drawn beside the show, one after another" {
+    let d = still_desk(3)
+    let (a, b, c) = (d.graph.scenes[0].id, d.graph.scenes[1].id, d.graph.scenes[2].id)
+    d.mind_stills(.Some(a), .None, 100 * SECOND)
+    assert d.sketch is .None
+    d.mind_stills(.Some(a), .None, 104 * SECOND)
+    assert d.sketch == .Some(b)
+    d.mind_stills(.Some(a), .Some(b), 105 * SECOND)
+    assert d.still_due(1, 106 * SECOND) == .Some(b)
+    d.keep_still(a_still(b, 30.0, 106 * SECOND))
+    d.mind_stills(.Some(a), .Some(b), 106 * SECOND)
+    assert d.sketch is .None
+    d.mind_stills(.Some(a), .None, 108 * SECOND)
+    assert d.sketch == .Some(c)
+    // Too much beside the show: it is left alone until someone shows it.
+    d.cue_waits = true
+    d.mind_stills(.Some(a), .None, 109 * SECOND)
+    d.cue_waits = false
+    d.mind_stills(.Some(a), .None, 150 * SECOND)
+    assert d.sketch is .None
+}
+
+test "the cue of the user comes before pictures, which go on afterwards" {
+    let d = still_desk(2)
+    let (a, b) = (d.graph.scenes[0].id, d.graph.scenes[1].id)
+    d.mind_stills(.Some(a), .None, 100 * SECOND)
+    d.mind_stills(.Some(a), .None, 104 * SECOND)
+    assert d.sketch == .Some(b) && d.cue() is .None
+    d.act(.Cue)
+    d.act(.Show { scene: b })
+    d.mind_stills(.Some(a), .Some(b), 105 * SECOND)
+    assert d.sketch is .None && d.cue() == .Some(b)
+    d.act(.Cue)
+    d.mind_stills(.Some(a), .None, 110 * SECOND)
+    assert d.sketch == .Some(b)
+}
+
+test "a dark picture from the quiet is taken again once there is sound" {
+    let d = still_desk(2)
+    let (a, b) = (d.graph.scenes[0].id, d.graph.scenes[1].id)
+    d.mind_stills(.Some(a), .None, 100 * SECOND)
+    d.mind_stills(.Some(a), .None, 104 * SECOND)
+    d.keep_still(a_still(b, 0.0, 106 * SECOND))
+    d.mind_stills(.Some(a), .Some(b), 106 * SECOND)
+    d.mind_stills(.Some(a), .None, 120 * SECOND)
+    assert d.sketch is .None
+    d.music.volume = 0.5
+    d.mind_stills(.Some(a), .None, 121 * SECOND)
+    assert d.sketch == .Some(b)
+    d.mind_stills(.Some(a), .Some(b), 122 * SECOND)
+    assert d.still_due(1, 123 * SECOND) == .Some(b) && d.wants_still(b, 0.0, 123 * SECOND)
+    // Dark by nature, so that was it.
+    d.mind_stills(.Some(a), .Some(b), 124 * SECOND)
+    d.mind_stills(.Some(a), .None, 140 * SECOND)
+    assert d.sketch is .None
+}
+
+test "pictures go with their scenes and projects" {
+    let d = still_desk(2)
+    let (a, b) = (d.graph.scenes[0].id, d.graph.scenes[1].id)
+    d.keep_still(a_still(a, 30.0, SECOND))
+    d.keep_still(a_still(b, 30.0, SECOND))
+    d.graph.scenes.retain { s => s.id != b }
+    d.mind_stills(.Some(a), .None, 2 * SECOND)
+    assert d.stills.len() == 1 && d.old_stills.len() == 2
+    d.forget_stills()
+    assert d.stills.is_empty() && d.old_stills.len() == 4 && d.steady[0] is .None
+}
+
+test "tabs, pads and the next scene show pictures without faults in the layout" {
+    for (w, h) in [(1480.0f32, 860.0f32), (1080.0, 700.0)] {
+        for (scenes, mode) in [(1u64, 0u64), (3, 0), (3, 1), (3, 2), (20, 0), (20, 1)] {
+            let d = still_desk(scenes)
+            for s in d.graph.scenes { if s.id % 2 == 0 { d.keep_still(a_still(s.id, 30.0, SECOND)) } }
+            if mode > 0 { d.deck_act(.Open); d.deck_act(.AddScenes); d.deck_act(.Edit { on: mode == 1 }) }
+            let scene = foot_window(d, w, h)
+            assert ui.lint_layout(scene, ui.LayoutLintConfig {}).is_empty()
+        }
+    }
+}
+
+test "the picture on a pad stays on it, over the name, and small pads have none" {
+    let d = still_desk(2)
+    d.deck_act(.Open)
+    d.deck_act(.AddScenes)
+    let pad = d.graph.widgets[1].clone()
+    for (w, h) in [(250.0f32, 110.0f32), (110.0, 160.0), (400.0, 70.0)] {
+        let p = d.pad_still(pad, [20.0, 30.0, w, h]) ?? [0.0; 4]
+        assert p[2] > 0.0 && p[0] >= 26.0 && p[1] >= 36.0 && p[0] + p[2] <= 20.0 + w - 5.9 && p[1] + p[3] <= 30.0 + h - PAD_NAME + 0.1
+        assert (p[2] / p[3] - 16.0 / 9.0).abs() < 0.01
+    }
+    assert d.pad_still(pad, [0.0, 0.0, 200.0, 50.0]) is .None
+    assert d.pad_still(Widget { what: 999, ..pad.clone() }, [0.0, 0.0, 250.0, 110.0]) is .None
+}

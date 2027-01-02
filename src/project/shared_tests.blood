@@ -188,14 +188,19 @@ test "a rule never shows the scene being prepared, waits for one to go to, and a
     g.rules = [Rule { id: 900, formula: "scene_beats >= 8", to: "#$b" }]
     provide { std.sys.MemFs, Renderer } {
         let s = show_of(g)
-        s.cue_up(.Some(b))
+        s.cue_up(.Some(b), false)
         for i in 0u64..20 { moment(mut s, i.to_f32(), 0.0, 0.0) }
         assert s.scene == 0
         // Free again: now it goes.
-        s.cue_up(.None)
+        s.cue_up(.None, false)
         moment(mut s, 20.0, 0.0, 0.0)
         moment(mut s, 21.0, 0.0, 0.0)
         assert s.scene == b
+        // One that is only drawn for its picture is not kept from the show.
+        let t = show_of(g)
+        t.cue_up(.Some(b), true)
+        for i in 0u64..10 { moment(mut t, i.to_f32(), 0.0, 0.0) }
+        assert t.scene == b && t.alone() == .Some(b) && t.cued() is .None
         g.rules = [Rule { id: 901, formula: "scene_beats >= 4", to: "any" }]
         s.set_rules(movers_of(g), true)
         let seen: Vec<u64> = []

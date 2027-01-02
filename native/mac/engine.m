@@ -86,7 +86,7 @@ uint64_t viz_last_error(uint8_t *out, size_t cap) {
 // --- State --------------------------------------------------------------------------------
 
 enum { OF_OUTPUT, OF_CUE, OF_ROOM, FOR_SCREEN, COPIES }; // the last one in full size
-enum { PREVIEWS = 4, PREVIEW_WIDTH = 1280, PREVIEW_HEIGHT = 720 };
+enum { PREVIEWS = 4 };
 enum { FRAMES_IN_FLIGHT = 3, GPU_SAMPLES = 4096, SOUND_WIDTH = 512, BLOOM_LEVELS = 6, GLOW_LEVELS = 4, PICTURE_LIFE = 1800, MAX_RUNS = 512, BAND_SEGMENTS = 48 };
 
 static const float FRAME_BUDGET = 0.93f; // of the time a frame lasts
@@ -152,6 +152,14 @@ static const char scene_source[] =
     ;
 
 id<MTLDevice> viz_device(void) { return viz.device; }
+// Window thread only. The pixels on their way from the GPU.
+static struct {
+    id<MTLBuffer> pixels;
+    id<MTLCommandBuffer> commands;
+    uint32_t which;
+    CFTimeInterval at;
+} asked;
+
 bool viz_is_preview(void) { return !viz.server; }
 NSString *viz_server_uuid(void) { return viz.server.serverDescription[SyphonServerDescriptionUUIDKey]; }
 
@@ -445,6 +453,8 @@ void viz_close(void) {
         for (int i = 0; i < PREVIEWS; i++) {
             for (int which = 0; which < COPIES; which++) viz.previews[which][i] = viz.preview_views[which][i] = nil;
         }
+        asked.pixels = nil;
+        asked.commands = nil;
         for (int i = 0; i < VIZ_PICTURES; i++) viz.pictures[i] = nil;
         for (int i = 0; i < VIZ_IMAGES; i++) {
             viz.images[i] = nil;
@@ -1250,11 +1260,47 @@ static bool make_copies(uint32_t which, NSUInteger width, NSUInteger height) {
 uint64_t viz_preview_texture(uint32_t which) {
     if (which > OF_ROOM) return 0;
     @autoreleasepool {
-        if (!make_copies(which, PREVIEW_WIDTH, PREVIEW_HEIGHT)) return 0;
+        if (!make_copies(which, VIZ_PANE_WIDTH, VIZ_PANE_HEIGHT)) return 0;
         os_unfair_lock_lock(&viz.lock);
         uint64_t shown = (uint64_t)(uintptr_t)(__bridge void *)viz.preview_views[which][viz.preview_shown[which] % PREVIEWS];
         os_unfair_lock_unlock(&viz.lock);
         return shown;
+    }
+}
+
+uint64_t viz_preview_pixels(uint32_t which, uint8_t *out, size_t cap) {
+    enum { STRIDE = VIZ_PANE_WIDTH * 4, BYTES = STRIDE * VIZ_PANE_HEIGHT };
+    if (which > OF_ROOM || cap < BYTES) return 0;
+    @autoreleasepool {
+        if (!make_copies(which, VIZ_PANE_WIDTH, VIZ_PANE_HEIGHT)) return 0;
+        const CFTimeInterval now = CACurrentMediaTime();
+        if (asked.commands) {
+            const MTLCommandBufferStatus status = asked.commands.status;
+            if (status < MTLCommandBufferStatusCompleted) return 0;
+            asked.commands = nil;
+            // What nobody came for in time shows something else by now.
+            if (status == MTLCommandBufferStatusCompleted && asked.which == which && now - asked.at < 0.25) {
+                memcpy(out, asked.pixels.contents, BYTES);
+                return 1;
+            }
+        }
+        os_unfair_lock_lock(&viz.lock);
+        const uint32_t shown = viz.preview_shown[which];
+        id<MTLTexture> from = shown < PREVIEWS ? viz.previews[which][shown] : nil; // none is finished yet
+        os_unfair_lock_unlock(&viz.lock);
+        if (!from) return 0;
+        if (!asked.pixels) asked.pixels = [viz.device newBufferWithLength:BYTES options:MTLResourceStorageModeShared];
+        id<MTLCommandBuffer> commands = [viz.queue commandBuffer];
+        if (!asked.pixels || !commands) return 0;
+        id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
+        [encoder copyFromTexture:from sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(VIZ_PANE_WIDTH, VIZ_PANE_HEIGHT, 1)
+                        toBuffer:asked.pixels destinationOffset:0 destinationBytesPerRow:STRIDE destinationBytesPerImage:BYTES];
+        [encoder endEncoding];
+        [commands commit];
+        asked.commands = commands;
+        asked.which = which;
+        asked.at = now;
+        return 0;
     }
 }
 

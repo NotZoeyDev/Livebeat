@@ -28,6 +28,8 @@ A click on a parameter puts it in the first free place. Dropped onto a control t
 
 **Or start with one made for this scene** does all that for you on an empty page. **Show** in the list on the left has what belongs to the whole show: scenes, snapshots and the morph between them, shared values, automatic scenes and going live. **+** beside the pages makes another page.
 
+A pad for a scene has a [small picture](guide.md#scenes) of it, so you find it in the dark. Make the pad larger if there is no room for one.
+
 Nothing jumps when a control gets a parameter. A fixed value keeps its place, and the control covers the whole range. A knob that moves with the music goes on like that with the control at 0, and goes to the far end at 1.
 
 On the canvas, **Add to VJ Mode** in the menu of a right click on a value makes a control for it.
@@ -61,7 +63,7 @@ Right-click a control to duplicate or delete it, to learn a MIDI or OSC control 
 The right side changes too, to what you need while playing:
 
 - a larger live picture, and the meters
-- **Next** with **Go live**, which shows the scene after this one. With **Cue** on, it says **Prepare** and gets that scene ready first.
+- **Next** with **Go live**, which shows the scene after this one, with a small picture of it. With **Cue** on, it says **Prepare** and gets that scene ready first.
 - the [snapshots](guide.md#snapshots) of the scene, each with a large button, and their morph while it is on
 
 Nothing there can rename or delete a scene by accident. To change those, press **Ctrl+J** and you are back on the canvas.
