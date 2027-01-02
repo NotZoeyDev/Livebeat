@@ -1097,3 +1097,23 @@ test "NDI can be switched on, says what is wrong, and its node picks from what i
     // The top row comes first on every system, unlike with Syphon.
     assert [live_turn(.Ndi, c) for c in [0u64, 1, 2]] == [0.0f32, 1.0, 2.0]
 }
+
+test "the tabs on the right stand in two groups, and each opens its own panel" {
+    let d = desk_with(["shape", "output"])
+    d.select([])
+    d.graph.auto = true
+    let scene = ui.Scene.open<Msg>(4096, 1100.0, 700.0)
+    let shell = ui.FakeShell {}
+    let seen: Vec<u64> = []
+    for (group, name) in [("of scene", "Snapshots"), ("of scene", "Scene"), ("of project", "Transition"), ("of project", "Auto"), ("of project", "Shared"), ("of project", "Palette")] {
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        let .Some(r) = scene.rect_of(ui.key("root").child("right").child("panels").child(group).child(name)) else { assert false; return }
+        let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5)
+        scene.input_with(mut d, .Down { x, y }, draw_desk, on_message)
+        scene.input_with(mut d, .Up { x, y }, draw_desk, on_message)
+        seen.push(d.panel)
+        let _ = scene.step_outline_with(d, mut shell, ui.OutlineText {}, draw_desk)
+        assert ui.lint_layout(scene, ui.LayoutLintConfig {}).is_empty()
+    }
+    assert seen == [4, 0, 1, 2, 3, 5]
+}

@@ -626,7 +626,8 @@ priv fn draw_inspector(d: Desk, mut v: ui.View<Msg>) {
     if d.selected_group() is .Some(q) { return draw_group(d, d.graph.groups[q], mut v) }
     let .Some(i) = d.selected_node() else {
         v.col("panels", ui.Box { gap: 6.0 }) { mut v =>
-            for row in 0u64..2 { v.row_ix(row, ui.Box { gap: 6.0 }) { mut v => for p in row * 3..row * 3 + 3 { chip(mut v, PANELS[p], if p == 2 && d.graph.auto { "Auto (on)" } else { PANELS[p].clone() }, p == d.panel, THIRD, .Panel { place: p }) } } }
+            draw_tabs(d, mut v, "of scene", "This scene", OF_SCENE)
+            draw_tabs(d, mut v, "of project", "Project", OF_PROJECT)
         }
         return match d.panel { 1 => draw_transition(d, mut v), 2 => draw_rules(d, mut v), 3 => draw_shared(d, mut v), 4 => draw_snapshots(d, mut v), 5 => draw_palette(d, mut v), _ => draw_scene(d, mut v) }
     }
@@ -1533,8 +1534,23 @@ priv fn panel_head(mut v: ui.View<Msg>, key: str, name: str, buttons: |mut ui.Vi
     }
 }
 
-/// What the project itself has to set, while no node is selected.
+/// What there is to set while no node is selected, by its place in PANELS: first for the scene on the canvas, then for
+/// all of them.
 priv const PANELS: [str; 6] = ["Scene", "Transition", "Auto", "Shared", "Snapshots", "Palette"]
+priv const OF_SCENE: [u64; 2] = [0, 4]
+priv const OF_PROJECT: [u64; 4] = [1, 2, 3, 5]
+
+/// The name of a group of these tabs stands left of them, as above them it would cost a small window the settings below.
+priv const TABS_NAME: f32 = 62.0
+
+priv fn draw_tabs(d: Desk, mut v: ui.View<Msg>, key: str, name: str, places: [u64]) {
+    let count = places.len.to_f32()
+    let width = (RIGHT - TABS_NAME - 4.0 * count) / count
+    v.row(key, ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+        v.row("name", ui.Box { w: .Fixed { pt: TABS_NAME } }) { mut v => note(mut v, "text", name, ui.Theme.dark().muted) }
+        for p in places { chip(mut v, PANELS[p], if p == 2 && d.graph.auto { "Auto (on)" } else { PANELS[p].clone() }, p == d.panel, width, .Panel { place: p }) }
+    }
+}
 
 /// The snapshots of the scene on the canvas, how it gets from one to another, and what leads between them.
 priv fn draw_snapshots(d: Desk, mut v: ui.View<Msg>) {
@@ -1825,8 +1841,9 @@ priv const HALF: f32 = (RIGHT - 6.0) / 2.0
 /// A button to pick one of several, lit while `on`.
 priv fn chip(mut v: ui.View<Msg>, key: str, text: str, on: bool, width: f32, move msg: Msg) {
     let t = ui.Theme.dark()
+    // The text stands in the middle, so this is only how close it may come to the edges.
     let look = v.style(ui.Style {
-        pad: ui.Insets.xy(9.0, 4.0), radius: 6.0, bg: .Some(if on { ui.Color.over_srgb(t.surface, violet(), 0.4) } else { t.surface })
+        pad: ui.Insets.xy(2.0, 4.0), radius: 6.0, bg: .Some(if on { ui.Color.over_srgb(t.surface, violet(), 0.4) } else { t.surface })
         hover_bg: .Some(ui.Color.over_srgb(t.surface, violet(), if on { 0.45 } else { 0.2 })), color: .Some(t.text), font: ui.Font { align: .Center, ..ui.Font.sized(12.0, ui.FACE_REGULAR) }
     })
     v.button_box(key, text, .Fixed { pt: width }, .Fixed { pt: 26.0 }, look, move msg)

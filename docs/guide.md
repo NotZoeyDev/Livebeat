@@ -230,14 +230,19 @@ A scene is one look, with its own nodes. Make one for every song, or for the qui
 
 To let a logo or title fly from its place in one scene to its place in the next, put a [Hero](nodes.md#hero) behind it in both.
 
-With nothing selected, the tabs on the right are for the scene and the whole project:
+With nothing selected, there are two groups of tabs on the right. **This scene** is only for the one on the canvas:
+
+- **Scene:** its name, its place in the row, and the pad or button that shows it.
+- **Snapshots:** how its knobs are set now, to go back to later. [See below](#snapshots).
+
+**Project** is for all scenes:
 
 ![The panels for transitions, automatic scenes and shared values](images/guide/panels.png)
 
 - **Transition:** how one scene turns into the next, and how long that takes.
 - **Auto:** changes scenes by itself. Start from **Every 32 beats**, **On a drop** or **In a breakdown**, choose which scene comes, and switch it on. The tab then says **Auto (on)**.
-- **Shared:** values for all scenes, as above.
-- **Snapshots** and **Palette:** see below.
+- **Shared:** [values for all scenes](#shared-values), as above.
+- **Palette:** [five colours](#one-palette-for-everything) that every scene uses.
 
 ### Snapshots
 
